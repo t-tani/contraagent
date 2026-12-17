@@ -30,7 +30,7 @@ import pytest
 from pydantic import BaseModel
 
 from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
-from contraagent._internal.testing import StubAgent
+from contraagent._internal.testing.stub import StubAgent
 from hub_services import linux_containers
 
 pytestmark = [pytest.mark.e2e, pytest.mark.xdist_group("confined-e2e")]

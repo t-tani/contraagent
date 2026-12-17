@@ -26,6 +26,8 @@ rows of a life that began with the fingerprint its row records.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-! ## The queue keeps the fingerprint of a task's first start -/
@@ -49,7 +51,7 @@ theorem pinned_tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipeli
   · exact moved
 
 theorem pinned_cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (h : s.queue.Pinned)
-    (key : Key) (reason : String) : (s.cancelTask cfg env key reason).1.queue.Pinned :=
+    (key : Key) (reason : String) : (s.cancelTask cfg env key reason cause).1.queue.Pinned :=
   cancelTask_induct (·.queue.Pinned) h fun c => pinned_tellCancel (s := { s with cancels := c }) env h key
 
 theorem pinned_cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
@@ -283,7 +285,7 @@ theorem BegunKept.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : Beg
   · exact moved
 
 theorem BegunKept.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
-    (key : Key) (reason : String) : BegunKept cfg (s.cancelTask cfg env key reason).1 :=
+    (key : Key) (reason : String) : BegunKept cfg (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (BegunKept cfg ·) h fun c =>
     BegunKept.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl rfl rfl) env key
 
@@ -569,7 +571,7 @@ theorem JournalLives.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : 
 
 theorem JournalLives.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : JournalLives cfg s) (env : PipelineEnv)
     (key : Key) (reason : String) (fits : ∀ e ∈ s.queue.queued, Fits cfg s e.task) :
-    JournalLives cfg (s.cancelTask cfg env key reason).1 :=
+    JournalLives cfg (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (JournalLives cfg ·) h fun c =>
     JournalLives.tellCancel (s := { s with cancels := c }) (h.same rfl rfl) env key fits
 

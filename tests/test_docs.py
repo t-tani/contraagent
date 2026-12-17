@@ -296,6 +296,10 @@ def test_the_demo_tests_pass_on_the_stub_agent(tmp_path):
     _example_tests(EXAMPLES / "demo" / "test_demo.py", tmp_path / "basetemp")
 
 
+def test_the_survey_example_tests_pass_on_the_process_agent(tmp_path):
+    _example_tests(EXAMPLES / "emitted" / "test_flow.py", tmp_path / "basetemp")
+
+
 def test_the_tutorial_plugin_is_clean():
     assert Plugin.load(EXAMPLES / "tutorial" / "plugins" / "triage").lint() == []
 
@@ -985,6 +989,72 @@ def test_the_ask_example_runs_the_tests_a_review_asks_for_and_a_resume_skips_the
     log = [json.loads(line) for line in (again.run_dir / "notices" / "review-c2.jsonl").read_text().splitlines()]
     assert [r for r in log if "sent" in r] == [r for r in sent if "sent" in r]  # the answer of the first run
     assert [(r["refused"], json.loads(r["text"])["passed"], r["answers"]["number"]) for r in log if "refused" in r] == [("ended", False, 0)]
+
+
+def test_the_restart_example_restarts_the_service_a_task_asks_for_and_the_run_s_end_stops_it(tmp_path, monkeypatch):
+    """The tasks topic's restart: the build, which claims the cache server, asks flow code to
+    restart it; a Python task restarts it in the run's own process, not in a launch; the build
+    goes on in an answer round that reaches the new server; and the run's end stops it. A
+    resume skips the build and the restart, and starts no server."""
+    import urllib.request
+
+    from contraagent.docs.examples.restart import flow
+    from contraagent.testing import StubAgent, asks
+
+    monkeypatch.chdir(tmp_path)  # the cache server serves cache/ of the process's current directory
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "lib.txt").write_text("cached", encoding="utf-8")
+    started: list[subprocess.Popen] = []
+
+    class Noted(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    monkeypatch.setattr(subprocess, "Popen", Noted)
+
+    def fetch(address: str) -> str:
+        with urllib.request.urlopen(f"{address}/lib.txt", timeout=10) as response:
+            return response.read().decode()
+
+    seen: list[tuple[bool, str]] = []
+
+    def build(launch):
+        address = launch.launch.env["CONTRAAGENT_SERVICE_CACHE"]
+        seen.append((launch.resumed, address))
+        assert fetch(address) == "cached"  # the server of this round answers
+
+        def write(answer):
+            assert launch.resumed and answer["address"] == address  # the answer round's variable holds the new address
+            return flow.Build(ok=True, notes=[])
+
+        return asks(flow.RestartCache(reason="no answer"), write)
+
+    agent = StubAgent({"build": build})
+    pipeline = flow.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    report = pipeline.run(flow.build_all, ["alpha"])
+    assert report.ok, report.failed
+    assert report.value == {"alpha": True}
+    assert {k: r.stop for k, r in report.results.items()} == {"build-alpha": "completed", "python:restart_cache-alpha-0": "completed"}
+    (first, before), (resumed, after) = seen
+    assert not first and resumed and before != after  # the build went on in an answer round, at the new address
+    servers = [p for p in started if "http.server" in p.args]
+    assert len(servers) == 2 and all(p.returncode is not None for p in servers)  # restarted once, and stopped with the run
+    events = [json.loads(line) for line in (report.run_dir / "services.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(e["event"], e.get("key"), e.get("address"), e.get("cause")) for e in events] == [
+        ("start", "build-alpha", before, None),
+        ("stop", None, None, "restart"),
+        ("start", "python:restart_cache-alpha-0", after, None),
+        ("stop", None, None, "run_end"),
+    ]
+    asked = [json.loads(line) for line in (report.run_dir / layout.emitted("build-alpha")).read_text(encoding="utf-8").splitlines()]
+    assert [r["question"] for r in asked if r.get("asked")] == [{"reason": "no answer"}]  # the build asked flow code
+
+    launches = len(agent.launches)
+    again = pipeline.run(flow.build_all, ["alpha"], resume=True)
+    assert again.ok and again.value == report.value
+    assert {k: r.stop for k, r in again.results.items()} == {"build-alpha": "skipped", "python:restart_cache-alpha-0": "skipped"}
+    assert len(agent.launches) == launches and len([p for p in started if "http.server" in p.args]) == 2
 
 
 def _arrival_rows(run_dir: Path) -> list[dict]:

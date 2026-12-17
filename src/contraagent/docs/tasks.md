@@ -167,8 +167,9 @@ reference to the task's future output:
   all the same, for its output file and its changes: it is an unawaited task, which
   the end of its top flow call lists (`flow_calls.jsonl` `unawaited`). That is
   information, not an error.
-- A task's key, an order without data, a priority, a credential and cancellation
-  are its call options, given by `task.options(...)` (see below).
+- A task's key, an order without data, a priority, a credential, cancellation and
+  whether a call creates the task of its key once are its call options, given by
+  `task.options(...)` (see below).
 - A call that the run could not make raises `TypeError` at the call, and
   `contraagent check` reports it at the flow's line: for a Python task a keyword
   its function has no parameter for, or a required parameter left out; for an agent
@@ -214,6 +215,8 @@ Each option is checked where `options` is given; one that is wrong raises
 - `cwd` (an agent task's) is the task's working directory in place of the run's
   (`Pipeline(cwd=)`): a path relative to the run's working directory, or an absolute
   one. See [A working directory of its own](#a-working-directory-of-its-own-git-worktrees).
+- `once=True` creates the task of the call's key once: see
+  [A task created once by its key](#a-task-created-once-by-its-key).
 
 A params field or a Python task's parameter may have the name of an option
 (`key`, `priority`): it is a param like any other. A call option given as a keyword
@@ -241,9 +244,10 @@ does not make the run fail: a run whose flow cancelled the losers of a race is o
 Flow code that awaits a cancelled task gets `TaskFailed`, and a top flow call that lets
 it pass ends with a flow error, which does make the run fail. The files a cancelled
 task created under its `changes` patterns are removed as those of a failed attempt
-are. A resume does not start it again. What the end of a run stops is no cancel: a
-task that no flow call waits for as the run ends is not cancelled, and a resume runs
-it.
+are. A resume does not start it again, unless a result that a resume redoes led to the
+cancel, as [When a cancel holds](#when-a-cancel-holds) says. What the end of a run
+stops is no cancel: a task that no flow call waits for as the run ends is not
+cancelled, and a resume runs it.
 
 Cancellation is for work whose output is no longer needed when nobody waits for
 it: several probes of one change, of which the first blocking finding settles the
@@ -479,9 +483,13 @@ from** run `docs`:
   are as they are now, as on a resume. Transcripts and launches stay in the earlier run
   directory. The earlier run is only read, with its lock held while the new run copies
   it; nothing in it changes.
+- The earlier run may be of any run format this release reads. The new run is of the
+  run format this release writes, and the files of the tasks and kinds it copies or
+  takes over take that format's names, as [Upgrading](upgrading.md#run-format-2) says.
 - A run that does not exist, one whose journal or `run.json` cannot be read, one of a
-  run format this release does not read, or one that another process drives is refused
-  (`EarlierRunError`), before anything is written. So is `--resume-from` with `--resume`, with `--replay`, or naming the run
+  run format this release does not read, one whose files of a task cannot be told apart
+  by their names, or one that another process drives is refused (`EarlierRunError`),
+  before anything is written. So is `--resume-from` with `--resume`, with `--replay`, or naming the run
   id itself.
 
 A replay is not this: it plays a task's recording by its key, also for a task whose
@@ -636,7 +644,8 @@ on, and the report joins the units that got through (see
 - The same task created again in one flow call is numbered: `review-beta`,
   `review-beta~2`, ..., with its output file (`out/review/beta~2.json`). One key
   created by two flow calls raises `ValueError` at the second:
-  `.options(key=...)` tells them apart.
+  `.options(key=...)` tells them apart. A call with `.options(once=True)` gives the
+  task of its key instead, as [A task created once by its key](#a-task-created-once-by-its-key) says.
 - A `while` loop of flow code is bounded by `max_passes`, or by its function's
   `@max_passes(n)` (see below).
 - Every kind the flow's code reaches (see [Checking and testing](testing.md)) is
@@ -725,6 +734,27 @@ files and `contraagent.Origin` the fields. A flow that does
 not wait is flow call `0`, and its tasks have no `created_from`.
 `contraagent check` runs an async flow to its first wait and checks the kinds
 its code reaches (see [Checking and testing](testing.md)).
+
+### A task created once by its key
+
+A task call creates a new task each time: a second call under one key in a flow call
+creates the task `<key>~2`, which a loop of passes needs. A flow that decides which work to
+start from what it reads, such as the orders of a leading agent's emitted rows, may name
+the same work twice: the agent repeats an order, or a resume recomputes what is left to
+start. With `once=True`, a call whose key names a task the flow created already in the
+invocation, in any flow call, gives that task's `Pending` and creates no task. The call
+must be the same: the same declaration and unit, the same params, compared as the JSON
+the fingerprint holds, so a Python task's default given or left out is the same, the same
+keys in `after`, and the same `priority`, `credential`, `cancellable` and `cwd`. Another
+call with that key raises `ValueError`, which names what differs. With no task under the
+key, the call creates it under the key itself.
+
+::code{file="examples/orders/flow.py" from="async def run_orders("}
+
+One key then stands for one launch: the two calls give one task, one launch and one
+journal row. A resume runs the flow again from its start, so the first call of the key in
+the resume creates the task again, which the resume skips when it finished, and every
+later call gives it.
 
 ### Loops and passes
 
@@ -955,7 +985,8 @@ the resume skips because it finished returns False: its result came from the ear
 a cancel of a task the resume skips because an earlier invocation cancelled it returns True. A cancel that cannot be
 written, as on a full disk, raises `OSError`: nothing is cancelled, and the task goes on.
 
-A cancel holds in every later invocation of the run. A resume does not start a cancelled task
+A cancel holds in every later invocation of the run, but for one that a result a resume redoes led
+to, which the next section describes. A resume does not start a cancelled task
 again: it gives flow code the rows the task emitted before its cancel, in their order, through
 `pending.emitted()` or an `Arrivals`, as it gives those of a task it skips, and then the same cancel,
 with the recorded reason. So an `Arrivals` follows its record across the cancel. A run that resumes
@@ -966,6 +997,42 @@ its end. Before it starts anything, the resume records that attempt in the journ
 and ends the life of the rows the task emitted in it; then it gives those rows and the cancel. When
 it cannot write them, as on a full disk, the resume stops with an error before it starts any task
 or runs flow code, and the next resume records them.
+
+### When a cancel holds
+
+Each row of the cancels log names the cause of the cancel (`cause`). A cancel that flow code
+chose is of cause `flow`: every `pending.cancel(reason)`, and the cancel of a task called with
+`.options(cancellable=True)` that flow code stopped waiting for, by closing the flow calls that
+waited for it or by leaving an `Arrivals` or `pending.emitted()`. Such a cancel holds in every
+later invocation.
+
+A cancel that a result a resume redoes led to is of cause `redone`, and holds in its invocation
+only. A resume redoes a result when it runs the task again: a deferred result, a failed one, a
+partial one, the result of a task declared `rerun_on_resume`, and a cancel of cause `redone`. A
+task that a time box or the run's deadline defers gives `TaskDeferred` to the flow code that awaits
+it, and a task that fails gives `TaskFailed`. When that flow code lets the exception pass in an
+`asyncio.TaskGroup`, the group closes its other flow calls, and the run cancels the cancellable
+tasks that only they waited for. Running out of time, or a failure, in one invocation is no choice
+to drop that work: a resume runs the deferred or failed task again, and it may end otherwise. So a
+resume, and a run that resumes from another, does not cancel the task again and runs it as any
+other task: a later invocation whose time box has time, or whose failed task now ends ok, gives
+the flow code the output of each. A Python task that ran to its end after the cancel keeps its
+output, and the resume skips it as any task that finished.
+
+The run finds the cause from what reached the flow calls. When a result that a resume redoes
+reached a flow call that created the task or waited for it, the cancel is of cause `redone`; every
+deferral counts, such as one of a resting credential or of the run spend cap. This is the flow
+call's causal past: a result reaches a flow call when the flow call resumes after it, after a flow
+call that it reached ended, or as a flow call that it reached closes the flow call, as a group
+does. So a flow call that caught a deferral or a failure and went on makes cancels of cause
+`redone` from then on, and a resume runs those tasks again. To make a cancel that holds in every
+later invocation, call `pending.cancel(reason)`: its cause is `flow` whatever came before it. A
+second cancel of a task in one invocation records nothing, so a `pending.cancel` after a cancel of
+cause `redone` of the same task leaves that cause.
+
+The monitor shows the cause beside the reason (`PlanNode.cancelled_cause`). The state of a task
+whose cancel is of cause `redone` follows its journal: it is cancelled while its last attempt is
+the one the cancel ended, and shows the next attempt once a resume ran the task again.
 
 ## Failures: the run keeps going
 
@@ -1201,7 +1268,8 @@ A task that claims the name holds the service while it runs. The first such task
 starts it, before its first attempt; a task that claims the name while it starts
 waits for that start. Every task that claims the name shares the one service, as many
 at once as the name's claim capacity lets ("Claims", above), and the service runs
-until the run ends. A key may be an `fnmatch` pattern, as in `claim_capacity`: a
+until the run ends. It runs in the run's own process, not in a launch: a process it
+starts is no process of a launch, so the end of a launch does not stop it. A key may be an `fnmatch` pattern, as in `claim_capacity`: a
 service under `db:*` is started once for each name it matches (`db:alpha`, `db:beta`),
 and is given that name.
 
@@ -1236,7 +1304,7 @@ the tasks that run again; a task the resume skips starts nothing. A stop that ra
 is recorded with its exception, and the service counts as stopped.
 
 `services.jsonl` records each start (the task that started it, its address, how long
-it took, or the exception) and each stop (why: `run_end` or `interrupted`),
+it took, or the exception) and each stop (why: `run_end`, `interrupted` or `restart`),
 and the monitor shows each start of a service with its stop (`Plan.services`).
 `Pipeline.check` warns about a service that no task of the run claims, and fails
 a task that claims two services whose names give one variable.
@@ -1254,6 +1322,49 @@ recording, under `record_missing`). A task they play holds no service: no servic
 starts for it, and its launch has no `CONTRAAGENT_SERVICE_<NAME>` variable, so a
 stub's reply finds none. A scope ("Around each attempt", below) suits a helper of one
 attempt; a service suits one that the tasks of a claim share.
+
+### A helper that outlives each launch, restarted on request
+
+A launch ends with its processes: as [the processes of a launch](security.md#processes-and-files)
+say, a server that a coding agent starts with a command is stopped as its launch ends,
+also one in a session of its own. A helper that later attempts and other tasks use must
+therefore not be started by the agent. It is a service: the run starts it in its own process, keeps it across the
+launches of the tasks that claim its name, and stops it as the run ends.
+
+A task that finds the helper broken asks flow code to restart it. An agent task asks a
+[question](#questions-a-task-asks-flow-code), and flow code answers it with the output of
+a Python task that calls `contraagent.restart_service(name)`. In the example, `build`
+claims the cache server, and `restart_cache` restarts it:
+
+::code{file="examples/restart/flow.py" from="class RestartCache(BaseModel):" to="class Build(BaseModel):"}
+
+::code{file="examples/restart/flow.py" from="build = agent_task(" to="async def build_all("}
+
+::code{file="examples/restart/flow.py" from="#: The directory the cache server serves" to="def pipeline("}
+
+`restart_service(name)` stops the service of `name` when it is up and starts it again at
+once, in the run's process, for the Python task that calls it. It returns when the start
+has ended, with the address the start gave. The task that restarts the service claims no
+name of the task that asks, as [Waiting for an answer](#waiting-for-an-answer) says: the
+task that asks keeps its claim while it waits, so a task that claims the same name would
+wait for it to end. A restart starts the service whatever its last start did, so it also
+starts again a service whose start raised, before its cool-off has passed.
+
+The restarted service may give another address. A task that holds the service while it
+restarts keeps the address it was given. A task that starts to hold it later is given the
+new one, and so is the answer round of the task that asked, in its
+`CONTRAAGENT_SERVICE_<NAME>` variable. `services.jsonl` records the restart as a stop with
+the cause `restart`, then a start for the Python task that restarted it, and the monitor
+shows each start with its stop. The run's end stops the restarted service as it stops
+every other.
+
+When the start raises, `restart_service` raises `ServiceFailed`, and the Python task
+fails. The service is then down, and rests as after any start that raises: a task that
+claims its name fails until the cool-off has passed, and a later restart tries the start
+again. While the run is ending, `restart_service` raises `ServiceFailed` and stops
+nothing. It raises `KeyError` for a name that stands for no service, and outside a Python
+task of the run, as in flow code. A resume skips a restart task that finished, as it skips
+any task, so the questions of a task the resume skips restart nothing.
 
 ## Concurrency: how many tasks run at once
 

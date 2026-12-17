@@ -31,4 +31,5 @@
   "invalid_output",
   "invalid_input",
   "credential_mismatch"],
- "cancelReasons": ["unawaited"]}
+ "cancelReasons": ["unawaited"],
+ "cancelCauses": ["flow", "redone"]}

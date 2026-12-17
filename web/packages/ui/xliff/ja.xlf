@@ -3729,6 +3729,15 @@
   <source>Run cost limit: the most every agent session of the run may cost together, its resumes and the runs it resumes from included (max_run_spend_usd)</source>
   <target>上限: 再開分と再開元の実行を含む実行全体の料金（max_run_spend_usd）</target>
 </trans-unit>
+<trans-unit id="sd25e7c5357955e82">
+  <source>A Python task restarted it</source>
+  <target>Python タスクが再起動した</target>
+</trans-unit>
+<trans-unit id="cancel-cause-redone">
+  <source>Caused by a task that runs again after a resume</source>
+  <note from="lit-localize">The cause of a cancel: another task was not run, failed or was partly done, and a resume runs that task again; it made the flow stop waiting for the cancelled task, so the cancel holds only in the invocation of the run that made it</note>
+  <target>再開後に再実行するタスクが原因</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

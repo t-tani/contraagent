@@ -15,6 +15,8 @@ of its key is not one whose result was `cancelled` (`Reachable.retried_uncancell
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 open QueueState
@@ -104,7 +106,7 @@ theorem CancelledUnheld.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h
 
 theorem CancelledUnheld.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : CancelledUnheld s.queue)
     (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv) (key : Key) (reason : String) :
-    CancelledUnheld (s.cancelTask cfg env key reason).1.queue :=
+    CancelledUnheld (s.cancelTask cfg env key reason cause).1.queue :=
   cancelTask_induct (fun t => CancelledUnheld t.queue) h fun c =>
     CancelledUnheld.tellCancel (s := { s with cancels := c }) h reached env key
 

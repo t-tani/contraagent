@@ -57,7 +57,7 @@ from contraagent._internal.runs.files import LogRows, append_lines, end_line, re
 from contraagent._internal.runs.times import now_iso
 
 
-def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]], format: int = layout.FORMAT) -> frozenset[str]:
     """The keys of the tasks that were in flight when the run's process last ended and whose
     attempt left no journal row: an in-flight marker is still there, and the journal's `rows`
     hold no row of its key from the place the marker names on (`journal_rows`, the rows the
@@ -65,8 +65,9 @@ def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]]) -> frozens
     the attempt wrote before it ended, not a finished attempt's output.
 
     A marker that cannot be read, or does not read as one, still names its task by its file
-    (`layout.task_entry`): its attempt may have begun after every row, so the task is one of
-    these when the journal has its key. When the journal has no row of the key, the file names
+    (`layout.task_entry`, of the run's run format `format`): its attempt may have begun after
+    every row, so the task is one of these when the journal has its key, and so is each key
+    whose file name it is, where two keys share one (run format 1). When the journal has no row of the key, the file names
     no key (`layout.file_name` does not give one back), and the marker says nothing a resume
     needs: a task with no row is not skipped, and a row it gets later is of an attempt that
     started after this resume and wrote a marker of its own. A marker that names no place, as
@@ -75,7 +76,9 @@ def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]]) -> frozens
     passed over: the fresh attempt that followed them is the one the marker stands for."""
     began: dict[str, int] = {}
     passed: dict[str, set[str]] = {}
-    named = {layout.task_entry(layout.INFLIGHT, row["key"]): row["key"] for row in rows if isinstance(row.get("key"), str)}
+    named: dict[str, list[str]] = {}
+    for key in dict.fromkeys(row["key"] for row in rows if isinstance(row.get("key"), str)):
+        named.setdefault(layout.task_entry(layout.INFLIGHT, key, format), []).append(key)
     for path in (run_dir / layout.INFLIGHT).glob("*.json"):
         try:
             marker = json.loads(read_document(path))
@@ -86,8 +89,9 @@ def unfinished_keys(run_dir: Path, rows: Sequence[Mapping[str, Any]]) -> frozens
                 began[marker["key"]] = marker["journal_rows"]
                 followed = marker.get("followed")
                 passed[marker["key"]] = {i for i in followed if isinstance(i, str)} if isinstance(followed, list) else set()
-        elif (key := named.get(f"{layout.INFLIGHT}/{path.name}")) is not None:
-            began[key] = len(rows)
+        else:
+            for key in named.get(f"{layout.INFLIGHT}/{path.name}", ()):
+                began[key] = len(rows)
     if not began:
         return frozenset()
     last = {

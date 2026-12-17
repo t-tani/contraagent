@@ -45,10 +45,16 @@ against the code", which says how each is noted). In brief:
   code gets the cancel in its place; each result given is noted with the reason the log records
   of its key (`given_json`), as the description keeps it.
 
-Each hook wraps a method of the code by name and does what the method does; they are in place only
-while a `Recorder` is entered. Their code is marked as contraagent's own (`_own`), so that a hook in
-a task call or a wait is no frame of flow code. A run of more than `LARGEST` tasks, and one that
-resumes from another (`resume_from`), are not played.
+The steps flow code observes the code makes itself, where it makes them (`dispatch/steps.py`): an
+invocation, the opening of its run directory (the first invocation or a resume), a task call, a
+notice of flow code, a cancel, a deadline, a give of a row or a result, a read of an `Arrivals` and
+the stop of the run. The recorder watches them there (`Recorder._watch`, a handler for each point),
+as `contraagent.testing.RunSteps` does, so one record of those steps serves both. Each other hook
+wraps a method of the code by name and does what the method does; they are in place only while a
+`Recorder` is entered. Their code is marked as contraagent's own (`_own`), so that a hook in a task
+call or a wait is no frame of flow code. A run of more than `LARGEST` tasks, and one that resumes
+from another (`resume_from`), are not played: `RunSteps` notes the steps of the latter, and its
+play waits for a description of a run that resumes from another.
 """
 
 from __future__ import annotations
@@ -76,6 +82,7 @@ import contraagent._internal.dispatch.queue as queue_module
 import contraagent._internal.execution.run as run_module
 import contraagent._internal.pipeline.pipeline as pipeline_module
 from contraagent._internal.backends.launch import RunSpend, SpendNotRecorded
+from contraagent._internal.dispatch import steps as step_points
 from contraagent._internal.dispatch.flowloop import FlowTask
 from contraagent._internal.dispatch.task import STOP_ASKED, STOP_DEFERRED, Task, TaskResult, kind_name
 from contraagent._internal.execution.journal import Journal
@@ -188,6 +195,7 @@ def blank_env() -> dict[str, Any]:
         "beganWritten": [],
         "placeFails": [],
         "cancelFails": [],
+        "redoneCancels": [],
         "deadlineFails": False,
     }
 
@@ -478,13 +486,13 @@ def _arrival_row(row: dict[str, Any]) -> list[Any] | None:
 
 def _cancel_row(row: dict[str, Any]) -> list[Any] | None:
     parsed = cancels_log._parse(json.dumps(row))
-    return [parsed.key, parsed.reason] if parsed else None
+    return [parsed.key, parsed.reason, parsed.cause] if parsed else None
 
 
 def _found_cancel(row: dict[str, Any]) -> dict[str, Any] | None:
     """A row of the cancels log as the player reads a found one (`cancelOfJson`)."""
     parsed = cancels_log._parse(json.dumps(row))
-    return {"key": parsed.key, "reason": parsed.reason} if parsed else None
+    return {"key": parsed.key, "reason": parsed.reason, "cause": parsed.cause} if parsed else None
 
 
 def found_spec(trace: Any, found: dict[str, Any]) -> dict[str, Any]:
@@ -500,7 +508,7 @@ def found_spec(trace: Any, found: dict[str, Any]) -> dict[str, Any]:
         "spend": log(found["spend"], spend_log.path_of(d), _spend_row),
         "arrivals": log(found["arrivals"], arrivals_log.path_of(d), _arrival_row),
         "cancels": {
-            "rows": [{"key": key, "reason": reason} for key, reason in found["cancels"]],
+            "rows": [{"key": key, "reason": reason, "cause": cause} for key, reason, cause in found["cancels"]],
             "tail": _tail(cancels_log.path_of(d), _found_cancel),
         },
         "inflight": [[k, v if isinstance(v, int) else 0] for k, v in found["inflight"].items()],
@@ -670,6 +678,8 @@ class Recorder:
         self._by_dir: dict[Path, RunTrace] = {}
         self.current: RunTrace | None = None
         self.pending: Any = None  # the `Pipeline` whose run begins: its `Run` opens next
+        # The handler of each point of `dispatch.steps`: a generator that yields once, as the step runs.
+        self._points: dict[str, Callable[[step_points.Note], Iterator[None]]] = {}
 
     def local_step(self) -> Step | None:
         return getattr(self._local, "step", None)
@@ -742,9 +752,21 @@ class Recorder:
 
     def __enter__(self) -> Recorder:
         install(self)
+        step_points.watch(self._watch)
         return self
 
+    @contextlib.contextmanager
+    def _watch(self, note: step_points.Note) -> Iterator[None]:
+        """A step the code makes where flow code observes it (`dispatch.steps`), noted by the
+        handler of its point (`install`), as `contraagent.testing.RunSteps` watches it too."""
+        handler = self._points.get(note.point)
+        if handler is None:
+            yield
+            return
+        yield from handler(note)
+
     def __exit__(self, *exc: object) -> None:
+        step_points.unwatch(self._watch)
         for owner, name, value, own in reversed(self._real):
             if own:
                 setattr(owner, name, value)
@@ -866,27 +888,26 @@ def install(rec: Recorder) -> None:
 
     # --- the run, its invocations and its resumes
 
-    real_run_async = pipeline_module.Pipeline.run_async
-
-    @functools.wraps(real_run_async)
-    async def run_async(self: Any, flow: Any, /, *args: Any, **kwargs: Any) -> Any:
+    def on_invocation(note: step_points.Note) -> Iterator[None]:
+        """An invocation of `Pipeline.run_async`: its `Run` opens next (`pending`)."""
         before = rec.current
-        rec.current, rec.pending = None, self
+        rec.current, rec.pending = None, note.facts["pipeline"]
         try:
-            return await real_run_async(self, flow, *args, **kwargs)
+            yield
         finally:
             trace = rec.current
             if trace is not None:
                 end_invocation(trace)
             rec.current, rec.pending = before, None
 
-    rec._patch(pipeline_module.Pipeline, "run_async", run_async)
+    rec._points["invocation"] = on_invocation
 
-    real_open = run_module.Run._open
-
-    def _open(self: Any, *, fresh: bool, lock: bool, cwd: Any, resumed_from: Any, first_started_at: Any) -> None:
+    def on_open(note: step_points.Note) -> Iterator[None]:
+        """The run opens its directory: the first invocation of a trace, or a resume (`resume`)."""
+        self, fresh, lock, resumed_from = (note.facts[k] for k in ("run", "fresh", "lock", "resumed_from"))
         if not lock or rec.pending is None:
-            return real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
+            yield
+            return
         rec.pending = None
         trace, new = rec.trace_of(self)
         trace.run = self
@@ -896,9 +917,9 @@ def install(rec: Recorder) -> None:
                 trace.outside.append(RESUMES_FROM)
             elif not fresh and _has_files(self.dir):
                 trace.outside.append(NOT_NOTED)
-            real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
+            yield
             trace.last = trace.holding.now(full=True)
-            return None
+            return
         found = trace.holding.now(full=True)
         if found != trace.last:
             # A test changed the files after the earlier invocation ended: the resume begins with
@@ -916,7 +937,7 @@ def install(rec: Recorder) -> None:
                 trace.holding.touch("all")
                 step.env["markerUnread"] = unread
                 try:
-                    real_open(self, fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
+                    yield
                 except BaseException:
                     # No invocation begins (`Run._open_spend`): what the resume wrote before it
                     # stopped, the next one writes too.
@@ -926,9 +947,8 @@ def install(rec: Recorder) -> None:
             trace.ended = trace.last
             rec.current = None
             raise
-        return None
 
-    rec._patch(run_module.Run, "_open", _open)
+    rec._points["open"] = on_open
 
     real_close_cut = run_module.Run._close_cut_cancels
 
@@ -1058,26 +1078,24 @@ def install(rec: Recorder) -> None:
 
         rec._patch(notices_log, name, changing)
 
-    real_notify = pipeline_module._Wiring.notify
-
-    def notify(self: Any, task: Task, text: str, id: str | None) -> int:
+    def on_notify(note: step_points.Note) -> Iterator[None]:
         """A notice of flow code (`notify`): it answers its ticket when it has an id; one whose
         append fails changes nothing (`notifyFailed`). One the code holds gets its ticket as the
         queue reports its task's start or end (`place`)."""
+        wiring, task, text, id = (note.facts[k] for k in ("wiring", "task", "text", "id"))
         with rec.step("notify", "notice", key=task.key, text=text, id=id) as step:
             try:
-                handle = real_notify(self, task, text, id)
+                yield
             except OSError:
                 if step is not None:
                     step.op, step.fields = "notifyFailed", {}
                 raise
             trace = rec.current
             if step is not None and trace is not None:
-                ticket = self._notes[handle].ticket
+                ticket = wiring._notes[note.answer].ticket
                 step.answer = ticket if id is not None else None
-            return handle
 
-    rec._patch(pipeline_module._Wiring, "notify", notify)
+    rec._points["notify"] = on_notify
 
     real_read_notices = pipeline_module._Wiring.read_notices
 
@@ -1104,30 +1122,34 @@ def install(rec: Recorder) -> None:
 
     real_wiring_cancel = pipeline_module._Wiring.cancel
 
-    def wiring_cancel(self: Any, key: str, reason: str) -> bool:
+    def wiring_cancel(self: Any, key: str, reason: str, cause: str) -> bool:
         """The run's record of a cancel, part of the step it is made in: one whose append fails is the
-        outside's answer of that step (`cancelFails`)."""
+        outside's answer of that step (`cancelFails`), and so is the cause of a cancel that a result a
+        resume redoes led to (`redoneCancels`, `unawaitedCause`), which the driver finds from what the
+        description leaves out."""
         touched("cancels")
+        step = rec.local_step()
+        if step is not None and cause == cancels_log.REDONE:
+            step.env["redoneCancels"].append(key)
         try:
-            return real_wiring_cancel(self, key, reason)
+            return real_wiring_cancel(self, key, reason, cause)
         except OSError:
-            step = rec.local_step()
             if step is not None:
                 step.env["cancelFails"].append(key)
             raise
 
     rec._patch(pipeline_module._Wiring, "cancel", wiring_cancel)
 
-    real_stop = pipeline_module._Wiring.stop
-
-    def wiring_stop(self: Any) -> None:
-        """The stop of the run (`stop`): a step of its own, the first time."""
-        if self._stopping or rec.current is None:
-            return real_stop(self)
+    def on_stop(note: step_points.Note) -> Iterator[None]:
+        """The stop of the run (`stop`): a step of its own, the first time (the code makes no
+        step of a later one)."""
+        if rec.current is None:
+            yield
+            return
         with rec.step("stop", "driver"):
-            return real_stop(self)
+            yield
 
-    rec._patch(pipeline_module._Wiring, "stop", wiring_stop)
+    rec._points["stop"] = on_stop
 
     real_wiring_init = pipeline_module._Wiring.__init__
 
@@ -1376,12 +1398,13 @@ def install(rec: Recorder) -> None:
 
     # --- the graph: task calls, and what a resume asks of it
 
-    real_add = Graph.add
-
-    def graph_add(self: Any, spec: Any, *, unit: str, key: str | None, after: Any, **rest: Any) -> Any:
+    def on_call(note: step_points.Note) -> Iterator[None]:
+        """A task call of flow code (`call`), which the graph takes or refuses."""
+        self, spec, unit, key, after = (note.facts[k] for k in ("graph", "spec", "unit", "key", "after"))
         trace = rec.current
         if trace is None or self is not trace.graph:
-            return real_add(self, spec, unit=unit, key=key, after=after, **rest)
+            yield
+            return
         call = self.driver.current if self.driver is not None else None
         other = getattr(spec, "output_of", None)
         decl = {
@@ -1393,8 +1416,9 @@ def install(rec: Recorder) -> None:
         named = [(a.key if isinstance(a, Pending) else str(a)) for a in after]
         with rec.step("call", "call", call=call.id if call is not None else None, decl=decl, unit=unit, asked=key, after=named) as step:
             assert step is not None
+            made = len(self.nodes)
             try:
-                pending = real_add(self, spec, unit=unit, key=key, after=after, **rest)
+                yield
             except ValueError as exc:
                 refusal = _refusal(str(exc))
                 if refusal is None:
@@ -1404,19 +1428,22 @@ def install(rec: Recorder) -> None:
             except BaseException:
                 step.dropped = True
                 raise
+            pending = note.answer
+            if len(self.nodes) == made:  # a call with once=True gave the task of its key: it changed nothing, no step
+                step.dropped = True
+                return
             trace.holding.know(pending.key)
             if len(trace.holding.keys) > LARGEST:  # no longer noted: the run is not played
                 trace.outside.append(TOO_LARGE)
                 rec.current = None
-                return pending
+                return
             task = self.task_of(pending._node)
             given = step.of.get("given")
             given = given if given is not None else trace.driver._outbox[-1] if trace.driver is not None and trace.driver._outbox else task
             step.env["task"] = task_json(given)
             step.answer = {"key": pending.key, "after": list(task.after)}
-            return pending
 
-    rec._patch(Graph, "add", graph_add)
+    rec._points["call"] = on_call
 
     real_reads = Graph.output_reads
 
@@ -1660,13 +1687,6 @@ def install_driver(rec: Recorder) -> None:
             self._read = super()._now()
             return self._read
 
-        def _give_next(self) -> None:
-            key = self._kept[0] if self._kept else (self._replayed[0][2] if self._replayed else self._results[0]).result.task.key
-            with rec.step("give", "driver") as step:
-                if step is not None:
-                    step.answer = key
-                super()._give_next()
-
         def _emitted(self, key: str) -> None:
             with rec.step("poll", "task", key=key):
                 super()._emitted(key)
@@ -1757,25 +1777,6 @@ def install_driver(rec: Recorder) -> None:
                 return {"rows": None, "result": None, "deadline": source._call_id, "place": source._number}
             return {"rows": None, "result": self._waits_for(source).key}
 
-        def deadline(self, seconds: float) -> Any:
-            # The seconds and the clock's reading in microseconds, so that the description's time,
-            # their sum, is the code's; null when no deadline is made, as when its row is not written.
-            length = timedelta(seconds=seconds) // timedelta(microseconds=1)
-            with rec.step("deadline", "driver", call=call_id(self), seconds=length) as step:
-                self._read = None
-                try:
-                    made = super().deadline(seconds)
-                except OSError:
-                    if step is not None:
-                        step.env["deadlineFails"] = True
-                    raise
-                finally:
-                    if step is not None and self._read is not None:
-                        step.env["now"] = wall(self._read)
-                if step is not None:
-                    step.answer = wall(made.time)
-                return made
-
         def _tick(self) -> bool:
             with rec.step("clock", "driver") as step:
                 self._read = None
@@ -1811,23 +1812,6 @@ def install_driver(rec: Recorder) -> None:
         def _add_source(self, made: Any, source: Any) -> None:
             with rec.step("addSource", "driver", arrivals=made._id, source=self._source(source)):
                 super()._add_source(made, source)
-
-        def _next_arrival(self, made: Any) -> Any:
-            with rec.step("nextArrival", "driver", call=call_id(self), arrivals=made._id) as step:
-                try:
-                    got = super()._next_arrival(made)
-                except RuntimeError:
-                    if step is not None:
-                        step.answer = "refused"
-                    raise
-                if step is not None:
-                    if got is None:
-                        step.answer = "ended"
-                    elif isinstance(got, asyncio.Future):
-                        step.answer = "waits"
-                    else:
-                        step.answer = item_json(made._taken[-1])
-                return got
 
         def _close_arrivals(self, made: Any) -> None:
             with rec.step("closeArrivals", "driver", arrivals=made._id):
@@ -1883,21 +1867,6 @@ def install_driver(rec: Recorder) -> None:
             with rec.step("closeRest", "driver"):
                 super()._close_rest()
 
-        def cancel(self, key: str, reason: str) -> bool:
-            """A cancel of flow code (`cancel`): it answers `recorded`, `late`, `stopping` or `failed`."""
-            with rec.step("cancel", "driver", key=key, reason=reason) as step:
-                try:
-                    told = super().cancel(key, reason)
-                except OSError:
-                    if step is not None:
-                        step.answer = "failed"
-                    raise
-                if step is not None:
-                    wiring = rec.current.wiring if rec.current is not None else None
-                    late = wiring is not None and wiring.late(key)
-                    step.answer = "recorded" if told else "late" if late else "stopping"
-                return told
-
         def attach(self, queue: Any) -> None:
             """The run attaches the driver to the queue: a step of its own (`attach`), in which the
             queue takes the tasks of the outbox and the run follows what it reports."""
@@ -1919,6 +1888,76 @@ def install_driver(rec: Recorder) -> None:
 
     rec._patch(pipeline_module, "FlowDriver", TracedDriver)
     rec._patch(flow_module, "FlowTask", Told)
+
+    # --- the steps of the driver that flow code observes, which the code makes (`dispatch.steps`)
+
+    def on_give(note: step_points.Note) -> Iterator[None]:
+        """The driver gives the flow code its next row or result (`give`)."""
+        with rec.step("give", "driver") as step:
+            if step is not None:
+                step.answer = note.facts["key"]
+            yield
+
+    def on_deadline(note: step_points.Note) -> Iterator[None]:
+        """A deadline of flow code (`deadline`). The seconds and the clock's reading in
+        microseconds, so that the description's time, their sum, is the code's; null when no
+        deadline is made, as when its row is not written. Seconds that are no finite number at
+        least 0 are refused before anything changes: no step."""
+        driver, seconds = note.facts["driver"], note.facts["seconds"]
+        try:
+            length = timedelta(seconds=seconds) // timedelta(microseconds=1)
+        except (TypeError, ValueError, OverflowError):
+            yield
+            return
+        with rec.step("deadline", "driver", call=call_id(driver), seconds=length) as step:
+            driver._read = None
+            try:
+                yield
+            except OSError:
+                if step is not None:
+                    step.env["deadlineFails"] = True
+                raise
+            finally:
+                if step is not None and getattr(driver, "_read", None) is not None:
+                    step.env["now"] = wall(driver._read)
+            if step is not None:
+                step.answer = wall(note.answer.time)
+
+    def on_arrival(note: step_points.Note) -> Iterator[None]:
+        """Flow code asks an `Arrivals` for its next item (`nextArrival`)."""
+        driver, made = note.facts["driver"], note.facts["made"]
+        with rec.step("nextArrival", "driver", call=call_id(driver), arrivals=made._id) as step:
+            try:
+                yield
+            except RuntimeError:
+                if step is not None:
+                    step.answer = "refused"
+                raise
+            if step is not None:
+                got = note.answer
+                if got is None:
+                    step.answer = "ended"
+                elif isinstance(got, asyncio.Future):
+                    step.answer = "waits"
+                else:
+                    step.answer = item_json(made._taken[-1])
+
+    def on_cancel(note: step_points.Note) -> Iterator[None]:
+        """A cancel of flow code (`cancel`): it answers `recorded`, `late`, `stopping` or `failed`."""
+        key, reason = note.facts["key"], note.facts["reason"]
+        with rec.step("cancel", "driver", key=key, reason=reason) as step:
+            try:
+                yield
+            except OSError:
+                if step is not None:
+                    step.answer = "failed"
+                raise
+            if step is not None:
+                wiring = rec.current.wiring if rec.current is not None else None
+                late = wiring is not None and wiring.late(key)
+                step.answer = "recorded" if note.answer else "late" if late else "stopping"
+
+    rec._points.update(give=on_give, deadline=on_deadline, arrival=on_arrival, cancel=on_cancel)
 
 
 def end_invocation(trace: RunTrace) -> None:

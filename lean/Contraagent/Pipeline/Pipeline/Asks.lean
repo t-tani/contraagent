@@ -85,6 +85,8 @@ invocation do not collide.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-! ## A change that sends no answer -/
@@ -328,7 +330,7 @@ theorem AnswerFrame.tellCancel {cfg : PipelineConfig} {s : PipelineState} (ended
   · exact queued
 
 theorem AnswerFrame.cancelTask {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (env : PipelineEnv)
-    (key : Key) (reason : String) : AnswerFrame cfg s (s.cancelTask cfg env key reason).1 :=
+    (key : Key) (reason : String) : AnswerFrame cfg s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (AnswerFrame cfg s ·) (AnswerFrame.refl s ended) fun c =>
     (AnswerFrame.same (t := { s with cancels := c }) ended rfl rfl fun _ => rfl).trans
       (AnswerFrame.tellCancel (s := { s with cancels := c }) (ended.same rfl rfl) env key)
@@ -1196,7 +1198,7 @@ theorem tellCancel_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
   · exact withQueue_answered cfg env s _
 
 theorem cancelTask_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    (s.cancelTask cfg env key reason).1.driver.answered = s.driver.answered :=
+    (s.cancelTask cfg env key reason cause).1.driver.answered = s.driver.answered :=
   cancelTask_induct (·.driver.answered = s.driver.answered) rfl fun c =>
     tellCancel_answered cfg env { s with cancels := c } key
 

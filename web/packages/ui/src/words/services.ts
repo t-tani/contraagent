@@ -35,6 +35,8 @@ export function stopCauseLabel(cause: ServiceSpan['stop_cause']): string {
       return msg('The run ended');
     case 'interrupted':
       return msg('The run was stopped by a signal');
+    case 'restart':
+      return msg('A Python task restarted it');
     default:
       return '';
   }

@@ -32,6 +32,7 @@ from contraagent._internal.backends.base import Backend
 from contraagent._internal.backends.credentials import Credential
 from contraagent._internal.backends.launch import RunSpend, Stop
 from contraagent._internal.contracts.input_file import input_files_of
+from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.flow import FlowState
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
 from contraagent._internal.dispatch.python_task import make_python_task
@@ -458,8 +459,9 @@ class Run:
         arrivals.jsonl          the order in which each `Arrivals` of the flow code gave its
                                 items (`runs.arrivals`), which a resume follows
         workers.jsonl           each worker's hello, once per connection (`note_worker`)
-        cancels.jsonl           each task the run cancelled, with the reason (`runs.cancels`):
-                                every later invocation cancels it as it is queued
+        cancels.jsonl           each task the run cancelled, with the reason and the cause
+                                (`runs.cancels`): every later invocation cancels it as it
+                                is queued, but one of cause `redone`, which it runs again
         inflight/<key>.json     one marker per running task, and of a task an attempt of which
                                 the run's end cut or whose journal row could not be written,
                                 until an attempt of it finishes; of a launch on a worker whose
@@ -611,7 +613,8 @@ class Run:
             self._acquire()
             self._teardown_callbacks.append(self._close_notices_left)  # a Python task reading its notices ends
         try:
-            self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
+            with steps.noted("open", run=self, fresh=fresh, lock=lock, resumed_from=resumed_from):  # a resume: a step of the run
+                self._open(fresh=fresh, lock=lock, cwd=cwd, resumed_from=resumed_from, first_started_at=first_started_at)
         except BaseException:
             self.close()
             raise
@@ -694,12 +697,19 @@ class Run:
     def _check_format(self, info: Mapping[str, Any]) -> None:
         """Refuse a run directory an earlier attempt left in a run format other than the one this
         release writes (`RunFormatError`), before its `run.json` is replaced: a release reads the
-        runs of every format of `FORMATS`, and resumes those of `FORMAT` only."""
-        if layout.format_of(info) == layout.FORMAT:
+        runs of every format of `FORMATS`, and resumes those of `FORMAT` only; a new run id
+        resumes from one of the others (`resume_from`)."""
+        found = layout.format_of(info)
+        if found == layout.FORMAT:
             return
+        then = (
+            f"start a new run id that resumes from it (resume_from={self.run_id!r}, --resume-from {self.run_id})"
+            if found in layout.FORMATS
+            else "start a new run id"
+        )
         raise RunFormatError(
             f"{self.dir} is of run format {info.get('format', 1)!r}; this contraagent resumes run format {layout.FORMAT} only "
-            "(the monitor reads the others): resume it with the contraagent that wrote it, or start a new run id"
+            f"(the monitor reads the others): resume it with the contraagent that wrote it, or {then}"
         )
 
     def _stop_left(self, resumed_from: Mapping[str, str] | None = None) -> None:
@@ -848,8 +858,8 @@ class Run:
 
     def _close_cut_cancels(self) -> list[tuple[str, str]]:
         """Record the attempts of cancelled tasks that the end of the earlier invocation cut
-        (`Pipeline.lean`'s `cutCancels`): of each key the resume names as cut whose cancel the
-        cancels log records, and whose in-flight marker names the process that ran the attempt,
+        (`Pipeline.lean`'s `cutCancels`): of each key the resume names as cut whose cancel of cause
+        `flow` the cancels log records (`runs.cancels.kept`), and whose in-flight marker names the process that ran the attempt,
         so that the attempt ran as that invocation ended (`_write_marker`, `_clear_inflight`).
         The cancel came before the cut, so the attempt's outcome is the cancel. In the order the
         attempts started (`_starts`), the life of the task's emitted rows that the attempt ran in
@@ -865,7 +875,7 @@ class Run:
             return []
         log = cancels_log.path_of(self.dir)
         try:
-            reasons = cancels_log.reasons(cancels_log.read(log).rows)
+            reasons = cancels_log.kept(cancels_log.read(log).rows)
         except OSError as exc:
             raise ContraagentError(
                 f"cannot read {log.as_posix()} ({type(exc).__name__}: {exc}); the attempts of cancelled tasks "
@@ -923,11 +933,13 @@ class Run:
         return written
 
     def _cancel_reasons(self) -> dict[str, str]:
-        """The reason of each cancel the run's invocations recorded, by key, read once from the
-        cancels log (`runs.cancels`) before anything is queued, after the run ended the log's cut
-        last line: a task of one of these keys is cancelled as it is queued, and never starts. A
-        line that does not read is a warning line, and no cancel. A log that cannot be read raises
-        `ContraagentError`, as a journal does: a task it records as cancelled would start again."""
+        """The reason of each cancel of cause `flow` the run's invocations recorded, by key
+        (`runs.cancels.kept`), read once from the cancels log before anything is queued, after the
+        run ended the log's cut last line: a task of one of these keys is cancelled as it is
+        queued, and never starts. A cancel of cause `redone` held in its invocation only, and is
+        not among them. A line that does not read is a warning line, and no cancel. A log that
+        cannot be read raises `ContraagentError`, as a journal does: a task it records as
+        cancelled would start again."""
         log = cancels_log.path_of(self.dir)
         try:
             found = cancels_log.read(log)
@@ -938,7 +950,7 @@ class Run:
             ) from exc
         for n in found.unread:
             self._log(logging.WARNING, f"[error] {log.as_posix()} line {n} does not read; it records no cancel")
-        return cancels_log.reasons(found.rows)
+        return cancels_log.kept(found.rows)
 
     def _arrival_records(self) -> dict[tuple[str, int], list[RecordedArrival]]:
         """The record of each `Arrivals` of the run's earlier invocations, by the id of its flow
@@ -1183,7 +1195,11 @@ class Run:
 
     def _journal_attempt(self, result: TaskResult, *, followed: bool) -> None:
         """Journal `result` as `record_attempt` says: of an attempt a fresh attempt follows in its
-        task's runner (`followed`), or of a result the queue ended (`_journal_queue_result`)."""
+        task's runner (`followed`), or of a result the queue ended (`_journal_queue_result`). Of a
+        result the queue ended whose task the run holds a cancel of, flow code gets the cancel
+        whatever the attempt ended with: the progress line says `cancelled`, and the row records
+        the attempt as it ended."""
+        cancelled = not followed and self._cancel_of is not None and self._cancel_of(result.task.key) is not None
         key = result.task.key
         try:
             row = self.journal.append(result, on_launch_error=lambda exc: self._record_failed(layout.LAUNCHES, exc, key), followed=followed)
@@ -1198,7 +1214,9 @@ class Run:
             self._estimates.observe_attempt(row.model_dump())
         launched = result.launch_result
         rounds = launched.rounds if launched is not None else None
-        line = f"[end] {result.task.key}: {result.stop} in {result.wall_s:.1f}s"
+        line = f"[end] {result.task.key}: {STOP_CANCELLED if cancelled else result.stop} in {result.wall_s:.1f}s"
+        if cancelled and result.stop != STOP_CANCELLED:  # the cancel came as the attempt ended
+            line += f", its attempt ended {result.stop} as the cancel came"
         if rounds and rounds > 1 and launched is not None and launched.round_errors and launched.round_errors[0]:
             # Why the first round went back: the correction is otherwise only a count here.
             first = " ".join(launched.round_errors[0][0].split())
@@ -1483,7 +1501,9 @@ class Run:
         that raised, and the queue's own result of a task it cancelled while the task was queued
         (attempt 0). `Journal.attempt_of` names its row. The row of an attempt that ended
         `cancelled` holds the reason of the cancel the run recorded (`Pending.cancel(reason)`,
-        `unawaited`), whatever reason the runner gave it."""
+        `unawaited`), whatever reason the runner gave it. Its progress line says what flow code
+        gets: `cancelled` once the run recorded a cancel of the task, also of an attempt that ended
+        otherwise as the cancel came."""
         if res.stop == STOP_CANCELLED and self._cancel_of is not None and (reason := self._cancel_of(res.task.key)) is not None:
             res = replace(res, reason=reason)
         self._journal_attempt(res, followed=False)

@@ -1,4 +1,4 @@
-"""`contraagent._internal.testing.StubAgent`: scripted replies, played through the real runner."""
+"""`contraagent._internal.testing.stub.StubAgent`: scripted replies, played through the real runner."""
 
 import json
 import os

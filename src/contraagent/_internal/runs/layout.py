@@ -54,7 +54,8 @@ from contraagent._internal.runs.names import is_plain, is_portable, portable, sa
 FORMAT = 2
 
 #: The run formats this release reads: the monitor, an export, a relay and a hub read a run of
-#: each, its tasks' files named by its format (`file_name`). A run is resumed only in `FORMAT`.
+#: each, its tasks' files named by its format (`file_name`). A run is resumed only in `FORMAT`;
+#: a new run resumes from a run of each (`execution.resume_from`).
 FORMATS = (1, 2)
 
 RUN_INFO = "run.json"
@@ -144,6 +145,18 @@ def file_name(key: str, format: int = FORMAT) -> str:
     if len(key) <= NAME_LENGTH and _OWN_NAME.fullmatch(key) and is_portable(key):
         return key
     return f"{portable(key)[:NAME_LENGTH]}~{key_hash(key)}"
+
+
+def keys_by_name(keys: Iterable[str], format: int) -> dict[str, list[str]]:
+    """The keys of `keys` that name each file in a run of run format `format` (`file_name`), by
+    that name case-folded, each key once, in the order given: in run format 1 two keys can
+    share a name (`pair:x` and `pair_x`), and on macOS and Windows two names that differ only
+    in case are one file. A file whose name has one key here is that key's; one with more
+    holds the records of each, which nothing tells apart."""
+    owners: dict[str, list[str]] = {}
+    for key in dict.fromkeys(keys):
+        owners.setdefault(file_name(key, format).casefold(), []).append(key)
+    return owners
 
 
 def key_hash(key: str) -> str:

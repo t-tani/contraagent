@@ -27,6 +27,8 @@ current invocation do not collide.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-! ## A key is queued once in an invocation -/
@@ -153,7 +155,7 @@ theorem tellCancel_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
   · exact queued
 
 theorem cancelTask_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    s.queue.log <:+ (s.cancelTask cfg env key reason).1.queue.log :=
+    s.queue.log <:+ (s.cancelTask cfg env key reason cause).1.queue.log :=
   cancelTask_induct (s.queue.log <:+ ·.queue.log) (List.suffix_refl _) fun c => tellCancel_log cfg env { s with cancels := c } key
 
 theorem cancelOne_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
@@ -172,7 +174,7 @@ theorem tellCancel_queue {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipelin
 
 theorem cancelTask_queue {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState}
     (reached : Contraagent.Reachable cfg.queue s.queue) (key : Key) (reason : String) :
-    Contraagent.Reachable cfg.queue (s.cancelTask cfg env key reason).1.queue :=
+    Contraagent.Reachable cfg.queue (s.cancelTask cfg env key reason cause).1.queue :=
   cancelTask_induct (fun t => Contraagent.Reachable cfg.queue t.queue) reached fun c =>
     tellCancel_queue (s := { s with cancels := c }) env reached key
 
@@ -234,8 +236,8 @@ theorem CancelClosed.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : 
 theorem CancelClosed.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : CancelClosed cfg s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (key : Key)
     (reason : String) {fin : List QueueEvent}
-    (final : (s.cancelTask cfg env key reason).1.queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
-    CancelClosed cfg (s.cancelTask cfg env key reason).1 := by
+    (final : (s.cancelTask cfg env key reason cause).1.queue.log <:+ fin) (once : ∀ key, queuedOf key fin ≤ 1) :
+    CancelClosed cfg (s.cancelTask cfg env key reason cause).1 := by
   revert final
   exact cancelTask_induct (fun t => t.queue.log <:+ fin → CancelClosed cfg t) (fun _ => h) fun c final =>
     CancelClosed.tellCancel (s := { s with cancels := c }) h reached (ended.same rfl rfl) env key final once

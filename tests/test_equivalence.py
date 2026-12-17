@@ -132,10 +132,12 @@ NEW = {
     "emitted.steer": "the same survey, told by flow code of each finding that is not real (Pending.notify)",
     "inbox.release": "the example of input from a person: a Python task that turns its notices into rows the flow reads",
     "mcp.research_all": "the example of MCP servers built for each task from its params (Pipeline(mcp_servers=))",
+    "orders.run_orders": "the example of a task created once by its key: each order of a plan started once (.options(once=True))",
     "input_file.reports": "the example of input files: a long text output given to a reviewer by its path and hash (InputFile)",
     "pages.triage": "the example of a Python task that emits rows and, on a retry, goes on from them (contraagent.emitted)",
     "quorum.quorum": "the example of arrival order: the findings of several surveys verified as they come (contraagent.arrivals)",
     "race.fastest.serial": "the example of a race: two attempts at one fix, each in a worktree, the first to end ok taken (arrivals)",
+    "restart.build_all": "the example of a service restarted on request: a build asks flow code to restart it (restart_service)",
     "review.publish.approve": "the all-or-nothing example of keep going: one report only when every unit's loop got through (TaskGroup)",
     "worktrees.changes.git": "the example of a working directory of its own: each unit's change in a git worktree (.options(cwd=))",
 }

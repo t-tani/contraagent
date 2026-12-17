@@ -128,18 +128,20 @@ Contraagent.WorkerAsInstalled : Contraagent.Hello → Contraagent.Hello → Prop
                           (Contraagent.PipelineState.resume cfg env ended appending).arrivals ∧
                         (Contraagent.PipelineState.resume cfg env ended appending true).records =
                             (Contraagent.PipelineState.resume cfg env ended appending).records ∧
-                          (Contraagent.PipelineState.resume cfg env ended appending true).cancelsOf cfg =
-                              ended.cancelsOf cfg ∧
-                            (Contraagent.PipelineState.resume cfg env ended appending true).replays =
-                                (Contraagent.PipelineState.resume cfg env ended appending).replays ∧
-                              (Contraagent.PipelineState.resume cfg env ended appending true).deadlines =
-                                  (Contraagent.PipelineState.resume cfg env ended appending).deadlines ∧
-                                (Contraagent.PipelineState.resume cfg env ended appending true).deadlineRecords =
-                                    (Contraagent.PipelineState.resume cfg env ended appending).deadlineRecords ∧
-                                  (Contraagent.PipelineState.resume cfg env ended appending true).spendOf cfg =
-                                      (Contraagent.PipelineState.resume cfg env ended appending).spendOf cfg ∧
-                                    (Contraagent.PipelineState.resume cfg env ended appending true).runSpend =
-                                      (Contraagent.PipelineState.resume cfg env ended appending).runSpend
+                          (Contraagent.PipelineState.resume cfg env ended appending true).cancelRows cfg =
+                              ended.cancelRows cfg ∧
+                            (Contraagent.PipelineState.resume cfg env ended appending true).cancelsOf cfg =
+                                (Contraagent.PipelineState.resume cfg env ended appending).cancelsOf cfg ∧
+                              (Contraagent.PipelineState.resume cfg env ended appending true).replays =
+                                  (Contraagent.PipelineState.resume cfg env ended appending).replays ∧
+                                (Contraagent.PipelineState.resume cfg env ended appending true).deadlines =
+                                    (Contraagent.PipelineState.resume cfg env ended appending).deadlines ∧
+                                  (Contraagent.PipelineState.resume cfg env ended appending true).deadlineRecords =
+                                      (Contraagent.PipelineState.resume cfg env ended appending).deadlineRecords ∧
+                                    (Contraagent.PipelineState.resume cfg env ended appending true).spendOf cfg =
+                                        (Contraagent.PipelineState.resume cfg env ended appending).spendOf cfg ∧
+                                      (Contraagent.PipelineState.resume cfg env ended appending true).runSpend =
+                                        (Contraagent.PipelineState.resume cfg env ended appending).runSpend
 @Contraagent.PipelineState.Promises.taken_result_final : ∀ {cfg : Contraagent.PipelineConfig}
   {done : List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState)}
   {began : Contraagent.PipelineState},
@@ -305,8 +307,9 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                         Contraagent.Notices.notices
                             ((Contraagent.PipelineState.notify cfg s r.task.key id text).noticesOf cfg r.task.key) =
                           Contraagent.Notices.notices (s.noticesOf cfg r.task.key))
-@Contraagent.PipelineState.Promises.cancel_recorded_first : ∀ {cfg : Contraagent.PipelineConfig}
-  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+@Contraagent.PipelineState.Promises.cancel_recorded_first : ∀ {cause : Contraagent.CancelCause}
+  {cfg : Contraagent.PipelineConfig} {began : Contraagent.PipelineState} {ids : List Contraagent.Task}
+  {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →
     (∀ (e : Contraagent.QueueEntry),
         e ∈ s.queue.running → e.cancelled = true → (s.cancelOf cfg e.task.key).isSome = true) ∧
@@ -315,7 +318,7 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
           s.cancelOf cfg key = none →
             s.stopping = false →
               env.cancelFails key = true →
-                Contraagent.PipelineState.cancelTask cfg env s key reason =
+                Contraagent.PipelineState.cancelTask cfg env s key reason cause =
                   (s, Contraagent.PipelineState.CancelReply.failed)
 @Contraagent.PipelineState.Promises.cancel_wins : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
@@ -346,9 +349,44 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                 Contraagent.QueueEvent.start task attempt running slots ∈ s.queue.log → task.key ≠ key) ∧
               (∀ (e : Contraagent.QueueEntry), e ∈ s.queue.queued ++ s.queue.running → e.task.key ≠ key) ∧
                 ∀ (r : Contraagent.FlowResult), r ∈ s.driver.resultsOf key → r.reason = some reason
+@Contraagent.PipelineState.Promises.cancel_cause : ∀ {cause : Contraagent.CancelCause}
+  {cfg : Contraagent.PipelineConfig} {began : Contraagent.PipelineState} {ids : List Contraagent.Task}
+  {s : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids s →
+    ∀ (env : Contraagent.PipelineEnv) (key : Contraagent.Key) (reason : String),
+      s.cancelOf cfg key = none →
+        (Contraagent.PipelineState.cancelTask cfg env s key reason cause).snd =
+            Contraagent.PipelineState.CancelReply.recorded →
+          Contraagent.Cancels.causeOf
+              ((Contraagent.PipelineState.cancelTask cfg env s key reason cause).fst.cancelsOf cfg) key =
+            some cause
+@Contraagent.PipelineState.Promises.cancel_flow_kept : ∀ {cfg : Contraagent.PipelineConfig}
+  {ended : Contraagent.PipelineState} {key : Contraagent.Key},
+  Contraagent.Cancels.causeOf (ended.cancelsOf cfg) key = some Contraagent.CancelCause.flow →
+    ∀ (env : Contraagent.PipelineEnv) (appending : Option Contraagent.TaskResult) (taken : Bool),
+      (Contraagent.PipelineState.resume cfg env ended appending taken).cancelOf cfg key = ended.cancelOf cfg key ∧
+        Contraagent.Cancels.causeOf ((Contraagent.PipelineState.resume cfg env ended appending taken).cancelsOf cfg)
+            key =
+          some Contraagent.CancelCause.flow
+@Contraagent.PipelineState.Promises.cancel_redone_lifted : ∀ {cfg : Contraagent.PipelineConfig}
+  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {ended : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids ended →
+    ∀ {key : Contraagent.Key},
+      Contraagent.Cancels.causeOf (ended.cancelsOf cfg) key = some Contraagent.CancelCause.redone →
+        ∀ (env : Contraagent.PipelineEnv) (appending : Option Contraagent.TaskResult) (taken : Bool),
+          (Contraagent.PipelineState.resume cfg env ended appending taken).cancelOf cfg key = none ∧
+            (Contraagent.PipelineState.resume cfg env ended appending taken).cancelReplays cfg key = false
 @Contraagent.PipelineState.Promises.stopped_no_cancel : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s → s.stopping = true → s.cancels = s.cancelsAtStop
+@Contraagent.PipelineState.Promises.once_one_task : ∀ {cfg : Contraagent.PipelineConfig}
+  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids s →
+    ∀ {decl : Contraagent.Declaration} {unit : String} {asked : Option Contraagent.Key} {after : List Contraagent.Key}
+      {call : Contraagent.FlowCallId} {params : String} {t : Contraagent.GraphState} {node : Contraagent.GraphNode},
+      Contraagent.addOnce s.graph decl unit asked after call params = (t, Except.ok node) →
+        ∀ (again : Contraagent.FlowCallId),
+          Contraagent.addOnce t decl unit asked after again params = (t, Except.ok node)
 @Contraagent.PipelineState.Promises.arrivals_recorded : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →

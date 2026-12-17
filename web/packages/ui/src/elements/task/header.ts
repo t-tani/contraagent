@@ -130,7 +130,7 @@ function verdict(c: TaskContext): Verdict {
           id: 'verdict-cancelled',
           desc: 'A task stopped, or never started, because the flow code cancelled it or no part of the pipeline waited for its result any longer',
         }),
-        why: cancelReason(node?.cancelled) || runRelative(last?.reason, c.run),
+        why: cancelReason(node?.cancelled, node?.cancelled_cause) || runRelative(last?.reason, c.run),
         tone: 'muted',
       };
     }

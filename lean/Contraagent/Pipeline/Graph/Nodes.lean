@@ -26,9 +26,9 @@ theorem takeLayout_nodes {s laid : GraphState} {decl : Declaration} (taken : tak
 /-- A task call the graph takes adds its task to those the graph holds; one it refuses adds
 none. -/
 theorem addTask_nodes (s : GraphState) (decl : Declaration) (unit : String) (asked : Option Key)
-    (after : List Key) (call : FlowCallId) :
-    (addTask s decl unit asked after call).1.nodes
-      = s.nodes ++ match (addTask s decl unit asked after call).2 with
+    (after : List Key) (call : FlowCallId) (params : String := "") :
+    (addTask s decl unit asked after call params).1.nodes
+      = s.nodes ++ match (addTask s decl unit asked after call params).2 with
         | .ok node => [node]
         | .error _ => [] := by
   unfold addTask

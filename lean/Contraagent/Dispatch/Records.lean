@@ -26,10 +26,12 @@ structure DeferralCause where
   flowCall : Option FlowCallId := none
   deriving DecidableEq, Repr
 
-/-- Why a service stopped (`ServiceStopCause`): the run ended, or a signal stopped the run. -/
+/-- Why a service stopped (`ServiceStopCause`): the run ended, a signal stopped the run, or a
+Python task restarted it. -/
 inductive ServiceStopCause where
   | runEnd
   | interrupted
+  | restart
   deriving DecidableEq, Repr
 
 /-- One line of `services.jsonl` (`ServiceEvent`). A service started for the task of `key`

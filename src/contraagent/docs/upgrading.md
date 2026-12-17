@@ -6,7 +6,8 @@ topics state only the forms of this release, and `CHANGELOG.md` lists every chan
 0.15.0, also those that need nothing from a pipeline.
 
 Most flows of 0.14 run on 0.15 with no change to their code. The run format is now 2,
-so 0.15 does not resume a run that 0.14 started. A cost is now money: a launch on a
+so 0.15 does not resume a run that 0.14 started, and continues it as a new run that
+resumes from it. A cost is now money: a launch on a
 flat-rate login costs 0, and the caps of money refuse some routes they took before and
 take some they refused. A worker's `kill_grace_s` is 10.5 seconds at least, a plugin
 with hooks for omp, pi or opencode is rendered again, and a client of the monitor's API
@@ -16,8 +17,9 @@ reads version 4.0.0.
 
 Do these steps in this order for a pipeline that runs in production.
 
-1. Finish on 0.14 the runs that you mean to resume: 0.15 resumes only the runs of
-   [run format 2](#run-format-2).
+1. Finish on 0.14 the runs that you mean to resume under the same run id: 0.15 resumes
+   only the runs of [run format 2](#run-format-2), and continues a run of 0.14 as a new
+   run id that resumes from it.
 2. Read again the costs of the runs on a login, since [a cost is money](#a-cost-is-money),
    declare the billing of each credential that a coding agent can take for the wrong
    kind, and decide each cap of money again for the
@@ -42,10 +44,33 @@ file by a name it builds from the key builds it as
 
 | 0.14 | 0.15 |
 |---|---|
-| `--resume` of a run that 0.14 started | `RunFormatError`: resume it on 0.14, or start a new run id |
-| `--resume-from` or `resume_from=` a run that 0.14 started | `EarlierRunError`: resume it on 0.14, or start a new run that does not resume from it |
+| `--resume` of a run that 0.14 started | `RunFormatError`: resume it on 0.14, or start a new run id that resumes from it |
+| `--resume-from` or `resume_from=` a run that 0.14 started | the new run reads it and writes run format 2, as below; `EarlierRunError` when two of its keys shared a file |
 | the monitor, an export, a hub and `contraagent notice send` read run format 1 | they read run formats 1 and 2 |
 | a recording directory names a task's files as run format 1 | a replay finds each recording by the key it holds, whatever its file is named |
+
+A run that 0.14 started goes on in 0.15 as a new run id that resumes from it:
+`contraagent run ... --run-id docs-2 --resume-from docs`, or
+`Pipeline.run(flow, run_id="docs-2", resume_from="docs")`, as
+[Resuming from another run](tasks.md#resuming-from-another-run) says. The new run skips
+each task that the run of 0.14 finished, when its fingerprint is the same, and runs the
+others. It only reads the run of 0.14, which stays as it is. It writes run format 2, so
+each file of a task that it copies or takes over, the task's notices log, emitted rows
+log, contract record and call file, takes the name of run format 2, and so does each
+file of a kind in `definitions/`.
+
+A file of run format 1 is mapped to its task by name. The run's `plan.jsonl` and
+`journal.jsonl` record the key of each task, and a file whose name is the readable part
+of one key alone is that key's. The mapping fails in two cases, and the new run is then
+refused with `EarlierRunError`, which names each file and the keys that share it:
+
+- Two keys of the run share one file name in run format 1, such as `pair:x` and
+  `pair_x`, or names that differ only in case, which are one file on macOS and Windows.
+  The file holds the records of both tasks, and no record tells them apart.
+- No key of the run has the file's name.
+
+Such a run is resumed on 0.14 only. Nothing of the new run is written before the
+refusal.
 
 ## A cost is money
 
@@ -105,10 +130,16 @@ the run, so install 0.15 there too.
 A launch now ends only once no process of its process group is alive, on this host
 and on a worker. A command that the coding agent left running, such as a server it
 started for a test, is stopped as the launch ends (SIGTERM, then SIGKILL after 5
-seconds). On Linux a process that left the group is stopped too. A task that relied on
-such a process after its launch starts it itself. A resume stops the processes that
-the earlier invocation's agents left before it starts a task, and fails, naming the
-process groups, when a kill does not end them.
+seconds). On Linux a process that left the group is stopped too, also one started in a
+session of its own. A task that relied on such a process after its launch starts it
+itself. A resume stops the processes that the earlier invocation's agents left before it
+starts a task, and fails, naming the process groups, when a kill does not end them.
+
+A helper that later attempts and other tasks use becomes a
+[service](tasks.md#a-helper-that-outlives-each-launch-restarted-on-request). The run
+starts it in its own process and stops it as the run ends. A task that finds it broken
+asks flow code to restart it, and a Python task restarts it with
+`contraagent.restart_service(name)`.
 
 ## Cancelled and failed tasks in flow code
 
@@ -117,9 +148,12 @@ a cancelled one included, as it does for one whose output does not pass its chec
 Read `.output` only of a task that ended ok, or catch the error.
 
 The cancel of a task called with `.options(cancellable=True)` that no flow call waits
-for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. A resume
-does not run such a task again: it gives flow code the same cancel. On 0.14 a resume
-ran it.
+for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. When flow
+code chose it (the cause `flow`), a resume does not run such a task again: it gives flow
+code the same cancel. On 0.14 a resume ran it. When a result that a resume redoes led
+to it (the cause `redone`), as when a time box deferred a task, or a task failed, and an
+`asyncio.TaskGroup` then closed the flow call that waited for the cancelled one, a resume
+runs the task again, as on 0.14. See [When a cancel holds](tasks.md#when-a-cancel-holds).
 
 A cancelled task is counted on its own. `RunReport.summary` holds the keys of the
 cancelled tasks (`cancelled`), and its `ok` never counts one, also when its attempt

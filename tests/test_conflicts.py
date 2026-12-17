@@ -21,26 +21,31 @@ class Note(BaseModel):
 
 
 class Peak:
-    """How many launches run at once, and the most that ever did."""
+    """How many launches run at once, and the most that ever did. A launch waits, up to a few
+    seconds, until `together` launches run beside it, so that a loaded host that starts the
+    launches slowly cannot hide that the queue would run them together."""
 
-    def __init__(self) -> None:
+    def __init__(self, together: int = 1) -> None:
         self.now = self.most = 0
-        self._lock = threading.Lock()
+        self._together = together
+        self._ran = threading.Condition()
 
     def reply(self, launch):
-        with self._lock:
+        with self._ran:
             self.now += 1
             self.most = max(self.most, self.now)
+            self._ran.notify_all()
+            self._ran.wait_for(lambda: self.now >= self._together, timeout=5)
         time.sleep(0.2)  # long enough for the queue to start a second task beside it, if it would
-        with self._lock:
+        with self._ran:
             self.now -= 1
         return {"unit": launch.unit}
 
 
-def run(tmp_path, changes, units=("a", "b", "c"), cwd_of=None) -> int:
+def run(tmp_path, changes, units=("a", "b", "c"), cwd_of=None, together: int = 1) -> int:
     """Run one `work` task per unit, each created after an awaited Python task, and give the
-    most that ran at once."""
-    peak = Peak()
+    most that ran at once; each launch waits for `together` launches to run (`Peak`)."""
+    peak = Peak(together)
     work = agent_task("work", instructions="Work.", output=Note, changes=changes, max_turns=3, timeout_s=30)
 
     @python_task
@@ -93,17 +98,17 @@ def test_a_directory_above_another_s_files_is_a_conflict(tmp_path):
 
 
 def test_a_unit_s_own_directory_lets_the_tasks_run_together(tmp_path):
-    assert run(tmp_path, ["corpus/{unit}"]) == 3
+    assert run(tmp_path, ["corpus/{unit}"], together=3) == 3
 
 
 def test_tasks_in_directories_of_their_own_run_together(tmp_path):
     for unit in "abc":
         (tmp_path / unit).mkdir()
-    assert run(tmp_path, ["corpus"], cwd_of=lambda unit: tmp_path / unit) == 3
+    assert run(tmp_path, ["corpus"], cwd_of=lambda unit: tmp_path / unit, together=3) == 3
 
 
 def test_tasks_that_declare_no_changes_run_together(tmp_path):
-    assert run(tmp_path, ()) == 3
+    assert run(tmp_path, (), together=3) == 3
 
 
 class Runner:

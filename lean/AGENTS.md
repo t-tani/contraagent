@@ -195,9 +195,11 @@ step of `PipelineState.Reachable` that the run made, with what the outside answe
 `lake exe contraagent-lean pipeline` plays the steps (`Conformance/Pipeline.lean`). A change of
 how the run joins its parts (`pipeline/pipeline.py`, `execution/run.py`, the logs of `runs/`)
 that the description does not make fails `tests/test_lean_runs.py`, and so does a change of
-`Pipeline/Pipeline.lean` that the code does not make. The hooks of `run_trace.py` wrap methods of
-the code by name: a method they wrap that is renamed, or that gains a step of the description,
-changes there too.
+`Pipeline/Pipeline.lean` that the code does not make. The steps flow code observes are made at
+the code's own points (`dispatch/steps.py`), which `run_trace.py` watches as
+`contraagent.testing.RunSteps` does; the other hooks of `run_trace.py` wrap methods of the code by
+name: a method they wrap that is renamed, or that gains a step of the description, changes there
+too.
 
 A scenario of the flow driver holds the calls that a run of its flow made on the
 driver. A change of `dispatch/flow.py` that changes those calls makes the committed

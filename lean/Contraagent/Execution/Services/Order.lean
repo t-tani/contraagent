@@ -4,22 +4,25 @@ import Contraagent.Execution.Services.Once
 # The run's end stops the services in the reverse order of their starts
 
 Of the description of `Services`: when the run's end closes the services of a state the
-run reached, `services.jsonl` gets one stop for each start that went well, the last started
-first (`Reachable.close_reverse`).
+run reached, `services.jsonl` gets one stop for each service that is up, the last started
+first, a restarted service counting from its restart (`Reachable.close_reverse`).
 
 The services keep the order of their starts as a number each (`started`), and the run's end
-sorts them by it. The proof keeps, for every state before the run's end, that the names of
-the starts that went well are those of the services that are up, and that their numbers
-fall as the log goes back (`Ordered`).
+sorts them by it. The proof keeps, for every state before the run's end, that the names the
+log shows up, each start that went well with no stop of its name after it (`liveNames`), are
+those of the services that are up, and that their numbers fall as the log goes back
+(`Ordered`).
 -/
 
 namespace Contraagent
 
-/-- The names of the starts that went well in a log, the latest first. -/
-def startedNames (log : List ServiceEvent) : List String :=
-  log.filterMap fun
-    | .start name _ _ none => some name
-    | _ => none
+/-- The names of the services a log shows up, the latest started first: a start that went
+well puts its name first, and a stop takes its name out. -/
+def liveNames : List ServiceEvent → List String
+  | [] => []
+  | .start name _ _ none :: log => name :: liveNames log
+  | .stop name _ _ :: log => (liveNames log).erase name
+  | _ :: log => liveNames log
 
 /-- The names of the stops in a log, the latest first. -/
 def stoppedNames (log : List ServiceEvent) : List String :=
@@ -90,30 +93,35 @@ theorem setState_nodup (s : ServicesState) (name : String) (state : ServiceState
   exact kept is
 
 /-- What every state the run reaches keeps: no two entries of one name among the states;
-and, before the run's end, no stop in the log, the services that are up are those whose
-start went well, the numbers of their starts fall as the log goes back, and none is past
-the count of the starts. -/
+and, before the run's end, the services that are up are those the log shows up, the numbers
+of their starts fall as the log goes back, and none is past the count of the starts. -/
 structure Ordered (s : ServicesState) : Prop where
   names : (s.states.map (·.1)).Nodup
   running : s.closed = false →
-    stoppedNames s.log = [] ∧
-    (∀ name, (s.stateOf name).up = true ↔ name ∈ startedNames s.log) ∧
-    (startedNames s.log).Pairwise (fun a b => (s.stateOf a).started > (s.stateOf b).started) ∧
-    ∀ name ∈ startedNames s.log, (s.stateOf name).started ≤ s.starts
+    (∀ name, (s.stateOf name).up = true ↔ name ∈ liveNames s.log) ∧
+    (liveNames s.log).Pairwise (fun a b => (s.stateOf a).started > (s.stateOf b).started) ∧
+    ∀ name ∈ liveNames s.log, (s.stateOf name).started ≤ s.starts
 
-/-- What changes neither the starts and stops of the log nor whether a service is up or
-the number of its start keeps it. -/
+/-- Of names whose numbers fall along a list, no name twice. -/
+theorem nodup_of_falls (number : String → Nat) (l : List String)
+    (falls : l.Pairwise (fun a b => number a > number b)) : l.Nodup :=
+  falls.imp fun {a b} (gt : number a > number b) (eq : a = b) => by
+    rw [eq] at gt
+    omega
+
+/-- What changes neither the services the log shows up nor whether a service is up or the
+number of its start keeps it. -/
 theorem Ordered.congr {s s' : ServicesState} (h : Ordered s) (names : (s'.states.map (·.1)).Nodup)
-    (closed : s'.closed = s.closed) (started : startedNames s'.log = startedNames s.log)
-    (stopped : stoppedNames s'.log = stoppedNames s.log) (starts : s'.starts = s.starts)
+    (closed : s'.closed = s.closed) (live : liveNames s'.log = liveNames s.log)
+    (starts : s'.starts = s.starts)
     (up : ∀ name, (s'.stateOf name).up = (s.stateOf name).up)
     (number : ∀ name, (s'.stateOf name).started = (s.stateOf name).started) : Ordered s' := by
   refine ⟨names, ?_⟩
   intro going
   rw [closed] at going
-  obtain ⟨none, ups, falls, bound⟩ := h.running going
-  rw [started, stopped, starts]
-  refine ⟨none, ?_, ?_, ?_⟩
+  obtain ⟨ups, falls, bound⟩ := h.running going
+  rw [live, starts]
+  refine ⟨?_, ?_, ?_⟩
   · intro name
     rw [up name]
     exact ups name
@@ -128,7 +136,7 @@ theorem Ordered.congr {s s' : ServicesState} (h : Ordered s) (names : (s'.states
 theorem Ordered.setState {s : ServicesState} (h : Ordered s) (name : String) (state : ServiceState)
     (up : state.up = (s.stateOf name).up) (number : state.started = (s.stateOf name).started) :
     Ordered (s.setState name state) := by
-  refine h.congr (s.setState_nodup name state h.names) rfl rfl rfl rfl ?_ ?_
+  refine h.congr (s.setState_nodup name state h.names) rfl rfl rfl ?_ ?_
   · intro other
     by_cases same : other = name
     · rw [same, stateOf_setState_self, up]
@@ -147,15 +155,14 @@ theorem Ordered.started {s s' : ServicesState} (h : Ordered s) (name key : Strin
     (others : ∀ other, other ≠ name → s'.stateOf other = s.stateOf other) : Ordered s' := by
   refine ⟨names, ?_⟩
   intro _
-  obtain ⟨none, ups, falls, bound⟩ := h.running going
-  have fresh : name ∉ startedNames s.log := fun held => by
+  obtain ⟨ups, falls, bound⟩ := h.running going
+  have fresh : name ∉ liveNames s.log := fun held => by
     have isUp := (ups name).mpr held
     rw [down] at isUp
     cases isUp
-  have listed : startedNames s'.log = name :: startedNames s.log := by rw [log]; rfl
-  have quiet : stoppedNames s'.log = stoppedNames s.log := by rw [log]; rfl
-  rw [listed, quiet, starts]
-  refine ⟨none, ?_, ?_, ?_⟩
+  have listed : liveNames s'.log = name :: liveNames s.log := by rw [log]; rfl
+  rw [listed, starts]
+  refine ⟨?_, ?_, ?_⟩
   · intro other
     by_cases same : other = name
     · rw [same, up]
@@ -185,6 +192,38 @@ theorem Ordered.started {s s' : ServicesState} (h : Ordered s) (name key : Strin
       have := bound other later
       omega
 
+/-- A service that was up stops before the run's end: it keeps it. -/
+theorem Ordered.stopped {s s' : ServicesState} (h : Ordered s) (name : String) (cause : ServiceStopCause)
+    (error : Option String) (names : (s'.states.map (·.1)).Nodup)
+    (log : s'.log = .stop name cause error :: s.log) (starts : s'.starts = s.starts)
+    (closed : s'.closed = s.closed) (down : (s'.stateOf name).up = false)
+    (others : ∀ other, other ≠ name → s'.stateOf other = s.stateOf other) : Ordered s' := by
+  refine ⟨names, ?_⟩
+  intro going
+  rw [closed] at going
+  obtain ⟨ups, falls, bound⟩ := h.running going
+  have nodup := nodup_of_falls (fun name => (s.stateOf name).started) _ falls
+  have listed : liveNames s'.log = (liveNames s.log).erase name := by rw [log]; rfl
+  have sub : ((liveNames s.log).erase name).Sublist (liveNames s.log) := List.erase_sublist
+  have kept : ∀ other ∈ (liveNames s.log).erase name, other ≠ name := fun other held =>
+    ((List.Nodup.mem_erase_iff nodup).mp held).1
+  rw [listed, starts]
+  refine ⟨?_, ?_, ?_⟩
+  · intro other
+    by_cases same : other = name
+    · rw [same, down]
+      simp only [Bool.false_eq_true, false_iff]
+      exact fun held => kept name held rfl
+    · rw [others other same, List.mem_erase_of_ne same]
+      exact ups other
+  · refine List.Pairwise.imp_of_mem ?_ (falls.sublist sub)
+    intro a b ha hb gt
+    rw [others a (kept a ha), others b (kept b hb)]
+    exact gt
+  · intro other held
+    rw [others other (kept other held)]
+    exact bound other (sub.subset held)
+
 end ServicesState
 
 open ServicesState
@@ -199,7 +238,7 @@ theorem start_ordered {s : ServicesState} (h : Ordered s) (name : String) (key :
   | raised error failedAt =>
     have base := h.setState name { state with failed := some error, failedAt := failedAt }
       (by rw [down]; exact same) number
-    exact base.congr base.names rfl rfl rfl rfl (fun _ => rfl) (fun _ => rfl)
+    exact base.congr base.names rfl rfl rfl (fun _ => rfl) (fun _ => rfl)
   | gave address =>
     refine Ordered.started h name key address (s.setState_nodup name _ h.names) rfl rfl down going ?_ ?_ ?_
     · exact congrArg ServiceState.up (stateOf_setState_self s name _)
@@ -281,6 +320,35 @@ theorem close_ordered {s : ServicesState} (h : Ordered s) (cause : ServiceStopCa
     intro t nodup closed
     exact ih _ (stopOne_nodup cause stop t name nodup) (by rw [stopOne_closed]; exact closed)
 
+theorem stopOne_ordered {s : ServicesState} (h : Ordered s) (cause : ServiceStopCause)
+    (stop : String → Option String) (name : String) : Ordered (stopOne cause stop s name) := by
+  unfold stopOne
+  dsimp only
+  split
+  · exact Ordered.stopped h name cause (stop name) (s.setState_nodup name _ h.names) rfl rfl rfl
+      (congrArg ServiceState.up (stateOf_setState_self s name _))
+      (fun other differs => stateOf_setState_other s name other _ differs)
+  · exact h
+
+/-- A restart stops the service when it is up and starts it again, as the latest started: it
+keeps it. -/
+theorem restart_ordered (env : ServicesEnv) {s : ServicesState} (h : Ordered s) (name : String) (key : Key)
+    (outside : RestartOutside) : Ordered (s.restart env name key outside).1 := by
+  unfold restart
+  split
+  · exact h
+  · split
+    · exact h
+    · rename_i going
+      simp only [Bool.or_eq_true, not_or, Bool.not_eq_true] at going
+      have stopped := stopOne_ordered h .restart (fun _ => outside.stop) name
+      have down := stopOne_self .restart (fun _ => outside.stop) s name
+      apply ServicesConfig.start_ordered stopped
+      · exact down
+      · exact down
+      · rfl
+      · rw [stopOne_closed]; exact going.1
+
 end ServicesState
 
 /-- Among values whose numbers fall along a list, two with one number are one. -/
@@ -341,10 +409,10 @@ theorem closeOrder_nodup (s : ServicesState) (h : Ordered s) : s.closeOrder.Nodu
   exact ((List.mergeSort_perm s.states _).map _).nodup_iff.mpr h.names
 
 /-- Before the run's end, the services that are up, in the order the run's end goes
-through them, are those whose start went well, the latest first. -/
+through them, are those the log shows up, the latest started first. -/
 theorem closeOrder_up (s : ServicesState) (h : Ordered s) (going : s.closed = false) :
-    (s.closeOrder.filter fun name => (s.stateOf name).up) = startedNames s.log := by
-  obtain ⟨_, ups, falls, _⟩ := h.running going
+    (s.closeOrder.filter fun name => (s.stateOf name).up) = liveNames s.log := by
+  obtain ⟨ups, falls, _⟩ := h.running going
   have perm := List.mergeSort_perm s.states fun a b => decide (a.2.started ≥ b.2.started)
   have sorted : (s.states.mergeSort fun a b => decide (a.2.started ≥ b.2.started)).Pairwise
       fun a b => decide (a.2.started ≥ b.2.started) = true :=
@@ -360,11 +428,8 @@ theorem closeOrder_up (s : ServicesState) (h : Ordered s) (going : s.closed = fa
     intro a b ha hb le
     rw [own a ha, own b hb]
     simpa using le
-  have started : (startedNames s.log).Nodup :=
-    List.Pairwise.imp (fun {a b} (gt : (s.stateOf a).started > (s.stateOf b).started) (eq : a = b) => by
-      rw [eq] at gt
-      omega) falls
-  have same : (s.closeOrder.filter fun name => (s.stateOf name).up).Perm (startedNames s.log) := by
+  have started := nodup_of_falls (fun name => (s.stateOf name).started) _ falls
+  have same : (s.closeOrder.filter fun name => (s.stateOf name).up).Perm (liveNames s.log) := by
     rw [List.perm_ext_iff_of_nodup (List.Nodup.sublist List.filter_sublist (s.closeOrder_nodup h)) started]
     intro name
     rw [List.mem_filter]
@@ -388,31 +453,29 @@ theorem ServicesConfig.Reachable.ordered {cfg : ServicesConfig} {s : ServicesSta
     Ordered s := by
   induction reached with
   | none =>
-    refine ⟨List.nodup_nil, fun _ => ⟨rfl, ?_, List.Pairwise.nil, ?_⟩⟩
+    refine ⟨List.nodup_nil, fun _ => ⟨?_, List.Pairwise.nil, ?_⟩⟩
     · intro name
-      simp [ServicesState.stateOf, startedNames]
+      simp [ServicesState.stateOf, liveNames]
     · intro name held
       cases held
   | hold env s task outside _ ih => exact cfg.hold_ordered env ih task outside
+  | restart env s name key outside _ ih => exact restart_ordered env ih name key outside
   | close s cause stop _ ih => exact close_ordered ih cause stop
 
 /-- The run's end stops the services in the reverse order of their starts: when it closes
-the services of a state the run reached, the stops in `services.jsonl`, the latest first,
-are the starts that went well, the earliest first. Each service that started is stopped
-once, and the last started is stopped first. -/
+the services of a state the run reached, the stops it adds to `services.jsonl`, the latest
+first, are the services the log shows up, the earliest started first. Each service that is
+up is stopped once, and the last started, a restart counting as a start, is stopped first. -/
 theorem ServicesConfig.Reachable.close_reverse {cfg : ServicesConfig} {s : ServicesState}
     (reached : cfg.Reachable s) (going : s.closed = false) (cause : ServiceStopCause)
     (stop : String → Option String) :
-    stoppedNames (s.close cause stop).log = (startedNames s.log).reverse := by
+    stoppedNames (s.close cause stop).log = (liveNames s.log).reverse ++ stoppedNames s.log := by
   have h := reached.ordered
-  have none := (h.running going).1
   have written := stops_written cause stop s.closeOrder { s with closed := true } (s.closeOrder_nodup h)
   have ups : (s.closeOrder.filter fun name => (({ s with closed := true } : ServicesState).stateOf name).up) =
-      startedNames s.log := s.closeOrder_up h going
+      liveNames s.log := s.closeOrder_up h going
   unfold ServicesState.close
   rw [written, ups]
-  show (startedNames s.log).reverse ++ stoppedNames s.log = _
-  rw [none, List.append_nil]
 
 /-- info: 'Contraagent.ServicesConfig.Reachable.close_reverse' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

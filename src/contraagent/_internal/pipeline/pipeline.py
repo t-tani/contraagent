@@ -51,6 +51,7 @@ from pydantic import ValidationError
 from contraagent._internal.backends import Backend, create_backend, known_agents
 from contraagent._internal.backends.launch import SPEND_RANGE, is_spend_cap
 from contraagent._internal.contracts.input_file import checked_roots, missing_roots
+from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.entry import run_sync
 from contraagent._internal.dispatch.flow import (
     SECOND_RUN,
@@ -333,25 +334,26 @@ class _Wiring:
       held for it.
 
     * A cancel (`cancel`, `Pipeline.lean`'s `cancelTask`), flow code's (`Pending.cancel`) or the
-      driver's of a cancellable task no flow call waits for any more (`runs.cancels.UNAWAITED`):
-      late, and nothing, once the driver was given the task's result; else the run appends its
-      row to the cancels log (`runs.cancels`), on disk, before the driver tells the queue, and
-      none for a key the log has a row of. An append that fails leaves the log as it was and
-      raises: nothing is cancelled. From the stop of the run (`stop`: a signal's teardown, or the
-      end of the queue's run, before the driver ends its flow calls) to the end of the invocation,
-      it records no cancel, so what the teardown stops is no cancel, and a resume runs it again.
-      Flow code gets the cancel of a key the log has a row of, with the recorded reason, in
-      place of whatever the queue reported (`Pipeline.lean`'s `withCancel`): the driver keeps the
-      queue's result and gives the cancel (`dispatch.flow.as_cancelled`), and the graph records
-      the cancel (`with_cancel`), which `Pending.result` and the report read; the journal row
-      records the attempt as it ended. A task the driver queues whose
-      key the log has a row of, recorded in this invocation or an earlier one (`cancel_of`), is
+      driver's of a cancellable task no flow call waits for any more (`runs.cancels.UNAWAITED`),
+      of a cause (`runs.cancels.CAUSES`): late, and nothing, once the driver was given the task's
+      result; else the run appends its row to the cancels log (`runs.cancels`), on disk, before
+      the driver tells the queue, and none for a key whose cancel is in force: one the log
+      records of this invocation, or of cause `flow` of an earlier one (`cancel_of`). A cancel that
+      a result a resume redoes led to (`redone`) holds in its invocation only. An append that fails leaves the
+      log as it was and raises: nothing is cancelled. From the stop of the run (`stop`: a
+      signal's teardown, or the end of the queue's run, before the driver ends its flow calls) to
+      the end of the invocation, it records no cancel, so what the teardown stops is no cancel,
+      and a resume runs it again. Flow code gets the cancel in force of a key, with its reason,
+      in place of whatever the queue reported (`Pipeline.lean`'s `withCancel`): the driver keeps
+      the queue's result and gives the cancel (`dispatch.flow.as_cancelled`), and the graph
+      records the cancel (`with_cancel`), which `Pending.result` and the report read; the journal
+      row records the attempt as it ended. A task the driver queues whose cancel is in force is
       cancelled as it is queued (`FlowDriver`), so it never starts.
 
     `last`: each key's last journal row as the invocation began, which the resume's skip reads
     (empty for a run that does not resume); `emitted_count` and `asks_count`: what the resume
     reads of the emitted rows logs (`emitted_counts`, `asks_counts`); `cancelled`: the reason of
-    each cancel the cancels log recorded as the invocation began, by key (`Run._cancel_reasons`)."""
+    each cancel in force as the invocation began, of cause `flow`, by key (`Run._cancel_reasons`)."""
 
     def __init__(
         self,
@@ -370,8 +372,8 @@ class _Wiring:
         # invocation, by the id of its flow call and its number there, read once.
         self._records: Mapping[tuple[str, int], Sequence[RecordedArrival]] = records or {}
         self._deadline_times: Mapping[tuple[str, int], datetime] = deadlines or {}
-        # The reason of each cancel the cancels log records, by key, and the keys it recorded as the
-        # invocation began; whether the run stops.
+        # The reason of each cancel in force, by key: of cause `flow` as the invocation began, and
+        # every one of this invocation; the keys of the first; whether the run stops.
         self._cancels: dict[str, str] = dict(cancelled)
         self._earlier = frozenset(cancelled)
         self._stopping = False
@@ -765,7 +767,14 @@ class _Wiring:
         held while the run `holds` its key, else written (`runs.notices.notify`); its handle. Then
         the run reads the key's log (`read_notices`), so flow code knows at once an outcome the
         send decided. `OSError` when the notice cannot be written, said and counted
-        (`Run._record_failed`): the run keeps nothing of it (`notifyFailed`)."""
+        (`Run._record_failed`): the run keeps nothing of it (`notifyFailed`). A step of the run
+        (`steps`, `notify`)."""
+        with steps.noted("notify", wiring=self, task=task, text=text, id=id) as note:
+            note.answer = self._notify(task, text, id)
+            return note.answer
+
+    def _notify(self, task: Task, text: str, id: str | None) -> int:
+        """`notify`, within its step."""
         key = task.key
         if self.holds(key):
             self._notes.append(_Note(key, id, text))
@@ -781,20 +790,21 @@ class _Wiring:
         self.read_notices(key)
         return len(self._notes) - 1
 
-    def cancel(self, key: str, reason: str) -> bool:
-        """The run's record of the cancel of the task of `key` for `reason` (`FlowRun.cancel`,
-        `Pipeline.lean`'s `cancelTask`): whether the queue is to be told. True for a
-        key the cancels log has a row of, with no row appended, whatever else holds, so the reply is
-        the same in every invocation; else False, and nothing recorded, when the cancel is late
-        (`late`) or the run is stopping; else True once the cancel's row is on disk. `OSError` when it
-        cannot be written: the log is as it was, and nothing is cancelled."""
+    def cancel(self, key: str, reason: str, cause: cancels.CancelCause) -> bool:
+        """The run's record of the cancel of the task of `key` for `reason`, of `cause`
+        (`FlowRun.cancel`, `Pipeline.lean`'s `cancelTask`): whether the queue is to be told. True for
+        a key whose cancel is in force (`cancel_of`), with no row appended, whatever else holds, so
+        the reply is the same in every invocation in which it holds; else False, and nothing
+        recorded, when the cancel is late (`late`) or the run is stopping; else True once the
+        cancel's row is on disk. `OSError` when it cannot be written: the log is as it was, and
+        nothing is cancelled."""
         if key in self._cancels:
             return True
         if self.late(key):
             return False
         if self._stopping:
             return False
-        cancels.append(cancels.path_of(self._run.dir), cancels.CancelRow(key, reason))
+        cancels.append(cancels.path_of(self._run.dir), cancels.CancelRow(key, reason, cause))
         self._cancels[key] = reason
         return True
 
@@ -832,21 +842,27 @@ class _Wiring:
         return task is not None and not task.fingerprint_at_start and self.skips(task)
 
     def cancel_of(self, key: str) -> str | None:
-        """The reason of the cancel of the task of `key` that the cancels log records, in this
-        invocation or an earlier one (`Pipeline.lean`'s `cancelOf`); None when it records none."""
+        """The reason of the cancel in force of the task of `key` (`Pipeline.lean`'s `cancelOf`):
+        one the cancels log records of this invocation, or of cause `flow` of an earlier one
+        (`runs.cancels.kept`); None when it records none. A cancel of cause `redone` of an earlier
+        invocation is none: the task runs again."""
         return self._cancels.get(key)
 
     def with_cancel(self, result: TaskResult) -> TaskResult:
         """The result flow code gets of a task that finished (`Pipeline.lean`'s `withCancel`): of a
-        key whose cancel the cancels log records, the cancel, `cancelled` with the recorded reason,
-        whatever the queue reported; of any other key, `result`."""
+        key whose cancel is in force (`cancel_of`), the cancel, `cancelled` with the recorded
+        reason, whatever the queue reported; of any other key, `result`."""
         reason = self._cancels.get(result.task.key)
         return as_cancelled(result, reason) if reason is not None else result
 
     def stop(self) -> None:
         """The run begins to stop (`Pipeline.lean`'s `stop`): a signal's teardown, or the end of the
-        queue's run. It records no cancel from now on to the end of the invocation."""
-        self._stopping = True
+        queue's run. It records no cancel from now on to the end of the invocation. The first is a
+        step of the run (`steps`, `stop`)."""
+        if self._stopping:
+            return
+        with steps.noted("stop", wiring=self):
+            self._stopping = True
 
     def holds(self, key: str) -> bool:
         """Whether the run holds a notice of flow code to the task of `key` rather than write it
@@ -1187,7 +1203,8 @@ class Pipeline:
         `claim_capacity` takes them. The first task that claims the name starts it, before
         its first attempt; every task that claims it shares it while it runs, as many at
         once as the name's claim capacity lets; and it runs until the run ends, a run
-        that raises or is interrupted included. A task reaches it by its address: an agent
+        that raises or is interrupted included, in this process, not in a launch. A Python
+        task restarts it with `contraagent.restart_service(name)`. A task reaches it by its address: an agent
         task in its environment (`CONTRAAGENT_SERVICE_<NAME>`), a Python task by
         `contraagent.service_address(name)`. A start that raises fails each task that
         claims the name, with stop `launch_failed`, for the rest of the run, or, with
@@ -1384,8 +1401,10 @@ class Pipeline:
         from: it skips, by the same rule, every task that run finished, and runs the rest;
         it starts from a copy of that run's `out/`, `emitted/`, `notices/`, `pipeline/`,
         `definitions/` and `arrivals.jsonl`, and each task it skips gets a journal row naming that run
-        (`resumed_from`). A run that does
-        not exist, or that another process drives, is refused (`EarlierRunError`), and so is
+        (`resumed_from`). The other run may be of an earlier run format: the new run writes
+        this release's, under whose names it copies the files of each task. A run that does
+        not exist, that another process drives, or whose files of two tasks share one name in
+        its run format, is refused (`EarlierRunError`), and so is
         `resume_from` with `resume=True` or with a replay, or naming `run_id` itself
         (ValueError). `contraagent docs tasks` says what is copied and what is not.
 
@@ -1440,6 +1459,20 @@ class Pipeline:
         event loop stays free while tasks run. One event loop runs one run at a time: a
         second `run_async` while one runs on the same event loop raises RuntimeError.
         """
+        with steps.noted("invocation", pipeline=self):
+            return await self._invocation(flow, args, kwargs, run_id=run_id, resume=resume, resume_from=resume_from)
+
+    async def _invocation(
+        self,
+        flow: Callable[..., Any],
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        run_id: str | None,
+        resume: bool,
+        resume_from: str | None,
+    ) -> RunReport:
+        """`run_async`, within its step (`steps`, `invocation`)."""
         if driven_here():
             raise RuntimeError(f"Pipeline.run_async(): {SECOND_RUN}")
         if inspect.isgeneratorfunction(flow):

@@ -9,7 +9,8 @@
     /* eslint-disable @typescript-eslint/no-explicit-any */
 
     export const templates = {
-      'cancel-unawaited': `待つフロー呼び出しなし`,
+      'cancel-cause-redone': `再開後に再実行するタスクが原因`,
+'cancel-unawaited': `待つフロー呼び出しなし`,
 'col-runs': `実行`,
 'definition-output': `出力`,
 'edge-after': `完了を待つ`,
@@ -744,6 +745,7 @@
 'sd173bb96eb4d2577': `入力 / 出力 | キャッシュ読み込み / キャッシュ書き込み`,
 'sd1f67ae2a58049b0': `ファイルの検証に使うスキーマ`,
 'sd201d977e9a204cb': str`順序のみの依存先: ${0}`,
+'sd25e7c5357955e82': `Python タスクが再起動した`,
 'sd26f6fb3acfd5ca0': str`${0} 件を同時実行`,
 'sd3458f28f628e82d': str`${0} に開始（${1}）`,
 'sd381b19c7fd35852': `変更`,

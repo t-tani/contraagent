@@ -34,6 +34,8 @@ count of rows the recorded attempt emitted.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-- What the current invocation, which began with the state `began`, did to the emitted rows
@@ -230,7 +232,7 @@ theorem Since.tellCancel {cfg : PipelineConfig} {began s : PipelineState} (h : S
   · exact h.withQueue env _
 
 theorem Since.cancelTask {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (env : PipelineEnv)
-    (key : Key) (reason : String) : Since cfg began (s.cancelTask cfg env key reason).1 :=
+    (key : Key) (reason : String) : Since cfg began (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (Since cfg began ·) h fun c => (h.same (t := { s with cancels := c }) rfl rfl rfl).tellCancel env key
 
 theorem Since.cancelEach {began : PipelineState} (cfg : PipelineConfig) (env : PipelineEnv) :

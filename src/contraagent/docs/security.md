@@ -163,7 +163,9 @@ sets them, and `max_run_spend_usd` only when the config or the pipeline sets it.
   leaves the group (a session of its own, as a daemon starts) stays below the
   subreaper and is stopped with the launch. macOS has no subreaper: there such a
   process outlives its launch, a limit of local runs. A worker that confines a
-  launch holds it in a PID namespace of its own.
+  launch holds it in a PID namespace of its own. A helper that must outlive the
+  launch is a [service](tasks.md#a-helper-that-outlives-each-launch-restarted-on-request),
+  which the run starts in its own process and stops as the run ends.
 - When the pipeline's process is killed outright (SIGKILL, the out-of-memory
   killer), a watchdog process stops the agent groups that are still running; on
   Windows the OS ends each launch's job. The watchdog compares the start time of

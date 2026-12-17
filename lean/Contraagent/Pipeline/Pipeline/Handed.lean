@@ -50,6 +50,8 @@ each invocation do not collide.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 open QueueState
@@ -836,7 +838,7 @@ theorem KeptLife.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : Kept
 theorem KeptLife.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
     (logged : QueuedLogged s) (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv) (key : Key)
     (reason : String) :
-    KeptLife cfg (s.cancelTask cfg env key reason).1 ∧ QueuedLogged (s.cancelTask cfg env key reason).1 :=
+    KeptLife cfg (s.cancelTask cfg env key reason cause).1 ∧ QueuedLogged (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (fun t => KeptLife cfg t ∧ QueuedLogged t) ⟨h, logged⟩ fun c =>
     KeptLife.tellCancel (s := { s with cancels := c }) (h.same rfl rfl rfl rfl) logged reached env key
 
@@ -1367,7 +1369,7 @@ theorem tellCancel_lastRows (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
   · exact handleAll_lastRows cfg env _ _
 
 theorem cancelTask_lastRows (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    (s.cancelTask cfg env key reason).1.lastRows = s.lastRows :=
+    (s.cancelTask cfg env key reason cause).1.lastRows = s.lastRows :=
   cancelTask_induct (·.lastRows = s.lastRows) rfl fun c => tellCancel_lastRows cfg env { s with cancels := c } key
 
 theorem cancelEach_lastRows (cfg : PipelineConfig) (env : PipelineEnv) :

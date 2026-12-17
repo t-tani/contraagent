@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$comment": "One line of `cancels.jsonl` in a run directory of run format 2.",
-  "description": "One line of `runs/<run>/cancels.jsonl`, the run's cancels log (`runs.cancels`): the run\ncancelled the task of `key` for `reason`, flow code's (`Pending.cancel(reason)`) or `unawaited`\n(a task called with `.options(cancellable=True)` that no flow call waits for any more). The run\nappends it before it tells the queue, and one line of a key at most; a reader takes a key's\nfirst line. Every later invocation of the run cancels the task of the key as it is queued, so\nit never starts again. A reader passes over a line of another shape.",
+  "description": "One line of `runs/<run>/cancels.jsonl`, the run's cancels log (`runs.cancels`): the run\ncancelled the task of `key` for `reason`, flow code's (`Pending.cancel(reason)`) or `unawaited`\n(a task called with `.options(cancellable=True)` that no flow call waits for any more), of\n`cause`. The run appends it before it tells the queue. A line of cause `flow` holds in every\nlater invocation of the run, which cancels the task of the key as it is queued, so it never\nstarts again: the log holds one such line of a key at most, and a reader takes a key's first\none. A line of cause `redone` holds in its invocation only, and a resume runs the task again;\nthe log holds one line of a key in each invocation at most. A reader passes over a line of\nanother shape.",
   "properties": {
     "key": {
       "description": "the key of the task cancelled",
@@ -15,6 +15,15 @@
       "title": "Reason",
       "type": "string"
     },
+    "cause": {
+      "description": "`flow`: flow code chose the cancel (every `Pending.cancel`, and an `unawaited` cancel that no result a resume redoes led to); `redone`: a result that a resume redoes led to it, a deferred, failed or partial result, the result of a task declared `rerun_on_resume`, or the cancel of another task of this cause, having reached a flow call that created the task or waited for it, as when a task that a time box deferred, or that failed, made an `asyncio.TaskGroup` close the flow call that created it",
+      "enum": [
+        "flow",
+        "redone"
+      ],
+      "title": "Cause",
+      "type": "string"
+    },
     "at": {
       "description": "when the line was written, in ISO 8601",
       "title": "At",
@@ -24,6 +33,7 @@
   "required": [
     "key",
     "reason",
+    "cause",
     "at"
   ],
   "title": "CancelsLogRow",

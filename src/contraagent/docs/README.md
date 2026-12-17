@@ -131,7 +131,7 @@ and the [documentation site](https://t-tani.github.io/contraagent/) print the qu
 - [Routing and credentials](routing.md): the config file: coding agent, model, budget and the run spend cap, failover, identity and a task call's own credential, quota caps.
 - [Coding agents](agents.md): what each of the five coding agents does and does not do (stop hooks, budgets, tool denial, MCP servers), and how to add another.
 - [Security model](security.md): what a task's session receives and what a pipeline adds to it, refusals and failover, credentials, what each coding agent enforces, what a run records and who can read it.
-- [Checking and testing](testing.md): `contraagent check`, a stub run of the whole flow on the outputs' examples (with some or all Python tasks executed), record and replay, and flows tested on a stub agent.
+- [Checking and testing](testing.md): `contraagent check`, a stub run of the whole flow on the outputs' examples (with some or all Python tasks executed), record and replay, flows tested on a stub agent or on a coding agent that runs as a process, and the steps of a run recorded for a specification of the flow.
 - [Improving a pipeline from its runs](improving.md): what a run's records say to change, kind by kind (`contraagent diagnose`), a change tried on the tasks it changes, two runs compared, and a change checked on other units.
 - [The monitor](monitor.md): the live view of runs, the monitor behind a reverse proxy, and an export of it that needs no server.
 - [Workers: coding agents on another host](workers.md): a kind's launches on another host or in a container, the queue and the checks staying here: starting a worker, what goes and what comes back, what it does not do yet, and what keeps this host apart.
@@ -146,12 +146,13 @@ are async flows (a review loop per unit; a three-layer nested flow);
 `examples/changes/flow.py` is a task that changes files beside its output;
 `examples/mcp/flow.py` builds an MCP server for each task from its params;
 `examples/services/flow.py` is a local server that the tasks which claim its name share;
+`examples/restart/flow.py` is a local server, in a process of its own, that outlives each launch and that a task asks flow code to restart;
 `examples/implementations/flow.py` declares a step with two implementations and chooses one per unit;
 `examples/runner/run.py` runs a flow from a program, with what `contraagent run` cannot pass;
 `examples/emitted/flow.py` verifies a survey's findings as the survey emits them, and tells
 the survey of the false ones; `examples/inbox/flow.py` takes a person's decisions while the
 run goes on; `examples/ask/flow.py` runs the tests that a review asks for while it waits;
 `examples/reference/pipeline.toml` is every config table and key, annotated. The
-other directories of `examples/` (`before/`, `claims/`, `converge/`, `credentials/`, `hub/`, `light/`, `pages/`, `panels/`,
+other directories of `examples/` (`before/`, `claims/`, `converge/`, `credentials/`, `hub/`, `light/`, `orders/`, `pages/`, `panels/`,
 `partial/`, `preserve/`, `proxy/`, `retries/`, `rows/`, `scopes/`, `security/`, `skills/`, `time_box/`) are each quoted
 by the topic that explains them. The test suite runs them all.

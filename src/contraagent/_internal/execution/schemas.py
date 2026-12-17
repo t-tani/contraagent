@@ -57,6 +57,7 @@ from contraagent._internal.dispatch.records import (
 )
 from contraagent._internal.dispatch.task import STOP_CANCELLED, STOP_PARTIAL, STOP_SKIPPED
 from contraagent._internal.routing.preflight import PreflightRecord
+from contraagent._internal.runs.cancels import CancelCause
 from contraagent._internal.runs.notices import Point, Sender
 from contraagent._internal.runs.notices import Refusal as NoticeRefusal
 
@@ -732,13 +733,23 @@ class SpendLogRow(RecordModel):
 class CancelsLogRow(RecordModel):
     """One line of `runs/<run>/cancels.jsonl`, the run's cancels log (`runs.cancels`): the run
     cancelled the task of `key` for `reason`, flow code's (`Pending.cancel(reason)`) or `unawaited`
-    (a task called with `.options(cancellable=True)` that no flow call waits for any more). The run
-    appends it before it tells the queue, and one line of a key at most; a reader takes a key's
-    first line. Every later invocation of the run cancels the task of the key as it is queued, so
-    it never starts again. A reader passes over a line of another shape."""
+    (a task called with `.options(cancellable=True)` that no flow call waits for any more), of
+    `cause`. The run appends it before it tells the queue. A line of cause `flow` holds in every
+    later invocation of the run, which cancels the task of the key as it is queued, so it never
+    starts again: the log holds one such line of a key at most, and a reader takes a key's first
+    one. A line of cause `redone` holds in its invocation only, and a resume runs the task again;
+    the log holds one line of a key in each invocation at most. A reader passes over a line of
+    another shape."""
 
     key: str = Field(min_length=1, description="the key of the task cancelled")
     reason: str = Field(min_length=1, description="why: the reason flow code gave, or `unawaited`")
+    cause: CancelCause = Field(
+        description="`flow`: flow code chose the cancel (every `Pending.cancel`, and an `unawaited` cancel that no result a "
+        "resume redoes led to); `redone`: a result that a resume redoes led to it, a deferred, failed or partial result, the result "
+        "of a task declared `rerun_on_resume`, or the cancel of another task of this cause, having reached a "
+        "flow call that created the task or waited for it, as when a task that a time box deferred, or that failed, made an "
+        "`asyncio.TaskGroup` close the flow call that created it"
+    )
     at: str = Field(description="when the line was written, in ISO 8601")
 
 

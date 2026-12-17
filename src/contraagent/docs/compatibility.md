@@ -32,6 +32,10 @@ change. The version is `MAJOR.MINOR.PATCH` ([SemVer](https://semver.org)).
   `contraagent monitor --openapi PATH` writes, versioned by its `api_version`
   (`/api/info`): its major part goes up when a field is removed, renamed or changes
   meaning, its minor part when one is added.
+- **The run steps**: what `contraagent.testing.RunSteps` notes of a run, each `RunStep`
+  as its JSON (`RunStep.model_dump_json`, a line of the file `RunSteps(path=)` writes): its
+  fields, the values of `step`, and which steps a run makes, in which order, as the module
+  docstring of `contraagent.testing` says.
 - **The hub's protocol**: what relays send a hub, the OpenAPI document
   `contraagent hub --openapi PATH` writes. A hub is upgraded before its relays
   ([Operating a hub](hub-operations.md)).
@@ -64,6 +68,8 @@ JSON Schemas, and the documentation site serves them under `/schemas/`.
   reader of a record or a response ignores a field it does not know; a journal row
   keeps the row extras a pipeline adds.
 - A new value of a journal row's `stop` or of a deferral's `cause`.
+- A new run step (`RunStep.step`), or a new field of a run step. A reader of run steps
+  passes over a step it does not know.
 - A new table or key in the config file.
 
 ## Versions
@@ -102,7 +108,7 @@ through the monitor's API, which is public.
 | `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run and every run it resumes from | yes: `spend.schema.json` |
 | `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
 | `workers.jsonl` | each worker's hello, once per connection: its host and its [canary](workers.md#check-a-worker) | yes: `workers.schema.json` |
-| `cancels.jsonl` | each task the run cancelled, with the reason, which every later invocation keeps cancelled | yes: `cancels.schema.json` |
+| `cancels.jsonl` | each task the run cancelled, with the reason and the cause: every later invocation keeps a cancel of flow code's cancelled, and runs a task again whose cancel a result that a resume redoes led to | yes: `cancels.schema.json` |
 | `deadlines.jsonl` | the time of each deadline flow code made, which a deadline made again on a resume takes | yes: `deadlines.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `emitted/<key>.jsonl` | the rows a task emitted while it ran and the questions it asked, by life | yes: `emitted.schema.json` |
@@ -194,8 +200,11 @@ This release writes run format 2 and reads run formats 1 and 2. A `run.json` wit
 - **Resume**: `Run` (and so `Pipeline.run(..., resume=True)` and
   `contraagent run --resume`) resumes a run directory of the run format the release
   writes, and refuses one of any other run format with `RunFormatError`, leaving the
-  directory as it is; so does a resume from another run (`resume_from`), with
-  `EarlierRunError`. Resume it with the release that wrote it, or start a new run id.
+  directory as it is. Resume it with the release that wrote it, or start a new run id
+  that resumes from it: a resume from another run (`resume_from`) reads a run of every
+  run format the release reads, writes the format the release writes, and refuses with
+  `EarlierRunError` a run whose files it cannot map to their tasks, as
+  [Upgrading](upgrading.md#run-format-2) says.
 - **Reading**: the monitor, an export, a relay and a hub read run directories of
   every run format the release reads. From 1.0, a release reads every run format
   that the releases of its major version wrote. A release that writes a new run
@@ -230,7 +239,7 @@ on"). A resume begins an invocation of the same run, or the first invocation of 
 resumes from it (`PipelineState.resume` with `taken`), so each promise holds on a chain of
 runs of any length, each of which resumes from the one before (`taken_over`,
 `taken_result_final`). The first build clones the repository, about 60 MB, and compiles the
-126 modules of the package's library that `Contraagent` imports, of its 174: about a minute
+128 modules of the package's library that `Contraagent` imports, of its 177: about a minute
 and a half on 12 cores, and about 150 MB of build files, which later builds reuse.
 
 These are the package's public names. The first is the module to import, and each other is
@@ -289,7 +298,11 @@ Contraagent.PipelineState.Promises.cancel_recorded_first
 Contraagent.PipelineState.Promises.cancel_wins
 Contraagent.PipelineState.Promises.cancel_stopped
 Contraagent.PipelineState.Promises.cancel_final
+Contraagent.PipelineState.Promises.cancel_cause
+Contraagent.PipelineState.Promises.cancel_flow_kept
+Contraagent.PipelineState.Promises.cancel_redone_lifted
 Contraagent.PipelineState.Promises.stopped_no_cancel
+Contraagent.PipelineState.Promises.once_one_task
 Contraagent.PipelineState.Promises.arrivals_recorded
 Contraagent.PipelineState.Promises.resume_takes_record
 Contraagent.PipelineState.Promises.resume_same_attempt

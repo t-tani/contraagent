@@ -121,6 +121,8 @@ class _CallOptions:
     cancellable: bool = False
     #: An agent task's working directory, as given (relative to the run's or absolute); None: the run's.
     cwd: str | None = None
+    #: A call with the key of a task the flow created gives that task, when it is the same call.
+    once: bool = False
 
     def given(
         self,
@@ -132,11 +134,14 @@ class _CallOptions:
         credential: str | None | Literal[_Keep.KEEP],
         cancellable: bool | Literal[_Keep.KEEP],
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
+        once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> _CallOptions:
         """These options with each one given (not `_Keep.KEEP`) replaced, checked; `where` names
         the call in an error."""
         if cancellable is not _Keep.KEEP and not isinstance(cancellable, bool):
             raise TypeError(f"{where}(...): cancellable must be True or False, not {cancellable!r}")
+        if once is not _Keep.KEEP and not isinstance(once, bool):
+            raise TypeError(f"{where}(...): once must be True or False, not {once!r}")
         return _CallOptions(
             key=self.key if key is _Keep.KEEP else _checked_key(where, key),
             after=self.after if after is _Keep.KEEP else _checked_after(where, after),
@@ -144,6 +149,7 @@ class _CallOptions:
             credential=self.credential if credential is _Keep.KEEP else _checked_credential(where, credential),
             cancellable=self.cancellable if cancellable is _Keep.KEEP else cancellable,
             cwd=self.cwd if cwd is _Keep.KEEP else _checked_cwd(where, cwd),
+            once=self.once if once is _Keep.KEEP else once,
         )
 
 
@@ -347,6 +353,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             credential=o.credential,
             cancellable=o.cancellable,
             cwd=o.cwd,
+            once=o.once,
         )
 
     def _called(self, args: tuple[Any, ...], keywords: dict[str, Any]) -> tuple[str, BaseModel | None]:
@@ -405,6 +412,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         credential: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         cancellable: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
+        once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self:
         """This task with call options: calling what it returns is a task call of this task,
         its declaration the same (one kind, one digest), so `summarize.options(key="k")(unit)`
@@ -423,14 +431,21 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         used. A credential that does not exist or does not carry the traits the task
         `requires` is refused before the task launches. `cancellable`: True cancels the task (stop `cancelled`) once the flow call that
         created it and every flow call that waited for it were closed and no flow call waits
-        for it: a queued one is not launched, a running one's launch is stopped. False, the
+        for it: a queued one is not launched, a running one's launch is stopped; a resume runs it
+        again when a result that a resume redoes led to the cancel, such as a deferral or a failure
+        (`cancels.jsonl` cause `redone`). False, the
         default: it runs to its end whatever happens to its flow calls. `cwd`: the task's
         working directory in place of the run's (`Pipeline(cwd=)`), relative to the run's or
         absolute: the coding agent runs in it, and its call file's `cwd`, its validators'
         `cwd`, its `changes` patterns and the relative paths of its input files are of it; an
         input file is a file of it or of the run's `out/`. It must be a directory when the
-        task starts, or the task is refused (`invalid_input`); None clears it. None of them is
-        part of the task's fingerprint but `key`."""
+        task starts, or the task is refused (`invalid_input`); None clears it. `once`: True
+        creates the task of the call's key once: a call whose key names a task the flow
+        created already in this invocation, by any flow call, gives that task's `Pending`
+        when it is the same call (the same declaration, unit, params and call options), and
+        raises `ValueError` otherwise; with no such task, it creates the task under the key
+        itself, never `<key>~n`. False, the default: each call creates a task, the n-th under
+        one key `<key>~n`. None of them is part of the task's fingerprint but `key`."""
         made = self._options.given(
             f"{self.kind}.options",
             key=key,
@@ -439,6 +454,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             credential=credential,
             cancellable=cancellable,
             cwd=cwd,
+            once=once,
         )
         return _with_options(self, made)
 
@@ -1374,6 +1390,7 @@ class PythonTask[**P, Out]:
             after=o.after,
             priority=o.priority,
             cancellable=o.cancellable,
+            once=o.once,
         )
 
     def options(
@@ -1383,15 +1400,22 @@ class PythonTask[**P, Out]:
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
         cancellable: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
+        once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self:
-        """This task with call options, as `AgentTask.options`: `key`, `after`, `priority`
-        and `cancellable`. A Python task runs no coding agent, so it has no credential; it
+        """This task with call options, as `AgentTask.options`: `key`, `after`, `priority`,
+        `cancellable` and `once`. A Python task runs no coding agent, so it has no credential; it
         runs in this process, whose current directory every task shares, so it has no `cwd`:
         a function that works in a directory takes it as a parameter. A
         cancelled Python task that is running runs to its end, as a thread cannot be stopped;
         its notices close, so its reading of them (`contraagent.notices()`) ends."""
         made = self._options.given(
-            f"{self.kind}.options", key=key, after=after, priority=priority, credential=_Keep.KEEP, cancellable=cancellable
+            f"{self.kind}.options",
+            key=key,
+            after=after,
+            priority=priority,
+            credential=_Keep.KEEP,
+            cancellable=cancellable,
+            once=once,
         )
         return _with_options(self, made)
 
@@ -1806,7 +1830,7 @@ def _type_name(t: type) -> str:
 #: The keywords a task call takes itself, so never a parameter of the task.
 #: The call options (`options`): a task call given one of them as a keyword that is no
 #: parameter of its task raises TypeError.
-CALL_OPTIONS = ("key", "after", "priority", "credential", "cancellable", "cwd")
+CALL_OPTIONS = ("key", "after", "priority", "credential", "cancellable", "cwd", "once")
 
 
 def declaration_of[T: AgentTask[Any, Any] | PythonTask[..., Any]](task: T) -> T:

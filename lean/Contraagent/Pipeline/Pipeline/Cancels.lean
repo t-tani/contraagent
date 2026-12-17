@@ -45,18 +45,30 @@ current invocation do not collide.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-! ## The step -/
 
 /-- The row of a cancel appended to a cancels log whose last line is ended gives the cancel's reason. -/
-theorem cancelOf_appended {cfg : PipelineConfig} (s : PipelineState) (ended : s.cancels.tail = []) (key : Key)
-    (reason : String) (none_ : s.cancelOf cfg key = none) :
-    ({ s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) } : PipelineState).cancelOf cfg key
-      = some reason := by
-  unfold cancelOf cancelsOf
-  rw [Log.changeRows_rows cfg.cancelFormat s.cancels ended _ (by unfold Cancels.add; split <;> simp)]
-  exact Cancels.reasonOf_add_self _ key reason none_
+theorem cancelOf_appended {cfg : PipelineConfig} (s : PipelineState) (log : CancelsOk cfg s) (key : Key)
+    (reason : String) (cause : CancelCause) (none_ : s.cancelOf cfg key = none) :
+    ({ s with cancels := s.cancels.add cfg key reason cause } : PipelineState).cancelOf cfg key = some reason := by
+  unfold cancelOf
+  rw [cancelsOf_add log.ended]
+  exact Cancels.reasonOf_add_self log.within key reason cause none_
+
+/-- The rows in force grow as a cancel's row is added: it is appended after them, or nothing is. -/
+theorem cancelsOf_add_grows {cfg : PipelineConfig} {s : PipelineState} (log : CancelsOk cfg s) (key : Key)
+    (reason : String) (cause : CancelCause) :
+    s.cancelsOf cfg <+: ({ s with cancels := s.cancels.add cfg key reason cause } : PipelineState).cancelsOf cfg := by
+  rw [cancelsOf_add log.ended]
+  unfold Cancels.add
+  split
+  · exact List.prefix_refl _
+  · rw [Cancels.inForce_append log.within]
+    exact List.prefix_append _ _
 
 /-- Recorded first: a cancel changes nothing, or tells the queue (`tellCancel`, the one place the run
 calls the queue's `cancel`) in a state with the queue, the driver and the notices of the state it
@@ -64,9 +76,9 @@ began in, whose cancels log holds a row of the key: the row that was there, or t
 appended. -/
 theorem cancelTask_first (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
     (log : CancelsOk cfg s) :
-    (s.cancelTask cfg env key reason).1 = s
+    (s.cancelTask cfg env key reason cause).1 = s
       ∨ ∃ t : PipelineState, (t.cancelOf cfg key).isSome = true ∧ t.queue = s.queue ∧ t.driver = s.driver
-        ∧ t.notices = s.notices ∧ (s.cancelTask cfg env key reason).1 = t.tellCancel cfg env key := by
+        ∧ t.notices = s.notices ∧ (s.cancelTask cfg env key reason cause).1 = t.tellCancel cfg env key := by
   unfold cancelTask
   split
   · rename_i recorded
@@ -78,16 +90,16 @@ theorem cancelTask_first (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
   split
   · exact Or.inl rfl
   · rename_i recorded _ _ _
-    refine Or.inr ⟨{ s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) }, ?_, rfl, rfl,
+    refine Or.inr ⟨{ s with cancels := s.cancels.add cfg key reason cause }, ?_, rfl, rfl,
       rfl, rfl⟩
-    rw [cancelOf_appended s log.ended key reason (by simpa using recorded)]
+    rw [cancelOf_appended s log key reason cause (by simpa using recorded)]
     rfl
 
 /-- A cancel that is not late, and whose row cannot be written, leaves the run as it was, and the code
 that asked for it gets an error. -/
 theorem cancelTask_failed (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
     (timely : s.late cfg env key = false) (none_ : s.cancelOf cfg key = none) (going : s.stopping = false)
-    (fails : env.cancelFails key = true) : s.cancelTask cfg env key reason = (s, .failed) := by
+    (fails : env.cancelFails key = true) : s.cancelTask cfg env key reason cause = (s, .failed) := by
   unfold cancelTask
   simp [timely, none_, going, fails]
 
@@ -95,8 +107,8 @@ theorem cancelTask_failed (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeli
 log holds already, which it tells the queue of. -/
 theorem cancelTask_stopping (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
     (stopping : s.stopping = true) :
-    (s.cancelTask cfg env key reason).1.cancels = s.cancels
-      ∧ ((s.cancelOf cfg key).isSome = false → (s.cancelTask cfg env key reason).1 = s) := by
+    (s.cancelTask cfg env key reason cause).1.cancels = s.cancels
+      ∧ ((s.cancelOf cfg key).isSome = false → (s.cancelTask cfg env key reason cause).1 = s) := by
   unfold cancelTask
   cases recorded : (s.cancelOf cfg key).isSome
   · cases held : s.late cfg env key
@@ -111,7 +123,7 @@ theorem cancelTask_stopping (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
 changes nothing, and appends no row. -/
 theorem cancelTask_late (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
     (unrecorded : s.cancelOf cfg key = none) (held : s.resultHeld key = true) :
-    s.cancelTask cfg env key reason = (s, .late) := by
+    s.cancelTask cfg env key reason cause = (s, .late) := by
   unfold cancelTask
   simp [unrecorded, late, held]
 
@@ -120,21 +132,21 @@ and the run tells the queue, whatever the driver holds, whether the run stops, a
 answers. So a cancel of a key whose cancel an earlier invocation recorded answers as it did there. -/
 theorem cancelTask_reply (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
     (recorded : (s.cancelOf cfg key).isSome = true) :
-    s.cancelTask cfg env key reason = (s.tellCancel cfg env key, .recorded) := by
+    s.cancelTask cfg env key reason cause = (s.tellCancel cfg env key, .recorded) := by
   unfold cancelTask
   simp [recorded]
 
 /-- A second cancel of a key appends no row: the cancels log stays as it was. -/
 theorem cancelTask_again (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
-    (recorded : (s.cancelOf cfg key).isSome = true) : (s.cancelTask cfg env key reason).1.cancels = s.cancels := by
+    (recorded : (s.cancelOf cfg key).isSome = true) : (s.cancelTask cfg env key reason cause).1.cancels = s.cancels := by
   rcases cancelTask_cancels cfg env s key reason with same | ⟨_, _, none_, _⟩
   · exact same
   · rw [none_] at recorded; cases recorded
 
 /-- What a cancel answers the code that asked: `recorded` once the cancels log holds the key's row. -/
 theorem cancelTask_recorded (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
-    (log : CancelsOk cfg s) (recorded : (s.cancelTask cfg env key reason).2 = .recorded) :
-    ((s.cancelTask cfg env key reason).1.cancelOf cfg key).isSome = true := by
+    (log : CancelsOk cfg s) (recorded : (s.cancelTask cfg env key reason cause).2 = .recorded) :
+    ((s.cancelTask cfg env key reason cause).1.cancelOf cfg key).isSome = true := by
   revert recorded
   unfold cancelTask
   split
@@ -151,7 +163,7 @@ theorem cancelTask_recorded (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
   · rename_i recorded _ _ _
     intro _
     rw [cancelOf_same (tellCancel_cancels cfg env _ key),
-      cancelOf_appended s log.ended key reason (by simpa using recorded)]
+      cancelOf_appended s log key reason cause (by simpa using recorded)]
     rfl
 
 /-! ## The cancel wins -/
@@ -218,19 +230,18 @@ theorem Reachable.cancel_stopped {cfg : PipelineConfig} {began : PipelineState} 
 /-! ## Final across resumes -/
 
 theorem resume_cancels (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) {taken : Bool} :
-    (s.resume cfg env appending taken).cancels = s.cancels := rfl
+    (s.resume cfg env appending taken).cancels.log = s.cancels.log := rfl
 
 /-- The rows of the cancels log grow: a step appends rows after them, or none. -/
 theorem cancelTask_grows {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (log : CancelsOk cfg s)
-    (key : Key) (reason : String) : s.cancelsOf cfg <+: (s.cancelTask cfg env key reason).1.cancelsOf cfg := by
+    (key : Key) (reason : String) : s.cancelsOf cfg <+: (s.cancelTask cfg env key reason cause).1.cancelsOf cfg := by
   rcases cancelTask_cancels cfg env s key reason with same | ⟨added, _⟩
-  · unfold cancelsOf; rw [same]; exact List.prefix_refl _
-  · unfold cancelsOf
-    rw [added, Log.changeRows_rows cfg.cancelFormat s.cancels log.ended _ (by unfold Cancels.add; split <;> simp)]
-    unfold Cancels.add
-    split
-    · exact List.prefix_refl _
-    · exact List.prefix_append _ _
+  · unfold cancelsOf cancelRows; rw [same]; exact List.prefix_refl _
+  · have eq : (s.cancelTask cfg env key reason cause).1.cancelsOf cfg
+        = ({ s with cancels := s.cancels.add cfg key reason cause } : PipelineState).cancelsOf cfg := by
+      unfold cancelsOf cancelRows; rw [added]
+    rw [eq]
+    exact cancelsOf_add_grows log key reason cause
 
 theorem cancelEach_grows {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (keys : List Key) (s : PipelineState), CancelsOk cfg s →
@@ -253,13 +264,13 @@ theorem drive_grows {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineStat
   have start : s.cancelsOf cfg = ((s.withDriver cfg env driver).withQueue cfg env
       (extend ((s.withDriver cfg env driver).queueEnv cfg env) s.queue
         (made.filter fun task => (newer s.driver.sent driver.sent).contains task.key))).cancelsOf cfg := by
-    unfold cancelsOf; rw [queued, moved]
+    unfold cancelsOf cancelRows; rw [queued, moved]
   rw [start]
   exact cancelEach_grows env _ _ ((log.same moved).same queued)
 
 theorem grown_same {cfg : PipelineConfig} {began s t : PipelineState} (grown : began.cancelsOf cfg <+: s.cancelsOf cfg)
     (eq : t.cancels = s.cancels) : began.cancelsOf cfg <+: t.cancelsOf cfg := by
-  unfold cancelsOf at *; rw [eq]; exact grown
+  unfold cancelsOf cancelRows at *; rw [eq]; exact grown
 
 /-- In every state an invocation reaches, the rows of the cancels log the invocation began with are the
 first rows of the log: a cancel recorded stays recorded. -/
@@ -381,7 +392,7 @@ theorem Marked.grown {cfg : PipelineConfig} {s t : PipelineState} (h : Marked cf
 
 theorem Marked.same {cfg : PipelineConfig} {s t : PipelineState} (h : Marked cfg s) (running : t.queue.running = s.queue.running)
     (cancels : t.cancels = s.cancels) : Marked cfg t :=
-  h.grown running (by unfold cancelsOf; rw [cancels]; exact List.prefix_refl _)
+  h.grown running (by unfold cancelsOf cancelRows; rw [cancels]; exact List.prefix_refl _)
 
 /-- A call of the queue that moves its tasks (`Moved`), from a queue that holds no queued task marked. -/
 theorem Marked.withQueue {cfg : PipelineConfig} {s : PipelineState} (h : Marked cfg s) (env : PipelineEnv) {q : QueueState}
@@ -407,7 +418,7 @@ theorem Marked.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : Marked
 /-- A cancel of the run: the queue is told only of a key whose row the cancels log holds. -/
 theorem Marked.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : Marked cfg s) (log : CancelsOk cfg s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv) (key : Key) (reason : String) :
-    Marked cfg (s.cancelTask cfg env key reason).1 := by
+    Marked cfg (s.cancelTask cfg env key reason cause).1 := by
   unfold PipelineState.cancelTask
   split
   · rename_i recorded
@@ -419,20 +430,13 @@ theorem Marked.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : Marked
   split
   · exact h
   · rename_i recorded _ _ _
-    have grown : s.cancelsOf cfg <+:
-        ({ s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) } : PipelineState).cancelsOf cfg := by
-      unfold cancelsOf
-      rw [Log.changeRows_rows cfg.cancelFormat s.cancels log.ended _ (by unfold Cancels.add; split <;> simp)]
-      unfold Cancels.add
-      split
-      · exact List.prefix_refl _
-      · exact List.prefix_append _ _
-    have appended : Marked cfg ({ s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) }
-        : PipelineState) := h.grown (t := { s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) })
+    have grown := cancelsOf_add_grows log key reason cause
+    have appended : Marked cfg ({ s with cancels := s.cancels.add cfg key reason cause }
+        : PipelineState) := h.grown (t := { s with cancels := s.cancels.add cfg key reason cause })
       rfl grown
-    have row : (({ s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) } : PipelineState).cancelOf
+    have row : (({ s with cancels := s.cancels.add cfg key reason cause } : PipelineState).cancelOf
         cfg key).isSome = true := by
-      rw [cancelOf_appended s log.ended key reason (by simpa using recorded)]; rfl
+      rw [cancelOf_appended s log key reason cause (by simpa using recorded)]; rfl
     exact appended.tellCancel env reached row
 
 theorem Marked.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
@@ -529,7 +533,7 @@ theorem tellCancel_stopping (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
 /-- A cancel while the run stops appends no row, and the run stays stopping. -/
 theorem cancelTask_stopped (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String)
     (stopping : s.stopping = true) :
-    (s.cancelTask cfg env key reason).1.cancels = s.cancels ∧ (s.cancelTask cfg env key reason).1.stopping = true := by
+    (s.cancelTask cfg env key reason cause).1.cancels = s.cancels ∧ (s.cancelTask cfg env key reason cause).1.stopping = true := by
   refine ⟨(cancelTask_stopping cfg env s key reason stopping).1, ?_⟩
   rw [← stopping]
   exact cancelTask_induct (·.stopping = s.stopping) rfl fun c => tellCancel_stopping cfg env _ key
@@ -625,7 +629,7 @@ theorem tellCancel_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
   · exact withQueue_sameStop cfg env _ _
 
 theorem cancelTask_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    SameStop s (s.cancelTask cfg env key reason).1 :=
+    SameStop s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (SameStop s) (.refl s) fun c => tellCancel_sameStop cfg env { s with cancels := c } key
 
 theorem cancelEach_sameStop (cfg : PipelineConfig) (env : PipelineEnv) :

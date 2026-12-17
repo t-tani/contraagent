@@ -2,6 +2,10 @@
 `tests/test_run_format.py` holds the monitor to reading. It is written once and kept as it
 is; a new format gets a fixture of its own beside it.
 
+Its cancels log holds a cancel of each cause: flow code cancels the fetch of a fourth unit
+(`flow`), and the failed review of `gamma` closes the group of its second look, still queued
+after it (`redone`).
+
     uv run python tests/fixtures/runs/make_v2.py
 
 The run's working directory becomes `/work/review`, this script's directory (where the
@@ -56,12 +60,28 @@ def summary(reviews: list[Review]) -> int:
     return sum(len(r.findings) for r in reviews)
 
 
+async def checked(unit: str, path: str) -> Review:
+    """The review of `unit`, and a second look queued after it in one group: a review that fails
+    closes the group, which cancels the second look."""
+    first = review(unit, ReviewParams(path=path))
+
+    async def second_look() -> None:
+        await review.options(key=f"review-{unit}-again", after=[first], cancellable=True)(unit, ReviewParams(path=path))
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(second_look())
+        reviewed = await first
+    return reviewed
+
+
 async def flow(units: list[str]):
+    spare = fetch("delta")
+    spare.cancel("three units are enough")
     paths = await asyncio.gather(*[fetch(u) for u in units])
     reviews = []
     for unit, path in zip(units, paths, strict=True):
         try:
-            reviews.append(await review(unit, ReviewParams(path=path)))
+            reviews.append(await checked(unit, path))
         except Exception:
             continue
     return await summary(reviews=reviews)

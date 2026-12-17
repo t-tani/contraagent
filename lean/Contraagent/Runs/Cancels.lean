@@ -4,25 +4,54 @@ import Contraagent.Runs.Files
 # The cancels of a run
 
 What `src/contraagent/_internal/runs/cancels.py` keeps: the cancels log of a run (`cancels.jsonl`),
-a row for each task flow code cancelled, with the task's key and the reason of the cancel. Flow code
-cancels a task through what its task call returned (`Pending.cancel(reason)`), and the flow driver
-cancels a `Task.cancellable` task that no flow call waits for any more, with the reason `unawaited`
-(`Dispatch/Flow.lean`'s `cancelUnwaited`). The run appends the cancel's row before it tells the queue,
-and reads the log as each result comes and as a resume begins: a cancel is a fact of the run, which
-holds in the invocation that made it and in every later one (`Pipeline/Pipeline.lean`'s `cancelTask`).
+a row for each task the run cancelled, with the task's key, the reason of the cancel and its cause.
+Flow code cancels a task through what its task call returned (`Pending.cancel(reason)`), and the flow
+driver cancels a `Task.cancellable` task that no flow call waits for any more, with the reason
+`unawaited` (`Dispatch/Flow.lean`'s `cancelUnwaited`). The run appends the cancel's row before it
+tells the queue (`Pipeline/Pipeline.lean`'s `cancelTask`).
 
-The log keeps one row of a key at most: the run appends none for a key the log has a row of, so a
-second cancel of a task adds nothing. A reader takes a key's first row (`reasonOf`).
+The cause of a cancel (`CancelCause`) is `flow` when flow code chose it, every `Pending.cancel`
+among them, and `redone` when a result that a resume redoes led to it: a deferred, failed or partial
+result, the result of a task declared `rerun_on_resume`, or a cancel of this cause, whose task a
+resume runs again. A cancel of cause `flow` is a fact of the run, which holds in the invocation that
+made it and in every later one; one of cause `redone` holds in the invocation that made it only, for
+what led to it may not come again. So the rows in force in an invocation
+(`inForce`) are the rows of cause `flow` of the invocations before it, which a resume reads as it
+begins (`kept`), and every row the invocation appended.
+
+The run appends a row only for a key no row in force has (`add`): a second cancel of a task in force
+adds nothing. A reader takes a key's first row in force (`reasonOf`).
 
 Left out: the time of a row, and the JSON of its line.
 -/
 
 namespace Contraagent
 
-/-- A row of the cancels log (`CancelRow`): the key of the task cancelled, and why. -/
+/-- Why the run made a cancel (`CAUSES`): flow code chose it, or a result that a resume redoes led
+to it. -/
+inductive CancelCause where
+  /-- Flow code chose it: every `Pending.cancel`, and an `unawaited` cancel that no result a resume
+  redoes led to. -/
+  | flow
+  /-- A result that a resume redoes led to it: a deferred, failed or partial result, the result of a
+  task declared `rerun_on_resume`, or a cancel of this cause, reached a flow call that created the
+  task or waited for it (`FlowDriver._redone_led`). -/
+  | redone
+  deriving DecidableEq, Repr
+
+/-- The name a row of the cancels log gives a cause (`cause`, `FLOW`, `REDONE`). -/
+def CancelCause.name : CancelCause → String
+  | .flow => "flow"
+  | .redone => "redone"
+
+/-- Every cause, in the order of `CAUSES`. -/
+def CancelCause.all : List CancelCause := [.flow, .redone]
+
+/-- A row of the cancels log (`CancelRow`): the key of the task cancelled, why, and the cause. -/
 structure CancelRow where
   key : String
   reason : String
+  cause : CancelCause := .flow
   deriving DecidableEq, Repr
 
 /-- The reason of a cancel that flow code did not ask for: the flow driver cancelled a
@@ -31,15 +60,26 @@ def unawaitedReason : String := "unawaited"
 
 namespace Cancels
 
-/-- The reason the cancels log gives of `key` (`reason_of`): that of the first row of the key;
-`none` when no row has the key, and the task of the key is not cancelled. -/
+/-- The rows of flow code's cancels (`kept`): those a resume reads as in force as an invocation
+begins, of every invocation before it. -/
+def kept (rows : List CancelRow) : List CancelRow :=
+  rows.filter (·.cause == .flow)
+
+/-- The rows in force in an invocation that began with the first `began` rows of the log
+(`_Wiring._cancels`): of those, flow code's (`kept`); and every row the invocation appended. -/
+def inForce (began : Nat) (rows : List CancelRow) : List CancelRow :=
+  kept (rows.take began) ++ rows.drop began
+
+/-- The reason the rows give of `key` (`kept`, `_Wiring.cancel_of`): that of the first row of the
+key; `none` when no row has the key, and the task of the key is not cancelled. -/
 def reasonOf (rows : List CancelRow) (key : String) : Option String :=
   (rows.find? (·.key == key)).map (·.reason)
 
-/-- The log's rows with the row of a cancel of `key` for `reason` (`append`): appended when no row
-has the key, and none appended when one has. -/
-def add (key reason : String) (rows : List CancelRow) : List CancelRow :=
-  if (reasonOf rows key).isSome then rows else rows ++ [{ key := key, reason := reason }]
+/-- The log's rows with the row of a cancel of `key` for `reason`, of `cause`, in an invocation that
+began with the first `began` rows (`append`): appended when no row in force has the key, and none
+appended when one has. -/
+def add (began : Nat) (key reason : String) (cause : CancelCause) (rows : List CancelRow) : List CancelRow :=
+  if (reasonOf (inForce began rows) key).isSome then rows else rows ++ [{ key := key, reason := reason, cause := cause }]
 
 end Cancels
 

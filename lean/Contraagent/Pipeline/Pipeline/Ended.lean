@@ -32,6 +32,8 @@ current invocation do not collide.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 /-- What a log says of the order of its events, the part of it below any events says. -/
 theorem QueuedFirst.suffix : ∀ {log : List QueueEvent}, QueuedFirst log → ∀ {part : List QueueEvent}, part <:+ log →
     QueuedFirst part
@@ -205,8 +207,8 @@ theorem EndedClosed.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : E
 
 theorem EndedClosed.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : EndedClosed cfg s)
     (ended : s.LogsEnded) (env : PipelineEnv) (key : Key) (reason : String) {fin : List QueueEvent}
-    (final : (s.cancelTask cfg env key reason).1.queue.log <:+ fin) (first : QueuedFirst fin)
-    (once : ∀ key, queuedOf key fin ≤ 1) : EndedClosed cfg (s.cancelTask cfg env key reason).1 := by
+    (final : (s.cancelTask cfg env key reason cause).1.queue.log <:+ fin) (first : QueuedFirst fin)
+    (once : ∀ key, queuedOf key fin ≤ 1) : EndedClosed cfg (s.cancelTask cfg env key reason cause).1 := by
   revert final
   exact cancelTask_induct (fun t => t.queue.log <:+ fin → EndedClosed cfg t) (fun _ => h) fun c final =>
     EndedClosed.tellCancel (s := { s with cancels := c }) h (ended.same rfl rfl) env key final first once

@@ -19,7 +19,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch round, marked when the round's cost was not known; what the rows charge, which reservations no charge settles, and what a resume appends of them; what launches cost together when some reported no cost (`CostTotal`) |
 | `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, the fingerprint a life began with, a life that begins as a carry of the one before it and the life each carried row came from, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number; the rows of the deadlines, each the time of a flow call's deadline, and the time a reader reads of them |
-| `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason, one row of a key at most, and the reason a reader reads of a key |
+| `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason and its cause, flow code's choice or a result that a resume redoes, the rows in force in an invocation, those of flow code's cancels of the invocations before it and every row it appended, one row of a key in force at most, and the reason a reader reads of a key |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
@@ -32,10 +32,10 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Routing/Plan.lean` | `routing/plan.py` | the caps of money that refuse a route before anything launches: on which credential of the route, its own or a pool's member, and why, given the kind's `max_spend_usd` and `max_budget_usd`, the run spend cap, and what the route's backend says of each credential |
 | `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; when it ends with the stop `asked`; when a cancel of the task or the stop of the run ends it; and whether a fresh attempt follows, or the attempt goes on once its answer came |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
-| `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, and what the run's end stops, in which order |
+| `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, what a restart that a Python task asks for does, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
 | `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; whether a task that starts carries the current life of its emitted rows into the life it begins (`carries`), and the rows the run appends as it begins it; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions; and when a resume starts a task whose in-flight marker holds a launch on a worker that an earlier invocation lost (`resumeStart`) |
-| `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; and the task it gives the queue for a task it holds |
+| `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; of a call with `once`, whether it gives the task the flow created under its key; and the task it gives the queue for a task it holds |
 | `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap, the cancels log and the journal: a cancel of a task, its row before the queue is told, and the cancel the driver gets in place of the task's result; the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows and questions, the answer it sends at once to a question nothing reads, the answers of flow code, which it sends to the notices log of the life that asked or records as refused, the wake of the task that waits for an answer as the answer is appended, and the answers with no value it sends to the questions the waiting tasks wait for once the flow is quiescent and only answers may let a task start; which life of a task's emitted rows it begins, as a carry of the cut life or not, ends, counts and names in a journal row, what it carried of each key and how it marks a carried row for an `Arrivals`, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, the charges of the reservations it finds unsettled in the spend log, and the rows it writes of the attempts of cancelled tasks that the end cut; and the first invocation of a run that resumes from another (`resume_from`), which takes over its records as that resume reads them |
 | `Contraagent/Pipeline/Pipeline/Promises.lean` | `pipeline/pipeline.py` | what flow code may rely on: each promise a run makes to flow code as one theorem, proved from the theorems of the other files, and what the promises assume of the outside |
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
@@ -576,15 +576,23 @@ The round that goes on is a run of the attempt that `continued` is given: its ch
 code makes as of any round of the attempt's walk on its route, are outside the description (below).
 
 `Contraagent/Execution/Services/Once.lean` proves, of a run's services, that in
-every state the run reaches, `services.jsonl` shows at most one start that went well
-for each claim name (`Reachable.started_once`); that a service whose start raised
-fails each task that claims its name, and starts nothing, until the cool-off has
-passed (`acquire_resting`); that a task starts no service once the run's end closed
-them (`hold_closed`); and that the run's end leaves no service up
-(`close_none_up`). `Contraagent/Execution/Services/Order.lean` proves that the run's
-end stops the services in the reverse order of their starts: the stops it writes,
-the latest first, are the starts that went well, the earliest first
-(`Reachable.close_reverse`).
+every state the run reaches, the service a claim name stands for runs once at a time:
+`services.jsonl` shows as many stops of the name as starts that went well, and one start
+more exactly while the service is up (`Reachable.one_at_a_time`); that a service whose
+start raised fails each task that claims its name, and starts nothing, until the cool-off
+has passed (`acquire_resting`); that a task starts no service once the run's end closed
+them (`hold_closed`); and that the run's end leaves no service up (`close_none_up`), with a
+stop for each start that went well, a restart's too (`Reachable.close_stops_each`).
+`Contraagent/Execution/Services/Order.lean` proves that the run's end stops the services in
+the reverse order of their starts: the stops it writes, the latest first, are the services
+the log shows up, the earliest started first, a restart counting as a start
+(`Reachable.close_reverse`). `Contraagent/Execution/Services/Restart.lean` proves what a
+restart (`restart_service`) does: while the run is not ending, it stops the service when it
+is up, before it starts it again as the latest started, and answers the address its start
+gave (`restart_gave`), whether the service rested or not; a start that raises fails the
+restart and leaves the service down and resting (`restart_raised`); a name that stands for
+no service and a run that is ending change nothing (`restart_noService`, `restart_ending`);
+and the run's end stops the service a restart started (`Reachable.restart_ends_with_run`).
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
 exactly when its key's last row is ok and not `partial`, holds the fingerprint the task
@@ -862,6 +870,17 @@ run one after the other. `Contraagent/Pipeline/Graph/Nodes.lean` proves that a t
 graph takes adds the task it holds for the call to its tasks, and one it refuses adds none
 (`addTask_nodes`).
 
+`Contraagent/Pipeline/Graph/Once.lean` proves what a call with `once` does (`addOnce`). A call
+whose key names a task the graph holds gives that task for the same call and leaves the graph as
+it was (`addOnce_found`), and is refused for another call (`addOnce_other`). In a graph a flow
+builds, each key the graph counts tasks under has its first task under the key itself
+(`Built.basesOk`), so a call with `once` that finds no task of its key creates it under the key
+itself; and a second call with `once` of the same call, from any flow call, gives the task the
+first one gave and leaves the graph as it was (`Built.addOnce_again`): two such calls make one
+task, which the queue is given once. The run's description takes only the task calls without
+`once`: a call with `once` that gives a task or is refused changes nothing, and one that creates
+its task is a task call.
+
 `Contraagent/Pipeline/Pipeline/Components.lean` proves that every state a run reaches
 (`PipelineState.Reachable`) is made of states its parts reach: a queue that the queue's
 description reaches within the current invocation, a driver that the driver's description
@@ -1125,9 +1144,9 @@ reported after the row (`Reachable.cancel_wins`), and of any other key none is
 task's end, and from then on the queue holds no task of the key; under the runner's promise that it
 returns a task's outcome only once every process of its launch stopped (`RunnerStops`, which the
 promise of one live attempt of a key rests on too), no process of the task runs then
-(`Reachable.cancel_stopped`). A cancel recorded stays recorded with its reason in every later
-state of the run, across resumes (`Reachable.cancel_kept`, `resume_cancels`); a second cancel of a
-key appends no row (`cancelTask_again`). Every running task the queue marked as cancelled has its
+(`Reachable.cancel_stopped`). A cancel in force stays in force with its reason in every later
+state of the invocation (`Reachable.cancel_kept`); the resume keeps the log (`resume_cancels`); a
+second cancel of a key in force appends no row (`cancelTask_again`). Every running task the queue marked as cancelled has its
 key's row (`Reachable.marked_recorded`). While the run stops (`stop`, until the next resume), a cancel appends
 no row and tells the queue nothing new (`cancelTask_stopping`), and so does every call of the driver
 the teardown makes, the end and the close of the flow calls included (`drive_stopped`). So in every
@@ -1162,6 +1181,20 @@ with the count of its complete rows (`resume_cut_recorded`). From then on the ke
 gives from its record, its rows and then its cancel. When the row or the close cannot be written,
 the resume stops with an error before it starts any task or gives flow code anything: every
 invocation a resume began, began after they were written (`Reachable.began_cut_written`).
+
+`Contraagent/Pipeline/Pipeline/CancelCauses.lean` proves what a resume makes of a cancel, by the cause its
+row names. Flow code's cancel (`Pending.cancel`) records the cause `flow`, and the driver's cancel of a
+task no flow call waits for any more the cause the outside answers (`cancelTask_cause`): the description
+of the driver leaves out what reached a flow call, which decides whether a result that a resume redoes,
+a deferral or a failure among them, led to the cancel.
+Of a key whose first row in force is of cause `flow`, the next invocation records the same cancel with
+the same reason (`flow_cancel_kept`), and an invocation keeps the cause of a cancel in force as it began
+(`Reachable.cause_kept`). Of a key whose first row in force is of cause `redone`, the next invocation
+records no cancel, and does not give the task from its record as cancelled (`redone_cancel_lifted`):
+the resume runs the task again, unless its own rule skips it. `Runs/Cancels/Once.lean` proves the
+reader's part: the rows in force as an invocation begins are flow code's (`inForce_length`), and of the
+first row in force of a key, one of cause `flow` stays in force and one of cause `redone` does not
+(`reasonOf_kept_flow`, `reasonOf_kept_redone`).
 
 `Contraagent/Pipeline/Pipeline/Unstarted.lean` proves that a cancel is final across resumes. In an
 invocation whose cancels log records, as it began, the cancel of a key, the run cancels the key's task
@@ -1694,9 +1727,9 @@ these promises (`import Contraagent`), as
 - A run that resumes from another takes over its records, each as a resume of it reads it: the rows
   its journal reads, with each key's last row, its place and the keys whose attempts the end cut,
   whose markers it keeps; the notices logs, the emitted rows logs, the spend log, so that the run
-  spend cap counts what every run of the chain spent, the arrivals log, the cancels log and the
-  deadlines log. It records no row of the cut attempt of a cancelled task, which it runs again
-  (`taken_over`).
+  spend cap counts what every run of the chain spent, the arrivals log, the cancels log, whole, with
+  the rows in force as a resume reads them, and the deadlines log. It records no row of the cut
+  attempt of a cancelled task, which it runs again (`taken_over`).
 - A task a run that resumes from another skips gets the result the key's last row in the earlier
   run's journal gives, a row of an attempt that ended ok or of the attempt a recorded cancel ended
   (`taken_result_final`).
@@ -1724,10 +1757,20 @@ these promises (`import Contraagent`), as
   reason (`cancel_wins`).
 - Flow code gets a task's result, the cancel included, only once the queue ended the task and, under
   `RunnerStops`, no process of it runs (`cancel_stopped`).
-- A cancel recorded before an invocation began keeps its reason, its task never starts, and flow code
+- A cancel's row names the cause it was made of: `flow` for flow code's `Pending.cancel`, the
+  outside's answer for the cancel of a task no flow call waits for any more (`cancel_cause`).
+- A cancel in force as an invocation began keeps its reason, its task never starts, and flow code
   gets the cancel (`cancel_final`).
+- A cancel of flow code's is in force, with its reason and its cause, as the next invocation begins,
+  a resume's or the first of a run that resumes from the run, and so in every later invocation of the
+  chain (`cancel_flow_kept`).
+- A cancel that a result a resume redoes led to is in force no more as the next invocation begins, a
+  resume's or the first of a run that resumes from the run, and the task is not given from its record
+  as cancelled (`cancel_redone_lifted`).
 - While the run stops, the cancels log stays as the stop found it: the teardown records no cancel
   (`stopped_no_cancel`).
+- Two task calls with `once` of one key and the same call, from any flow calls, give one task
+  (`once_one_task`).
 - An `Arrivals` gives its items, of every kind, in the order the arrivals log records, and while it
   follows the record of a resume it gives the record's items in that order (`arrivals_recorded`).
 - An `Arrivals` that follows its record can always take the record's next item, or waits for its
@@ -2329,8 +2372,8 @@ the Python package:
   the answers and what `on_change` is told are compared (`Conformance/Quota.lean`,
   `tests/lean/rests_scenarios.py`, 40 scenarios in
   `tests/lean/rests_scenarios.jsonl`). A scenario of the services is
-  the claim names that stand for one, the cool-off, and a list of tasks and ends of
-  the run, each with the clock's reading and what the start or the stop of each
+  the claim names that stand for one, the cool-off, and a list of tasks, restarts and
+  ends of the run, each with the clock's reading and what the start or the stop of each
   service does then; the answers and the lines of `services.jsonl` are compared
   (`Conformance/Services.lean`, `tests/lean/services_scenarios.py`, 40 scenarios
   in `tests/lean/services_scenarios.jsonl`). A scenario of attempts is a failover
@@ -2449,8 +2492,11 @@ person or flow code sends, and each take; each emitted row; each reservation and
 run spend cap; each cancel of flow code, with its reason and what it answered; the stop of the run;
 and each resume, with the markers that do not read. After each step it reads what
 the run's files hold, as the code's readers read them: the rows each log gained, the markers
-written and removed, and what the run spent and holds under its cap. Its hooks wrap methods of
-the code, do what those do, and are in place only while a recorder is entered. `lake exe
+written and removed, and what the run spent and holds under its cap. The steps flow code observes
+(a task call, a notice, a cancel, a deadline, a give, a read of an `Arrivals`, the stop and a
+resume) the code makes at points of its own (`dispatch/steps.py`), which the recorder watches as
+`contraagent.testing.RunSteps` does; its other hooks wrap methods of the code, do what those do, and
+are in place only while a recorder is entered. `lake exe
 contraagent-lean pipeline` plays the steps on `PipelineState` through the functions `Reachable`
 uses (`Conformance/Pipeline.lean`), and reports after each step the same, with the premises of
 `Reachable` that the step does not meet; and as each invocation ends, the rows of every log, the

@@ -89,6 +89,8 @@ the current invocation, and for `Invocations.skipped_life` in the earlier ones, 
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 namespace PipelineState
 
 /-! ## Once -/
@@ -543,7 +545,7 @@ theorem NotesStep.tellCancel {cfg : PipelineConfig} (env : PipelineEnv) {s : Pip
   · exact NotesStep.withQueue env ended _
 
 theorem NotesStep.cancelTask {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (ended : s.LogsEnded)
-    (key : Key) (reason : String) : NotesStep cfg s (s.cancelTask cfg env key reason).1 :=
+    (key : Key) (reason : String) : NotesStep cfg s (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (NotesStep cfg s ·) (NotesStep.refl cfg s) fun c =>
     (NotesStep.same (s := s) (t := { s with cancels := c }) rfl rfl).trans
       (NotesStep.tellCancel (s := { s with cancels := c }) env (ended.same rfl rfl) key)
@@ -1059,7 +1061,7 @@ theorem Unplaced.tellCancel {s : PipelineState} (h : Unplaced s) (ended : s.Logs
   · exact queued
 
 theorem Unplaced.cancelTask {s : PipelineState} (h : Unplaced s) (ended : s.LogsEnded) (cfg : PipelineConfig)
-    (env : PipelineEnv) (key : Key) (reason : String) : Unplaced (s.cancelTask cfg env key reason).1 :=
+    (env : PipelineEnv) (key : Key) (reason : String) : Unplaced (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (Unplaced ·) h fun c =>
     Unplaced.tellCancel (s := { s with cancels := c }) (h.same rfl rfl) (ended.same rfl rfl) cfg env key
 
@@ -1280,7 +1282,7 @@ theorem InOrder.tellCancel {s : PipelineState} (h : InOrder s) (cfg : PipelineCo
   · exact h.withQueue cfg env _
 
 theorem InOrder.cancelTask {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (env : PipelineEnv)
-    (key : Key) (reason : String) : InOrder (s.cancelTask cfg env key reason).1 :=
+    (key : Key) (reason : String) : InOrder (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (InOrder ·) h fun c => InOrder.tellCancel (s := { s with cancels := c }) (h.same rfl) cfg env key
 
 theorem InOrder.cancelOne {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (env : PipelineEnv)

@@ -1,5 +1,7 @@
 import Contraagent.Pipeline.Pipeline.Outcomes
 import Contraagent.Pipeline.Pipeline.Unstarted
+import Contraagent.Pipeline.Pipeline.CancelCauses
+import Contraagent.Pipeline.Graph.Once
 import Contraagent.Pipeline.Pipeline.Carry
 import Contraagent.Backends.Launch.Reported
 import Contraagent.Runs.Spend.Total
@@ -39,8 +41,13 @@ The promises:
   (`notice_outcomes_resumed`, `notice_resent`).
 - A cancel is recorded before the queue is told (`cancel_recorded_first`); flow code gets the
   cancel with its reason in place of the task's result (`cancel_wins`), only once the task's
-  processes stopped (`cancel_stopped`); a recorded cancel is final across resumes
-  (`cancel_final`); and once the run stops, it records no cancel (`stopped_no_cancel`).
+  processes stopped (`cancel_stopped`); a cancel's row names the cause it was made of
+  (`cancel_cause`); a cancel in force as an invocation began is final (`cancel_final`), which a
+  cancel of flow code's is in every later invocation, of the run and of each run that resumes from
+  it (`cancel_flow_kept`), and one that a result a resume redoes led to in none
+  (`cancel_redone_lifted`); and once the run stops, it records no cancel (`stopped_no_cancel`).
+- A task call with `once` creates the task of its key once: a second such call of the same call,
+  from any flow call, gives the task the first gave (`once_one_task`).
 - What an `Arrivals` gives flow code, the rows, the results, the questions, the deadlines and the
   outcomes of notices, is recorded in one order, and a resume that follows the record gives it in
   that order (`arrivals_recorded`): it can always take the record's next item, or waits for the
@@ -182,6 +189,8 @@ last append of each log (`CutWrites`).
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 /-! ## What the promises assume of the outside -/
 
 /-- The ids `uuid4` makes for the tasks of one invocation's task calls do not collide. -/
@@ -290,8 +299,9 @@ of it reached the disk, and of them each key's last row, its place and the keys 
 end cut, of which it keeps the markers; each key's notices log, closed; each key's emitted rows log,
 its line ended; the spend log, with a charge of each reservation that the earlier run's end left
 unsettled, and the run spend cap over it, which counts what the log charges, every run of the chain
-included; the arrivals log and the records it gives each `Arrivals`; the cancels log and the keys
-whose cancel it gives from the record; and the deadlines log and the times it gives the deadlines
+included; the arrivals log and the records it gives each `Arrivals`; the cancels log, whole, the rows
+in force, and the keys whose cancel it gives from the record (`cancel_flow_kept`,
+`cancel_redone_lifted`); and the deadlines log and the times it gives the deadlines
 made again. It records no row of the cut attempt of a cancelled task, which the earlier run's resume
 would (`cutCancels`): that task is one whose attempt the end cut, which it runs again, and the
 cancels log cancels it as it is queued. The run's deadline counted from
@@ -315,13 +325,14 @@ theorem taken_over {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
           = ended.emittedOf cfg key ++ cutRow cfg.emittedFormat env.emittedCut key)
       ∧ (ended.resume cfg env appending true).arrivals = (ended.resume cfg env appending).arrivals
       ∧ (ended.resume cfg env appending true).records = (ended.resume cfg env appending).records
-      ∧ (ended.resume cfg env appending true).cancelsOf cfg = ended.cancelsOf cfg
+      ∧ (ended.resume cfg env appending true).cancelRows cfg = ended.cancelRows cfg
+      ∧ (ended.resume cfg env appending true).cancelsOf cfg = (ended.resume cfg env appending).cancelsOf cfg
       ∧ (ended.resume cfg env appending true).replays = (ended.resume cfg env appending).replays
       ∧ (ended.resume cfg env appending true).deadlines = (ended.resume cfg env appending).deadlines
       ∧ (ended.resume cfg env appending true).deadlineRecords = (ended.resume cfg env appending).deadlineRecords
       ∧ (ended.resume cfg env appending true).spendOf cfg = (ended.resume cfg env appending).spendOf cfg
       ∧ (ended.resume cfg env appending true).runSpend = (ended.resume cfg env appending).runSpend := by
-  refine ⟨?_, rfl, rfl, rfl, rfl, fun _ => rfl, fun key => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, rfl, rfl, rfl, rfl, fun _ => rfl, fun key => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · rw [resume_rows cfg env ended appending (taken := true)]
     simp [cutsOf]
   · rw [resume_emittedOf cfg env appending ended key (h.logsEnded.2 key) cut.2.1]
@@ -504,7 +515,7 @@ theorem cancel_recorded_first {cfg : PipelineConfig} {began : PipelineState} {id
     (h : Reachable cfg began ids s) :
     (∀ e ∈ s.queue.running, e.cancelled = true → (s.cancelOf cfg e.task.key).isSome = true)
       ∧ ∀ env key reason, s.late cfg env key = false → s.cancelOf cfg key = none → s.stopping = false →
-          env.cancelFails key = true → s.cancelTask cfg env key reason = (s, .failed) :=
+          env.cancelFails key = true → s.cancelTask cfg env key reason cause = (s, .failed) :=
   ⟨h.marked_recorded, fun env key reason held none_ going fails =>
     cancelTask_failed cfg env s key reason held none_ going fails⟩
 /-- info: 'Contraagent.PipelineState.Promises.cancel_recorded_first' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -538,8 +549,9 @@ theorem cancel_stopped {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
 #guard_msgs in
 #print axioms cancel_stopped
 
-/-- A cancel is final across resumes. Of a key whose cancel the cancels log recorded as the invocation
-began, in every state of the invocation: the log records it with the same reason
+/-- A cancel in force as an invocation began is final. Of a key whose cancel was in force as the
+invocation began, of cause `flow` (`flow_cancel_kept`), in every state of the invocation: the log
+records it with the same reason
 (`Reachable.cancel_kept`), the queue's log tells of no start of a task of the key, the queue holds no
 task of the key (`Reachable.cancelled_unstarted`), and every result of the key that the driver keeps
 or gave flow code is the cancel with that reason (`Reachable.cancel_wins`). -/
@@ -557,6 +569,53 @@ theorem cancel_final {cfg : PipelineConfig} {began : PipelineState} {ids : List 
 #guard_msgs in
 #print axioms cancel_final
 
+/-- A cancel's row names the cause it was made of. In every state of an invocation, a cancel of a key
+that has no cancel in force, which records its row, records it as the key's first row in force, of
+the cause it was made of: `flow` for flow code's through what its task call returned
+(`Pending.cancel`), and the outside's answer for the driver's of a task no flow call waits for any more
+(`PipelineEnv.unawaitedCause`) (`cancelTask_cause`). -/
+theorem cancel_cause {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) (env : PipelineEnv) (key : Key) (reason : String)
+    (none_ : s.cancelOf cfg key = none) (recorded : (s.cancelTask cfg env key reason cause).2 = .recorded) :
+    Cancels.causeOf ((s.cancelTask cfg env key reason cause).1.cancelsOf cfg) key = some cause :=
+  cancelTask_cause h.cancelsOk env key reason cause none_ recorded
+/-- info: 'Contraagent.PipelineState.Promises.cancel_cause' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms cancel_cause
+
+/-- A cancel of flow code's holds in every later invocation, of the run and of each run that resumes
+from it. Of a key whose first row in force in the state `ended` is of cause `flow`, the cancel in
+force as the next invocation begins, a resume's or the first of a new run that resumes from the run
+(`taken`, which copies the cancels log whole), is that one, with its reason, and its first row in
+force is of cause `flow` again (`flow_cancel_kept`, `flow_cause_kept`). In that invocation
+`cancel_final` holds of it, the cause stays (`Reachable.cause_kept`), and at its end this promise
+holds again: the task does not run again in any run of the chain. -/
+theorem cancel_flow_kept {cfg : PipelineConfig} {ended : PipelineState} {key : Key}
+    (flow : Cancels.causeOf (ended.cancelsOf cfg) key = some .flow) (env : PipelineEnv)
+    (appending : Option TaskResult) (taken : Bool) :
+    (ended.resume cfg env appending taken).cancelOf cfg key = ended.cancelOf cfg key
+      ∧ Cancels.causeOf ((ended.resume cfg env appending taken).cancelsOf cfg) key = some .flow :=
+  ⟨flow_cancel_kept ended flow env appending taken, flow_cause_kept ended flow env appending taken⟩
+/-- info: 'Contraagent.PipelineState.Promises.cancel_flow_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms cancel_flow_kept
+
+/-- A cancel that a result a resume redoes led to holds in its invocation only. Of a key whose first
+row in force in a state `ended` that an invocation reaches is of cause `redone`, as the next
+invocation begins, a resume's or the first of a new run that resumes from the run (`taken`): no cancel
+of the key is in force, and the run does not give the task from its record as cancelled
+(`cancelReplays`), so the task runs again unless the resume's own rule skips it
+(`redone_cancel_lifted`). -/
+theorem cancel_redone_lifted {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {ended : PipelineState}
+    (h : Reachable cfg began ids ended) {key : Key} (redone : Cancels.causeOf (ended.cancelsOf cfg) key = some .redone)
+    (env : PipelineEnv) (appending : Option TaskResult) (taken : Bool) :
+    (ended.resume cfg env appending taken).cancelOf cfg key = none
+      ∧ (ended.resume cfg env appending taken).cancelReplays cfg key = false :=
+  redone_cancel_lifted h redone env appending taken
+/-- info: 'Contraagent.PipelineState.Promises.cancel_redone_lifted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms cancel_redone_lifted
+
 /-- Once the run stops, it records no cancel. In every state of an invocation in which the run is
 stopping, the cancels log is the log as the step that stopped the run found it
 (`Reachable.stopped_cancels`): what the teardown stops is no cancel, and the next resume runs it
@@ -567,6 +626,22 @@ theorem stopped_no_cancel {cfg : PipelineConfig} {began : PipelineState} {ids : 
 /-- info: 'Contraagent.PipelineState.Promises.stopped_no_cancel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms stopped_no_cancel
+
+/-! ## A task call with `once` -/
+
+/-- A task call with `once` creates the task of its key once. In every state of an invocation, a call
+with `once` that the graph takes, and a second one of the same call from any flow call, give the same
+task, and the second leaves the graph as the first left it (`Built.addOnce_again`): the two calls make
+one task, which the queue is given once. -/
+theorem once_one_task {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) {decl : Declaration} {unit : String} {asked : Option Key} {after : List Key}
+    {call : FlowCallId} {params : String} {t : GraphState} {node : GraphNode}
+    (first : addOnce s.graph decl unit asked after call params = (t, .ok node)) (again : FlowCallId) :
+    addOnce t decl unit asked after again params = (t, .ok node) :=
+  h.components.graph.addOnce_again first again
+/-- info: 'Contraagent.PipelineState.Promises.once_one_task' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms once_one_task
 
 /-! ## One recorded order -/
 

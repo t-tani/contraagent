@@ -2533,6 +2533,11 @@ export type components = {
              */
             cancelled?: string;
             /**
+             * Cancelled Cause
+             * @description the cause of that cancel (`cancels.jsonl`): `flow`, flow code chose it, and it holds in every later invocation; `redone`, a result that a resume redoes led to it (a deferral, a failure), it held in its invocation only, and a resume runs the task again; null when it was not cancelled
+             */
+            cancelled_cause?: ("flow" | "redone") | null;
+            /**
              * Rerun
              * @description why a resume ran it again although an earlier attempt of the run had finished it (its outside state changed, ...), from its last journal row; empty when no earlier attempt had
              * @default
@@ -3053,7 +3058,7 @@ export type components = {
              * Stop Cause
              * @description why it stopped; null while it is up
              */
-            stop_cause?: ("run_end" | "interrupted") | null;
+            stop_cause?: ("run_end" | "interrupted" | "restart") | null;
             /**
              * Stop Error
              * @description the exception its stop raised; empty when the stop went well

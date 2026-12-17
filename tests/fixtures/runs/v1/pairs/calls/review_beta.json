@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "run": "pairs",
+  "key": "review:beta",
+  "kind": "review",
+  "unit": "beta",
+  "params": {},
+  "params_json_schema": {
+    "type": "object",
+    "properties": {}
+  },
+  "output": {
+    "path": "/work/v1/runs/pairs/out/review/review_beta.json",
+    "format": "json",
+    "from": "file",
+    "json_schema": {
+      "properties": {
+        "ok": {
+          "title": "Ok",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "title": "Review",
+      "type": "object"
+    },
+    "schema_ref": null,
+    "commands": [],
+    "preserve": []
+  },
+  "cwd": "/work/v1"
+}

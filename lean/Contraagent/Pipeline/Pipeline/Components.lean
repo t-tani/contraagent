@@ -40,6 +40,8 @@ what the driver gives the queue is the input of the queue.
 
 namespace Contraagent
 
+variable {cause : CancelCause}
+
 /-- The entry of `key` in a list of entries by key, once that entry is set to `value`. -/
 theorem lookup_set {α : Type} (entries : List (Key × α)) (key other : Key) (value : α) :
     ((key, value) :: entries.filter (·.1 != key)).lookup other = if other = key then some value else entries.lookup other := by
@@ -432,9 +434,9 @@ theorem LogsEnded.tellCancel {s : PipelineState} (h : s.LogsEnded) (cfg : Pipeli
 /-- What a cancel of the run does, in its three ways: nothing; the queue told; or the cancel's row
 appended to the cancels log, and then the queue told. -/
 theorem cancelTask_cases (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) (reason : String) :
-    (s.cancelTask cfg env key reason).1 = s ∨ (s.cancelTask cfg env key reason).1 = s.tellCancel cfg env key
-      ∨ (s.cancelTask cfg env key reason).1 =
-        PipelineState.tellCancel cfg env { s with cancels := s.cancels.changeRows cfg.cancelFormat (Cancels.add key reason) } key := by
+    (s.cancelTask cfg env key reason cause).1 = s ∨ (s.cancelTask cfg env key reason cause).1 = s.tellCancel cfg env key
+      ∨ (s.cancelTask cfg env key reason cause).1 =
+        PipelineState.tellCancel cfg env { s with cancels := s.cancels.add cfg key reason cause } key := by
   unfold PipelineState.cancelTask
   split
   · exact Or.inr (Or.inl rfl)
@@ -450,15 +452,15 @@ theorem cancelTask_cases (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
 queue, whatever the cancels log then holds. -/
 theorem cancelTask_induct {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {key : Key} {reason : String}
     (P : PipelineState → Prop) (kept : P s)
-    (logged : ∀ c : Log, P (PipelineState.tellCancel cfg env { s with cancels := c } key)) :
-    P (s.cancelTask cfg env key reason).1 := by
+    (logged : ∀ c : CancelsLog, P (PipelineState.tellCancel cfg env { s with cancels := c } key)) :
+    P (s.cancelTask cfg env key reason cause).1 := by
   rcases cancelTask_cases cfg env s key reason with e | e | e <;> rw [e]
   · exact kept
   · exact logged s.cancels
   · exact logged _
 
 theorem LogsEnded.cancelTask {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (env : PipelineEnv)
-    (key : Key) (reason : String) : (s.cancelTask cfg env key reason).1.LogsEnded :=
+    (key : Key) (reason : String) : (s.cancelTask cfg env key reason cause).1.LogsEnded :=
   cancelTask_induct (·.LogsEnded) h fun c => (h.same (t := { s with cancels := c }) rfl rfl).tellCancel cfg env key
 
 theorem LogsEnded.cancelOne {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (env : PipelineEnv)
@@ -972,7 +974,7 @@ theorem Components.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : Co
   · exact cancelled
 
 theorem Components.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)
-    (key : Key) (reason : String) : Components cfg (s.cancelTask cfg env key reason).1 :=
+    (key : Key) (reason : String) : Components cfg (s.cancelTask cfg env key reason cause).1 :=
   cancelTask_induct (Components cfg ·) h fun c => (h.same (t := { s with cancels := c }) rfl rfl rfl rfl rfl rfl).tellCancel env key
 
 theorem Components.cancelOne {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)

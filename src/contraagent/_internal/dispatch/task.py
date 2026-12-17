@@ -251,7 +251,7 @@ STOP_PARTIAL = "partial"
 # A task the run cancelled (`WorkQueue.cancel`): flow code cancelled it (`Pending.cancel`), or it was
 # called with `cancellable=True` and no flow call waits for it any longer; not launched, or its launch
 # stopped; not ok, not retried. A pipeline records the cancel (`runs.cancels`), and a resume does
-# not start the task again.
+# not start the task again, but when a result that a resume redoes led to the cancel (cause `redone`).
 STOP_CANCELLED = "cancelled"
 # Not an end: the agent ended its turn while the task's life held a question whose answer no
 # session was handed (`TaskResult.question`). The queue holds the task until the answer comes,

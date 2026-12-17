@@ -24,11 +24,17 @@ is numbered:
 * its key is `<kind>-<unit>` (`python:` first for a Python task), or the `key` of
   its call options (`.options(key=)`);
   the n-th task a flow call creates under one key is `<key>~n` (n >= 2), and
-  its output file `<stem>~n<suffix>`. The output file is its kind's `output_name`
+  its output file `<stem>~n<suffix>`. A call whose options give `once=True` creates the
+  task of its key once: when the flow created a task under its key already, in any flow
+  call, it gives that task's `Pending` for the same call (the same declaration, unit,
+  params, by the JSON its fingerprint holds, and call options; `_again`) and raises
+  `ValueError` for another, and it creates no task; with none, it creates the task under
+  the key itself. The output file is its kind's `output_name`
   under `<out>`, filled in (default `<out>/<kind>/<unit>.json`, `.md` for a text
   output), `{unit}` being the key when its call options give one, so tasks of one kind
   and unit with different keys never write one file. A key used by two flow calls
-  raises `ValueError` at the second: `.options(key=)` tells them apart;
+  raises `ValueError` at the second, but for a call with `once=True` that gives the task
+  of the key: `.options(key=)` tells them apart;
 * one output file, one writer: two kinds whose `output_name` templates name one
   file, or a task given a file another task writes (but by `output_of`), raise
   `ValueError` when the flow reaches the second (`layout`, `add`). A task that fills
@@ -97,6 +103,7 @@ from pydantic_core import PydanticSerializationError, to_jsonable_python
 from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
 from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
+from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.flow import Asks, EmittedRows, SentNotice, TaskFailed, result_or_raise
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.python_task import PythonTaskPayload
@@ -338,8 +345,9 @@ class Pending[Out]:
 
     def cancel(self, reason: str) -> bool:
         """Cancel the task for `reason`, a line of text that says why: the run records the cancel
-        in its cancels log (`cancels.jsonl`), on disk, before it stops the task, and the cancel
-        holds from then on, in this invocation and in every resume of the run. A task that is
+        in its cancels log (`cancels.jsonl`), on disk, before it stops the task, as flow code's
+        choice (cause `flow`), and the cancel holds from then on, in this invocation and in every
+        resume of the run. A task that is
         queued leaves the queue and never starts. A running agent task is stopped, every process
         of its launch, before its result comes; a running Python task runs to its end, for its
         function runs on a thread that nothing can stop, and its notices close, so that its
@@ -350,14 +358,18 @@ class Pending[Out]:
         failed). A resume does not start the task again, and flow code that awaits it
         gets the same cancel with the recorded reason.
 
-        True when the cancel holds, recorded now or by an earlier cancel of the task, in this
-        invocation or an earlier one, whose reason stays: a second cancel records nothing, and a
-        cancel of a task the run recorded a cancel of answers True in every invocation. False when
+        True when the cancel holds, recorded now or by an earlier cancel of the task in force,
+        whose reason and cause stay: a second cancel records nothing, and a cancel of a task the
+        run recorded a cancel of answers True in every invocation in which that cancel holds. A
+        cancel the run made by itself because a result that a resume redoes led to it (cause
+        `redone`) holds in its invocation only: a cancel of the task in that invocation records
+        nothing, and one in a later invocation is recorded anew. False when
         it changes nothing: the task's result came first, as it does on a resume for a task the
         resume skips because it finished, or the run is stopping (an interrupt, or the end of the run), which records no
         cancel, so a resume runs the task again. The task need not be cancellable
         (`.options(cancellable=True)` is the cancel the run makes by itself, for the reason
-        `unawaited`, of a task no flow call waits for any more).
+        `unawaited`, of a task no flow call waits for any more, of cause `redone` when a result
+        that a resume redoes led to it, as a deferral or a failure).
 
         TypeError for a reason that is not a string or is empty; OSError when the cancel could not
         be recorded (a full disk): nothing was cancelled, the task goes on, and flow code may
@@ -424,7 +436,11 @@ class Node:
     outside_error: str = ""
     #: The input files among its params, as its task call hashed them.
     input_files: tuple[Bound, ...] = ()
+    #: The keys its call named in `after` (`_again` compares them; `after` adds the task it fills in after).
+    call_after: tuple[str, ...] = ()
     task: Task | None = field(default=None, repr=False)
+    #: What its task call returned, which a call with `once=True` of its key returns again (`_again`).
+    pending: Pending[Any] | None = field(default=None, repr=False)
 
     @property
     def output_schema(self) -> type[BaseModel] | None:
@@ -593,6 +609,38 @@ class Graph:
         credential: str = "",
         cancellable: bool = False,
         cwd: str | None = None,
+        once: bool = False,
+    ) -> Pending[Any]:
+        """A task call of flow code, a step of the run (`steps`, `call`): the task it creates, the
+        `Pending` flow code gets of it (`_add`)."""
+        with steps.noted("call", graph=self, spec=spec, unit=unit, key=key, after=after) as note:
+            note.answer = self._add(
+                spec,
+                unit=unit,
+                key=key,
+                after=after,
+                params=params,
+                priority=priority,
+                credential=credential,
+                cancellable=cancellable,
+                cwd=cwd,
+                once=once,
+            )
+            return note.answer
+
+    def _add(
+        self,
+        spec: Any,
+        *,
+        unit: str,
+        key: str | None,
+        after: Sequence[Pending[Any] | str],
+        params: dict[str, Any] | BaseModel,
+        priority: float,
+        credential: str,
+        cancellable: bool,
+        cwd: str | None,
+        once: bool,
     ) -> Pending[Any]:
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
             call = self.driver.current if self.driver is not None else None
@@ -600,6 +648,10 @@ class Graph:
             stem: str = f"{spec.kind}-{unit}" if unit else spec.kind
             given = key  # the key of its call options, when they give one
             base = key or (f"{PYTHON_KEY_PREFIX}{stem}" if spec.executor == "python" else stem)
+            if once and (found := self._by_key.get(base)) is not None:
+                return self._again(
+                    found, spec, unit, after, params, priority=priority, credential=credential, cancellable=cancellable, cwd=cwd
+                )
             owner, n = self._bases.get(base, (call_id, 0))
             if owner != call_id:
                 raise ValueError(
@@ -650,6 +702,7 @@ class Graph:
                         )
             self._bases[base] = (call_id, n)
             deps = [(a.key if isinstance(a, Pending) else str(a)) for a in after]
+            called_after = tuple(dict.fromkeys(deps))
             if writer is not None and writer not in deps:
                 deps.append(writer)
             origin = Origin(
@@ -675,6 +728,7 @@ class Graph:
                 cwd=own,
                 fingerprinted=fingerprinted,
                 input_files=files,
+                call_after=called_after,
             )
             node.at_start = getattr(spec, "outside_state", None) is not None or getattr(spec, "output_of", None) is not None
             node.fingerprint = self._fingerprint(node)
@@ -686,7 +740,51 @@ class Graph:
                 self._fillers.setdefault(out, key)
             if self.driver is not None:
                 self.driver.add(self.task_of(node))
-            return Pending._of(node, self)
+            node.pending = Pending._of(node, self)
+            return node.pending
+
+    def _again(
+        self,
+        found: Node,
+        spec: Any,
+        unit: str,
+        after: Sequence[Pending[Any] | str],
+        params: dict[str, Any] | BaseModel,
+        *,
+        priority: float,
+        credential: str,
+        cancellable: bool,
+        cwd: str | None,
+    ) -> Pending[Any]:
+        """A call with `once=True` of the key of `found`, a task the flow created already: its
+        `Pending` when the call is the one that created it, the same declaration, unit, params
+        (the JSON its fingerprint holds, the hash of each input file included), keys in `after`
+        and call options; else `ValueError`, which names what differs. It creates no task."""
+        own = Path(os.path.abspath(self.cwd / cwd)) if cwd is not None else None
+        _, fingerprinted, _ = _params_json(spec, unit, params, lambda file: bind(file, own or self.cwd, self.roots))
+        keys = tuple(dict.fromkeys((a.key if isinstance(a, Pending) else str(a)) for a in after))
+        same = (
+            ("declaration", found.spec is spec or (found.spec.kind == spec.kind and self._digest(found.spec) == self._digest(spec))),
+            ("unit", found.unit == unit),
+            ("params", found.fingerprinted == fingerprinted),
+            ("after", found.call_after == keys),
+            ("priority", found.priority == priority),
+            ("credential", found.credential == credential),
+            ("cancellable", found.cancellable == cancellable),
+            ("cwd", found.cwd == own),
+        )
+        if differs := [name for name, equal in same if not equal]:
+            raise ValueError(
+                f"task key {found.key!r} is called again with other {', '.join(differs)} than the call that created its task; "
+                "a call with once=True gives that task only for the same call: give this one another key"
+            )
+        return found.pending if found.pending is not None else Pending._of(found, self)
+
+    def _digest(self, spec: Any) -> str:
+        """The digest of `spec`'s definition, worked out once for each declaration."""
+        if id(spec) not in self._digests:
+            self._digests[id(spec)] = spec.digest()
+        return self._digests[id(spec)]
 
     def agent_specs(self) -> dict[str, Any]:
         """kind -> AgentTask, for every agent kind created or reached so far: the declaration
@@ -1022,9 +1120,7 @@ class Graph:
         file it fills in, for an `output_of` task, as it was when the task was about to start
         (before, empty), which stands for the task that wrote it last."""
         spec = node.spec
-        if id(spec) not in self._digests:
-            self._digests[id(spec)] = spec.digest()
-        parts = {"definition": self._digests[id(spec)], "params": hashlib.sha256(node.fingerprinted.encode()).hexdigest()}
+        parts = {"definition": self._digest(spec), "params": hashlib.sha256(node.fingerprinted.encode()).hexdigest()}
         if node.input_files:
             files = sorted([*([bound.root] if bound.root is not None else []), bound.shown, bound.sha256] for bound in node.input_files)
             parts["input_files"] = hashlib.sha256(_canonical(files).encode()).hexdigest()
