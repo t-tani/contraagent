@@ -14,6 +14,7 @@ import io
 import ipaddress
 import json
 import os
+import platform
 import shutil
 import socket
 import subprocess
@@ -377,7 +378,7 @@ def test_a_confined_launch_and_its_child_reach_only_what_the_confinement_shows(t
     assert hello["worker"] == "box" and hello["connection"] == 1 and hello["confines"] and hello["why"] == ""
     assert [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 17))
     assert hello["kernel"] and hello["bwrap_version"] and hello["landlock"] >= 2
-    assert f"{hello['user']} (uid {hello['uid']})" == ME  # the user the worker runs as, whose rights its launches have
+    assert f"{hello['user']} (uid {hello['uid']}) on {hello['hostname']}" == ME  # the user and host whose rights its launches have
 
 
 @needs_bwrap
@@ -584,12 +585,12 @@ def _check_workers(tmp_path: Path, cache: Path, *left_out: str) -> tuple[int, st
 
 
 def _me() -> str:
-    """The user the tests run as, as a worker's hello names it."""
+    """The user the tests run as, on this host, as a worker's hello names them."""
     if sys.platform == "win32":
         return ""
     import pwd
 
-    return f"{pwd.getpwuid(os.geteuid()).pw_name} (uid {os.geteuid()})"
+    return f"{pwd.getpwuid(os.geteuid()).pw_name} (uid {os.geteuid()}) on {platform.node()}"
 
 
 ME = _me()
@@ -636,8 +637,9 @@ def test_check_workers_says_the_user_of_a_worker_whose_kinds_have_no_confinement
 ):
     """The setup of two workers (contraagent docs workers): the kinds that can be confined on one
     worker, the others on a second worker, which runs them unconfined as its own user. The check
-    accepts it, and `--workers` names the user of each; the second needs no canary. Each worker
-    here runs as the tests' user: a second account needs root to make."""
+    accepts it, and `--workers` names the user and host of each; the second needs no canary. Here
+    both run on this host as the tests' own user, so the second's launches could read whatever the
+    flow can: a warning says so (`tests/test_two_workers_e2e.py` runs it as users of their own)."""
     (tmp_path / "flows.py").write_text(MIXED_FLOW)
     confined, opened = json.dumps(_worker(outside_tmp / "box")), json.dumps(_worker(outside_tmp / "open"))
     (tmp_path / "pipeline.toml").write_text(
@@ -653,7 +655,13 @@ def test_check_workers_says_the_user_of_a_worker_whose_kinds_have_no_confinement
         code = main([*argv, "--workers"])
     said = out.getvalue().splitlines()
     opened_line = f"✓ worker open runs as {ME}; no kind it runs has a confinement, so each launch reaches what that user reaches"
-    assert opened_line in said, said
+    at = said.index(opened_line)
+    assert said[at + 1] == (
+        f"  warning: workers: worker open runs on this host as this run's own user, {ME}, and no kind it runs has a "
+        "confinement: each launch can read every file and variable the flow can; run the worker as a user of its own "
+        "(contraagent docs workers, Kinds that cannot be confined, beside kinds that can)"
+    )
+    assert not [line for line in said if line.startswith("  warning: workers: worker box")]  # a confined kind's worker: none
     (box,) = [line for line in said if line.startswith(("✓ worker box", "✗ worker box"))]
     assert box.endswith(f"; runs as {ME}"), box
     assert code == (0 if not CANNOT else 1), said  # the box confines where this host can
@@ -677,6 +685,7 @@ def test_a_canary_that_did_not_start_names_its_reason_and_the_host_s_restriction
 
 def test_a_worker_names_the_user_it_runs_as_by_name_and_number_or_by_what_its_host_gives():
     assert confine.HostFacts(user="agents", uid=1002).runs_as() == "agents (uid 1002)"
+    assert confine.HostFacts(user="agents", uid=1002, hostname="build-3").runs_as() == "agents (uid 1002) on build-3"
     assert confine.HostFacts(uid=4321).runs_as() == "uid 4321"  # a container's --user with no such user
     assert confine.HostFacts(user="agents").runs_as() == "agents"  # off POSIX
     assert confine.HostFacts.from_json({"kernel": "6.8.0"}).runs_as() == "(user not given)"

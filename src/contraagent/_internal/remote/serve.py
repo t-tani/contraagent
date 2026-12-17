@@ -825,7 +825,8 @@ def _bwrap() -> tuple[Bwrap, str | None]:
 
 def host_facts(executable: str | None, note: str = "") -> HostFacts:
     """What this host tells of itself beside its canary: its kernel's release, bubblewrap at
-    `executable` and its version, its Landlock ABI, and its settings of user namespaces."""
+    `executable` and its version, its Landlock ABI, its settings of user namespaces, the user
+    this process runs as, and the host's name."""
     version = ""
     if executable is not None:
         try:
@@ -849,7 +850,7 @@ def host_facts(executable: str | None, note: str = "") -> HostFacts:
             continue
     landlock = enter.landlock_abi() if sys.platform.startswith("linux") else None
     user, uid = _user()
-    return HostFacts(platform.release(), executable or "", version, landlock, tuple(userns), note, user, uid)
+    return HostFacts(platform.release(), executable or "", version, landlock, tuple(userns), note, user, uid, platform.node())
 
 
 def _user() -> tuple[str, int | None]:

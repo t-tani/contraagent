@@ -729,9 +729,10 @@ class HostFacts:
     """What a worker tells of its host beside its canary, for a person to read (no decision
     rests on it): the kernel's release, where bubblewrap is and its version, the Landlock ABI
     (None: not measured; 0: none), the settings of `USERNS_SYSCTLS` it could read, why the
-    canary gave no outcome for some items (`note`, '' when it gave one for each), and the user
-    it runs as, whose rights its launches have: its name (`user`, '' when its host names none)
-    and its number (`uid`, the effective one; None off POSIX)."""
+    canary gave no outcome for some items (`note`, '' when it gave one for each), the user it
+    runs as, whose rights its launches have: its name (`user`, '' when its host names none) and
+    its number (`uid`, the effective one; None off POSIX), and the name of its host
+    (`hostname`, as `platform.node()` gives it)."""
 
     kernel: str = ""
     bwrap_path: str = ""
@@ -741,6 +742,7 @@ class HostFacts:
     note: str = ""
     user: str = ""
     uid: int | None = None
+    hostname: str = ""
 
     def to_json(self) -> dict[str, object]:
         return {
@@ -752,6 +754,7 @@ class HostFacts:
             "note": self.note,
             "user": self.user,
             "uid": self.uid,
+            "hostname": self.hostname,
         }
 
     @classmethod
@@ -775,14 +778,17 @@ class HostFacts:
             text("note"),
             text("user"),
             uid if type(uid) is int else None,
+            text("hostname"),
         )
 
     def runs_as(self) -> str:
-        """The user it runs as, in words: `ca-open (uid 1002)`, `uid 4321` when its host names
-        none, `(user not given)` when it said nothing of it."""
+        """The user it runs as, in words, with its host: `ca-open (uid 1002) on build-3`, `uid 4321`
+        when its host names none, `(user not given)` when it said nothing of it."""
         if self.uid is None:
-            return self.user or "(user not given)"
-        return f"{self.user} (uid {self.uid})" if self.user else f"uid {self.uid}"
+            who = self.user or "(user not given)"
+        else:
+            who = f"{self.user} (uid {self.uid})" if self.user else f"uid {self.uid}"
+        return f"{who} on {self.hostname}" if self.hostname else who
 
     def restriction(self) -> str:
         """The setting of its host that keeps bubblewrap from making a user namespace, in words;
@@ -937,6 +943,7 @@ def hello_row(worker: str, connection: int, hello: Hello, at: str) -> dict[str, 
         "userns": dict(hello.host.userns),
         "user": hello.host.user,
         "uid": hello.host.uid,
+        "hostname": hello.host.hostname,
         "canary": items if ran else [],
         "note": hello.host.note,
         "confines": why is None,

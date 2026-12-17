@@ -137,6 +137,12 @@
       "description": "the number of the user it runs as (its effective one); null off POSIX",
       "title": "Uid"
     },
+    "hostname": {
+      "default": "",
+      "description": "the name of its host, as the worker's Python gives it (`platform.node()`)",
+      "title": "Hostname",
+      "type": "string"
+    },
     "canary": {
       "description": "each item of its canary; empty when none ran",
       "items": {

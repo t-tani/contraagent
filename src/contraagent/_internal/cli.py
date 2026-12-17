@@ -599,8 +599,13 @@ def _flow_command(args) -> int:
         if args.workers:
             specs = pipeline.config.workers() if pipeline.config is not None else {}
             said = check_workers(specs, [w for w in report.workers if w in specs], report.confined_workers)
-            print("\n".join(f"{'✓' if ok else '✗'} {line}" for ok, line in said) or "no kind names a worker")
-            confines = all(ok for ok, _ in said)
+            for one in said:
+                print(f"{'✓' if one.ok else '✗'} {one.line}")
+                if one.warning:
+                    print(f"  warning: {one.warning}")
+            if not said:
+                print("no kind names a worker")
+            confines = all(one.ok for one in said)
         return 0 if report.ok and confines else 1
     if missing := missing_roots(pipeline.input_roots):
         print(f"✗ {args.flow}\n  error: --input-root: {'; '.join(missing)}")

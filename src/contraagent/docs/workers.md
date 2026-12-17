@@ -314,23 +314,23 @@ user that SSH logs in as is not root and may make user namespaces, as `[workers.
 
 `contraagent check --workers` starts each worker that a kind names, reads its hello, and ends
 its connection. For each worker it prints one line, which ends with the user the worker runs
-as. A launch on the worker has that user's rights, and inside a confinement no more than its
-plan shows. For a worker that a kind with a confinement names, the line also says what its
-canary gave:
+as and the name of its host. A launch on the worker has that user's rights, and inside a
+confinement no more than its plan shows. For a worker that a kind with a confinement names,
+the line also says what its canary gave:
 
 ```
-✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 16 of 16; runs as ca-confined (uid 1001)
-✓ worker open runs as ca-open (uid 1002); no kind it runs has a confinement, so each launch reaches what that user reaches
-✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1); runs as worker (uid 1000)
-✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC; runs as worker (uid 1000)
+✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 16 of 16; runs as ca-confined (uid 1001) on build-3
+✓ worker open runs as ca-open (uid 1002) on build-3; no kind it runs has a confinement, so each launch reaches what that user reaches
+✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1); runs as worker (uid 1000) on gpu1
+✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC; runs as worker (uid 1000) on old-box
 ```
 
 The check fails when a worker does not answer, or when one that a kind with a confinement names
 does not confine. A user that the worker's host does not name, such as the number that
 `docker run --user 4321` gives, shows as `uid 4321`. Each run records every worker's hello in
 `workers.jsonl`, once per connection: its kernel, bubblewrap, the Landlock ABI, the settings
-of user namespaces, the user it runs as (`user`, `uid`), and each item of its canary with what
-it should give and what it gave.
+of user namespaces, the user it runs as and its host (`user`, `uid`, `hostname`), and each item
+of its canary with what it should give and what it gave.
 
 When the canary does not start, the host keeps bubblewrap from making a user namespace:
 
@@ -514,8 +514,14 @@ file of it is readable by another user:
 
 ::code{file="examples/workers/flow.py" from="#: The seed:"}
 
-`contraagent check --workers` names the user of each worker: check that neither is the run's
-user, and that the two differ.
+`contraagent check --workers` names the user and the host of each worker: check that the two
+users differ. It warns when a worker of kinds with no confinement runs on the run's own host as
+the run's own user, as its launches can then read every file and variable the flow can:
+
+```
+✓ worker open runs as pipeline (uid 1000) on build-3; no kind it runs has a confinement, so each launch reaches what that user reaches
+  warning: workers: worker open runs on this host as this run's own user, pipeline (uid 1000) on build-3, and no kind it runs has a confinement: each launch can read every file and variable the flow can; run the worker as a user of its own (contraagent docs workers, Kinds that cannot be confined, beside kinds that can)
+```
 
 ## Times
 
