@@ -174,10 +174,11 @@ class DefaultsTable(_Routing):
     deadline_s: float | None = Field(
         None, gt=0, description="the run's deadline, in seconds from the start it counts from (deadline_from); none without it"
     )
-    deadline_from: Literal["start", "first_start"] | None = Field(
+    deadline_from: Literal["start", "first_start", "chain_start"] | None = Field(
         None,
-        description='where the run\'s deadline counts from: "start", the start of each invocation, or "first_start", the '
-        'run\'s first start, kept across its resumes ("start")',
+        description='where the run\'s deadline counts from: "start", the start of each invocation; "first_start", the '
+        'run\'s first start, kept across its resumes; or "chain_start", the first start of its chain of runs, which a '
+        'run that resumes from another takes from that run ("start")',
     )
     preflight: PreflightPolicy | None = None
     claim_capacity: dict[str, Annotated[StrictInt, Field(ge=0)] | PerTaskTable] | None = Field(

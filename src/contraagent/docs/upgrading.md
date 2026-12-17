@@ -231,7 +231,11 @@ These need nothing from a pipeline of 0.14.
   confined, and a kind sees its coding agent's add-ons on the worker with `add_ons = true`.
 - `Pipeline(deadline_from="first_start")` counts the run's deadline from its first
   start, which `run.json` keeps as `first_started_at`, so the deadline holds across
-  resumes, and a run that resumes from another takes that run's first start.
+  resumes. `deadline_from="chain_start"` counts it from the first start of the run's
+  chain of runs (`chain_started_at`), which a run that resumes from another takes from
+  that run. Past the deadline the finishing kinds launch until a grace window after
+  the later of the deadline and the start of the invocation, and flow code reads the
+  run's deadline as an item of an `Arrivals` (`contraagent.deadline()`).
   `[defaults] deadline_s` and `deadline_from` in the config, and `contraagent run
   --deadline-s` and `--deadline-from`, give the run's deadline too.
 

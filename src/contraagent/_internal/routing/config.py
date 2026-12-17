@@ -276,12 +276,12 @@ def _path_problem(path: str, *, pattern: bool) -> str:
 WARN_PCT_RANGE = "is not a whole percent from 1 to 99"
 
 #: Where the run's deadline counts from (`Pipeline(deadline_from=)`): the start of each
-#: invocation, or the run's first start.
-DEADLINE_FROM = ("start", "first_start")
+#: invocation, the run's first start, or the first start of its chain of runs.
+DEADLINE_FROM = ("start", "first_start", "chain_start")
 
 #: What a `deadline_s` or a `deadline_from` that is not one says.
 DEADLINE_S_RANGE = "is not a finite number of seconds above 0"
-DEADLINE_FROM_RANGE = 'is not "start" or "first_start"'
+DEADLINE_FROM_RANGE = 'is not "start", "first_start" or "chain_start"'
 
 
 CORRECTIONS_RANGE = (

@@ -1902,10 +1902,11 @@ def install_driver(rec: Recorder) -> None:
         """A deadline of flow code (`deadline`). The seconds and the clock's reading in
         microseconds, so that the description's time, their sum, is the code's; null when no
         deadline is made, as when its row is not written. Seconds that are no finite number at
-        least 0 are refused before anything changes: no step."""
+        least 0 are refused before anything changes: no step. No seconds, the run's deadline, are
+        null: its time is the configuration's (`runDeadline`)."""
         driver, seconds = note.facts["driver"], note.facts["seconds"]
         try:
-            length = timedelta(seconds=seconds) // timedelta(microseconds=1)
+            length = None if seconds is None else timedelta(seconds=seconds) // timedelta(microseconds=1)
         except (TypeError, ValueError, OverflowError):
             yield
             return
@@ -1985,6 +1986,7 @@ def end_invocation(trace: RunTrace) -> None:
     spend = run._spend
     trace.states.append({**state, "spent": usd(spend.spent) or 0, "held": {k: usd(v) or 0 for k, v in spend.held.items()}})
     box = queue.time_box if queue is not None else None
+    run_deadline = trace.wiring.run_deadline() if trace.wiring is not None else None
     trace.configs.append(
         {
             "queue": {
@@ -2002,6 +2004,7 @@ def end_invocation(trace: RunTrace) -> None:
             "maxNotices": [[k, c[0]] for k, c in trace.caps.items()],
             "maxLength": [[k, c[1]] for k, c in trace.caps.items()],
             "maxRunSpend": usd(spend.cap),
+            "runDeadline": wall(run_deadline) if run_deadline is not None else None,
         }
     )
     trace.queue, trace.driver, trace.graph = None, None, None

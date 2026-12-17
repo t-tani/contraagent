@@ -374,9 +374,9 @@ def slow(unit: str, seconds: float = 0.0) -> int:
     return len(unit)
 
 
-def pipeline(tmp_path: Path, agent: StubAgent | None = None) -> Pipeline:
+def pipeline(tmp_path: Path, agent: StubAgent | None = None, **kw: Any) -> Pipeline:
     agent = agent or StubAgent({})
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
 
 
 def log_rows(path: Path) -> list[dict]:
@@ -412,6 +412,62 @@ def test_a_deadline_is_in_the_log_before_flow_code_gets_it_and_its_item_before_f
     assert log_rows(run_dir / layout.ARRIVALS) == [
         {"call": "0", "arrivals": 0, "place": 0, "key": "", "row": None, "deadline": {"call": "0", "number": 0}, "mark": {"deadline": 0}}
     ]
+
+
+@python_task
+def wrap_up(unit: str) -> str:
+    return f"wrapped {unit}"
+
+
+async def until_the_run_s_deadline(wait: float) -> list[str]:
+    """Reads a slow task and the run's deadline in one order: once the run's deadline came first, it
+    cancels the task and wraps up with a task of a finishing kind."""
+    pending = slow.options(cancellable=True)("x", seconds=wait)
+    end = contraagent.deadline()
+    seen: list[str] = []
+    async with contraagent.arrivals(pending, end) as arrived:
+        async for source, _ in arrived:
+            if source is end:
+                pending.cancel("the run's deadline")
+                return [*seen, "deadline", end.time.isoformat(), await wrap_up("x")]
+            seen.append("task")
+    return seen
+
+
+def test_the_run_s_deadline_arrives_in_its_place_and_a_resume_gives_it_there_again(tmp_path: Path):
+    """`contraagent.deadline()` is the run's deadline: it arrives once the run's deadline passed, in
+    its place among the items of the `Arrivals`, and the run writes no row of its time. The resume
+    counts its deadline from its own start, but its `Arrivals` follows the record: the deadline
+    arrives first again, and the wrap-up is skipped."""
+    runs = pipeline(tmp_path, deadline_s=0.3, finishing_kinds=("wrap_up",))
+    first = runs.run(until_the_run_s_deadline, 1.0, run_id="r")
+    assert first.ok and first.value[0] == "deadline" and first.value[2] == "wrapped x", first.flow_errors
+    started = datetime.fromisoformat(json.loads((first.run_dir / layout.RUN_INFO).read_text())["started_at"])
+    assert abs((datetime.fromisoformat(first.value[1]) - started).total_seconds() - 0.3) < 1
+    assert not (first.run_dir / layout.DEADLINES).exists()
+    arrived = log_rows(first.run_dir / layout.ARRIVALS)
+    assert arrived == [
+        {"call": "0", "arrivals": 0, "place": 0, "key": "", "row": None, "deadline": {"call": "0", "number": 0}, "mark": {"deadline": 0}}
+    ]
+
+    again = runs.run(until_the_run_s_deadline, 1.0, run_id="r", resume=True)
+    assert again.ok and again.value[0] == "deadline" and again.value[2] == "wrapped x"
+    assert again.value[1] > first.value[1]  # the run's deadline of the resume's own invocation
+    assert again.results["python:wrap_up-x"].stop == "skipped"
+    assert log_rows(again.run_dir / layout.ARRIVALS) == arrived and not (again.run_dir / layout.DEADLINES).exists()
+
+
+def test_the_run_s_deadline_in_a_run_with_none_raises_and_makes_no_deadline(tmp_path: Path):
+    async def flow():
+        try:
+            contraagent.deadline()
+        except RuntimeError as exc:
+            return str(exc), len(contraagent.deadline(5)._driver._deadlines)
+        return None
+
+    report = pipeline(tmp_path).run(flow, run_id="r")
+    assert report.ok and "this run has none" in report.value[0]
+    assert report.value[1] == 1  # the next deadline the flow call makes is its first
 
 
 def test_a_deadline_whose_row_cannot_be_written_raises_to_flow_code_and_is_not_made(tmp_path: Path, monkeypatch):

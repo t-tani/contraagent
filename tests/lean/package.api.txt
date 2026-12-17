@@ -799,3 +799,48 @@ Contraagent.PipelineState.Promises.money_caps_refuse : ∀ (cfg : Contraagent.Pi
                             e.waits = false ∧
                               Contraagent.startable now (s.closeAsked cfg env ready now lost).queue e = true) ∧
             s.driver.closeStuck ready = (s.driver, false)
+@Contraagent.PipelineState.Promises.run_deadline_item : ∀ {cfg : Contraagent.PipelineConfig}
+  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids s →
+    ∀ (env : Contraagent.PipelineEnv) {call : Contraagent.FlowCallPath} {found : Contraagent.FlowCall},
+      s.driver.callOf call = some found →
+        (∀ (time : Contraagent.Time),
+            cfg.runDeadline = some time →
+              Contraagent.PipelineState.deadline cfg env s call none =
+                  Contraagent.PipelineState.drive cfg env s (s.driver.deadline call time false).fst ∧
+                (s.driver.deadline call time false).fst.deadlineRows = s.driver.deadlineRows ∧
+                  (s.driver.deadline call time false).fst.deadlines =
+                    s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := time }]) ∧
+          (cfg.runDeadline = none → Contraagent.PipelineState.deadline cfg env s call none = s) ∧
+            (List.filter (fun x => x.deadline.isSome) s.driver.gave).Nodup ∧
+              ∀ (item : Contraagent.ArrivalItem),
+                item ∈ s.driver.gave →
+                  item.deadline.isSome = true →
+                    ∃ e,
+                      e ∈ s.driver.dueGiven ∧
+                        e.fst.item = item ∧
+                          ((∃ now, e.snd = some now ∧ e.fst.time ≤ now) ∨
+                            e.snd = none ∧
+                              ∃ c number k,
+                                (Contraagent.recordOf (Contraagent.Log.rows cfg.arrivalsFormat began.arrivals) c
+                                        number)[k]? =
+                                    some item ∧
+                                  (Contraagent.marksOf (Contraagent.Log.rows cfg.arrivalsFormat began.arrivals) c
+                                          number)[k]?.join =
+                                    some (Contraagent.ArrivalMark.deadline e.fst.number))
+@Contraagent.PipelineState.Promises.finishing_launch_after_deadline : ∀ {cfg : Contraagent.PipelineConfig}
+  {countsFrom began : Contraagent.Time} {deadlineS graceS slackS : Contraagent.Duration}
+  {kinds : List Contraagent.Kind},
+  cfg.queue.timeBox = some (Contraagent.runBox countsFrom began deadlineS graceS slackS kinds) →
+    (∀ (task : Contraagent.Task) (now : Contraagent.Time),
+        task.timeBoxes = [] →
+          kinds.contains task.kind = true →
+            now < max (countsFrom + deadlineS) began + graceS → Contraagent.closed cfg.queue now task = none) ∧
+      ∀ (task : Contraagent.Task) (now : Contraagent.Time),
+        max (countsFrom + deadlineS) began + graceS ≤ now → (Contraagent.closed cfg.queue now task).isSome = true
+Contraagent.PipelineState.Promises.deadline_counts_from : (∀ (t : Contraagent.Time) (s : Contraagent.RunStarts),
+    Contraagent.RunStarts.Chained t s → s.countsFrom Contraagent.DeadlineFrom.chainStart = t) ∧
+  (∀ (t : Contraagent.Time) (s : Contraagent.RunStarts),
+      Contraagent.RunStarts.Own t s → s.countsFrom Contraagent.DeadlineFrom.firstStart = t) ∧
+    ∀ (previous earlier : Option Contraagent.RunStarts) (now : Contraagent.Time),
+      (Contraagent.RunStarts.opened previous earlier now).countsFrom Contraagent.DeadlineFrom.start = now

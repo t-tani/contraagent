@@ -1197,3 +1197,36 @@ def test_the_quorum_example_keeps_the_first_real_findings_and_cancels_the_rest(t
     assert again.ok and sorted(again.value) == sorted(report.value) and agent.launches[launched:] == []
     assert {again.results[f"survey-{unit}"].reason for unit in ("alpha", "beta")} == {"unawaited"}
     assert _arrival_rows(again.run_dir) == before  # every item came from the record
+
+
+def test_the_deadline_example_wraps_up_once_the_run_s_deadline_arrives(tmp_path):
+    """The tasks topic's run deadline: one review ends in time, the other runs past the run's
+    deadline, which arrives first. The flow cancels the late review and writes the summary, of a
+    finishing kind, past the deadline. A run whose reviews all end in time summarizes them all."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.deadline import flow
+    from contraagent.testing import StubAgent, fails
+
+    def review(launch):
+        if launch.unit == "c2":
+            assert _waits_for(stop_requested)  # cancelled once the run's deadline arrived
+            return fails(reason="stub: stopped")
+        return {"approved": True, "note": ""}
+
+    def run(agent, deadline_s, run_id):
+        pipeline = Pipeline(
+            runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None,
+            deadline_s=deadline_s, finishing_kinds=["summary"],
+        )  # fmt: skip
+        return pipeline.run(flow.reviews_until_the_deadline, ["c1", "c2"], run_id=run_id)
+
+    agent = StubAgent({"review": review, "summary": {"text": "c1 may be merged; c2 was not reviewed in time."}})
+    late = run(agent, 0.5, "late")
+    assert late.ok and late.value.text.startswith("c1"), late.flow_errors
+    assert late.results["review-c2"].stop == "cancelled" and late.results["summary-all"].ok
+    assert set(next(launch for launch in agent.launches if launch.kind == "summary").params["verdicts"]) == {"c1"}
+
+    agent = StubAgent({"review": {"approved": True, "note": ""}, "summary": {"text": "Both may be merged."}})
+    in_time = run(agent, 3600, "in-time")
+    assert in_time.ok and set(next(launch for launch in agent.launches if launch.kind == "summary").params["verdicts"]) == {"c1", "c2"}

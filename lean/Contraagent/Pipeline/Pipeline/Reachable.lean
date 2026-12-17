@@ -113,17 +113,21 @@ def Sourced (s : PipelineState) : ArrivalSource → Prop
 /-- A deadline flow code makes changes nothing, or is a call of the driver (`FlowDriver.deadline`)
 that the run follows as it follows any (`drive`). -/
 theorem deadline_cases (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath)
-    (seconds : Duration) :
+    (seconds : Option Duration) :
     s.deadline cfg env call seconds = s
       ∨ ∃ time fresh, s.deadline cfg env call seconds = s.drive cfg env (s.driver.deadline call time fresh).1 := by
   unfold PipelineState.deadline
   split
   · exact .inl rfl
   · split
-    · exact .inr ⟨_, _, rfl⟩
     · split
-      · exact .inl rfl
       · exact .inr ⟨_, _, rfl⟩
+      · exact .inl rfl
+    · split
+      · exact .inr ⟨_, _, rfl⟩
+      · split
+        · exact .inl rfl
+        · exact .inr ⟨_, _, rfl⟩
 
 /-- The state of a run that begins: no file, and the run spend cap of the run, nothing spent. -/
 def initial (cfg : PipelineConfig) : PipelineState := { runSpend := { cap := cfg.maxRunSpend } }
@@ -267,7 +271,7 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       (reason : String) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
       Reachable cfg began ids (s.cancelTask cfg env key reason .flow).1
   | deadline {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (call : FlowCallPath)
-      (seconds : Duration) : Reachable cfg began ids s → Reachable cfg began ids (s.deadline cfg env call seconds)
+      (seconds : Option Duration) : Reachable cfg began ids s → Reachable cfg began ids (s.deadline cfg env call seconds)
   | clock {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
       Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.tick env.now))
   | dueRecorded {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :

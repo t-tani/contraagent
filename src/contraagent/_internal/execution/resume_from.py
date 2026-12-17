@@ -32,8 +32,9 @@ in which each `Arrivals` of the flow code gave its items, which the new run foll
 items come from tasks it skips), `cancels.jsonl` (the tasks the earlier run cancelled, which
 the new run cancels as they are queued) and `deadlines.jsonl` (the time of each deadline the
 earlier run's flow code made, which the new run's deadlines take). The new run's `run.json`
-takes the earlier run's first start as its own (`first_started_at`), so the run's deadline counted
-from its first start (`Pipeline(deadline_from="first_start")`) holds across it. A copied log's last line
+takes the first start of the earlier run's chain of runs as its own (`chain_started_at`), so the
+run's deadline counted from it (`Pipeline(deadline_from="chain_start")`) holds across the chain; its
+own first start (`first_started_at`) is its own. A copied log's last line
 cut short is ended, as a resume ends its own (`runs.emitted.end_line`, `runs.notices.end_line`),
 and a copied notices log whose life the earlier run left open is
 closed (`runs.notices.close`), as a resume closes its own: a notice of flow code is handed
@@ -114,10 +115,11 @@ class EarlierRun:
         #: The earlier run's run format, one of `layout.FORMATS`.
         self.format: int = layout.read_format(info)
         self.run_uid = str(info.get("run_uid") or "")
-        #: The earlier run's first start (`run.json` `first_started_at`), which the new run keeps as
-        #: its own; None when it names none, and the new run's first start is its own.
-        first = info.get("first_started_at")
-        self.first_started_at: str | None = str(first) if parse_iso(first) is not None else None
+        #: The first start of the earlier run's chain of runs (`run.json` `chain_started_at`, else
+        #: its `first_started_at`), which the new run keeps as its own; None when it names none,
+        #: and the new run's chain begins with it.
+        first = info.get("chain_started_at") if parse_iso(info.get("chain_started_at")) else info.get("first_started_at")
+        self.chain_started_at: str | None = str(first) if parse_iso(first) is not None else None
         self._lock_fd = self._hold(Path(runs_dir) / f"{run_id}.lock")
         journal = self.dir / layout.JOURNAL
         try:

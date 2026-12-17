@@ -40,7 +40,7 @@ the deadline takes that time, and the run writes no row of it: the driver record
 theorem deadline_recorded (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) {call : FlowCallPath}
     {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration) {time : Time}
     (recorded : deadlineOf s.deadlineRecords call.id found.deadlines = some time) :
-    s.deadline cfg env call seconds = s.drive cfg env (s.driver.deadline call time false).1
+    s.deadline cfg env call (some seconds) = s.drive cfg env (s.driver.deadline call time false).1
       ∧ (s.driver.deadline call time false).1.deadlineRows = s.driver.deadlineRows
       ∧ (s.driver.deadline call time false).1.deadlines
           = s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := time }] := by
@@ -60,7 +60,7 @@ nothing changes, and flow code's call raises. -/
 theorem deadline_fails (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) {call : FlowCallPath}
     {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration)
     (unrecorded : deadlineOf s.deadlineRecords call.id found.deadlines = none) (fails : env.deadlineFails = true) :
-    s.deadline cfg env call seconds = s := by
+    s.deadline cfg env call (some seconds) = s := by
   unfold PipelineState.deadline
   rw [is]
   dsimp only
@@ -75,7 +75,7 @@ theorem Reachable.deadline_written {cfg : PipelineConfig} {began : PipelineState
     (h : Reachable cfg began ids s) (env : PipelineEnv) {call : FlowCallPath}
     {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration)
     (unrecorded : deadlineOf s.deadlineRecords call.id found.deadlines = none) (written : env.deadlineFails = false) :
-    s.deadline cfg env call seconds = s.drive cfg env (s.driver.deadline call (env.now + seconds) true).1
+    s.deadline cfg env call (some seconds) = s.drive cfg env (s.driver.deadline call (env.now + seconds) true).1
       ∧ (s.withDriver cfg env (s.driver.deadline call (env.now + seconds) true).1).deadlines.rows cfg.deadlineFormat
           = s.deadlines.rows cfg.deadlineFormat
             ++ [{ call := call.id, number := found.deadlines, time := env.now + seconds }]
@@ -102,6 +102,37 @@ theorem Reachable.deadline_written {cfg : PipelineConfig} {began : PipelineState
     exact Log.changeRows_rows cfg.deadlineFormat s.deadlines h.arrivalsKept.deadlinesEnded _ (List.prefix_append _ _)
   · unfold FlowDriverState.deadline
     rw [is]
+
+/-- The run's deadline (`contraagent.deadline()`, no seconds): in a run with a deadline, flow code's
+call makes the next deadline of the flow call, which passes at the run's deadline in the invocation,
+whatever the rows of the deadlines read as the invocation began hold, and the run writes no row of
+it: a resume makes it again at the run's deadline of its own invocation. -/
+theorem runDeadline_made (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) {call : FlowCallPath}
+    {found : FlowCall} (is : s.driver.callOf call = some found) {time : Time} (has : cfg.runDeadline = some time) :
+    s.deadline cfg env call none = s.drive cfg env (s.driver.deadline call time false).1
+      ∧ (s.driver.deadline call time false).1.deadlineRows = s.driver.deadlineRows
+      ∧ (s.driver.deadline call time false).1.deadlines
+          = s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := time }] := by
+  refine ⟨?_, ?_, ?_⟩
+  · unfold PipelineState.deadline
+    rw [is]
+    dsimp only
+    rw [has]
+  · unfold FlowDriverState.deadline
+    rw [is]
+    rfl
+  · unfold FlowDriverState.deadline
+    rw [is]
+
+/-- In a run with no deadline, flow code's call for the run's deadline makes none: nothing changes,
+and the call raises. -/
+theorem runDeadline_none (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath)
+    (none_ : cfg.runDeadline = none) : s.deadline cfg env call none = s := by
+  unfold PipelineState.deadline
+  split
+  · rfl
+  · dsimp only
+    rw [none_]
 
 /-- A resume reads the rows of the deadlines once, after it ended a last line cut short, and gives
 each deadline its flow code makes again the time they hold. -/
