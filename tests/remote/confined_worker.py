@@ -66,6 +66,6 @@ class Attempts(Backend):
 
 arguments = bwrap.arguments
 left_out = set(sys.argv[1:])
-bwrap.arguments = lambda plan: [a for a in arguments(plan) if a not in left_out]
+bwrap.arguments = lambda plan, held, kind: [a for a in arguments(plan, held, kind) if a not in left_out]
 register_backend("stub", Attempts)
 sys.exit(serve.run(argparse.Namespace()))

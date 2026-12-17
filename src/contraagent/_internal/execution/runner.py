@@ -518,7 +518,7 @@ class AgentRunner:
             plugin_dirs=plugin_dirs,
             stream_path=self.run_dir / layout.stream(task.key) if self.keep_transcripts else None,
             changes=tuple(self.adapter.changes(task)),
-            confinement=rc.confinement,
+            confinement=None if rc.confinement is None else self.adapter.confinement(task, rc.confinement),
         )
 
     def limits(self, task: Task) -> Limits:

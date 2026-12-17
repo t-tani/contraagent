@@ -2,7 +2,7 @@ import Contraagent.Dispatch.Task
 import Contraagent.Runs.Spend
 
 /-!
-# The stops of a launch, the spend cap of a task and the run spend cap
+# The stops of a launch, the spend cap of a task, the run spend cap, and a confinement's paths
 
 What `Stop` of `src/contraagent/_internal/backends/launch.py` names: why one launch of a
 coding agent ended. The result of a task holds one of these, or one of a task's own
@@ -46,7 +46,19 @@ reports (`LaunchResult.as_flat_rate`); the agent's amount is its list-price esti
 cost and which this description does not hold. Such a round reserves 0 of the run spend cap and
 runs under no cost cap (`Spend.reserve`, `Spend.costCap`).
 
+What `fill_path` of the same module decides: a path of a kind's confinement (`Confinement`) is a
+template, text with fields, and a launch of the task sees it with the call's values filled in. A
+field is exactly `{unit}`, `{key}` or `{kind}`, with no format spec and no conversion (the config
+and `fill_path` refuse `{unit:.2}` and `{unit!r}`), so a field stands for its value alone; a
+template is then its segments, each its text and its fields in order (`Template`). A value fills a
+field only when it is `fillable`: a name of one segment, not empty, not dots alone (`.`, `..`),
+with no `/`, `\` or control character (C0, DEL or C1). A template's declared parent is its
+segments before the first that names a field (`Template.parent`): every path a value fills in
+lies under it, one name of the value's own below it (`Backends/Launch/Fill.lean`).
+
 Left out: everything else of a launch (its command, its other limits and its transcript),
+how the code reads a template's text into its pieces (`string.Formatter`: `{{` and `}}` are a
+brace of the text) and escapes a value in a pattern of the working directory (`glob.escape`),
 how a launch's cost is read from its coding agent's output and which costs are not known (which
 metered routes are refused before anything launches is `Routing/Plan.lean`), how a backend tells
 a metered credential from a flat-rate login (only that a declaration wins over it is here), the
@@ -242,5 +254,105 @@ reported, `children`, together; `none`, not known, when any of them is. A coding
 own report holds its subagents' costs has no child to add. -/
 def withChildren (parent : Option Cost) (children : List (Option Cost)) : Option Cost :=
   (CostTotal.sum ((parent :: children).map CostTotal.of)).reported
+
+/-! ## A confinement's paths, filled in for a task call -/
+
+/-- A field a path of a confinement may name: the task call's unit (its key when it has none),
+its key, or its kind. -/
+inductive Field where
+  | unit
+  | key
+  | kind
+  deriving DecidableEq, Repr
+
+/-- A piece of a segment of a path template: text, or a field. -/
+inductive Piece where
+  | lit (text : String)
+  | field (f : Field)
+  deriving DecidableEq, Repr
+
+/-- Whether a piece is text. -/
+def Piece.literal : Piece → Bool
+  | .lit _ => true
+  | .field _ => false
+
+/-- A piece with the call's values (`v`) filled in. -/
+def Piece.fill (v : Field → String) : Piece → String
+  | .lit text => text
+  | .field f => v f
+
+/-- A path of a confinement as a template: its segments, each its pieces in order. A field is
+exactly `{unit}`, `{key}` or `{kind}`: a format spec or a conversion, which would change what the
+value fills in, is refused before a template is read into pieces. -/
+abbrev Template := List (List Piece)
+
+/-- A segment of a template with the call's values filled in. -/
+def fillSegment (v : Field → String) (seg : List Piece) : String :=
+  String.join (seg.map (Piece.fill v))
+
+/-- Whether a character is a control character: below U+0020 (C0), U+007F (DEL), or from U+0080
+to U+009F (C1). A lone surrogate, which the code refuses too, is no `Char`. -/
+def controlChar (c : Char) : Bool :=
+  c.toNat < 0x20 || (0x7f ≤ c.toNat && c.toNat ≤ 0x9f)
+
+/-- `fillable(value)`: whether a value of the task call may fill a field of a confinement's path: a name
+of one segment, not empty, not dots alone (`.`, `..`), with no `/`, `\` or control character. -/
+def fillable (value : String) : Bool :=
+  !value.toList.isEmpty && !value.toList.all (· == '.') &&
+    value.toList.all fun c => c != '/' && c != '\\' && !controlChar c
+
+/-- The fields a template names, in its order. -/
+def Template.fields (t : Template) : List Field :=
+  t.flatMap fun seg => seg.filterMap fun p =>
+    match p with
+    | .field f => some f
+    | .lit _ => none
+
+/-- `fill_path(template, values)`: a template's segments with the call's values filled in; `none`
+when a value of a field it names does not fit. -/
+def fillPath (v : Field → String) (t : Template) : Option (List String) :=
+  if t.fields.all (fun f => fillable (v f)) then some (t.map (fillSegment v)) else none
+
+/-- A template's declared parent: its segments before the first that names a field
+(`declaredParent` of `Remote/Confine.lean` reads it from a template's text). -/
+def Template.parent (t : Template) : List String :=
+  (t.takeWhile (·.all Piece.literal)).map (fillSegment fun _ => "")
+
+/-- Whether a template names no field: a whole path. -/
+def Template.whole (t : Template) : Bool :=
+  t.all (·.all Piece.literal)
+
+/-- `is_hole(template, hidden)`: whether a path of a confinement's `read` is a hole of a hidden
+path `h`: the hidden path, then one segment that is exactly a field
+(`/srv/project/sessions/{unit}`). -/
+def Template.holeOf (h : List String) (t : Template) : Bool :=
+  t.parent == h && t.length == h.length + 1 &&
+    match t.getLast? with
+    | some [.field _] => true
+    | _ => false
+
+/-- `clear_of_hide(path, hide, mount)`: whether a path of the worker's host that a confinement
+shows (of its `read`, or a mount's when `mount`) keeps clear of every hidden path (`hide`),
+whatever the values of a task call: a whole path lies in no hidden path, and a mount's holds none
+either (a mount shows its path whole; a path of `read` that holds one is shown entry by entry); a
+path with a field has its declared parent apart from every hidden path, but for a path of `read`
+that is a hole of a hidden path that holds no other. -/
+def clearOfHide (hide : List (List String)) (mount : Bool) (t : Template) : Bool :=
+  hide.all fun h =>
+    if t.whole then !h.isPrefixOf t.parent && (!mount || !t.parent.isPrefixOf h)
+    else (!h.isPrefixOf t.parent && !t.parent.isPrefixOf h) ||
+      (!mount && t.holeOf h && hide.all fun o => o == h || !h.isPrefixOf o)
+
+/-- What `fill_confinement` makes of the paths of the worker's host a confinement's `read` shows
+(`read`), for a task call's values (`v`): each filled in (`fillPath`), those shown as they are
+apart from its holes (`Template.holeOf` a hidden path), which it keeps apart and the run hands
+the worker on the launch frame, the only holes the worker shows; `none` when a
+value does not fit. -/
+def fillHoles (v : Field → String) (hide : List (List String)) : List Template → Option (List (List String) × List (List String))
+  | [] => some ([], [])
+  | t :: rest =>
+    match fillPath v t, fillHoles v hide rest with
+    | some p, some (shown, holes) => if hide.any (t.holeOf ·) then some (shown, p :: holes) else some (p :: shown, holes)
+    | _, _ => none
 
 end Contraagent

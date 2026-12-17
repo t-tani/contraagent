@@ -2,7 +2,8 @@
 the setup of `contraagent docs workers` (Kinds that cannot be confined, beside kinds that can) and
 `examples/workers`.
 
-The container stands for the host. It holds three users: `pipeline`, who runs the pipeline and
+The container stands for the host, Debian 13, whose bubblewrap is 0.9 or later as a worker that
+confines needs (`tests/test_confined_e2e.py`). It holds three users: `pipeline`, who runs the pipeline and
 owns the flow's seed (a file of mode 0600) and the run's files (the run runs under `umask 077`);
 `ca-confined`, as whom the worker of the confined kinds runs; and `ca-open`, as whom the worker of
 the kinds that cannot be confined runs, unconfined. `pipeline` starts each worker as its user in
@@ -52,7 +53,7 @@ DOCKER_ARGS = (
 HOSTNAME = "two-workers"
 
 DOCKERFILE = f"""\
-FROM python:3.12.12-slim-bookworm
+FROM python:3.12.12-slim-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap openssh-server openssh-client sudo \\
     && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd
 RUN for u in pipeline ca-confined ca-open; do useradd --create-home --shell /bin/sh --password '*' $u; done \\

@@ -239,7 +239,7 @@ on"). A resume begins an invocation of the same run, or the first invocation of 
 resumes from it (`PipelineState.resume` with `taken`), so each promise holds on a chain of
 runs of any length, each of which resumes from the one before (`taken_over`,
 `taken_result_final`). The first build clones the repository, about 60 MB, and compiles the
-128 modules of the package's library that `Contraagent` imports, of its 177: about a minute
+128 modules of the package's library that `Contraagent` imports, of its 179: about a minute
 and a half on 12 cores, and about 150 MB of build files, which later builds reuse.
 
 These are the package's public names. The first is the module to import, and each other is

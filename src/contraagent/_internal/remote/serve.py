@@ -627,11 +627,15 @@ class Worker:
             self._runs.append(group.thread)
             return group
 
-        with self._file.held() as state:
-            self._act(state.launch(self._incarnation, id, workspace, spawn))
-        if group.thread is None:  # the file refused it: nothing of it runs
-            asks.close()
-            self._forget(id)
+        try:
+            with self._file.held() as state:
+                self._act(state.launch(self._incarnation, id, workspace, spawn))
+        finally:
+            if group.thread is None:  # the file refused it (an id it knows, a busy copy, an ended connection): nothing of it runs
+                asks.close()
+                if jail is not None:
+                    jail.close()  # its egress and the descriptors it holds
+                self._forget(id)
 
     def _confine(
         self, id: int, agent: str, launch: Launch, place: Path, workspace: str, frame: dict[str, Any], sockets: Path
@@ -642,7 +646,15 @@ class Worker:
         if found is not Bwrap.FOUND or executable is None:
             return "bubblewrap (bwrap) is not on its PATH"
         worker = confined.Worker(
-            self._directory, self._file.path, self.confinement, bwrap.host(), executable, self._read, self._network, self._offer
+            self._directory,
+            self._file.path,
+            self.confinement,
+            bwrap.host(),
+            executable,
+            self._read,
+            self._network,
+            self._offer,
+            workers=self.root,
         )
         backend = self._backend(agent)
         state = self._directory / "s" / workspace
@@ -677,7 +689,8 @@ class Worker:
         """End a launch that this worker does not run (it does not confine it, cannot make its
         copy, its socket or its plan, or the copy it resumes in is not here: `gone`): it ends
         `launch_failed`, not retried, with the reason."""
-        result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, retryable=False, stderr_tail=f"worker: {reason}")
+        said = frames.printable(reason)  # a name of the host in it may not be UTF-8
+        result = LaunchResult(label=launch.label, agent=agent, stop=Stop.LAUNCH_FAILED, retryable=False, stderr_tail=f"worker: {said}")
         ended = {"t": "ended", "id": id, "stop": result.stop.value, "result": frames.result_to_json(result), "files": {}}
         self._finished(id, {**ended, "gone": True} if gone else ended)
         self._group_ended(id)
@@ -724,7 +737,7 @@ class Worker:
             why = f"worker: its end cannot be read: {exc!r}"
         if isinstance(why, str):
             result.stop, result.ok, result.retryable = Stop.LAUNCH_FAILED, False, False
-            result.stderr_tail = why
+            result.stderr_tail = frames.printable(why)
             files: dict[str, str | None] = {}
             changes: list[list[Any]] = []
         else:
@@ -876,12 +889,17 @@ def measured(directory: Path, records: Path) -> Hello:
     bubblewrap (not setuid) the outcome of each item of the canary, run in `directory` with the
     file of records `records` hidden, with what it tells of itself (`host_facts`). Why an item
     has no outcome goes to stderr too. A worker that runs as root does not confine, so it runs
-    no canary."""
+    no canary, and nor does one whose bubblewrap is older than `bwrap.NEEDED`: its canary gives
+    no outcome, and says which version is needed."""
     os_name = "linux" if sys.platform.startswith("linux") else sys.platform
     found, executable = _bwrap()
     root = os_name == "linux" and os.geteuid() == 0
     if os_name != "linux" or found is not Bwrap.FOUND or executable is None or root:
         return Hello(os_name, found, host=host_facts(executable), root=root)
+    facts = host_facts(executable)
+    if old := bwrap.too_old(facts.bwrap_version):  # its canary could not start: say why
+        sys.stderr.write(f"contraagent worker: the canary: {old}\n")
+        return Hello(os_name, found, (), host_facts(executable, old))
     ran = canary.run(directory, records, executable, bwrap.host())
     if ran.note:
         sys.stderr.write(f"contraagent worker: the canary: {ran.note}\n")

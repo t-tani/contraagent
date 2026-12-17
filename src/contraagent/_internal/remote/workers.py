@@ -4,7 +4,8 @@ each kind's backend on a worker, made once."""
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 
 from contraagent._internal.backends.base import Backend
 from contraagent._internal.remote.backend import RemoteBackend
@@ -17,7 +18,8 @@ class Workers:
     """`[workers.<name>]` of one run (`run`: its uid, which names it on each worker's host);
     `note`: where the processes each worker reports of a running launch are recorded;
     `on_hello`: where each worker's hello is, on each connection; `lost`: where each launch whose
-    connection was lost is, with until when a process of it may run (`WorkerClient`)."""
+    connection was lost is, with until when a process of it may run (`WorkerClient`); `leave`:
+    the runs directory and the config file, which no worker's copy holds (`RemoteBackend`)."""
 
     def __init__(
         self,
@@ -26,8 +28,10 @@ class Workers:
         note: Note | None = None,
         on_hello: Callable[[str, int, Hello], None] | None = None,
         lost: Lost | None = None,
+        leave: Sequence[Path] = (),
     ) -> None:
         self.specs = dict(specs)
+        self.leave = tuple(leave)
         self.run = run
         self.note = note
         self.on_hello = on_hello
@@ -41,7 +45,7 @@ class Workers:
         with self._lock:
             key = (worker, backend.name)
             if key not in self._backends:
-                self._backends[key] = RemoteBackend(backend, self._client(worker), exclude=self.specs[worker].exclude)
+                self._backends[key] = RemoteBackend(backend, self._client(worker), exclude=self.specs[worker].exclude, leave=self.leave)
             return self._backends[key]
 
     def hello(self, worker: str) -> Hello:

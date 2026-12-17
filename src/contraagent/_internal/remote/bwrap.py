@@ -18,7 +18,7 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,9 +77,20 @@ def host() -> Host:
     return Host(_outermost(found), tuple(links))
 
 
-def bind_group(bind: Bind) -> list[str]:
-    """bubblewrap's arguments for one mount of a plan."""
+def bind_group(bind: Bind, held: Mapping[HostPath, int], kind: Collection[HostPath]) -> list[str]:
+    """bubblewrap's arguments for one mount of a plan. A path of the host the kind shows (`kind`,
+    and every mount's) is mounted from the descriptor the worker holds of it (`held`, by path:
+    opened as the worker identified it, `--ro-bind-fd`), so a rename on the host after the worker
+    identified it changes nothing the launch sees; raises `ValueError` when it holds none, and
+    mounts no such path by its name."""
     path = render_path(bind.path)
+    shows = bind.target if bind.mode is Mode.MOUNTED else bind.path
+    if bind.mode is Mode.MOUNTED or (bind.mode is Mode.READ_ONLY and shows in kind):
+        if shows not in held:
+            raise ValueError(
+                f"{render_path(shows)}, which the kind shows, has no descriptor the worker holds: it is not mounted by its name"
+            )
+        return ["--ro-bind-fd", str(held[shows]), path]
     match bind.mode:
         case Mode.FRESH:
             return ["--tmpfs", path]
@@ -97,16 +108,41 @@ def bind_group(bind: Bind) -> list[str]:
             return ["--ro-bind", render_path(bind.target), path]
 
 
-def arguments(plan: Plan) -> list[str]:
+#: The most arguments bubblewrap takes from `--args` (its `MAX_ARGS`).
+MOST_ARGS = 9000
+
+#: The oldest bubblewrap a worker confines with: the first to mount a path from a descriptor
+#: (`--ro-bind-fd`), which every path a kind shows is mounted from.
+NEEDED = (0, 9)
+
+
+def too_old(version: str) -> str:
+    """Why bubblewrap of `version` (as `bwrap --version` gives it, `0.8.0`) is too old to confine
+    with; '' when it is not, or the version does not read."""
+    parts = version.strip().split(".")
+    try:
+        found = tuple(int(p) for p in parts[:2])
+    except ValueError:
+        return ""
+    if len(found) < 2 or found >= NEEDED:
+        return ""
+    return (
+        f"bubblewrap {NEEDED[0]}.{NEEDED[1]} or later is needed, which mounts a path from a descriptor (--ro-bind-fd); this host"
+        f" has bubblewrap {version.strip()}"
+    )
+
+
+def arguments(plan: Plan, held: Mapping[HostPath, int], kind: Collection[HostPath]) -> list[str]:
     """bubblewrap's options for a plan: the namespaces and a new session, each mount of the plan
-    by `bind_group` in its order and no other, the plan's variables alone, and its working
-    directory. The launch runs as the worker's own user, which is not root: a worker that runs as
-    root does not confine (`confine.Hello.why`)."""
+    by `bind_group` in its order and no other (each path the kind shows, `kind`, from the
+    descriptor `held` holds of it), the plan's variables alone, and its working directory. The
+    launch runs as the worker's own user, which is not root: a worker that runs as root does not
+    confine (`confine.Hello.why`). Raises `ValueError` for a path of the kind with no descriptor."""
     if set(plan.namespaces) != set(Namespace):
         raise ValueError(f"a plan without each namespace: {sorted(n.value for n in plan.namespaces)}")
     out = ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session"]
     for bind in plan.binds:
-        out += bind_group(bind)
+        out += bind_group(bind, held, kind)
     out.append("--clearenv")
     for name, value in plan.env:
         out += ["--setenv", name, value]
@@ -119,7 +155,7 @@ def spec(plan: Plan, state: HostPath, socket: HostPath, port: int = RELAY_PORT) 
     relay's ends, the variables' names and digest, and where it writes its mark."""
     env = dict(plan.env)
     return {
-        "rules": [[render_path(r.path), r.writable] for r in plan.rules],
+        "rules": [[render_path(r.path), r.right.value] for r in plan.rules],
         "refused": list(plan.seccomp),
         "socket": render_path(socket),
         "port": port,
@@ -133,7 +169,7 @@ def digest(plan: Plan) -> str:
     text = json.dumps(
         {
             "binds": [[render_path(b.path), b.mode.value, render_path(b.target)] for b in plan.binds],
-            "rules": [[render_path(r.path), r.writable] for r in plan.rules],
+            "rules": [[render_path(r.path), r.right.value] for r in plan.rules],
             "seccomp": list(plan.seccomp),
             "names": list(plan.names),
             "env": sorted(name for name, _ in plan.env),
@@ -147,21 +183,33 @@ def digest(plan: Plan) -> str:
 
 @dataclass(frozen=True)
 class Started:
-    """A command as bubblewrap starts it: its command line, and the descriptor that holds
-    bubblewrap's options (closed by the caller once the process started)."""
+    """A command as bubblewrap starts it: its command line, and the descriptors it is given:
+    the one that holds bubblewrap's options, the one that holds `enter.py`'s spec, and those of
+    the paths it mounts from a descriptor (each closed by the caller once the process started)."""
 
     argv: list[str]
     fds: tuple[int, ...]
 
 
-def command(bwrap: str, options: Sequence[str], inner: dict[str, object], argv: Sequence[str]) -> Started:
-    """bubblewrap, with `options` on a descriptor, running `enter.py` with `inner` and then `argv`."""
-    fd = os.memfd_create("contraagent-bwrap", 0)
-    os.write(fd, b"".join(o.encode() + b"\0" for o in options))
+def _memfd(name: str, data: bytes) -> int:
+    fd = os.memfd_create(name, 0)
+    os.write(fd, data)
     os.lseek(fd, 0, os.SEEK_SET)
+    return fd
+
+
+def command(bwrap: str, options: Sequence[str], inner: dict[str, object], argv: Sequence[str], held: Sequence[int] = ()) -> Started:
+    """bubblewrap, with `options` on a descriptor, running `enter.py` with `inner` on another
+    descriptor and then `argv`; `held` are the descriptors `options` mounts from. Each option goes
+    as the bytes of the file system's names (`os.fsencode`), so a name of the worker's host that is
+    not UTF-8 reaches bubblewrap as it is, and no option nor the spec goes on a command line,
+    whose arguments Linux caps at 128 KiB each. `enter.py` reads its spec and closes the
+    descriptor, and every descriptor but 0, 1 and 2 is closed before the coding agent starts."""
+    fd = _memfd("contraagent-bwrap", b"".join(os.fsencode(o) + b"\0" for o in options))
+    spec = _memfd("contraagent-enter", json.dumps(inner).encode("utf-8"))
     script = str(Path(enter.__file__).resolve())
-    line = [bwrap, "--args", str(fd), "--", sys.executable, "-I", "-S", script, json.dumps(inner), *argv]
-    return Started(line, (fd,))
+    line = [bwrap, "--args", str(fd), "--", sys.executable, "-I", "-S", script, str(spec), *argv]
+    return Started(line, (fd, spec, *held))
 
 
 def resolve(argv: Sequence[str], path: str | None) -> list[str]:

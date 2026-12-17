@@ -6,6 +6,7 @@ description."""
 
 from __future__ import annotations
 
+import dataclasses
 import ipaddress
 import json
 import random
@@ -18,9 +19,11 @@ from pydantic import BaseModel
 from contraagent import Confinement, Pipeline, PipelineConfig, RoutingError, agent_task
 from contraagent._internal.backends.base import url_names
 from contraagent._internal.backends.claude import ClaudeBackend
-from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop
-from contraagent._internal.remote import bwrap, confine, frames, mirror
-from contraagent._internal.remote.backend import RemoteBackend, _Copy, _ship_tree
+from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop, fill_confinement, fill_path, fillable, holes_of
+from contraagent._internal.dispatch.task import Task
+from contraagent._internal.execution.adapter import TaskAdapter
+from contraagent._internal.remote import bwrap, confine, confined, frames, mirror
+from contraagent._internal.remote.backend import RemoteBackend, _Copy, _frame, _tree
 from contraagent._internal.remote.client import WorkerClient
 from contraagent._internal.routing.config import ConfigError
 from contraagent._internal.routing.plan import RoutingPlan
@@ -196,11 +199,11 @@ def test_check_and_the_run_s_start_refuse_a_host_path_under_the_working_director
     said = "\n".join(pipeline.check(lambda: [fix("a")]).errors)
     for path in (project / "data", project / "lib", project):
         assert (
-            f"kind fix's confinement shows {path}, which is under the run's working directory: a launch sees the working "
-            "directory only through its copy; show those files by a relative read pattern instead" in said
+            f"kind fix's confinement shows {path}, which is the run's working directory or under it: a launch sees the "
+            "working directory only through its copy; show those files by a relative read pattern instead" in said
         )
     assert str(beside) not in said and "shows data/**" not in said
-    with pytest.raises(RoutingError, match=r"kind fix's confinement shows \S+/project/data, which is under the run's working directory"):
+    with pytest.raises(RoutingError, match=r"kind fix's confinement shows \S+/project/data, which is the run's working directory or"):
         pipeline.run(lambda: [fix("a")])
 
 
@@ -283,11 +286,12 @@ def test_a_confined_launch_s_copy_holds_only_what_its_confinement_shows(tmp_path
         (cwd / rel).parent.mkdir(parents=True, exist_ok=True)
         (cwd / rel).write_text(rel)
     launch = Launch(prompt="p", cwd=cwd, confinement=Confinement(read=("tests/**", "!tests/secret.txt"), write=("src",)))
-    files: list[list] = []
-    before = _ship_tree(launch, _Copy(launch, None, "/w"), lambda data: data.decode(), files, ())
+    _, before = _frame(launch, None, _Copy(launch, None, "/w"), lambda data: data.decode(), {}, "stub", _tree(launch, ()))
     assert sorted(before) == ["src/a.py", "tests/t.py"]
     unconfined = Launch(prompt="p", cwd=cwd)
-    assert len(_ship_tree(unconfined, _Copy(unconfined, None, "/w"), lambda data: data.decode(), [], ())) == 5
+    assert (
+        len(_frame(unconfined, None, _Copy(unconfined, None, "/w"), lambda data: data.decode(), {}, "stub", _tree(unconfined, ()))[1]) == 5
+    )
 
 
 # --- the decisions -----------------------------------------------------------------------------
@@ -332,7 +336,13 @@ def test_a_mount_shows_a_shared_path_read_only_under_the_copy_apart_from_what_th
     assert plan.binds.index(shown[0]) > max(i for i, b in enumerate(plan.binds) if b.mode is confine.Mode.WRITABLE)
     assert confine.Bind(("srv", "data"), confine.Mode.READ_ONLY) in plan.binds  # a path of the kind's read, at its own path
     assert confine.Bind(("opt", "libs", "x"), confine.Mode.READ_ONLY) in plan.binds  # a mount's path, at its own path too
-    assert bwrap.bind_group(shown[0]) == ["--ro-bind", "/opt/libs/x", "/h/w/1/cwd/vendor/x"]
+    assert bwrap.bind_group(shown[0], {("opt", "libs", "x"): 9}, ()) == ["--ro-bind-fd", "9", "/h/w/1/cwd/vendor/x"]
+    with pytest.raises(ValueError, match="has no descriptor the worker holds"):
+        bwrap.bind_group(shown[0], {}, ())  # a mount of the kind is never mounted by its name
+    kind_read = confine.Bind(("srv", "data"), confine.Mode.READ_ONLY)
+    with pytest.raises(ValueError, match="has no descriptor the worker holds"):
+        bwrap.arguments(plan, {}, [("srv", "data"), ("opt", "libs", "x")])  # nor is a path of its read
+    assert bwrap.bind_group(kind_read, {("srv", "data"): 7}, [("srv", "data")]) == ["--ro-bind-fd", "7", "/srv/data"]
     assert confine.RuleKind.READ_ONLY in plan.kinds()
     unshared = confine.ConfineInput(**{**given.__dict__, "kind_read": (("srv", "data"),)})
     assert confine.compile(confine.MECHANISMS, unshared) == confine.Misplaced(("h", "w", "1", "cwd", "vendor", "x"), ("opt", "libs", "x"))
@@ -497,3 +507,279 @@ def test_a_name_with_a_port_allows_that_port():
     assert confine.egress(names, [], resolve, confine.Connect("git.example", 443)) == confine.Refused("name")
     assert url_names(lambda: "https://gw.example:8443/v1") == ("gw.example:8443",)
     assert url_names(lambda: "https://gw.example/v1") == ("gw.example",)
+
+
+# --- a path for each task, hidden paths, and directories a launch may list ----------------------
+
+
+@pytest.mark.parametrize("value", ["s1", ".hidden", "a..", "-x", "ü", "a b", "{unit}", "*", "\xa0"])
+def test_a_value_that_is_a_name_of_one_segment_fits(value: str):
+    assert fillable(value)
+
+
+@pytest.mark.parametrize(
+    "value", ["", ".", "..", "...", "a/b", "/", "a\\b", "x\x00y", "tab\there", "\x7f", "line\n", "\x85", "a\x9fb", "\udcff", "x\ud800"]
+)
+def test_a_value_that_could_leave_its_segment_does_not_fit(value: str):
+    """C0, DEL and C1 control characters and lone surrogates (a name of the host that is not
+    UTF-8, as Python reads it) are refused with the rest."""
+    assert not fillable(value)
+
+
+def test_a_confinement_is_filled_in_for_a_task_call():
+    c = Confinement(
+        read=("notes/{unit}/**", "!notes/{unit}/private", "/srv/data", "/srv/data/sessions/{unit}", "/opt/{kind}"),
+        write=("out/{key}",),
+        network=("pypi.org",),
+        mount={"lib": "/srv/libs/{unit}"},
+        hide=("/srv/data/sessions",),
+    )
+    filled = fill_confinement(c, unit="s[1]", key="fix-s[1]", kind="fix")
+    assert filled.read == ("notes/s[[]1]/**", "!notes/s[[]1]/private", "/srv/data", "/opt/fix")
+    assert holes_of(filled) == ("/srv/data/sessions/s[1]",)  # a hole of the declaration, apart from read
+    assert filled.write == ("out/fix-s[1]",) and filled.mount == {"lib": "/srv/libs/s[1]"} and filled.network == ("pypi.org",)
+    assert filled.hide == ("/srv/data/sessions",)
+    with pytest.raises(ValueError, match=r"\{unit\} is '\.\.', which cannot fill in the confinement's path 'notes/\{unit\}/\*\*'"):
+        fill_confinement(c, unit="..", key="fix", kind="fix")
+    with pytest.raises(ValueError, match=r"\{key\} is 'a/b'"):
+        fill_confinement(c, unit="s1", key="a/b", kind="fix")
+    assert fill_confinement(Confinement(read=("/srv/{kind}",)), unit="", key="", kind="fix").read == ("/srv/fix",)
+
+
+@pytest.mark.parametrize(
+    "template", ["/srv/sessions/{unit:.0}", "/srv/{unit:/<4}etc", "out/{unit:.2}", "/srv/{unit!r}", "/srv/{unit:{key}}"]
+)
+def test_a_field_is_exactly_unit_key_or_kind_in_the_config_and_at_the_fill(template: str):
+    """A format spec or a conversion would fill in an empty segment (the declared parent itself),
+    `..`, or a `/`: the config refuses it and so does the fill, whatever the value."""
+    from contraagent._internal.routing.config import _confinement_problems
+
+    key = "write" if not template.startswith("/") else "read"
+    assert any("takes no format spec or conversion" in p for p in _confinement_problems({key: [template]}))
+    assert fill_path(template, {"unit": "..x", "key": "fix-..x", "kind": "fix"}) is None
+    with pytest.raises(ValueError, match="takes no format spec or conversion"):
+        fill_confinement(Confinement(**{key: (template,)}), unit="..x", key="fix-..x", kind="fix")  # ty: ignore[invalid-argument-type]
+
+
+def test_check_and_the_run_s_start_refuse_a_task_call_whose_value_cannot_fill_its_kind_s_confinement(tmp_path: Path):
+    workers = {"box": {"command": ["true"], "offer": ["/srv"]}}
+    tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": {"read": ["/srv/sessions/{unit}"]}}}
+    fix = _fix()
+    pipeline = Pipeline(PipelineConfig({"workers": workers, "tasks": tasks}), runs_dir=tmp_path / "runs", backends=StubAgent().backends())
+    said = "\n".join(pipeline.check(lambda: [fix(".."), fix("s1")]).errors)
+    assert "fix-..: {unit} is '..', which cannot fill in the confinement's path '/srv/sessions/{unit}'" in said
+    assert "fix-s1" not in said
+    with pytest.raises(RoutingError, match=r"fix-a/b: \{unit\} is 'a/b'"):
+        pipeline.run(lambda: [fix("a/b")])
+
+
+@pytest.mark.parametrize("unit", [".git", ".GIT", "git~1", ".git.", ".g\u200cit"])
+def test_a_value_that_names_a_git_directory_is_refused_and_the_run_never_ships_one(tmp_path: Path, unit: str):
+    """A unit of `.git` in any form a host reads as `.git` would fill `write = ["{unit}"]` (or a
+    read pattern) in to the run's git directory: the check and the run's start refuse the task call,
+    and whatever the patterns, the run sends no file in a git directory."""
+    workers = {"box": {"command": ["true"]}}
+    tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": {"read": ["docs/**", "{unit}/**"], "write": ["{unit}"]}}}
+    fix = _fix(changes=["{unit}/**"])
+    pipeline = Pipeline(PipelineConfig({"workers": workers, "tasks": tasks}), runs_dir=tmp_path / "runs", backends=StubAgent().backends())
+    said = "\n".join(pipeline.check(lambda: [fix("notes"), fix(unit)]).errors)
+    assert f"fix-{unit}: its kind's confinement, filled in, names a git directory" in said and "fix-notes" not in said
+    with pytest.raises(RoutingError, match="names a git directory"):
+        pipeline.run(lambda: [fix(unit)])
+    filled = fill_confinement(Confinement(read=("docs/**", "**"), write=(unit,)), unit=unit, key=f"fix-{unit}", kind="fix")
+    assert confine.names_git(filled) is not None
+    for path in (f"{unit}/config", ".git/config", "a/.git/HEAD", ".GIT/hooks/pre-commit"):
+        assert not confine.sends(lambda p: True, lambda p: False, filled, path)
+        assert not confine.frame(
+            lambda p: True, lambda p: False, lambda p: False, filled, [], [confine.Shipped(f"cwd/{path}", f"/w/{path}")]
+        )
+    assert confine.sends(lambda p: True, lambda p: False, filled, "docs/a.md")
+
+
+def test_a_second_task_under_one_key_whose_confinement_names_the_key_is_refused(tmp_path: Path):
+    """The default `TaskAdapter.confinement` fills `{key}` with the task's key, `~n` included, and a
+    pipeline its key's base, as `changes`; a task whose two would differ is refused at its call."""
+    from contraagent._internal.pipeline.graph import fill_refusal
+
+    c = Confinement(read=("/srv/{key}",))
+    fields = {"unit": "a", "key": "fix-a", "kind": "fix"}
+    assert fill_refusal(c, fields, "fix-a", "a") == ""
+    assert "give it a key of its own" in fill_refusal(c, fields, "fix-a~2", "a")
+    assert fill_refusal(Confinement(read=("/srv/{unit}",)), fields, "fix-a~2", "a") == ""  # the unit is the call's
+    task = Task(kind="fix", unit="", key="k~2", params={})
+    assert TaskAdapter().confinement(task, Confinement(read=("/srv/{unit}/{key}",))).read == ("/srv/k~2/k~2",)
+
+
+def test_check_reads_a_path_with_a_field_by_the_part_before_it(tmp_path: Path):
+    workers = {"box": {"command": ["true"], "offer": ["/srv/sessions"]}}
+    shown = {
+        "read": ["/srv/sessions/{unit}/notes", "/srv/s-{unit}"],
+        "write": ["notes/{unit}"],
+        "mount": {"notes/x": "/srv/sessions/{key}"},
+    }
+    said = _check(tmp_path, {"fix": {"agent": "stub", "worker": "box", "confinement": shown}}, workers)
+    assert "/srv/sessions/{unit}/notes" not in said and "shows /srv/sessions/{key}" not in said
+    assert (
+        "kind fix's confinement shows /srv/s-{unit}, whose part before its first field, /srv, is a path of its worker's host that the "
+        "worker does not offer: add /srv, or a path above it" in said
+    )
+    assert "kind fix's confinement mounts at 'notes/x', over 'notes/{unit}', which the kind writes or changes" in said
+    assert confine.declared_parent("/srv/sessions/{unit}/notes") == "/srv/sessions" and confine.declared_parent("/a/b") == "/a/b"
+
+
+@pytest.mark.parametrize("template", ["{unit}", "{unit}/data", "r{unit}"])
+def test_check_refuses_a_template_that_may_fill_in_to_the_run_s_working_directory(tmp_path: Path, template: str):
+    """`/srv/{unit}` with the run in `/srv/run`: the unit `run` names the working directory, though
+    the declared parent `/srv` is above it. A segment with a field may be any name, so the check
+    refuses it before a run."""
+    project = (tmp_path / "run").resolve()
+    project.mkdir()
+    path = f"{tmp_path.resolve()}/{template}"
+    config = PipelineConfig(
+        {
+            "workers": {"box": {"command": ["true"], "offer": [str(tmp_path.resolve())]}},
+            "tasks": {"fix": {"agent": "stub", "worker": "box", "confinement": {"read": [path]}}},
+        }
+    )
+    fix = _fix()
+    report = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project).check(lambda: [fix("a")])
+    said = "\n".join(report.errors)
+    assert f"kind fix's confinement shows {path}, which may be, once the task call's values fill it in, the run's working" in said
+    facts = confine.RouteFacts(confinable=lambda route: True, types=lambda route: ())
+    spec = confine.KindSpec("fix", Confinement(read=("/srv/{unit}",)), "box", (), (), ("/srv",), "/srv/run")
+    assert [type(p).__name__ for p in spec.problems(facts)] == ["UnderWorkdir"]
+    beside = confine.KindSpec("fix", Confinement(read=("/srv/x/{unit}",)), "box", (), (), ("/srv",), "/srv/run")
+    assert beside.problems(facts) == []
+
+
+def test_a_confinement_table_hides_only_under_what_it_shows_and_names_no_field_in_a_mount_s_path():
+    from contraagent._internal.routing.config import _confinement_problems
+
+    read = ["/srv/p", "/srv/p/sessions/{unit}", "/srv/{nope}", "!/srv/p/old"]
+    said = "\n".join(
+        _confinement_problems(
+            {"read": read, "hide": ["/srv/p/sessions", "/opt/x", "/srv/p/{unit}"], "mount": {"lib/{unit}": "/srv/l/{unit}"}}
+        )
+    )
+    assert "read holds '!/srv/p/old': a path of the worker's host is left out by hide, not by ! in read" in said
+    assert "read holds '/srv/{nope}': it names nope; it may name unit, key and kind" in said
+    assert "hide holds '/srv/p/{unit}': a hidden path is a whole path of the worker's host as the host spells it" in said
+    assert "mount holds 'lib/{unit}': a mount's path of the working directory names no field" in said
+    fine = {"read": ["/srv/p", "/srv/p/sessions/{unit}"], "hide": ["/srv/p/sessions"]}
+    assert _confinement_problems(fine) == []
+    assert _confinement_problems({**fine, "hide": ["/srv/p/sessions", "/opt/x"]}) == [
+        "hide holds '/opt/x': no whole path of the worker's host in read holds it"
+    ]
+    assert _confinement_problems({**fine, "read": ["/srv/p", "/srv/p/sessions"]}) == [
+        "read holds '/srv/p/sessions': it lies in '/srv/p/sessions', which hide hides, and a hidden path always wins",
+    ]
+    inside = _confinement_problems({**fine, "read": ["/srv/p", "/srv/p/sessions/s1"]})
+    assert inside == ["read holds '/srv/p/sessions/s1': it lies in '/srv/p/sessions', which hide hides, and a hidden path always wins"]
+
+
+@pytest.mark.parametrize(
+    ("read", "hide"),
+    [
+        (["/p", "/p/{unit}/public"], ["/p/private"]),  # the unit `private` would show /p/private/public
+        (["/p", "/p/{unit}"], ["/p/private"]),  # the unit `private` would show the hidden path itself
+        (["/p", "/p/private/{unit}/x"], ["/p/private"]),  # deeper than one field below the hidden path
+        (["/p", "/p/private/s-{unit}"], ["/p/private"]),  # the segment is more than the field
+        (["/p", "/p/private/{unit}"], ["/p/private", "/p/private/keys"]),  # the unit `keys` would show a hidden path
+    ],
+)
+def test_a_value_of_the_task_call_never_decides_whether_a_hidden_path_is_shown(read: list[str], hide: list[str]):
+    """A path with a field may lie in a hidden path only as a hole: the hidden path and one segment
+    that is exactly a field, in a hidden path that holds no other; any other the config refuses."""
+    from contraagent._internal.routing.config import _confinement_problems
+
+    said = _confinement_problems({"read": read, "hide": hide})
+    assert said and all("hide hides" in p or "also hidden" in p for p in said), said
+
+
+def test_a_path_is_hidden_unless_a_hole_holds_it():
+    hide, holes = (("p", "sessions"), ("p", "old")), (("p", "sessions", "s1"),)
+    assert not confine.hidden_at(hide, holes, ("p", "src"))
+    assert confine.hidden_at(hide, holes, ("p", "sessions")) and confine.hidden_at(hide, holes, ("p", "sessions", "s2", "notes"))
+    assert not confine.hidden_at(hide, holes, ("p", "sessions", "s1", "notes"))
+    assert confine.hidden_at(hide, holes, ("p", "old", "x"))
+
+
+def _hide_input(**more: object) -> confine.ConfineInput:
+    given = confine.ConfineInput(
+        agent="claude",
+        copy=("h", "w", "1"),
+        state=("h", "s", "1"),
+        socket=("h", "e", "1"),
+        home=("h",),
+        system=(("usr",),),
+        hide=(("p", "sessions"),),
+        holes=(("p", "sessions", "s1"),),
+        kind_read=(("p", "src"), ("p", ".venv"), ("p", "sessions", "s1")),
+        listable=(("p",), ("p", "sessions")),
+    )
+    return dataclasses.replace(given, **more)  # ty: ignore[invalid-argument-type]
+
+
+def test_a_plan_shows_nothing_its_kind_hides_and_its_landlock_rules_read_no_file_there():
+    given = _hide_input()
+    plan = confine.compile(confine.MECHANISMS, given)
+    assert isinstance(plan, confine.Plan)
+    lists = [r for r in plan.rules if r.right is confine.Right.LIST]
+    assert [r.path for r in lists] == [("p",), ("p", "sessions")] and confine.RuleKind.LISTABLE in plan.kinds()
+    assert [["/p", "list"], ["/p/sessions", "list"]] == bwrap.spec(plan, given.state, given.egress())["rules"][-2:]
+    assert sorted(confine.listing(plan.binds, ("p",))) == [".venv", "sessions", "src"]
+    assert confine.listing(plan.binds, ("p", "sessions")) == ["s1"]
+    for path in (("p", "sessions", "s2"), ("p", "sessions")):  # no rule but a listing one holds a hidden path
+        assert all(r.right is confine.Right.LIST for r in plan.rules if r.path == path[: len(r.path)])
+    in_hidden = _hide_input(kind_read=(("p", "src"), ("p", "sessions", "s2")))
+    assert confine.compile(confine.MECHANISMS, in_hidden) == confine.Misplaced(("p", "sessions", "s2"), ("p", "sessions"))
+    above = _hide_input(kind_read=(("p",),))
+    assert confine.compile(confine.MECHANISMS, above) == confine.Misplaced(("p",), ("p", "sessions"))
+    system = _hide_input(system=(("usr",), ("p", "sessions", "s3")))
+    assert confine.compile(confine.MECHANISMS, system) == confine.Misplaced(("p", "sessions", "s3"), ("p", "sessions"))
+    deep = _hide_input(holes=(("p", "sessions", "s1", "x"),))
+    assert confine.compile(confine.MECHANISMS, deep) == confine.Misplaced(("p", "sessions", "s1", "x"), ("p", "sessions", "s1", "x"))
+
+
+def test_a_path_shown_passes_through_no_link_below_the_path_the_worker_offers_that_holds_it():
+    offered = [(("srv",), ("srv",)), (("data",), ("mnt", "data"))]
+    assert confine.through_no_link(offered, ("srv", "s1"), ("srv", "s1")) == ("srv", "s1")
+    assert confine.through_no_link(offered, ("data", "s1"), ("mnt", "data", "s1")) == ("mnt", "data", "s1")
+    assert confine.through_no_link(offered, ("srv", "s1"), ("srv", "s2")) is None  # s1 leads to s2
+    assert confine.through_no_link(offered, ("srv", "..", "etc"), ("etc",)) is None
+    assert confine.through_no_link(offered, ("etc",), ("etc",)) is None
+
+
+def test_the_directories_a_launch_may_list_take_time_in_proportion_to_what_it_is_shown():
+    """Showing a directory of many entries one at a time makes a plan in time that grows with the
+    entries, not with their square (3000 entries took seconds before)."""
+    import time
+
+    base = ("srv", "data", "images")
+    shown = tuple((*base, f"f{i:06d}") for i in range(20000))
+    started = time.perf_counter()
+    found = confined.listable(shown, [("srv",)], (("usr",), *shown))
+    given = _hide_input(kind_read=shown, hide=((*base, "hidden"),), holes=(), listable=found)
+    plan = confine.compile(confine.MECHANISMS, given)
+    took = time.perf_counter() - started
+    assert found == (("srv",), ("srv", "data"), base) and isinstance(plan, confine.Plan)
+    assert took < 5, took
+
+
+def test_check_warns_of_a_git_directory_a_kind_shows_whole_and_names_the_hide_entry_to_add(tmp_path: Path):
+    """A path of the host a confined kind shows whole that holds a git directory no `hide` entry
+    covers gets a warning that names the entry to add; a hidden one gets none, and a hidden path
+    written with a `/` at its end is refused."""
+    project = (tmp_path / "srv" / "project").resolve()
+    for d in (".git", "vendor/lib/.git", "src"):
+        (project / d).mkdir(parents=True)
+    workers = {"box": {"command": ["true"], "offer": [str(project)]}}
+    confinement = {"read": [str(project)], "hide": [f"{project}/.git"]}
+    tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": confinement}}
+    pipeline = Pipeline(PipelineConfig({"workers": workers, "tasks": tasks}), runs_dir=tmp_path / "runs", backends=StubAgent().backends())
+    warnings = "\n".join(pipeline.check(lambda: [_fix()("a")]).warnings)
+    assert f"holds the git directory {project}/vendor/lib/.git on this host" in warnings
+    assert f"hide = ['{project}/vendor/lib/.git']" in warnings and f"directory {project}/.git " not in warnings
+    from contraagent._internal.routing.config import _confinement_problems
+
+    assert any("no / at its end" in p for p in _confinement_problems({"read": [str(project)], "hide": [f"{project}/.git/"]}))

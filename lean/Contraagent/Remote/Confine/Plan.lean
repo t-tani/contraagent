@@ -75,6 +75,9 @@ structure ConfineInput.Placed (i : ConfineInput) : Prop where
   mounts : ∀ m ∈ i.mounts, ∃ s ∈ i.shared, s <+: m.2
   pairs : ∀ ab ∈ i.pairs, pathsApart ab.1 ab.2 = true
   entries : ∀ ab ∈ i.entryPairs, pathsApart ab.1 ab.2 = true
+  holes : ∀ o ∈ i.holes, ∃ h ∈ i.hide, h <+: o ∧ o.length = h.length + 1
+  kept : ∀ k ∈ i.kindRead, ∀ h ∈ i.hide, ¬ k <+: h ∧ (h <+: k → hiddenAt i.hide i.holes k = false)
+  hidden : ∀ ab ∈ i.hidePairs, pathsApart ab.1 ab.2 = true
 
 theorem ConfineInput.placed {i : ConfineInput} (h : i.misplaced = none) : i.Placed := by
   unfold ConfineInput.misplaced at h
@@ -87,21 +90,38 @@ theorem ConfineInput.placed {i : ConfineInput} (h : i.misplaced = none) : i.Plac
       split at h
       · cases h
       · rename_i none_mount
-        have apart : ∀ ab ∈ i.pairs ++ i.entryPairs, pathsApart ab.1 ab.2 = true := fun ab mem => by
-          have := List.find?_eq_none.mp h ab mem
-          simpa using this
-        refine ⟨fun x mem => ?_, fun l mem => ?_, fun m mem => ?_, fun ab mem => apart ab (List.mem_append_left _ mem),
-          fun ab mem => apart ab (List.mem_append_right _ mem)⟩
-        · have := List.find?_eq_none.mp none_out x mem
-          simpa [prefix_iff] using this
-        · have := List.find?_eq_none.mp none_link l mem
-          simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true] at this
-          obtain ⟨s, sm, sh⟩ := this
-          exact ⟨s, sm, prefix_iff.mp sh⟩
-        · have := List.find?_eq_none.mp none_mount m mem
-          simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true] at this
-          obtain ⟨s, sm, sh⟩ := this
-          exact ⟨s, sm, prefix_iff.mp sh⟩
+        split at h
+        · cases h
+        · rename_i none_hole
+          split at h
+          · cases h
+          · rename_i none_left
+            have apart : ∀ ab ∈ i.pairs ++ i.entryPairs ++ i.hidePairs, pathsApart ab.1 ab.2 = true := fun ab mem => by
+              have := List.find?_eq_none.mp h ab mem
+              simpa using this
+            refine ⟨fun x mem => ?_, fun l mem => ?_, fun m mem => ?_,
+              fun ab mem => apart ab (List.mem_append_left _ (List.mem_append_left _ mem)),
+              fun ab mem => apart ab (List.mem_append_left _ (List.mem_append_right _ mem)), fun o om => ?_, fun k km e em => ?_,
+              fun ab mem => apart ab (List.mem_append_right _ mem)⟩
+            · have := List.find?_eq_none.mp none_out x mem
+              simpa [prefix_iff] using this
+            · have := List.find?_eq_none.mp none_link l mem
+              simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true] at this
+              obtain ⟨s, sm, sh⟩ := this
+              exact ⟨s, sm, prefix_iff.mp sh⟩
+            · have := List.find?_eq_none.mp none_mount m mem
+              simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true] at this
+              obtain ⟨s, sm, sh⟩ := this
+              exact ⟨s, sm, prefix_iff.mp sh⟩
+            · have := List.find?_eq_none.mp none_hole o om
+              simp only [Bool.not_eq_true', Bool.not_eq_false, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at this
+              obtain ⟨hp, hm, pre, len⟩ := this
+              exact ⟨hp, hm, prefix_iff.mp pre, len⟩
+            · have := List.find?_eq_none.mp none_left (k, e)
+                (List.mem_flatMap.mpr ⟨k, km, List.mem_map.mpr ⟨e, em, rfl⟩⟩)
+              simp only [Bool.or_eq_true, Bool.and_eq_true, not_or, not_and, Bool.not_eq_true] at this
+              exact ⟨fun h' => by rw [prefix_iff.mpr h'] at this; exact absurd this.1 (by decide),
+                fun h' => this.2 (prefix_iff.mpr h')⟩
 
 namespace ConfineInput.Placed
 
@@ -380,11 +400,10 @@ theorem Plan.rules_write_within {f : List Mechanism} {i : ConfineInput} {pl : Pl
     {p : HostPath} (h : layerAllows pl.rules ⟨p, true⟩ = true) :
     (∃ w ∈ i.areas, (i.copy ++ w) <+: p) ∨ i.state <+: p ∨ i.tmp <+: p ∨ i.dev <+: p := by
   obtain ⟨_, _, rfl⟩ := compile_ok ok
-  simp only [layerAllows, ConfineInput.plan, ConfineInput.rules, Bool.not_true, Bool.false_or,
-    List.any_eq_true, Bool.and_eq_true, List.mem_append, List.mem_map, List.mem_cons,
-    List.not_mem_nil, or_false] at h
+  simp only [layerAllows, ConfineInput.plan, ConfineInput.rules, List.any_eq_true, Bool.and_eq_true,
+    List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at h
   obtain ⟨r, mem, cov, wr⟩ := h
-  rcases mem with (((⟨_, _, rfl⟩ | rfl) | ⟨w, wm, rfl⟩) | rfl | rfl | rfl | rfl | rfl)
+  rcases mem with ((((⟨_, _, rfl⟩ | rfl) | ⟨w, wm, rfl⟩) | rfl | rfl | rfl | rfl | rfl) | ⟨_, _, rfl⟩)
   · cases wr
   · cases wr
   · exact .inl ⟨w, wm, prefix_iff.mp cov⟩
@@ -393,6 +412,7 @@ theorem Plan.rules_write_within {f : List Mechanism} {i : ConfineInput} {pl : Pl
   · cases wr
   · cases wr
   · exact .inr (.inr (.inr (prefix_iff.mp cov)))
+  · cases wr
 
 /-- C3: what a plan lets a process write is under `/tmp` or `/dev`, or under a writable
 directory of the copy or the state directory and under no file shown read-only. A write under
@@ -612,12 +632,16 @@ theorem compile_error_missing {f : List Mechanism} {i : ConfineInput} {ms : List
 
 /-- C7: a plan refused for its paths was refused with every mechanism measured, for a path of
 the launch not under the worker's home, a link to a path under no shared path, a mount that
-shows a path under no shared path, or two paths that must be apart and are not. -/
+shows a path under no shared path, a hole not one entry below a hidden path, a path the kind
+shows that holds a hidden path or is hidden itself, or two paths that must be apart and are
+not. -/
 theorem compile_error_misplaced {f : List Mechanism} {i : ConfineInput} {a b : HostPath}
     (h : compile f i = .error (.misplaced a b)) :
     (∀ m, m ∈ f) ∧ ((a = i.home ∧ b ∈ i.own ∧ ¬ i.home <+: b) ∨ ((a, b) ∈ i.links ∧ ∀ s ∈ i.shared, ¬ s <+: b) ∨
       (∃ m ∈ i.mounts, a = i.copy ++ m.1 ∧ b = m.2 ∧ ∀ s ∈ i.shared, ¬ s <+: b) ∨
-      ((a, b) ∈ i.pairs ++ i.entryPairs ∧ pathsApart a b = false)) := by
+      (a = b ∧ a ∈ i.holes ∧ ∀ h ∈ i.hide, ¬ (h <+: a ∧ a.length = h.length + 1)) ∨
+      (a ∈ i.kindRead ∧ b ∈ i.hide ∧ (a <+: b ∨ (b <+: a ∧ hiddenAt i.hide i.holes a = true))) ∨
+      ((a, b) ∈ i.pairs ++ i.entryPairs ++ i.hidePairs ∧ pathsApart a b = false)) := by
   unfold compile at h
   simp only at h
   split at h
@@ -652,8 +676,28 @@ theorem compile_error_misplaced {f : List Mechanism} {i : ConfineInput} {a b : H
             refine .inr (.inr (.inl ⟨m, List.mem_of_find?_eq_some fm, rfl, rfl, fun s sm sh => ?_⟩))
             simp only [Bool.not_eq_true', List.any_eq_false] at this
             exact this s sm (prefix_iff.mpr sh)
-          · have := List.find?_some found
-            exact .inr (.inr (.inr ⟨List.mem_of_find?_eq_some found, by simpa using this⟩))
+          · split at found
+            · rename_i o fo
+              cases found
+              have holds := List.find?_some fo
+              refine .inr (.inr (.inr (.inl ⟨rfl, List.mem_of_find?_eq_some fo, fun h hm ⟨pre, len⟩ => ?_⟩)))
+              simp only [Bool.not_eq_true', List.any_eq_false, Bool.and_eq_true, beq_iff_eq, not_and] at holds
+              exact holds h hm (prefix_iff.mpr pre) len
+            · split at found
+              · rename_i ke fk
+                cases found
+                have mem := List.mem_of_find?_eq_some fk
+                have holds := List.find?_some fk
+                obtain ⟨k, km, kem⟩ := List.mem_flatMap.mp mem
+                obtain ⟨e, em, ee⟩ := List.mem_map.mp kem
+                cases ee
+                simp only [Bool.or_eq_true, Bool.and_eq_true] at holds
+                refine .inr (.inr (.inr (.inr (.inl ⟨km, em, ?_⟩))))
+                rcases holds with above | ⟨below, out⟩
+                · exact .inl (prefix_iff.mp above)
+                · exact .inr ⟨prefix_iff.mp below, out⟩
+              · have := List.find?_some found
+                exact .inr (.inr (.inr (.inr (.inr ⟨List.mem_of_find?_eq_some found, by simpa using this⟩))))
     · cases h
 
 /-- C7: with every mechanism measured and its paths placed, the plan is made. -/

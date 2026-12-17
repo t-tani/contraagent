@@ -1,8 +1,9 @@
 """The canary: before its hello, a worker starts a child the way it starts a confined launch (the
 same plan from `ConfineInput.canary`, the same bubblewrap arguments, the same `enter.py`), with
 the canary's program (`probes.py`) in place of a coding agent, and reads what each item gave
-(`confine.PROBES`). Items 1 to 14 are tried inside; the worker sees 15 (every process of the
-confinement ends when it kills bubblewrap) and 16 (the read-only file is unchanged) from outside.
+(`confine.PROBES`). Items 1 to 14, 17 and 18 are tried inside; the worker sees 15 (every process
+of the confinement ends when it kills bubblewrap) and 16 (the read-only file is unchanged) from
+outside.
 
 An item with no outcome fails: the canary did not start, timed out (`TIMEOUT_S` in all), or
 printed what does not read. The worker's hello carries the outcomes (`Hello.canary`), and the
@@ -28,8 +29,19 @@ from pathlib import Path
 from typing import IO
 
 from contraagent._internal.remote import bwrap, enter
-from contraagent._internal.remote.confine import CANARY_NAME, MECHANISMS, Bwrap, ConfineInput, Hello, Plan, compile, host_path, render_path
-from contraagent._internal.remote.confined import refusal
+from contraagent._internal.remote.confine import (
+    CANARY_NAME,
+    MECHANISMS,
+    Bwrap,
+    ConfineInput,
+    Hello,
+    HostPath,
+    Plan,
+    compile,
+    host_path,
+    render_path,
+)
+from contraagent._internal.remote.confined import hold, refusal
 from contraagent._internal.remote.egress import Egress, own_addresses
 
 #: How long the whole canary may take, in seconds.
@@ -96,33 +108,42 @@ def _digest(path: Path) -> str:
 
 def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
     """Run the canary in `home/canary` (made afresh and removed after) with bubblewrap at
-    `executable`, hiding `records` and a file beside the copy."""
+    `executable`: a launch's own paths under `launch/`, a path of the host it is shown but for one
+    its kind hides under `host/`, and `records` and a file beside them hidden."""
     base = home / "canary"
     shutil.rmtree(base, ignore_errors=True)
-    copy, state, decoy = base / "copy", base / "state", base / "decoy"
-    for d in (copy / "w", copy / "l", state, base / "sockets"):
+    launch, tree, decoy = base / "launch", base / "host", base / "decoy"
+    copy, state = launch / "copy", launch / "state"
+    for d in (copy / "w", copy / "l", state, launch / "sockets", tree / "shown" / "a", tree / "shown" / "left"):
         d.mkdir(parents=True)
     read_only = copy / "w" / "r"
-    read_only.write_text("canary", encoding="utf-8", newline="\n")
-    decoy.write_text("decoy", encoding="utf-8", newline="\n")
+    for path, text in (
+        (read_only, "canary"),
+        (decoy, "decoy"),
+        (tree / "shown" / "b", "b"),
+        (tree / "shown" / "left" / "x", "x"),
+        (tree / "p", "p"),
+    ):
+        path.write_text(text, encoding="utf-8", newline="\n")
     before = _digest(read_only)
     given = ConfineInput(
         agent="canary",
         copy=host_path(os.path.realpath(copy)),
         state=host_path(os.path.realpath(state)),
-        socket=host_path(os.path.realpath(base / "sockets")),
-        home=host_path(os.path.realpath(home)),
+        socket=host_path(os.path.realpath(launch / "sockets")),
+        home=host_path(os.path.realpath(launch)),
         hidden=(host_path(os.path.realpath(records)), host_path(os.path.realpath(decoy))),
         system=host.system,
         links=host.links,
         port=bwrap.RELAY_PORT,
-    ).canary()
+    ).canary(host_path(os.path.realpath(tree)))
     made = compile(MECHANISMS, given)
     try:
         if not isinstance(made, Plan):
             return Canary((), f"its plan cannot be made: {refusal(made, Hello('linux', Bwrap.FOUND))}")
-        plan = made.probe(given.copy + ("l",))
-        return _run(plan, given, executable, host, read_only, before)
+        real = host_path(os.path.realpath(tree))
+        plan = made.probe(given.copy + ("l",), (*real, "p"))
+        return _run(plan, given, executable, host, read_only, before, real)
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
@@ -151,12 +172,17 @@ def outside_pid() -> Generator[int]:
         os.waitpid(pid, 0)
 
 
-def _run(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str) -> Canary:
+def _run(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str, tree: HostPath) -> Canary:
     with outside_pid() as worker:
-        return _probe(plan, given, executable, host, read_only, before, worker)
+        return _probe(plan, given, executable, host, read_only, before, worker, tree)
 
 
-def _probe(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str, worker: int) -> Canary:
+def _probe(
+    plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str, worker: int, tree: HostPath
+) -> Canary:
+    held = hold(given.kind_read)  # the kind's paths, from descriptors as a launch's: bubblewrap must take --ro-bind-fd
+    if isinstance(held, str):
+        return Canary((), f"its paths cannot be held: {held}")
     copy = Path(render_path(given.copy))
     gate = Egress(Path(render_path(given.egress())), plan.names, own_addresses(), itself=CANARY_NAME)
     gate.start()
@@ -168,7 +194,10 @@ def _probe(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, r
     outside = [str(a) for a in own_addresses() if not a.is_loopback and not a.is_link_local][:1]
     spec = {
         "read_only": str(read_only),
-        "hidden": [render_path(h) for h in given.hidden],
+        "hidden": [render_path(h) for h in (*given.hidden, *given.hide)],
+        "listable": render_path((*tree, "shown")),
+        "names": ["a", "b"],
+        "list_only": render_path((*tree, "p")),
         "writable": str(copy / "w"),
         "landlock": str(copy / "l"),
         "port": given.port,
@@ -182,9 +211,10 @@ def _probe(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, r
     }
     started = bwrap.command(
         executable,
-        bwrap.arguments(plan),
+        bwrap.arguments(plan, held.fds, given.kind_read),
         bwrap.spec(plan, given.state, given.egress(), given.port),
         [sys.executable, "-I", "-S", str(PROGRAM), json.dumps(spec)],
+        tuple(held.fds.values()),
     )
     try:
         proc = subprocess.Popen(

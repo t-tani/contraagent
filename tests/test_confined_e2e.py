@@ -1,7 +1,8 @@
 """Confined launches on a worker in a container and on a worker reached over ssh, end to end
 (`uv run pytest -m e2e -k confined`).
 
-The image (`DOCKERFILE`) is Debian with bubblewrap, sshd and a wheel of this checkout, with the
+The image (`DOCKERFILE`) is Debian 13 with bubblewrap 0.9 or later (the worker mounts what a kind
+shows from descriptors, `--ro-bind-fd`), sshd and a wheel of this checkout, with the
 tests' worker (`tests/remote/confined_worker.py`, whose coding agent runs `attempts.py`), a user
 without privileges (`USER`) that every worker runs as, in the container (`docker run --user`) and
 over ssh, and a file in that user's home that the worker can read and no launch may see. A worker
@@ -30,6 +31,7 @@ import pytest
 from pydantic import BaseModel
 
 from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent._internal.remote.confine import PROBES
 from contraagent._internal.testing.stub import StubAgent
 from hub_services import linux_containers
 
@@ -53,7 +55,7 @@ USER = "worker"
 HIDDEN = f"/home/{USER}/host-secret.txt"
 
 DOCKERFILE = f"""\
-FROM python:3.12.12-slim-bookworm
+FROM python:3.12.12-slim-trixie
 RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap openssh-server \\
     && rm -rf /var/lib/apt/lists/* && mkdir -p /run/sshd
 RUN useradd --create-home --shell /bin/sh --password '*' {USER}
@@ -156,7 +158,7 @@ def _confined_launch(tmp_path: Path, command: list[str]) -> None:
     assert (project / "src" / "main.py").read_text() == "mainxx" and (project / "src" / "keep.txt").read_text() == "keep"
     assert rows[-1]["confinement"]["held"] and rows[-1]["confinement"]["refused"] == 2
     hello = json.loads(next((tmp_path / "runs").glob("*/workers.jsonl")).read_text().splitlines()[0])
-    assert hello["confines"] and all(item["passed"] for item in hello["canary"]) and len(hello["canary"]) == 16
+    assert hello["confines"] and all(item["passed"] for item in hello["canary"]) and len(hello["canary"]) == len(PROBES)
 
 
 def test_a_worker_in_a_container_confines_a_launch(tmp_path: Path, image: str):

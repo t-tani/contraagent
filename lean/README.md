@@ -24,7 +24,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
 | `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results, emitted rows, questions, the outcomes of notices and deadlines to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
-| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; whether a credential is metered, as its table declares or else as its backend says (`is_metered` of `backends/base.py`); what a launch round reports it cost, the money its credential is charged, on a metered credential and on a flat-rate login, what it reserves and the cost cap it runs under; what a launch reports it cost with its subagents |
+| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; whether a credential is metered, as its table declares or else as its backend says (`is_metered` of `backends/base.py`); what a launch round reports it cost, the money its credential is charged, on a metered credential and on a flat-rate login, what it reserves and the cost cap it runs under; what a launch reports it cost with its subagents; a path of a confinement filled in with a task call's values, and which values may fill it |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
@@ -45,7 +45,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Remote/Client.lean` | `remote/client.py` | the requests of a launch on a worker, which the worker relays: which ones the run records, in which task's logs, as which session, with which function, and what it replies |
 | `Contraagent/Remote/Mirror.lean` | `remote/mirror.py` | which changes of a worker's copy of a working directory are written back, and when |
 | `Contraagent/Remote/Worker.lean` | `remote/worker.py` | a worker's file of records on its host: which launch it starts or refuses, when it stops a group, and when it tells its connection that a launch ended |
-| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the namespaces, the variables, the names its egress lets through), what the egress answers, the canary's verdict, what the check, the run's start and the worker refuse, and what the worker writes back of a launch's copy of its login |
+| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the directories it may list, the namespaces, the variables, the names its egress lets through), which paths of the host it hides and where a hole shows one entry of them, what the egress answers, the canary's verdict, what the check, the run's start and the worker refuse, which path of the host passes through no link below what the worker offers, and what the worker writes back of a launch's copy of its login |
 
 A description holds the fields that its module decides by. What only travels with
 a task or a result is left out, and the first comment of each file says what.
@@ -1840,7 +1840,7 @@ the same of the run in the same order, so when it asks an `Arrivals` that follow
 its next item, it has added the source of that item (`FlowDecides`). `contraagent check` reports
 each call of flow code that reads the clock, a file, the environment or randomness, sleeps or
 starts a thread, unless a comment on its line allows it (`pipeline/reads.py`), but it finds only
-the calls it recognises in the code it follows, so this stays an assumption. A confined launch rests on H1 to H6, listed below. The runner's other promises are premises of
+the calls it recognises in the code it follows, so this stays an assumption. A confined launch rests on H1 to H7 and H9, listed below; H8 is proved of the worker's check. The runner's other promises are premises of
 the steps of `PipelineState.Reachable`, which the file lists.
 
 Some promises are not stated as theorems there. A `charged` row whose append fails is counted only
@@ -2190,6 +2190,37 @@ one or more for each promise of the documentation:
   what a plan shows is under one of them, and any other path does not exist in it, but as a
   directory above a mount (`Plan.sees_listed`, `Plan.unlisted_absent`). Their working
   directory is under the copy (`Plan.cwd_shown`).
+- A path of the worker's host that the kind hides is never shown, whatever the values of the
+  task call: no mount shows it, a process may neither read nor write it, and the Landlock rules
+  alone refuse both (`Plan.hide_never_shown`). The rule is over the declaration's templates: for
+  any values, a path the kind shows as it is lies in no hidden path, and each hole is one the
+  declaration made, a hidden path and the value of one field (`fill_clear`, `fillHoles_clear`),
+  which building a `Confinement` checks (`clearOfHide`). So is any path in a hidden one that no
+  hole holds, and any path of the host that names a hidden file by device and inode, with the
+  kind's mounts made from the files the worker identified and the worker's check clean (H5, H7,
+  H9, `apartByFile_apart`) (`Plan.hide_unread`), and under a hidden path a launch reads only in its holes, each one entry
+  of the hidden directory (`Plan.hide_shows_only_holes`). The Landlock layer holds the rules that
+  let a process list a directory, beneath it, and they let it read no file there
+  (`Plan.lists_beneath`): a hidden path's names are kept out of a listing by the mounts, as a
+  directory bubblewrap makes names only what lies on the way to a mount (`listing_leads`), and
+  in a hidden one only a hole (`Plan.hide_listing`). That Landlock's listing rule reads no file
+  is also the canary's item 18. How the worker shows a path entry
+  by entry but what is hidden, finding each hidden path by its device and inode
+  (`confined.assemble`), and which directories it lets a launch list (`confined.listable`), is
+  the worker's code, tested and not proved: the plan is refused as misplaced when a path it
+  shows lies in or above a hidden path but in a hole, or a hole is not one entry below one.
+- No file of a confined launch's copy is in a git directory, by its place in the copy or by its
+  path on the run's host: every file the run puts there (the working directory's, the call
+  file, its input and output files, the files of the plugin directories, the settings and the
+  context files) passes one refusal (`frame`), whatever the patterns, the values filled in and
+  the files the launch names (`copy_no_git`). Of the runs directory and the config file, a copy
+  holds only the launch's own call file and its run's outputs (`leftOut`, `copy_leaves_out`).
+- A placeholder's value never names a path outside its declared parent: a value fills a field
+  only when it is a name of one segment, so the filled path is the declared parent followed by
+  names alone (`fillPath_parent`, `fillPath_named`, `fillPath_within`), and the worker shows it
+  only when it passes through no link below the path of its `read` or `offer` that holds it, so
+  the path the host resolves it to lies under the declared parent as that path resolves
+  (`throughNoLink_resolved`, `fill_resolved_within`).
 - The coding agent's add-ons that a kind asks for are shown read-only at their own path, and
   no process writes under one (`Plan.addOn_read_only`). No file that the coding agent's backend
   names as holding a secret (its login, settings or config, `Needs.secrets`) is shown: nothing a
@@ -2247,16 +2278,16 @@ one or more for each promise of the documentation:
   `api_key`, `oauth_token`, `gateway`, `bedrock`, `vertex`, `subscription` and `ambient`
   (`unaccepted_iff`), a `changes`
   pattern under no `write` directory (`outside_iff`) or one that may cover `.git` when the
-  patterns do not leave it out (`git_iff`), a path of the worker's host that its worker does not
-  offer (`unoffered_iff`) or that is the run's working directory or under it, which a launch sees
-  only through its copy (`underWorkdir_iff`), a mount over what the kind writes or changes or on a
+  patterns do not leave it out (`git_iff`), a path of the worker's host whose declared parent its
+  worker does not offer (`unoffered_iff`), or that may be the run's working directory or lie
+  under it once filled in, which a launch sees only through its copy (`underWorkdir_iff`), a mount over what the kind writes or changes or on a
   git directory (`mountOver_iff`, `mountGit_iff`), a kind without a confinement on a worker of a
   confined kind (`mixed_iff`), and a worker that does not confine, macOS and a worker that runs
   as root among them (`unverified_iff`, `not_linux_refused`, `Hello.root_iff`, `root_refused`).
 
 ## What stays outside the proofs
 
-The theorems about a confined launch rest on six assumptions of its surroundings, each a
+The theorems about a confined launch rest on seven assumptions of its surroundings, each a
 hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions.lean`).
 
 1. The kernel enforces a launch's plan and passes it on to every process of the launch: the
@@ -2278,13 +2309,30 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
    listed service does are not described.
 5. bubblewrap makes the mounts it is given and no other (`BwrapMounts`): `/proc`, `/dev` and
    the links are mounts of the plan, and the worker gives bubblewrap one group of mount
-   arguments for each, in the plan's order. The arguments a plan becomes are tested
-   (`tests/test_confined.py`), not proved.
+   arguments for each, in the plan's order. A path of the host the kind shows is mounted from
+   the descriptor the worker opened as it identified it (`--ro-bind-fd`), so a rename on the
+   host after the walk changes nothing the launch sees; the canary needs bubblewrap to take
+   these. The arguments a plan becomes are tested (`tests/test_confined.py`), not proved.
 6. The worker that said hello runs the code as it was installed (`WorkerAsInstalled`, and `h6`
    of `Worker/Confined.lean`). A container per run starts from its image each time; an ssh
    worker needs a user that never ran an unconfined agent, or an install that user cannot write.
    A worker whose launches are all confined keeps it, since no plan lets a launch write the
    install (`Plan.shared_unwritten`).
+7. Inside a path the plan shows whole, a path names its file and only it (`OnePathPerFile`): a
+   hard link or a bind mount below a shown directory that names a hidden file would show it
+   again. Nothing checks this; a kind shows only directories that hold no such name.
+8. No path the plan shows whole, and no directory above one, is a hidden path itself by its
+   device and inode, but a hole's own hidden path (`ShownApartByFile`). This is proved, not
+   assumed: the worker compares them before each launch, for the kind's paths through the
+   descriptors it mounts from (`apartByFile`, which `confined.apart_by_file` runs on the
+   identities it observed), and its clean answer gives H8 (`apartByFile_apart`). A bind mount, a
+   file system that folds case or a rename after the walk that would show a hidden path refuses
+   the launch.
+9. No path the plan shows whole, and no directory above one, is the file of a path in a hidden
+   one, below it (`NoHiddenAlias`): an alias the host itself made of something in a hidden path,
+   a bind mount or a hard link, outside the directories the worker walks. In a directory it
+   walks, the worker shows no regular file with another name (`confined.assemble`, tested);
+   nothing checks the rest, a limit beside H7.
 
 Outside the promises too, as the documentation says: what a launch can read, it can send to the
 model's provider and to a listed name; the credential a launch uses is readable inside it, and

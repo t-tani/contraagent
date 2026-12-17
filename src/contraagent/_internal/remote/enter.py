@@ -1,5 +1,7 @@
 """The inner program of a confined launch: bubblewrap runs it first, inside, and it starts the
-coding agent once the confinement holds (`python -I enter.py SPEC COMMAND...`).
+coding agent once the confinement holds (`python -I enter.py FD COMMAND...`, its spec on the
+descriptor FD, which it reads whole and closes: a spec of many rules passes the 128 KiB Linux
+allows one argument).
 
 It sets `no_new_privs`, applies the plan's Landlock rules (ABI 2 at least: below it, a rename
 across directories is refused and git breaks), installs the seccomp filter that refuses the plan's
@@ -14,7 +16,8 @@ tell a launch that ran confined from one whose confinement did not start.
 It is a script, run by its path with `-I`: it imports the standard library alone, so it runs
 with the worker's Python inside the confinement whatever contraagent's dependencies need.
 
-SPEC is JSON: `rules` (`[path, writable]` of each Landlock rule), `refused` (system call names),
+The spec is JSON: `rules` (`[path, right]` of each Landlock rule, the right `read`, `write` or `list`:
+list directories and read no file), `refused` (system call names),
 `socket` and `port` (the relay's ends), `env` (`names`, and `digest`: the SHA-256 of the
 variables as `env_digest` writes them) and `mark` (the file of the mark).
 """
@@ -134,10 +137,11 @@ def _handled(abi: int) -> int:
     return _ABI1 | _REFER | (_TRUNCATE if abi >= 3 else 0) | (_IOCTL_DEV if abi >= 5 else 0)
 
 
-def landlock(rules: list[tuple[str, bool]], abi: int) -> None:
-    """Apply the rules: reading (and running) beneath each path, and writing beneath the
-    writable ones; every other access of a file is refused. Each right the ruleset handles is
-    one the kernel handles, or this fails."""
+def landlock(rules: list[tuple[str, str]], abi: int) -> None:
+    """Apply the rules: reading (and running) beneath a path of the right `read`, writing beneath
+    one of `write`, and listing the directories beneath one of `list` (and reading no file there);
+    every other access of a file is refused. Each right the ruleset handles is one the kernel
+    handles, or this fails."""
     if abi < MIN_ABI:
         raise Refused(f"Landlock ABI {abi}: a confinement needs ABI {MIN_ABI} at least")
     handled = _handled(abi)
@@ -145,8 +149,11 @@ def landlock(rules: list[tuple[str, bool]], abi: int) -> None:
     attr = ctypes.c_uint64(handled)
     ruleset = _call("landlock_create_ruleset", _CREATE_RULESET, ctypes.byref(attr), 8, 0)
     try:
-        for path, writable in rules:
-            access = handled if writable else _EXECUTE | _READ_FILE | _READ_DIR
+        rights = {"read": _EXECUTE | _READ_FILE | _READ_DIR, "write": handled, "list": _READ_DIR}
+        for path, right in rules:
+            if right not in rights:
+                raise Refused(f"a Landlock rule's right {right!r} is not one of {', '.join(rights)}")
+            access = rights[right]
             try:
                 fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
             except OSError as exc:
@@ -154,6 +161,8 @@ def landlock(rules: list[tuple[str, bool]], abi: int) -> None:
             try:
                 if not os.path.isdir(f"/proc/self/fd/{fd}"):
                     access &= files
+                    if not access:
+                        raise Refused(f"{path}, which a process may list, is not a directory")
                 beneath = _PathBeneath(access, fd)
                 _call(f"landlock_add_rule {path}", _ADD_RULE, ruleset, _RULE_PATH_BENEATH, ctypes.byref(beneath), 0)
             finally:
@@ -315,7 +324,7 @@ def enter(spec: dict, command: list[str]) -> None:
     if not command:
         raise Refused("no command")
     no_new_privs()
-    landlock([(str(p), bool(w)) for p, w in spec["rules"]], landlock_abi())
+    landlock([(str(p), str(r)) for p, r in spec["rules"]], landlock_abi())
     seccomp(list(spec["refused"]))
     relay(int(spec["port"]), str(spec["socket"]))
     seen = status()
@@ -341,10 +350,21 @@ def _mark(spec: dict, text: str) -> None:
         pass
 
 
+def _spec(fd: int) -> bytes:
+    """The spec `bwrap.command` put on a descriptor, read whole; the descriptor is closed."""
+    parts = []
+    try:
+        while chunk := os.read(fd, 1 << 16):
+            parts.append(chunk)
+    finally:
+        os.close(fd)
+    return b"".join(parts)
+
+
 def main(argv: list[str]) -> int:
     spec: dict = {}
     try:
-        spec = json.loads(argv[0])
+        spec = json.loads(_spec(int(argv[0])))
         enter(spec, argv[1:])
     except (Refused, ValueError, KeyError, TypeError, IndexError, OSError) as exc:
         reason = f"failed: {exc}"

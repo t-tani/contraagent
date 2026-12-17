@@ -127,24 +127,25 @@ theorem prepare_complete {hello : Hello} (c : hello.confines = true) {i : Confin
 
 /-- C8: the canary's plan uses every kind of rule (and so each a plan can use), and the canary
 has an item for each kind. -/
-theorem canary_covers {f : List Mechanism} {i : ConfineInput} {cpl : Plan} (ok : compile f i.canary = .ok cpl)
-    (k : RuleKind) : k ∈ (cpl.probe (i.copy ++ ["l"])).kinds ∧ ∀ n ∈ k.items, ∃ pr ∈ probes, pr.item = n := by
+theorem canary_covers {f : List Mechanism} {i : ConfineInput} {tree : HostPath} {cpl : Plan}
+    (ok : compile f (i.canary tree) = .ok cpl) (k : RuleKind) :
+    k ∈ (cpl.probe (i.copy ++ ["l"]) (tree ++ ["p"])).kinds ∧ ∀ n ∈ k.items, ∃ pr ∈ probes, pr.item = n := by
   obtain ⟨_, _, rfl⟩ := compile_ok ok
   refine ⟨?_, ?_⟩
-  · have ro : ((i.canary.plan.probe (i.copy ++ ["l"])).binds.any (·.mode.readOnlyMount)) = true :=
+  · have ro : (((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).binds.any (·.mode.readOnlyMount)) = true :=
       List.any_eq_true.mpr ⟨⟨i.copy, .readOnly⟩, by
         simp [Plan.probe, ConfineInput.plan, ConfineInput.binds, ConfineInput.canary], rfl⟩
-    have rw' : ((i.canary.plan.probe (i.copy ++ ["l"])).binds.any (·.mode == .writable)) = true :=
+    have rw' : (((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).binds.any (·.mode == .writable)) = true :=
       List.any_eq_true.mpr ⟨⟨i.state, .writable⟩, by
         simp [Plan.probe, ConfineInput.plan, ConfineInput.binds, ConfineInput.canary], rfl⟩
-    have fr : ((i.canary.plan.probe (i.copy ++ ["l"])).binds.any (·.mode == .fresh)) = true :=
+    have fr : (((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).binds.any (·.mode == .fresh)) = true :=
       List.any_eq_true.mpr ⟨⟨i.tmp, .fresh⟩, by
         simp [Plan.probe, ConfineInput.plan, ConfineInput.binds, ConfineInput.canary], rfl⟩
-    have eg : ((i.canary.plan.probe (i.copy ++ ["l"])).binds.any (·.mode == .egress)) = true :=
+    have eg : (((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).binds.any (·.mode == .egress)) = true :=
       List.any_eq_true.mpr ⟨⟨i.socket, .egress⟩, by
         simp [Plan.probe, ConfineInput.plan, ConfineInput.binds, ConfineInput.canary], rfl⟩
-    have rb : ((i.canary.plan.probe (i.copy ++ ["l"])).binds.any (fun b => b.mode == .readOnly &&
-        (i.canary.plan.probe (i.copy ++ ["l"])).binds.any (fun w => w.mode == .writable && w.path.isPrefixOf b.path))) = true := by
+    have rb : (((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).binds.any (fun b => b.mode == .readOnly &&
+        ((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).binds.any (fun w => w.mode == .writable && w.path.isPrefixOf b.path))) = true := by
       refine List.any_eq_true.mpr ⟨⟨i.copy ++ ["w", "r"], .readOnly⟩, by
         simp [Plan.probe, ConfineInput.plan, ConfineInput.binds, ConfineInput.canary], ?_⟩
       simp only [beq_self_eq_true, Bool.true_and]
@@ -152,11 +153,14 @@ theorem canary_covers {f : List Mechanism} {i : ConfineInput} {cpl : Plan} (ok :
         simp [Plan.probe, ConfineInput.plan, ConfineInput.binds, ConfineInput.canary, ConfineInput.areas], ?_⟩
       simp only [beq_self_eq_true, Bool.true_and]
       exact prefix_iff.mpr ((List.prefix_append_right_inj i.copy).mpr (by decide))
-    have ll : (i.canary.plan.probe (i.copy ++ ["l"])).rules.isEmpty = false := by
+    have ll : ((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).rules.isEmpty = false := by
       simp [Plan.probe, ConfineInput.plan, ConfineInput.rules]
-    have sc : (i.canary.plan.probe (i.copy ++ ["l"])).seccomp.isEmpty = false := by
+    have sc : ((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).seccomp.isEmpty = false := by
       simp [Plan.probe, ConfineInput.plan, refusedCalls]
-    cases k <;> simp only [Plan.kinds, ro, rw', fr, eg, rb, ll, sc] <;> decide
+    have ls : ((i.canary tree).plan.probe (i.copy ++ ["l"]) (tree ++ ["p"])).rules.any (·.right == .list) = true :=
+      List.any_eq_true.mpr ⟨⟨tree, .list⟩, by
+        simp [Plan.probe, ConfineInput.plan, ConfineInput.rules, ConfineInput.canary], rfl⟩
+    cases k <;> simp only [Plan.kinds, ro, rw', fr, eg, rb, ll, sc, ls] <;> decide
   · cases k <;> decide
 
 /-- info: 'Contraagent.prepare_after_canary' depends on axioms: [propext, Classical.choice, Quot.sound] -/

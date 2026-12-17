@@ -177,9 +177,11 @@ class Confinement
         write: tuple[str, ...] = (),
         network: tuple[str, ...] = (),
         mount: Mapping[str, str] = dict(),
+        hide: tuple[str, ...] = (),
         add_ons: bool = False,
     ) -> None
     add_ons: bool = False
+    hide: tuple[str, ...] = ()
     mount: Mapping[str, str] = field(default_factory=dict)
     network: tuple[str, ...] = ()
     read: tuple[str, ...] = ()
@@ -2825,6 +2827,7 @@ class RunnerConfig(Protocol)
 
 class TaskAdapter
     def changes(self, task: Task) -> Sequence[str]
+    def confinement(self, task: Task, confinement: Confinement) -> Confinement
     def context_files(self, task: Task, backend: Backend) -> tuple[str, ...]
     def definition(self, task: Task) -> dict[str, Any] | None
     def env(self, task: Task) -> dict[str, str]

@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from contraagent._internal.backends.base import Backend
-from contraagent._internal.backends.launch import Confinement, Launch, Login, LoginStore, Needs
+from contraagent._internal.backends.launch import Confinement, Launch, Login, LoginStore, Needs, holes_of
 from contraagent._internal.backends.process import Wrapped
 from contraagent._internal.execution.changes import covered
 from contraagent._internal.platform import beneath
@@ -49,12 +49,16 @@ from contraagent._internal.remote.confine import (
     Missing,
     Plan,
     Refusal,
+    host_entry,
     host_path,
+    names_git,
     prepare,
     read_patterns,
+    refused_by_file,
     rel_segments,
     render_path,
     settle_login,
+    through_no_link,
     unconfining,
 )
 from contraagent._internal.remote.egress import Egress, own_addresses
@@ -171,6 +175,8 @@ class Confined:
     started: int = 0
     #: The launch's copy of its login; None for a credential that is not a login.
     login: Placed | None = None
+    #: The descriptors of the paths of the host its kind shows, which bubblewrap mounts from.
+    held: Held = field(default_factory=lambda: Held({}))
 
     @property
     def state(self) -> Path:
@@ -179,16 +185,24 @@ class Confined:
     def start(self) -> None:
         self.egress.start()
 
+    def close(self) -> None:
+        """Stop the egress and close the descriptors held for the launch, once whatever ends it:
+        `finish` does, and so does a worker that does not run the launch after all."""
+        self.egress.close()
+        self.held.close()
+
     def wrap(self, argv: list[str], env: dict[str, str], cwd: Path, /) -> Wrapped:
         """The command that starts `argv` under the plan: bubblewrap, then `enter.py`, in the
         plan's working directory (the launch's, `cwd`)."""
         beneath.remove(self.state, bwrap.MARK)
         self.started += 1
+        given = {path: os.dup(fd) for path, fd in self.held.fds.items()}  # the caller closes these once it started
         started = bwrap.command(
             self.executable,
-            bwrap.arguments(self.plan),
+            bwrap.arguments(self.plan, given, self.given.kind_read),
             bwrap.spec(self.plan, self.given.state, self.given.egress(), self.given.port),
             bwrap.resolve(argv, env.get("PATH")),
+            tuple(given.values()),
         )
         return Wrapped(started.argv, {}, started.fds)
 
@@ -220,7 +234,7 @@ class Confined:
     def finish(self) -> tuple[dict[str, Any], str]:
         """Stop the egress and write its log, and settle the launch's copy of its login
         (`Placed.settle`); the launch's record, and why the confinement did not hold (`why`)."""
-        self.egress.close()
+        self.close()
         login, login_why = self.login.settle(self.state) if self.login is not None else ("", "")
         self.log.parent.mkdir(parents=True, exist_ok=True)
         self.log.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in self.egress.log), encoding="utf-8", newline="\n")
@@ -231,6 +245,8 @@ class Confined:
             "write": list(self.confinement.write),
             "network": list(self.confinement.network),
             "mount": dict(self.confinement.mount),
+            "hide": list(self.confinement.hide),
+            "holes": list(holes_of(self.confinement)),
             "add_ons": [render_path(p) for p in self.given.add_ons],
             "digest": bwrap.digest(self.plan),
             "held": not why,
@@ -285,7 +301,9 @@ def inodes_of(place: Path, fixed: Mapping[str, str]) -> dict[str, tuple[int, int
 @dataclass(frozen=True)
 class Worker:
     """What of its worker a confined launch's input takes: its directory and file of records, its
-    measured hello, the system paths it shows, bubblewrap, and its `read`, `network` and `offer`."""
+    measured hello, the system paths it shows, bubblewrap, its `read`, `network` and `offer`, and
+    the directory that holds every worker's directory under its cache directory (`workers`; its
+    own directory when None), from which every path a launch is shown stays apart."""
 
     home: Path
     records: Path
@@ -295,33 +313,311 @@ class Worker:
     read: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
     offer: tuple[str, ...] = ()
+    workers: Path | None = None
 
 
-def kind_paths(confinement: Confinement, worker: Worker) -> tuple[tuple[HostPath, ...], tuple[tuple[HostPath, HostPath], ...]] | str:
-    """The paths of the worker's host that a confined launch's kind shows read-only, those of its
-    `read` and then its mounts' (`ConfineInput.kind_read`), and its mounts, each at its path under
-    the copy's working directory (`ConfineInput.mounts`), with their links resolved; why the
-    worker refuses the launch when one is not on its host, or is under no path of its `read` or
-    `offer`, their links resolved too."""
-    offered = [host_path(os.path.realpath(o)) for o in (*worker.read, *worker.offer)]
+@dataclass(frozen=True)
+class KindPaths:
+    """The paths of the worker's host a confined launch's kind names, resolved: those it is shown
+    read-only at their own path (`shown`, `ConfineInput.kind_read`: what `assemble` shows of its
+    `read`, the holes, then its mounts' paths), its mounts, each at its path under the copy's
+    working directory (`mounts`), the paths it hides (`hide`), the holes in them that its
+    `read` names (`holes`), the hidden paths by device and inode (`hidden`), and the descriptors
+    of what it shows, which bubblewrap mounts from (`held`)."""
 
-    def resolved(text: str) -> HostPath | str:
-        real = os.path.realpath(text)
-        if not os.path.exists(real):
-            return f"{text}, which its confinement shows, is not on this worker's host"
-        path = host_path(real)
-        if not any(path[: len(o)] == o for o in offered):
-            return f"{text}, which its confinement shows, is under no path of this worker's read or offer"
+    shown: tuple[HostPath, ...]
+    mounts: tuple[tuple[HostPath, HostPath], ...]
+    hide: tuple[HostPath, ...]
+    holes: tuple[HostPath, ...]
+    hidden: Hidden = field(default_factory=lambda: Hidden({}, {}))
+    held: Held = field(default_factory=lambda: Held({}))
+
+
+#: A file of the worker's host by its device and inode.
+FileId = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class Hidden:
+    """The paths a kind hides, by the device and inode of each (`marks`) and of each directory
+    above one, from the root down (`above`), as the worker found them once, before it lists a
+    directory: what the worker compares every path it shows against."""
+
+    marks: Mapping[FileId, HostPath]
+    above: Mapping[FileId, HostPath]
+
+
+def _under(a: HostPath, b: HostPath) -> bool:
+    return b[: len(a)] == a
+
+
+def offered_paths(worker: Worker) -> list[tuple[HostPath, HostPath]]:
+    """The paths of the worker's `read` and `offer`, each as written and as resolved, and the
+    resolved one again as written, so a kind may name either."""
+    out: list[tuple[HostPath, HostPath]] = []
+    for o in (*worker.read, *worker.offer):
+        real = host_path(os.path.realpath(o))
+        out += [(host_path(o), real), (real, real)]
+    return list(dict.fromkeys(out))
+
+
+def kind_paths(confinement: Confinement, worker: Worker) -> KindPaths | str:
+    """The paths of the worker's host that a confined launch's kind names (`KindPaths`), with
+    their links resolved; why the worker refuses the launch when one is not under a path of its
+    `read` or `offer`, passes through a symbolic link below it or names `..` (`through_no_link`),
+    or is not on its host; when a path its `read` shows lies in a hidden one, a hole is not one
+    entry below a hidden path, or a mount's path lies in a hidden one or holds one; when a hidden
+    path lies under no path its `read` shows, or when what its `read` shows cannot be assembled
+    (`assemble`), or when a path it shows names a hidden one by device and inode
+    (`apart_by_file`). A hole is only one the run handed with the confinement (`holes_of`), which
+    its filling of the declaration made from a hidden path and a field (`fill_confinement`). It opens a descriptor of each path it
+    shows as it identifies it (`hold`), which the caller closes."""
+    offered = offered_paths(worker)
+
+    def resolved(text: str, does: str) -> HostPath | str:
+        written = host_path(text)
+        if not any(_under(o, written) for o, _ in offered):
+            return f"{text}, which its confinement {does}, is under no path of this worker's read or offer"
+        if not os.path.lexists(text):
+            return f"{text}, which its confinement {does}, is not on this worker's host as written"
+        # a hidden path is the entry itself, a link among them; a shown one, the file it leads to
+        real = host_path(os.path.realpath(os.path.dirname(text))) + written[-1:] if does == "hides" else host_path(os.path.realpath(text))
+        path = through_no_link(offered, written, real)
+        if path is None:
+            return (
+                f"{text}, which its confinement {does}, passes through a symbolic link below the path of this worker's read or"
+                " offer that holds it, or names ..: name the path the link leads to"
+            )
         return path
 
-    reads = [resolved(r) for r in confinement.read if r.startswith("/")]
-    mounts = [(("cwd", *rel_segments(at)), resolved(source)) for at, source in confinement.mount.items()]
-    why = next((p for p in (*reads, *(source for _, source in mounts)) if isinstance(p, str)), None)
+    named = [resolved(r, "shows") for r in confinement.read if host_entry(r)]
+    holed = [resolved(o, "shows") for o in holes_of(confinement)]
+    hidden = [resolved(h, "hides") for h in confinement.hide]
+    mounts = [(("cwd", *rel_segments(at)), resolved(source, "shows")) for at, source in confinement.mount.items()]
+    why = next((p for p in (*named, *holed, *hidden, *(source for _, source in mounts)) if isinstance(p, str)), None)
     if why is not None:
         return why
-    shown = tuple(p for p in reads if not isinstance(p, str))
+    hide = tuple(h for h in hidden if not isinstance(h, str))
+    roots = [p for p in named if not isinstance(p, str)]
+    holes = [p for p in holed if not isinstance(p, str)]
     placed = tuple((at, source) for at, source in mounts if not isinstance(source, str))
-    return tuple(dict.fromkeys((*shown, *(source for _, source in placed)))), placed
+    for p in roots:
+        if any(_under(h, p) for h in hide):
+            return f"{render_path(p)}, which its confinement shows, lies in a path it hides: only a hole of its declaration may"
+    for o in holes:
+        if not any(_under(h, o) and len(o) == len(h) + 1 for h in hide):
+            return f"{render_path(o)}, a hole of its confinement, is not one entry below a path it hides"
+    for _, source in placed:
+        if any(_under(h, source) or _under(source, h) for h in hide):
+            return f"{render_path(source)}, which its confinement mounts, lies in or holds a path it hides: a mount shows it whole"
+    for h in hide:
+        if not any(_under(r, h) and r != h for r in roots):
+            return f"{render_path(h)}, which its confinement hides, lies under no path its read shows"
+    hidden = hidden_files(hide)
+    if isinstance(hidden, str):
+        return hidden
+    shown = assemble(roots, hide, hidden)
+    if isinstance(shown, str):
+        return shown
+    paths = tuple(dict.fromkeys((*shown, *holes, *(source for _, source in placed))))
+    held = hold(paths)
+    if isinstance(held, str):
+        return held
+    if (why := apart_by_file(paths, held, holes, hidden)) is not None:
+        held.close()
+        return why
+    return KindPaths(paths, placed, hide, tuple(holes), hidden, held)
+
+
+#: The most paths of the host a launch's kind may show (`KindPaths.shown`): each is a mount (three
+#: of the 9000 arguments bubblewrap takes, `bwrap.MOST_ARGS`), a Landlock rule and a descriptor the
+#: worker holds. A kind beyond it is refused before the launch, and so is a plan whose arguments
+#: pass bubblewrap's limit.
+MOST_SHOWN = 2500
+
+
+@dataclass
+class Held:
+    """The descriptors the worker holds of the paths of its host a kind shows, by path, each
+    opened (`O_PATH`) through no link at its last entry: what bubblewrap mounts
+    (`bwrap.bind_group`), so a rename on the host after the worker identified a path changes
+    nothing the launch sees. `close` closes them once."""
+
+    fds: dict[HostPath, int]
+
+    def close(self) -> None:
+        fds, self.fds = self.fds, {}
+        for fd in fds.values():
+            os.close(fd)
+
+
+def hold(paths: Sequence[HostPath]) -> Held | str:
+    """The descriptors of `paths` (`Held`); why not, when there are more than `MOST_SHOWN` or
+    more than the worker may open, or one cannot be opened."""
+    wanted = list(dict.fromkeys(paths))
+    if len(wanted) > MOST_SHOWN:
+        return (
+            f"its kind shows {len(wanted)} paths of this worker's host, more than the {MOST_SHOWN} a launch may be shown (each"
+            " is a mount): hide no path beside many entries, or name a directory nearer the hidden path"
+        )
+    import resource  # a worker confines on Linux alone
+
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if len(wanted) + RESERVED_FDS > soft and soft < hard:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (min(hard, max(soft, 2 * len(wanted) + RESERVED_FDS)), hard))
+        soft, _ = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if 2 * len(wanted) + RESERVED_FDS > soft:
+        return f"its kind shows {len(wanted)} paths of this worker's host, more than the descriptors this worker may open ({soft})"
+    fds: dict[HostPath, int] = {}
+    for p in wanted:
+        try:
+            fds[p] = os.open(render_path(p), os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except OSError as exc:
+            Held(fds).close()
+            return f"{render_path(p)}, which its confinement shows, cannot be opened: {exc.strerror}"
+    return Held(fds)
+
+
+#: The descriptors a worker keeps besides those it holds for a launch.
+RESERVED_FDS = 256
+
+
+def apart_by_file(shown: Sequence[HostPath], held: Held, holes: Sequence[HostPath], hidden: Hidden) -> str | None:
+    """Why the worker refuses a launch that would be shown a hidden path through another path,
+    by device and inode (a bind mount, a file system that folds case, a rename after the walk):
+    each path the launch is shown whole (`shown`; of one the worker holds, the file its descriptor
+    holds) and each directory above it is no hidden path, but a hole's own hidden path, and no
+    path it is shown whole is a directory above a hidden path (`confine.refused_by_file`). None
+    when none is. It compares with the hidden paths themselves, not with what lies in them: a
+    file in a walked directory with another name is left out by `assemble`, and an alias the host
+    made elsewhere of something in a hidden path is a limit of the confinement (H9)."""
+    ids: dict[HostPath, FileId | None] = {}
+
+    def ident(p: HostPath) -> FileId | None:
+        if p not in ids:
+            try:
+                st = os.fstat(held.fds[p]) if p in held.fds else os.stat(render_path(p))
+                ids[p] = (st.st_dev, st.st_ino)
+            except OSError:
+                ids[p] = None
+        return ids[p]
+
+    p = refused_by_file(ident, list(dict.fromkeys(shown)), set(holes), hidden.marks, hidden.above)
+    if p is None:
+        return None
+    return (
+        f"{render_path(p)}, which the launch is shown whole, is or lies in a path its confinement hides, or holds one, by its"
+        " device and inode"
+    )
+
+
+def _file_id(path: HostPath) -> tuple[FileId, int]:
+    """A path's device and inode and its mode, its link not followed; raises `OSError`."""
+    st = os.lstat(render_path(path))
+    return (st.st_dev, st.st_ino), st.st_mode
+
+
+def _links(path: HostPath) -> int:
+    """How many names a file has (`st_nlink`), its link not followed; 0 when it is gone."""
+    try:
+        return os.lstat(render_path(path)).st_nlink
+    except OSError:
+        return 0
+
+
+def hidden_files(hide: Sequence[HostPath]) -> Hidden | str:
+    """The paths a kind hides (`hide`, resolved but their last entry) by their device and inode,
+    and each directory above one (`Hidden`); why not, when a hidden path is not on the worker's
+    host or a path above one is not a directory."""
+    marks: dict[FileId, HostPath] = {}
+    above: dict[FileId, HostPath] = {}
+    for h in hide:
+        try:
+            ident, _ = _file_id(h)
+            marks[ident] = h
+            for n in range(len(h)):
+                step, mode = _file_id(h[:n])
+                if not stat.S_ISDIR(mode):
+                    return f"{render_path(h[:n])}, on the way to a path its confinement hides, is not a directory"
+                above.setdefault(step, h[:n])
+        except OSError as exc:
+            return f"{render_path(h)}, which its confinement hides, is not on this worker's host as written: {exc.strerror}"
+    return Hidden(marks, above)
+
+
+def assemble(roots: Sequence[HostPath], hide: Sequence[HostPath], hidden: Hidden) -> tuple[HostPath, ...] | str:
+    """What a launch is shown, at their own path, of the paths of the worker's host its kind's
+    `read` shows (`roots`, resolved) but the paths it hides (`hide`, found as `hidden`): each path
+    shown that holds no hidden path, whole; and in place of one that does, each entry of it but
+    the hidden one, an entry on the way to a hidden path in the same way. A hidden path and each
+    directory on the way to it are known by their device and inode, not by how a path spells
+    them, so a hidden path that the host's listing spells otherwise (another Unicode form, another
+    case on a file system that folds case) is left out all the same; one the listing does not hold
+    refuses the launch. An entry that is a symbolic link, or a regular file with more than one
+    name (a hard link, which could name a hidden file), in a directory shown so, is not shown.
+    Why not, when a directory on the way to a hidden path cannot be listed, or the listing does
+    not hold a hidden path."""
+    outermost = [r for r in dict.fromkeys(roots) if not any(a != r and _under(a, r) for a in roots)]
+    marks = hidden.marks
+    way = {ident for ident, d in hidden.above.items() if any(_under(r, d) and d != r for r in outermost)}
+    found: set[FileId] = set()
+    out: list[HostPath] = []
+
+    def walk(d: HostPath) -> str | None:
+        try:
+            names = sorted(os.listdir(render_path(d)))
+        except OSError as exc:
+            return f"{render_path(d)}, which holds a path its confinement hides, cannot be listed: {exc.strerror}"
+        for name in names:
+            entry = (*d, name)
+            try:
+                ident, mode = _file_id(entry)
+            except OSError:
+                continue  # gone since the listing: not shown
+            if ident in marks:
+                found.add(ident)
+            elif stat.S_ISLNK(mode) or (stat.S_ISREG(mode) and _links(entry) != 1):
+                continue  # a link, or a file another name may hold (a hard link of a hidden one): not shown
+            elif stat.S_ISDIR(mode) and ident in way:
+                if (why := walk(entry)) is not None:
+                    return why
+            else:
+                out.append(entry)
+        return None
+
+    for r in outermost:
+        if not any(_under(r, h) for h in hide):
+            out.append(r)
+        elif (why := walk(r)) is not None:
+            return why
+    missing = next((h for ident, h in marks.items() if ident not in found), None)
+    if missing is not None:
+        return (
+            f"{render_path(missing)}, which its confinement hides, is not in the listing of the directory that holds it: name it"
+            " as the worker's host spells it"
+        )
+    return tuple(dict.fromkeys(out))
+
+
+def listable(shown: Sequence[HostPath], offered: Sequence[HostPath], held: Sequence[HostPath]) -> tuple[HostPath, ...]:
+    """The directories a launch may list: each above a path of the worker's host its kind shows
+    (`shown`), at or below the path of the worker's `read` or `offer` that holds it (`offered`,
+    resolved), but the root and any that a path the launch is shown or keeps holds (`held`), which
+    the launch reads already. Bubblewrap makes each, and it names only what lies on the way to a
+    mount. Each directory is judged once, by its own path and those above it."""
+    offers, holds = set(offered), set(held)
+    out: dict[HostPath, None] = {}
+    seen: set[HostPath] = set()
+    for k in shown:
+        for n in range(1, len(k)):
+            a = k[:n]
+            if a in seen:
+                continue
+            seen.add(a)
+            above = [a[:m] for m in range(n + 1)]
+            if any(q in offers for q in above) and not any(q in holds for q in above):
+                out[a] = None
+    return tuple(out)
 
 
 def add_on_paths(add_ons: Sequence[str], offered: Sequence[str]) -> tuple[HostPath, ...]:
@@ -444,6 +740,10 @@ def confine(
     confinement = launch.confinement
     assert confinement is not None
     needs = replace(needs, install=_own_install(needs.install, worker.host.system))
+    if (git := names_git(confinement)) is not None:
+        return f"its confinement names a git directory in {git!r}: a launch never sees or writes one"
+    if up := next((w for w in confinement.write if ".." in rel_segments(w)), None):
+        return f"its confinement's write directory {up!r} names .., which leaves the working directory"
     write = tuple(("cwd", *rel_segments(w)) for w in confinement.write)
     outputs = tuple(dict.fromkeys(tuple(rel_segments(str(r)))[:-1] for r in frame.get("returns", [])))
     if launch.session_dir is not None:
@@ -457,7 +757,40 @@ def confine(
     kind = kind_paths(confinement, worker)
     if isinstance(kind, str):
         return kind
-    kind_read, mounts = kind
+    try:
+        made = _confine_kind(
+            worker, agent, launch, needs, place, state, sockets, log, frame, credential, login, kind, split, write, outputs
+        )
+    except BaseException:
+        kind.held.close()
+        raise
+    if isinstance(made, str):
+        kind.held.close()
+    return made
+
+
+def _confine_kind(
+    worker: Worker,
+    agent: str,
+    launch: Launch,
+    needs: Needs,
+    place: Path,
+    state: Path,
+    sockets: Path,
+    log: Path,
+    frame: dict[str, Any],
+    credential: Sequence[tuple[str, str]],
+    login: Placed | None,
+    kind: KindPaths,
+    split: Shipped,
+    write: tuple[HostPath, ...],
+    outputs: tuple[HostPath, ...],
+) -> Confined | str:
+    """`confine` once the worker resolved its kind's paths (`kind`): the rest of its checks and the
+    launch's plan; why not."""
+    confinement = launch.confinement
+    assert confinement is not None
+    kind_read, mounts = kind.shown, kind.mounts
     add_ons = add_on_paths(needs.add_ons, (*worker.read, *worker.offer)) if confinement.add_ons else ()
     shown = (*kind_read, *add_ons)
     socket = socket_under([*(render_path(p) for p in shown), *(os.path.realpath(r) for r in worker.read)])
@@ -480,12 +813,15 @@ def confine(
     real = host_path(os.path.realpath(place))
     origin = frame.get("origin")
     env = list(launch.env.items())
+    worker_read = tuple(host_path(os.path.realpath(r)) for r in worker.read)
+    own = (real, host_path(os.path.realpath(state)), host_path(os.path.realpath(sockets)))
+    held = (*worker.host.system, *(host_path(p) for p in needs.install), *worker_read, *kind_read, *add_ons, *own)
     given = ConfineInput(
         agent=agent,
         copy=real,
         state=host_path(os.path.realpath(state)),
         socket=host_path(os.path.realpath(sockets)),
-        home=host_path(os.path.realpath(worker.home)),
+        home=host_path(os.path.realpath(worker.workers or worker.home)),
         write=write,
         outputs=outputs,
         read_only=split.read_only,
@@ -493,10 +829,13 @@ def confine(
         system=worker.host.system,
         links=worker.host.links,
         workdir=tuple(rel_segments(os.path.relpath(launch.cwd, place))),
-        worker_read=tuple(host_path(os.path.realpath(r)) for r in worker.read),
+        worker_read=worker_read,
         kind_read=kind_read,
         mounts=mounts,
         add_ons=add_ons,
+        hide=kind.hide,
+        holes=kind.holes,
+        listable=listable(kind_read, [real for _, real in offered_paths(worker)], held),
         needs=replace(needs, secrets=tuple(os.path.realpath(s) for s in needs.secrets)),
         network=confinement.network,
         credential_env=tuple(credential),
@@ -511,8 +850,18 @@ def confine(
     inodes = inodes_of(place, split.fixed)
     if isinstance(inodes, str):
         return inodes
+    try:
+        count = len(bwrap.arguments(made, kind.held.fds, kind_read))
+    except ValueError as exc:
+        return str(exc)
+    if count > bwrap.MOST_ARGS:
+        return f"its plan is {count} arguments of bubblewrap, more than the {bwrap.MOST_ARGS} it takes: show fewer paths of the host"
+    whole = (*add_ons, *worker_read, *worker.host.system, *(host_path(p) for p in needs.install), *own)
+    if (why := apart_by_file(whole, Held({}), (), kind.hidden)) is not None:
+        return why
     gate = Egress(sockets / EGRESS_SOCKET, made.names, own_addresses())
-    return Confined(made, given, gate, worker.executable, worker.host, place, split.fixed, log, confinement, inodes, login=login)
+    fixed = split.fixed
+    return Confined(made, given, gate, worker.executable, worker.host, place, fixed, log, confinement, inodes, login=login, held=kind.held)
 
 
 def _own_install(install: Sequence[str], system: Sequence[HostPath]) -> tuple[str, ...]:

@@ -33,7 +33,18 @@ from pathlib import Path
 from typing import IO, Any
 
 from contraagent._internal.backends.credentials import Credential, parse_credential
-from contraagent._internal.backends.launch import CallUsage, Confinement, Launch, LaunchResult, Limits, QuotaRefusal, Stop, Usage
+from contraagent._internal.backends.launch import (
+    CallUsage,
+    Confinement,
+    Launch,
+    LaunchResult,
+    Limits,
+    QuotaRefusal,
+    Stop,
+    Usage,
+    holding,
+    holes_of,
+)
 from contraagent._internal.dispatch.records import OtherModel, QuotaReading, SafetyStop
 
 #: The version of the frames: a run and a worker that do not agree on it do not talk.
@@ -54,8 +65,23 @@ def decode(text: object) -> bytes:
 
 
 def line_of(frame: dict[str, Any]) -> bytes:
-    """`frame` as one line, its newline included."""
-    return json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    """`frame` as one line, its newline included. A text that UTF-8 cannot carry (a name of the
+    host that is not UTF-8, as `os.fsdecode` gives it) goes as JSON's escapes, so no frame fails to
+    encode."""
+    try:
+        return json.dumps(frame, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+    except UnicodeEncodeError:
+        return json.dumps(frame, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+
+
+def printable(text: str) -> str:
+    """`text` as words for a person: each byte of a name of the host that is not UTF-8 (a lone
+    surrogate, as `os.fsdecode` gives it) written as `\\xNN`, so the text is UTF-8 and the name
+    can still be told."""
+    try:
+        return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+    except UnicodeEncodeError:
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
 def write_frame(out: IO[bytes], frame: dict[str, Any]) -> None:
@@ -214,7 +240,8 @@ def launch_to_json(launch: Launch) -> dict[str, Any]:
                 None
                 if value is None
                 else {
-                    **{k: list(getattr(value, k)) for k in ("read", "write", "network")},
+                    **{k: list(getattr(value, k)) for k in ("read", "write", "network", "hide")},
+                    "holes": list(holes_of(value)),
                     "mount": dict(value.mount),
                     "add_ons": value.add_ons,
                 }
@@ -249,8 +276,9 @@ def launch_from_json(data: dict[str, Any]) -> Launch:
 
 
 def _confinement(value: dict[str, Any]) -> Confinement:
-    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network")}
-    return Confinement(**lists, mount=dict(value.get("mount", {})), add_ons=bool(value.get("add_ons", False)))
+    lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network", "hide")}
+    made = Confinement(**lists, mount=dict(value.get("mount", {})), add_ons=bool(value.get("add_ons", False)))
+    return holding(made, value.get("holes", ()))  # the holes the run filled in, on the frame
 
 
 def _credential(value: dict[str, Any]) -> Credential:

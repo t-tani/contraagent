@@ -84,10 +84,14 @@ retry_backoff_base = 2.0            # seconds, doubled per attempt
 # of its host the worker offers (contraagent docs workers).
 
 [tasks.summarize.confinement]
-read = ["docs/**", "!docs/private/**", "/srv/datasets/news"]  # shown read-only: files of the working directory, patterns as changes= reads them, and absolute paths of the worker's host
+# shown read-only: files of the working directory, patterns as changes= reads them, and absolute paths of the
+# worker's host. Each path but a mount's key and a hidden path may name {unit}, {key} and {kind}, each exactly
+# so, filled in for each task call.
+read = ["docs/**", "!docs/private/**", "/srv/datasets/news", "/srv/datasets/news/drafts/{unit}"]
 write = ["out/{unit}"]                  # the directories of the working directory shown writable
 network = ["pypi.org", "*.github.com"]  # the names a launch may connect to besides its route's: a DNS name, *. and one, or *; HTTPS at 443 and HTTP at 80, or name:port
 mount = { "vendor/style" = "/opt/libs/style" }  # paths of the worker's host shown read-only under the working directory, at the path each key names
+hide = ["/srv/datasets/news/drafts"]    # paths of the worker's host left out of those read shows; they always win but for a hole, a hidden path and one field
 add_ons = true                          # the coding agent's add-ons on the worker (installed plugins, skills, agents, commands), shown read-only where it looks for them; never its logins, settings or config
 
 [tasks.analyze]                     # agent_task("analyze", ..., requires=["zdr"])

@@ -43,13 +43,13 @@ from contraagent._internal.execution.changes import overlap
 from contraagent._internal.execution.pipeline_files import writing_into
 from contraagent._internal.execution.services import env_clashes
 from contraagent._internal.pipeline.adapter import SpecAdapter
-from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance
+from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance, unfilled
 from contraagent._internal.pipeline.reach import walk
 from contraagent._internal.pipeline.reads import WHAT, Read, flow_reads
 from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote.confine import confined_workers
-from contraagent._internal.remote.refusals import add_on_notes, check_messages, kind_specs, unnamed_messages
+from contraagent._internal.remote.refusals import add_on_notes, check_messages, git_messages, kind_specs, unnamed_messages
 from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
 from contraagent._internal.routing.router import Route
 
@@ -577,7 +577,8 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     """The routing plan of `specs`, and the credential and the working directory each task
     call of `nodes` names (the `credential` and `cwd` of its call options): a credential
     that does not exist, or a route of its kind that cannot carry the call in its
-    directory. With the plan's kinds, the tasks whose changes may overlap (`_changes_warnings`)."""
+    directory; and each task call whose values cannot fill in its kind's confinement. With the
+    plan's kinds, the tasks whose changes may overlap (`_changes_warnings`)."""
     calls = [n for n in nodes if n.credential or n.cwd is not None]
     if not specs:
         return
@@ -619,10 +620,11 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
         for p in plan._call_problems(n.spec.kind, n.credential, n.cwd)
     ]
     report.add("routing", refused)
+    report.add("workers", unfilled(nodes, lambda kind: plan.configs[kind].confinement if kind in plan.configs else None))
     report.add("contracts", _partial_errors(specs, plan))
     changes = {kind: spec.changes for kind, spec in specs.items()}
     report.add("workers", check_messages(plan, changes, pipeline.cwd))
-    report.warnings += unnamed_messages(plan)
+    report.warnings += unnamed_messages(plan) + git_messages(plan)
     for kind, shown in add_on_notes(plan).items():
         report.routes[kind] = report.routes.get(kind, "") + f"; add-ons shown: {', '.join(shown)}"
     kinds = kind_specs(plan, changes, pipeline.cwd)

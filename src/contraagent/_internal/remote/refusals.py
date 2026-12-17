@@ -38,9 +38,11 @@ from contraagent._internal.remote.confine import (
     Unoffered,
     Unverified,
     check_problems,
+    declared_parent,
     start_problems,
     unconfining,
 )
+from contraagent._internal.remote.mirror import git_name
 from contraagent._internal.routing.config import WorkerSpec
 from contraagent._internal.routing.plan import RoutingPlan
 from contraagent._internal.routing.router import Route
@@ -83,14 +85,20 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
                 'add "!.git/**" to its changes'
             )
         case Unoffered(kind=kind, path=path):
+            parent = declared_parent(path)
+            if parent == path:
+                what, add = f"{path}, a path of its worker's host", "it"
+            else:
+                what, add = f"{path}, whose part before its first field, {parent}, is a path of its worker's host", parent
             return (
-                f"kind {kind}'s confinement shows {path}, a path of its worker's host that the worker does not offer: "
-                "add it, or a path above it, to the read or offer of its [workers.<name>] table"
+                f"kind {kind}'s confinement shows {what} that the worker does not offer: "
+                f"add {add}, or a path above it, to the read or offer of its [workers.<name>] table"
             )
         case UnderWorkdir(kind=kind, path=path):
+            may = "is" if declared_parent(path) == path else "may be, once the task call's values fill it in,"
             return (
-                f"kind {kind}'s confinement shows {path}, which is under the run's working directory: a launch sees "
-                "the working directory only through its copy; show those files by a relative read pattern instead "
+                f"kind {kind}'s confinement shows {path}, which {may} the run's working directory or under it: a launch "
+                "sees the working directory only through its copy; show those files by a relative read pattern instead "
                 '(their path in the working directory, such as "data/**")'
             )
         case MountOver(kind=kind, mount=mount, over=over):
@@ -187,6 +195,53 @@ def add_on_notes(plan: RoutingPlan) -> dict[str, list[str]]:
     return out
 
 
+#: How many directories `git_messages` looks at under one path a kind shows whole.
+GIT_SEARCH = 5000
+
+
+def git_messages(plan: RoutingPlan) -> list[str]:
+    """`contraagent check`'s warnings of the git directories a confined kind shows: each path of
+    the host its `read` or a mount shows whole (no field) that, on this host, holds a git
+    directory (`git_name`) that no path of its `hide` covers, with the `hide` entry to add. A
+    git directory's config may hold a token, and its hooks run outside the confinement. The
+    search follows no link and looks at the first `GIT_SEARCH` directories of each path."""
+    out: list[str] = []
+    for kind, rc in plan.configs.items():
+        c = rc.confinement
+        if c is None:
+            continue
+        hidden = [Path(h) for h in c.hide]
+        shown = [p for p in (*c.read, *c.mount.values()) if p.startswith("/") and "{" not in p]
+        for top in shown:
+            for found in _git_dirs(Path(top)):
+                if not any(found == h or found.is_relative_to(h) for h in hidden):
+                    out.append(
+                        f"workers: kind {kind_name(kind)} shows {top} whole, which holds the git directory {found} on this host: "
+                        f"its config may hold a token; hide it (hide = [{str(found)!r}])"
+                    )
+    return list(dict.fromkeys(out))
+
+
+def _git_dirs(top: Path) -> list[Path]:
+    """The git directories under `top` (`git_name`), its links not followed, among its first
+    `GIT_SEARCH` directories."""
+    found: list[Path] = []
+    pending, seen = [top], 0
+    while pending and seen < GIT_SEARCH:
+        here = pending.pop()
+        seen += 1
+        try:
+            entries = sorted(here.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            if git_name(entry.name):
+                found.append(entry)
+            elif entry.is_dir() and not entry.is_symlink():
+                pending.append(entry)
+    return found
+
+
 def unnamed_messages(plan: RoutingPlan) -> list[str]:
     """`contraagent check`'s reminders of the confined kinds' routes whose coding agent knows no
     name of their model's provider (`Needs.names` empty): a login of a provider that the coding
@@ -212,9 +267,10 @@ def unnamed_messages(plan: RoutingPlan) -> list[str]:
 
 def worker_line(name: str, hello: Hello, confined: bool = True) -> str:
     """What `contraagent check --workers` says of a worker by its hello: for a worker that a kind
-    with a confinement names (`confined`), what confines and how much of its canary passed, or why
-    it does not confine; for any other, that its launches are not confined. Then the user it runs
-    as, whose rights its launches have, and its host."""
+    with a confinement names (`confined`), what confines, how much of its canary passed and the
+    limit of its check of the workers' files, or why it does not confine; for any other, that its
+    launches are not confined. Then the user it runs as, whose rights its launches have, and its
+    host."""
     user = f"runs as {hello.host.runs_as()}"
     if not confined:
         return f"worker {name} {user}; no kind it runs has a confinement, so each launch reaches what that user reaches"
@@ -225,7 +281,11 @@ def worker_line(name: str, hello: Hello, confined: bool = True) -> str:
     passed = sum(p.passes(hello.canary) for p in PROBES)
     landlock = f", Landlock ABI {host.landlock}" if host.landlock is not None else ""
     kernel, bwrap = host.kernel or "(release not given)", host.bwrap_version or "(version not given)"
-    return f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}; {user}"
+    return (
+        f"worker {name} confines: Linux {kernel}, bubblewrap {bwrap}{landlock}; canary {passed} of {len(PROBES)}; it keeps"
+        " launches out of the workers' files under its own cache directory alone: offer no path that holds those of a worker"
+        f" with another; {user}"
+    )
 
 
 def as_this_run(host: HostFacts) -> bool:
