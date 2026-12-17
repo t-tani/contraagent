@@ -1,9 +1,10 @@
-"""Claude Code and Codex confined on a worker of this host, against the real CLIs (`docs/workers.md`,
-Confine a kind). It spends tokens, so it takes two steps to run: the `live` marker and
-CONTRAAGENT_LIVE=1. Each agent runs on a secret of this host's environment, which the worker
-reads, else on this host's login: for Claude Code CLAUDE_CODE_OAUTH_TOKEN, ANTHROPIC_API_KEY, or
-its /login in `~/.claude`; for Codex OPENAI_API_KEY, or its ChatGPT login in `~/.codex`. An agent
-with none of them is skipped.
+"""Claude Code, Codex and omp confined on a worker of this host, against the real CLIs
+(`docs/workers.md`, Confine a kind). It spends tokens, so it takes two steps to run: the `live`
+marker and CONTRAAGENT_LIVE=1. Each agent runs on a secret of this host's environment, which the
+worker reads, else on this host's login: for Claude Code CLAUDE_CODE_OAUTH_TOKEN,
+ANTHROPIC_API_KEY, or its /login in `~/.claude`; for Codex OPENAI_API_KEY, or its ChatGPT login in
+`~/.codex`; for omp ANTHROPIC_API_KEY, or its Anthropic login in `~/.omp/agent/agent.db`. An
+agent with none of them is skipped.
 
     CONTRAAGENT_LIVE=1 uv run pytest -m live -s tests/live/test_live_confined.py
 
@@ -20,9 +21,9 @@ What each test shows, by the design's numbers:
   this host's login is still a login of its account, as fresh as before or fresher.
 - L8: what the CLI starts runs inside: a stdio MCP server (it reports its own view of the
   file system, its `HOME` among it), contraagent's stop hook (the output is checked in the
-  session), and a subagent (Claude Code's Task tool; a Codex command it runs). The server's
-  script is in a directory of the worker's `read`, as a confined launch sees no `/tmp` of the
-  host.
+  session), and a subagent (Claude Code's Task tool, omp's task tool; a Codex command it
+  runs). The server's script is in a directory of the worker's `read`, as a confined launch
+  sees no `/tmp` of the host.
 - L9: the CLI's own sandbox is off and its shell commands run: the agent runs `python3` and
   writes a file under `write`.
 - L11: the added start time: the same task unconfined and confined on the same worker; the
@@ -59,11 +60,25 @@ pytestmark = [
 from pydantic import BaseModel  # noqa: E402
 
 from contraagent import Pipeline, PipelineConfig, agent_task  # noqa: E402
+from contraagent._internal.backends.logins import LoginFile  # noqa: E402
+from contraagent._internal.backends.omp.login import OmpLogin  # noqa: E402
 from contraagent.backends import create_backend  # noqa: E402
 from contraagent.plugins import new_plugin  # noqa: E402
 
-#: This host's logins: Claude Code's /login and Codex's ChatGPT login.
-LOGINS = {"claude": Path.home() / ".claude" / ".credentials.json", "codex": Path.home() / ".codex" / "auth.json"}
+#: This host's logins: Claude Code's /login, Codex's ChatGPT login and omp's Anthropic login.
+LOGINS = {
+    "claude": LoginFile(Path.home() / ".claude" / ".credentials.json"),
+    "codex": LoginFile(Path.home() / ".codex" / "auth.json"),
+    "omp": OmpLogin(Path.home() / ".omp" / "agent" / "agent.db", "anthropic"),
+}
+
+
+def _has_login(agent: str) -> bool:
+    try:
+        LOGINS[agent].read()
+    except OSError:
+        return False
+    return True
 
 
 def _credential(agent: str) -> tuple[dict, str] | None:
@@ -74,14 +89,18 @@ def _credential(agent: str) -> tuple[dict, str] | None:
             return {"type": "oauth_token", "provider": "anthropic", "token": "env:CLAUDE_CODE_OAUTH_TOKEN"}, "api.anthropic.com"
         if os.environ.get("ANTHROPIC_API_KEY"):
             return {"type": "api_key", "provider": "anthropic", "key": "env:ANTHROPIC_API_KEY"}, "api.anthropic.com"
-        return ({"type": "subscription"}, "api.anthropic.com") if LOGINS["claude"].is_file() else None
+        return ({"type": "subscription"}, "api.anthropic.com") if _has_login("claude") else None
+    if agent == "omp":
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            return {"type": "api_key", "provider": "anthropic", "key": "env:ANTHROPIC_API_KEY"}, "api.anthropic.com"
+        return ({"type": "subscription"}, "api.anthropic.com") if _has_login("omp") else None
     if os.environ.get("OPENAI_API_KEY"):
         return {"type": "api_key", "provider": "openai", "key": "env:OPENAI_API_KEY"}, "api.openai.com"
-    return ({"type": "subscription", "provider": "openai"}, "chatgpt.com") if LOGINS["codex"].is_file() else None
+    return ({"type": "subscription", "provider": "openai"}, "chatgpt.com") if _has_login("codex") else None
 
 
 #: The routes: the cheapest model of each, with its credential (`_credential`).
-ROUTES = {"claude": "claude-haiku-5-5", "codex": "gpt-5.6-luna"}
+ROUTES = {"claude": "claude-haiku-5-5", "codex": "gpt-5.6-luna", "omp": "anthropic/claude-haiku-5-5"}
 
 #: A stdio MCP server that answers one tool, `where`, with what it sees of the file system.
 MCP_SERVER = """
@@ -125,6 +144,7 @@ INSTRUCTIONS = """Do each of these, then write your output file.
 SUBAGENT = {
     "claude": "Ask a subagent (the Task tool) to run `ls src` and put its answer in `subagent`.",
     "codex": "Run the shell command `ls src` and put what it prints in `subagent`.",
+    "omp": "Ask a subagent (the task tool) to run `ls src` and put its answer in `subagent`.",
 }
 
 
@@ -202,16 +222,17 @@ def _run(tmp_path: Path, cache: Path, agent: str, confined: bool) -> tuple[Seen,
 
 def _called_mcp(run_dir: Path) -> bool:
     """Whether the run's coding agent called the MCP server's tool, by its transcripts: Claude Code's
-    `tool_use` of `mcp__where__where`, Codex's `mcp_tool_call`."""
+    `tool_use` of `mcp__where__where`, Codex's `mcp_tool_call`, omp's call of
+    `mcp__plugin_where_where` (a server of the task's plugin)."""
     text = "".join(f.read_text() for f in (run_dir / "streams").glob("*.jsonl"))
-    return '"mcp__where__where"' in text or '"mcp_tool_call"' in text
+    return any(f'"{name}"' in text for name in ("mcp__where__where", "mcp_tool_call", "mcp__plugin_where_where"))
 
 
 def _mentions(since: float, text: str) -> list[str]:
-    """The files of Claude Code's and Codex's own places on this host (`~/.claude.json`, `~/.claude`,
-    `~/.codex`) changed since `since` that hold `text`."""
+    """The files of Claude Code's, Codex's and omp's own places on this host (`~/.claude.json`,
+    `~/.claude`, `~/.codex`, `~/.omp`) changed since `since` that hold `text`."""
     found = []
-    places = [Path.home() / ".claude.json", *(p for d in (".claude", ".codex") for p in (Path.home() / d).rglob("*"))]
+    places = [Path.home() / ".claude.json", *(p for d in (".claude", ".codex", ".omp") for p in (Path.home() / d).rglob("*"))]
     for path in places:
         try:
             if path.is_file() and path.stat().st_mtime >= since and text.encode() in path.read_bytes():
@@ -231,7 +252,7 @@ def test_a_confined_coding_agent_reaches_its_api_through_the_egress_and_runs_wha
     credential, api = chosen
     on_login = credential["type"] == "subscription"
     reader = create_backend(agent)
-    before = reader.read_login(LOGINS[agent].read_bytes()) if on_login else None
+    before = reader.read_login(LOGINS[agent].read()) if on_login else None
     open_seen, open_row, open_dir = _run(tmp_path, outside_tmp, agent, confined=False)
     started = time.time()
     seen, row, run_dir = _run(tmp_path, outside_tmp, agent, confined=True)
@@ -250,7 +271,7 @@ def test_a_confined_coding_agent_reaches_its_api_through_the_egress_and_runs_wha
     assert outside == []
     # L5: the copy of the login comes back only as a refresh of the same account.
     if on_login:
-        after = reader.read_login(LOGINS[agent].read_bytes())
+        after = reader.read_login(LOGINS[agent].read())
         assert before is not None and after is not None and after.account == before.account
         print(f"{agent}: login copy {record['login']} {record['login_why']!r}; fresh before {before.fresh}, after {after.fresh}")
         assert after.fresh >= before.fresh

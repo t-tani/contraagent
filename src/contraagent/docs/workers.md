@@ -77,8 +77,8 @@ or leads outside its `read` and `offer`, fails with the reason.
 `contraagent check`, and the run's start, refuse a kind with a confinement:
 
 - that has no worker: only a worker confines a launch;
-- that has a route whose coding agent cannot run confined (`Backend.confined`): Claude Code
-  and Codex run confined; the other coding agents do not yet;
+- that has a route whose coding agent cannot run confined (`Backend.confined`): Claude Code,
+  Codex and omp run confined; the other coding agents do not yet;
 - that has a route whose credential is of type `workload_identity`: it is the worker host's
   own identity, which no launch sees;
 - whose `changes` pattern is under no `write` directory, as its agent could not make such
@@ -142,28 +142,37 @@ above it, broke only its own copy: it fails, and the worker goes on. The worker 
 writes what a launch wrote (its state directory, its `write` directories, its output) through
 no symbolic link the launch left there, and a launch that left one in the worker's way fails.
 
-### Claude Code and Codex inside a confinement
+### Claude Code, Codex and omp inside a confinement
 
 A confined launch's coding agent sees its own install read-only: for Claude Code,
 `~/.local/bin/claude` and the version it leads to; for Codex, the `codex` script, its npm
-package with the native program, and `node`. Its `PATH` names their directories and the
-system's. Its state directory is its `HOME` and its config directory (`CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`), made for the copy and removed with it, so the rounds that resume a session
-find it. The files the backend writes for a launch (a system prompt, an output schema, the
-links to a plugin's skills) are in the state directory too.
+package with the native program, and `node`; for omp, `~/.local/bin/omp` and the one program
+it leads to. Its `PATH` names their directories and the system's. Its state directory is its
+`HOME` and its config directory (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`; for omp, its agent
+directory `PI_CODING_AGENT_DIR` is `agent` of the state directory, in place of any omp
+profile), made for the copy and removed with it, so the rounds that resume a session find it.
+The files the backend writes for a launch (a system prompt, an output schema, the links to a
+plugin's skills) are in the state directory too. omp unpacks its native addon there
+(`PI_NATIVES_DIR`), about 155 MB, on the first launch of each copy.
 
 Its variables are built from nothing of the worker's: those above, the coding agent's own
-(Claude Code gets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1`),
-the credential's, `Pipeline(env=)`'s, the run's `CONTRAAGENT_*` and the egress's. The worker
-reads the credential's secrets from its own variables, as for any launch on it, and passes
-only those; a `vertex` key file is copied into the state directory.
+(Claude Code gets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `DISABLE_AUTOUPDATER=1`;
+omp gets contraagent's config overlay and its tool rules), the credential's,
+`Pipeline(env=)`'s, the run's `CONTRAAGENT_*` and the egress's. The worker reads the
+credential's secrets from its own variables, as for any launch on it, and passes only those; a
+`vertex` key file is copied into the state directory.
 
-A launch on a login, `subscription` or `ambient`, gets a copy of the login's file in its state
-directory, owner-only. For Claude Code it is `.credentials.json` from the subscription's
-`config_dir`, else from the worker's `CLAUDE_CONFIG_DIR` or `~/.claude`. For Codex it is
-`auth.json` from the `config_dir`, else from the worker's `CODEX_HOME` or `~/.codex`. On
-`ambient` the launch gets the worker's own login file and none of the worker's variables. A
-worker that has no such file refuses the launch.
+A launch on a login, `subscription` or `ambient`, gets a copy of the login in its state
+directory, owner-only. For Claude Code it is the file `.credentials.json` from the
+subscription's `config_dir`, else from the worker's `CLAUDE_CONFIG_DIR` or `~/.claude`. For
+Codex it is the file `auth.json` from the `config_dir`, else from the worker's `CODEX_HOME` or
+`~/.codex`. omp keeps every login in one database, `agent.db` of its agent directory: the
+copy is a new `agent.db` in the launch's agent directory that holds the tables of omp's logins
+and one row, the first one not disabled of the route's provider, taken from the `agent.db` of
+the subscription's `profile`, else of the worker's `PI_CODING_AGENT_DIR` or `~/.omp/agent`. On
+`ambient` the launch gets the worker's own login (for omp, of the model's provider) and none of
+the worker's variables. A worker that has no such login refuses the launch, and so does one
+whose omp login is encrypted (`OMP_AUTH_ENCRYPT`).
 
 The coding agent may refresh its copy during the launch. When the launch ends, the worker writes
 the copy back over its own login only when the copy is a login of that coding agent, names the
@@ -173,14 +182,18 @@ same account as the worker's login, and is newer:
 |---|---|---|
 | Claude Code | `claudeAiOauth.accountUuid` | a later `claudeAiOauth.expiresAt` |
 | Codex | `tokens.account_id` with the `email` of `tokens.id_token` | a later `last_refresh` |
+| omp | the `accountId` of the row's `data` with its `email` | a later `expires` |
 
-The worker reads the copy through no link the launch left. Then, under a lock on the directory
-of its own login that every worker of the host takes, it reads its own login again, decides,
-and replaces the file whole, so a reader finds the old login or the new one. It keeps its own
-login in any other case: a copy that is not a regular file, not a login, of no account or
-of another, or not newer, and a login of its own that is gone. The launch's row of
-`launches.jsonl` says what became of the copy (`confinement.login`) and why the worker kept its
-own (`confinement.login_why`).
+The worker reads the copy through no link the launch left; omp's copy, with its write-ahead log,
+in a directory of the worker's own, where SQLite checks it before the worker reads its row.
+Then the worker reads its own login again and decides. It writes the copy back holding a lock
+on the directory of its own login that every worker of the host takes, and only while its own
+login is still the one it read: Claude Code's and Codex's file is replaced whole, so a reader
+finds the old login or the new one, and omp's row gets the copy's `data` in one transaction of
+the worker's `agent.db`. The worker keeps its own login in any other case: a copy that is not a
+regular file, not a login, of no account or of another, or not newer, and a login of its own
+that is gone or changed meanwhile. The launch's row of `launches.jsonl` says what became of the
+copy (`confinement.login`) and why the worker kept its own (`confinement.login_why`).
 
 The names its route uses are added to the egress: `api.anthropic.com` for Claude Code with an
 `api_key` or `oauth_token`, and with `platform.claude.com` and `claude.ai` on a login;
@@ -191,6 +204,20 @@ and `<region>-aiplatform.googleapis.com` and `oauth2.googleapis.com` for `vertex
 `credentials_file`. A `bedrock` credential with an AWS profile and a `vertex` one without a key
 file read files of the worker's home, which no launch sees, so they do not run confined.
 
+omp's names are those of the model's provider:
+
+| omp provider | Names |
+|---|---|
+| `anthropic` | `api.anthropic.com`; on a login, `platform.claude.com` and `claude.ai` too |
+| `openai` | `api.openai.com` |
+| `openai-codex` (a ChatGPT login) | `chatgpt.com`, `auth.openai.com` |
+| `opencode-zen`, `opencode-go` | `opencode.ai` |
+| a `gateway`'s provider | the `base_url`'s name |
+
+A route of omp on another provider does not run confined. As it starts, omp asks for the model
+lists of other providers, local servers among them; the egress refuses those requests, and the
+launch goes on.
+
 A stdio MCP server runs inside the launch's confinement too, so its program and its files must
 be among what the launch sees: the system directories, the worker's `read`, or the files of the
 working directory that the confinement shows. The worker's `/tmp` is not among them.
@@ -198,7 +225,7 @@ working directory that the confinement shows. The worker's `/tmp` is not among t
 The coding agent's own sandbox is off inside: the confinement does not let a launch make a user
 namespace, which both sandboxes need. Codex runs with `sandbox_mode = "danger-full-access"`,
 with no usage data sent and no check for a newer version. Claude Code runs with the permission
-mode of the launch, as on any host. A launch runs as the worker's user, which is not root.
+mode of the launch, as on any host. omp has no sandbox of its own and runs as on any host. A launch runs as the worker's user, which is not root.
 
 ### A worker in a container or over SSH
 

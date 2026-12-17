@@ -25,6 +25,7 @@ from contraagent._internal.backends.claude.backend import ClaudeBackend
 from contraagent._internal.backends.codex.backend import CodexBackend
 from contraagent._internal.backends.credentials import parse_credential
 from contraagent._internal.backends.launch import Launch
+from contraagent._internal.backends.logins import LoginFile
 from contraagent._internal.remote import bwrap
 from fake_cli import write_fake_cli
 from test_confined import needs_bwrap
@@ -67,7 +68,7 @@ def test_claude_needs_its_install_its_defaults_and_the_names_of_its_credential(t
     }
     for table, expected in names.values():
         got = backend.confined(_credential(table))
-        assert got is not None and got.names == expected and got.login == "", table
+        assert got is not None and got.names == expected and got.login is None, table
     refused = [
         {"type": "bedrock", "region": "us-east-1", "aws_profile": "p"},
         {"type": "vertex", "project": "p", "region": "europe-west4"},
@@ -80,12 +81,12 @@ def test_claude_on_a_login_needs_its_credentials_file_and_the_login_s_names(tmp_
     backend = ClaudeBackend(base_env={"PATH": "", "HOME": str(tmp_path)})
     login = ("api.anthropic.com", "platform.claude.com", "claude.ai")
     own = backend.confined(_credential({"type": "subscription"}))
-    assert own is not None and own.names == login and own.login == str(tmp_path / ".claude" / ".credentials.json")
+    assert own is not None and own.names == login and own.login == LoginFile(tmp_path / ".claude" / ".credentials.json")
     named = backend.confined(_credential({"type": "subscription", "config_dir": str(tmp_path / "work")}))
-    assert named is not None and named.login == str(tmp_path / "work" / ".credentials.json")
+    assert named is not None and named.login == LoginFile(tmp_path / "work" / ".credentials.json")
     env = ClaudeBackend(base_env={"PATH": "", "HOME": str(tmp_path), "CLAUDE_CONFIG_DIR": str(tmp_path / "cfg")})
     ambient = env.confined(_credential({"type": "ambient"}))
-    assert ambient is not None and ambient.names == login and ambient.login == str(tmp_path / "cfg" / ".credentials.json")
+    assert ambient is not None and ambient.names == login and ambient.login == LoginFile(tmp_path / "cfg" / ".credentials.json")
 
 
 def test_a_gateway_whose_url_this_host_cannot_read_names_nothing_here():
@@ -117,10 +118,10 @@ def test_codex_needs_its_script_its_package_and_node(tmp_path: Path):
     home = CodexBackend(base_env={"PATH": str(bindir), "HOME": str(tmp_path)})
     chatgpt = home.confined(_credential({"type": "subscription", "provider": "openai"}))
     assert chatgpt is not None and chatgpt.names == ("chatgpt.com", "auth.openai.com")
-    assert chatgpt.login == str(tmp_path / ".codex" / "auth.json")
+    assert chatgpt.login == LoginFile(tmp_path / ".codex" / "auth.json")
     ambient = CodexBackend(base_env={"PATH": str(bindir), "CODEX_HOME": str(tmp_path / "ch")}).confined(_credential({"type": "ambient"}))
     assert ambient is not None and ambient.names == ("api.openai.com", "chatgpt.com", "auth.openai.com")
-    assert ambient.login == str(tmp_path / "ch" / "auth.json")
+    assert ambient.login == LoginFile(tmp_path / "ch" / "auth.json")
 
 
 def test_a_link_to_a_script_runs_as_the_script_and_a_link_to_a_program_keeps_its_path(tmp_path: Path):

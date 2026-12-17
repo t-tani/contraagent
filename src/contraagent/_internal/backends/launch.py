@@ -24,7 +24,7 @@ import threading
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from contraagent._internal.backends.credentials import AMBIENT, Credential
 from contraagent._internal.dispatch.records import OtherModel, QuotaReading, SafetyStop, TokenUsage
@@ -489,26 +489,51 @@ class Confinement:
     mount: Mapping[str, str] = field(default_factory=dict)
 
 
+class LoginStore(Protocol):
+    """Where a coding agent keeps a login on the worker's host (`Needs.login`), and how a confined
+    launch on it gets a copy of it in its state directory and gives the copy back. A login is the
+    bytes `Backend.read_login` reads: a whole file (Claude Code's `.credentials.json`, Codex's
+    `auth.json`) or one entry of a store (omp's `agent.db`).
+
+    `read()`: the worker's login; raises `OSError` when the worker has none it reads, and the
+    worker then refuses the launch. `place(state, login)`: put a copy of `login` where the coding
+    agent of a launch whose state directory is `state` reads its login. `read_copy(state)`: that
+    copy once the launch ended; raises `OSError` or `ValueError` when it is not one the worker
+    reads. `write_back(login, over)`: put `login` in place of the worker's login, if that is still
+    `over`, as one change that a reader sees whole or not at all, holding the lock every worker
+    of the host takes for that login; raises `OSError` when it cannot. The launch writes its
+    state directory, so `place` and `read_copy` go through no link it left there
+    (`platform/beneath.py`)."""
+
+    def read(self) -> bytes: ...
+
+    def place(self, state: Path, login: bytes) -> None: ...
+
+    def read_copy(self, state: Path) -> bytes: ...
+
+    def write_back(self, login: bytes, over: bytes) -> None: ...
+
+
 @dataclass(frozen=True)
 class Needs:
     """What a coding agent needs to run confined (`Backend.confined`): the paths of its install
     on the worker's host, shown read-only; the variables it adds; the names its route uses
     (the model's API, the login's); and, for a launch on a login of the worker's
-    (`subscription`, `ambient`), the path of that login's file on the worker's host (`login`, ''
-    for none). The launch gets a copy of the file under the same name in its state directory,
-    and the worker writes a refreshed copy back as `Backend.read_login` lets it."""
+    (`subscription`, `ambient`), where that login is kept (`login`, None for none). The launch
+    gets a copy of the login in its state directory, and the worker writes a refreshed copy back
+    as `Backend.read_login` lets it."""
 
     install: tuple[str, ...] = ()
     env: tuple[tuple[str, str], ...] = ()
     names: tuple[str, ...] = ()
-    login: str = ""
+    login: LoginStore | None = None
 
 
 @dataclass(frozen=True)
 class Login:
-    """What a login file of a coding agent names (`Backend.read_login`): the account it signs in
-    as (None when the file names none) and when it was last refreshed or expires, as a number
-    that a refresh makes larger (milliseconds since the epoch)."""
+    """What a login of a coding agent names (`Backend.read_login`): the account it signs in as
+    (None when it names none) and when it was last refreshed or expires, as a number that a
+    refresh makes larger (milliseconds since the epoch)."""
 
     account: str | None
     fresh: int

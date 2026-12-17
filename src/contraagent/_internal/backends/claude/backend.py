@@ -47,6 +47,7 @@ from contraagent._internal.backends.launch import (
     readable_roots,
     writable_out,
 )
+from contraagent._internal.backends.logins import LoginFile
 from contraagent._internal.backends.process import via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold
@@ -285,7 +286,7 @@ class ClaudeBackend(ResumeById, Backend):
             return None
         found = installed(self.binary, self._base_env.get("PATH"))
         env = {**DEFAULT_ENV, "AGMSG_SKIP": "1", **CONFINED_ENV}
-        login = str(self._config_dir(c) / CREDENTIALS) if isinstance(c, (Subscription, Ambient)) else ""
+        login = LoginFile(self._config_dir(c) / CREDENTIALS) if isinstance(c, (Subscription, Ambient)) else None
         return Needs(install=found.paths, env=(*env.items(), *found.env()), names=names, login=login)
 
     def _config_dir(self, c: Subscription | Ambient) -> Path:

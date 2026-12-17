@@ -726,9 +726,10 @@ class Backend(abc.ABC):
         return None
 
     def read_login(self, data: bytes) -> Login | None:
-        """What the login file `data` names (`Needs.login`): the account it signs in as and when it
-        was last refreshed. None when `data` is not a login of this coding agent: the worker then
-        keeps its own login and does not write a launch's copy back. Default: None."""
+        """What the login `data` names (`Needs.login`, `LoginStore.read`): the account it signs in
+        as and when it was last refreshed. None when `data` is not a login of this coding agent:
+        the worker then keeps its own login and does not write a launch's copy back. Default:
+        None."""
         return None
 
     def discard_session(self, launch: Launch, session_id: str) -> None:

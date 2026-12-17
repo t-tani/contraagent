@@ -654,7 +654,7 @@ class Worker:
         state.mkdir(parents=True, exist_ok=True)
         try:
             credential = confined.credential_env(backend, agent, launch, state, os.environ)
-            login = confined.place_login(needs.login, state, backend.read_login) if needs.login else None
+            login = confined.place_login(needs.login, state, backend.read_login) if needs.login is not None else None
         except (CredentialError, OSError) as exc:
             return f"its credential {launch.credential.label} cannot be read on this worker: {exc}"
         name = f"{self._incarnation}-{id}"

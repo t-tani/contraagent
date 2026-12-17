@@ -14,31 +14,28 @@ The launch writes its state directory and the writable directories of its copy, 
 reads and writes there through no link the launch left, and never waits on what it finds
 (`platform/beneath.py`).
 
-A launch on a login of the worker's gets a copy of the login file in its state directory
-(`place_login`). Once it ended, the worker reads the copy back and, under a lock on the
-directory of its own login, writes it over its own login only as `confine.settle_login` decides:
-a login of the same account, newer; the record says what became of the copy (`Placed.settle`).
+A launch on a login of the worker's gets a copy of the login in its state directory
+(`place_login`): of its file, or of its entry in its coding agent's store (`LoginStore`). Once it
+ended, the worker reads the copy back and writes it in place of its own login only as
+`confine.settle_login` decides: a login of the same account, newer, over a login of the worker's
+that did not change meanwhile; the record says what became of the copy (`Placed.settle`).
 """
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
-import secrets
-import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from contraagent._internal.backends.base import Backend
-from contraagent._internal.backends.launch import Confinement, Launch, Login, Needs
+from contraagent._internal.backends.launch import Confinement, Launch, Login, LoginStore, Needs
 from contraagent._internal.backends.process import Wrapped
 from contraagent._internal.execution.changes import covered
 from contraagent._internal.platform import beneath
-from contraagent._internal.platform.locks import locks
 from contraagent._internal.remote import bwrap
 from contraagent._internal.remote.confine import (
     EGRESS_SOCKET,
@@ -70,9 +67,6 @@ MARK_LIMIT = 4096
 #: The longest key file a credential names that the worker copies into a state directory.
 KEY_LIMIT = 1 << 20
 
-#: The longest login file the worker copies into a state directory and reads back.
-LOGIN_LIMIT = 1 << 20
-
 #: Why the worker kept its own login, in words, by the outcome of a launch's copy.
 _KEPT = {
     LoginOutcome.UNFIT: "the copy is not a regular file the worker reads",
@@ -84,90 +78,44 @@ _KEPT = {
 }
 
 
-def _read_own(path: Path) -> bytes | None:
-    """The worker's own login file, a regular file of at most `LOGIN_LIMIT` bytes; None when it is
-    missing or not one."""
-    try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0))
-    except OSError:
-        return None
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > LOGIN_LIMIT:
-            return None
-        data = f.read(LOGIN_LIMIT + 1)
-    return data if len(data) <= LOGIN_LIMIT else None
-
-
 @dataclass(frozen=True)
 class Placed:
-    """A launch's copy of its login: the worker's login file (`source`, its links resolved), the
-    copy's name in the launch's state directory, the content the worker placed, and how the
-    launch's coding agent reads a login (`Backend.read_login`)."""
+    """A launch's copy of its login: where the worker keeps the login (`store`), the login the
+    worker placed, and how the launch's coding agent reads a login (`Backend.read_login`)."""
 
-    source: Path
-    name: str
+    store: LoginStore
     placed: bytes
     parse: Callable[[bytes], Login | None]
 
     def settle(self, state: Path) -> tuple[LoginOutcome, str]:
-        """Read the copy back through no link the launch left, and, holding the lock on the
-        directory of the worker's login, write it over that login by replacing the file, when
-        `settle_login` says so; the outcome and, for a copy the worker did not write, why."""
+        """Read the copy back, and write it in place of the worker's login when `settle_login`
+        says so, if the worker's login is still the one it decided on (`LoginStore.write_back`);
+        the outcome and, for a copy the worker did not write, why."""
         try:
-            copy: bytes | None = beneath.read(state, self.name, LOGIN_LIMIT)
+            copy: bytes | None = self.store.read_copy(state)
             unfit = ""
         except (OSError, ValueError) as exc:
             copy, unfit = None, str(exc)
         try:
-            directory = os.open(self.source.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
-        except OSError as exc:
-            return LoginOutcome.SOURCE, f"{_KEPT[LoginOutcome.SOURCE]}: {exc}"
-        try:
-            locks.lock(directory)  # every worker on this host writing this login back takes it
-            source = _read_own(self.source)
-            after, outcome = settle_login(self.parse, self.placed, source, copy)
-            if outcome is LoginOutcome.WRITTEN and after is not None:
-                try:
-                    _replace(directory, self.source.name, after)
-                except OSError as exc:  # the old login stays whole: the new one is renamed over it, or not at all
-                    return LoginOutcome.SOURCE, f"the worker's own login could not be replaced: {exc}"
-        finally:
-            os.close(directory)  # and so lets go of the lock
+            source: bytes | None = self.store.read()
+        except OSError:
+            source = None
+        after, outcome = settle_login(self.parse, self.placed, source, copy)
+        if outcome is LoginOutcome.WRITTEN and after is not None and source is not None:
+            try:
+                self.store.write_back(after, source)
+            except OSError as exc:  # the old login stays whole: the new one replaces it whole, or not at all
+                return LoginOutcome.SOURCE, f"the worker's own login could not be replaced: {exc}"
         why = _KEPT.get(outcome, "")
         return outcome, f"{why}: {unfit}" if unfit else why
 
 
-def _replace(directory: int, name: str, data: bytes) -> None:
-    """Replace the file `name` in the open `directory` with `data`, owner-only: a new file of its
-    own, written whole, then renamed over it, so a reader finds the old login or the new one."""
-    made = f".{name}.contraagent-{secrets.token_hex(6)}"
-    fd = os.open(made, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600, dir_fd=directory)
-    try:
-        with os.fdopen(fd, "wb") as out:
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        os.replace(made, name, src_dir_fd=directory, dst_dir_fd=directory)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(made, dir_fd=directory)
-        raise
-    os.fsync(directory)
-
-
-def place_login(source: str, state: Path, parse: Callable[[bytes], Login | None]) -> Placed:
-    """Copy the worker's login file `source` into the state directory under its name, owner-only,
-    through no link a launch before this one left there (`beneath`). Raises `OSError` when the
-    worker has no such login: no regular file there of at most `LOGIN_LIMIT` bytes."""
-    real = Path(os.path.realpath(source))
-    data = _read_own(real)
-    if data is None:
-        raise FileNotFoundError(f"no login file at {source}")
-    name = Path(source).name
-    beneath.remove(state, name)
-    beneath.write(state, name, data, 0o600)
-    return Placed(real, name, data, parse)
+def place_login(store: LoginStore, state: Path, parse: Callable[[bytes], Login | None]) -> Placed:
+    """Put a copy of the worker's login that `store` keeps in the state directory
+    (`LoginStore.place`). Raises `OSError` when the worker has no such login."""
+    login = store.read()
+    store.place(state, login)
+    return Placed(store, login, parse)
 
 
 @dataclass(frozen=True)
