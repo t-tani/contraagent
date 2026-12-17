@@ -32,7 +32,16 @@ class Row(BaseModel):
     i: int
 
 
+class Question(BaseModel):
+    topic: str
+
+
+class Said(BaseModel):
+    text: str
+
+
 think = agent_task("think", instructions="Think.", output=Note, emits=Row, max_turns=5, timeout_s=120)
+asking = agent_task("asking", instructions="Ask.", output=Note, asks=Question, answers=Said, max_turns=5, timeout_s=120)
 survey = agent_task("survey", instructions="Survey.", output=Note, max_turns=5, timeout_s=120, retries=1)
 carried = agent_task("carried", instructions="Survey.", output=Note, emits=Row, max_turns=5, timeout_s=300)
 
@@ -74,6 +83,39 @@ def test_the_cancel_is_recorded_before_the_launch_is_stopped(tmp_path):
     assert launch.exit_code is None  # the stop killed it
     assert [(row["key"], row["reason"]) for row in rows(report.run_dir / "cancels.jsonl")] == [("think-q", "enough")]
     assert agent.alive() == []
+
+
+def test_a_launch_takes_the_notices_flow_code_sends_it_through_the_notice_hooks(tmp_path):
+    agent = ProcessAgent({"think": Acts().emits(Row(i=0)).sleeps(2).takes_notices().exits(Note(text="done"))}, home=tmp_path / "agent")
+
+    async def flow():
+        pending = think("q")
+        async for _ in pending.emitted():
+            pending.notify("Look at the parser first.")
+        return (await pending).text
+
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.value == "done"
+    (launch,) = agent.launches
+    assert len(launch.notices) == 1 and "Look at the parser first." in launch.notices[0]
+    assert launch.emitted and launch.exit_code == 0
+
+
+def test_a_launch_asks_and_its_answer_round_reads_the_answer(tmp_path):
+    ask = Acts().asks(Question(topic="parser"))
+    agent = ProcessAgent({"asking": [ask, ask.exits(Note(text="answered"))]}, home=tmp_path / "agent")
+
+    async def flow():
+        pending = asking("q")
+        async for question in pending.asks():
+            question.answer(Said(text=f"look at the {question.question.topic}"))
+        return (await pending).text
+
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.value == "answered"
+    first, second = agent.launches
+    assert first.answers == () and first.exit_code == 0  # it ended its turn to wait
+    assert second.resumed and second.answers == ({"text": "look at the parser"},)
 
 
 @pytest.mark.parametrize("delay_s", [0.0, 0.0, 0.2, 2.0])
