@@ -257,9 +257,12 @@ def digest(source, run: str) -> dict:
 
 
 def in_period(info: Mapping, period: Period) -> bool:
-    """Whether a run may have done something in `period`, by its `run.json` alone: started
-    before it closes, and not finished before it opens. A run that does not say is kept."""
-    started, finished = when(info.get("started_at")), when(info.get("finished_at"))
+    """Whether a run may have done something in `period`, by its `run.json` alone: first
+    started before it closes (`first_started_at`, the start of its first invocation, else
+    `started_at` for a run of an earlier release), and not finished before it opens. A run
+    that does not say is kept."""
+    started = when(info.get("first_started_at") or info.get("started_at"))
+    finished = when(info.get("finished_at"))
     if started is not None and started >= period.closes:
         return False
     return not (finished is not None and finished < period.opens)
