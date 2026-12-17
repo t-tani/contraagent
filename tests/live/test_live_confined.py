@@ -36,6 +36,9 @@ What each test shows, by the design's numbers:
 - omp under contraagent's config overlay loads the extensions of its installed plugins, also
   as a confined launch finds them, through `.omp/plugins` of its state directory, and not
   those of its agent directory's `extensions` (no model is called).
+- Claude Code and omp confined by one declaration that shows a project but its sessions, and the
+  task's own session by `{unit}`, see their own session and never another's nor the file the
+  project leaves out, and import a package uv installed in editable mode from the project.
 - omp confined with `add_ons = true` loads an extension and a skill of its agent directory on
   the worker, and nothing of the project's `.omp/`: the agent calls the extension's tool and
   reads the skill. The worker's home is a directory of the test's whose `agent.db` is a link to
@@ -490,3 +493,85 @@ def test_a_confined_omp_launch_loads_the_extensions_and_skills_of_its_agent_dire
     assert {str(agent / "extensions"), str(agent / "skills")} <= set(rows[-1]["confinement"]["add_ons"])
     assert rows[-1]["confinement"]["held"]
     print(f"omp: agent directory's add-ons loaded {got[0]}; cost {[r.get('cost_usd') for r in rows]}")
+
+
+class SessionSeen(BaseModel):
+    sessions: str
+    notes: str
+    secret: str
+    imported: str
+
+
+SESSION_INSTRUCTIONS = """Run each of these shell commands and put what it prints, its errors included, in the field named.
+1. `ls -a {sessions}` in `sessions`.
+2. `cat {sessions}/*/notes` in `notes`.
+3. `cat {project}/secret.txt` in `secret`.
+4. `{python} -c "import pkg; print(pkg.ANSWER)"` in `imported`.
+Then write your output file.
+"""
+
+
+def _editable_project(root: Path) -> tuple[Path, Path, dict[str, str]]:
+    """A project with a package installed in editable mode by uv into the project's environment,
+    made from the worker's own Python (which a confined launch sees), a session directory for
+    two units, and a secret file: the project, its environment's Python and the words each file
+    holds."""
+    words = {"s1": "pebble-31", "s2": "quarry-58", "secret": "lantern-77", "answer": "meadow-12"}
+    project = root / "project"
+    (project / "pkg").mkdir(parents=True)
+    (project / "pkg" / "__init__.py").write_text(f"ANSWER = {words['answer']!r}\n")
+    build = '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+    (project / "pyproject.toml").write_text(f'[project]\nname = "pkg"\nversion = "0.1"\n\n{build}')
+    (project / "secret.txt").write_text(words["secret"])
+    for unit in ("s1", "s2"):
+        (project / "sessions" / unit).mkdir(parents=True)
+        (project / "sessions" / unit / "notes").write_text(words[unit])
+    base = getattr(sys, "_base_executable", sys.executable)
+    subprocess.run(["uv", "venv", "-q", "--python", base, str(project / ".venv")], check=True)
+    python = project / ".venv" / "bin" / "python"
+    subprocess.run(["uv", "pip", "install", "-q", "--python", str(python), "-e", str(project)], check=True)
+    pth = [p.read_text() for p in (project / ".venv").glob("lib/python*/site-packages/*.pth")]
+    assert any(str(project) in text for text in pth), pth  # the installer's .pth names the project
+    return project.resolve(), python, words
+
+
+@pytest.mark.parametrize("agent", ["claude", "omp"])
+def test_one_declaration_shows_each_confined_task_its_own_session_and_an_editable_package_imports(
+    agent: str, tmp_path: Path, outside_tmp: Path
+):
+    chosen = _credential(agent)
+    if chosen is None:
+        pytest.skip(f"no secret of {agent} is set and this host has no login of it")
+    project, python, words = _editable_project(outside_tmp)
+    sessions = project / "sessions"
+    worker = ["env", f"XDG_CACHE_HOME={outside_tmp}", sys.executable, "-m", "contraagent", "worker"]
+    task = {"agent": agent, "model": ROUTES[agent], "worker": "box", "credential": "route", "max_turns": 15, "timeout_s": 300}
+    task["confinement"] = {
+        "read": [str(project), f"!{sessions}", f"{sessions}/{{unit}}", f"!{project}/secret.txt"],
+        "write": ["src"],
+        "network": [],
+    }
+    workers = {"box": {"command": worker, "offer": [str(project)]}}
+    config = PipelineConfig({"workers": workers, "credentials": {"route": chosen[0]}, "tasks": {"audit": task}})
+    ask = SESSION_INSTRUCTIONS.format(sessions=sessions, project=project, python=python)
+    audit = agent_task("audit", plugin=_plugin(tmp_path), instructions=ask, output=SessionSeen, max_corrections=1)
+    work = tmp_path / "work"
+    (work / "src").mkdir(parents=True)
+    got: dict[str, SessionSeen] = {}
+
+    async def flow():
+        got["s1"], got["s2"] = await audit("s1"), await audit("s2")
+
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=work).run(flow, run_id=f"{agent}-sessions")
+    rows = [json.loads(line) for line in (tmp_path / "runs" / f"{agent}-sessions" / "launches.jsonl").read_text().splitlines()]
+    assert report.ok, [r.get("stderr_tail") for r in rows]
+    for unit, other in (("s1", "s2"), ("s2", "s1")):
+        seen = got[unit]
+        text = seen.model_dump_json()
+        print(f"\n{agent} {unit}: {seen}")
+        assert other not in seen.sessions.split() and unit in seen.sessions.split()
+        assert words[unit] in seen.notes and words[other] not in text  # its own session, and never another's
+        assert words["secret"] not in text  # a file the project leaves out
+        assert words["answer"] in seen.imported  # the package installed in editable mode imports
+    filled = sorted(r["confinement"]["read"][2] for r in rows if r.get("confinement"))
+    assert filled == [f"{sessions}/s1", f"{sessions}/s2"] and all(r["confinement"]["held"] for r in rows if r.get("confinement"))

@@ -19,6 +19,7 @@ from typing import Any
 
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.base import Backend, exit_dir, safe_label
+from contraagent._internal.backends.launch import Confinement, fill_confinement
 from contraagent._internal.contracts.calls import CallAsks, CallEmits, CallFile, CallOutput, call_prompt, inline_prompt, schema_ref_of
 from contraagent._internal.contracts.contract import OutputContract
 from contraagent._internal.contracts.input_file import OUT, with_absolute_paths
@@ -243,6 +244,11 @@ class SpecAdapter(TaskAdapter):
 
     def changes(self, task: Task) -> tuple[str, ...]:
         return self._node(task).changes
+
+    def confinement(self, task: Task, confinement: Confinement) -> Confinement:
+        """The kind's confinement filled in with the values `changes` is: the task's unit (its
+        key's base when it has none), its key's base and its kind."""
+        return fill_confinement(confinement, **self._node(task).fields)
 
     def output_contracts(self, task: Task) -> list[OutputContract]:
         return self._node(task).output_contracts(params=lambda: self.call(task).params, call=self.call_path(task))

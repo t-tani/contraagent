@@ -96,7 +96,7 @@ from contraagent._internal.execution.runner import AgentRunner, RetryingRunner
 from contraagent._internal.execution.services import Service, Services
 from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.check import CheckReport, check_flow
-from contraagent._internal.pipeline.graph import MAX_PASSES, Graph, called_as
+from contraagent._internal.pipeline.graph import MAX_PASSES, Graph, called_as, unfilled
 from contraagent._internal.pipeline.reach import reachable
 from contraagent._internal.remote.confine import hello_row
 from contraagent._internal.remote.refusals import start_messages
@@ -1637,6 +1637,7 @@ class Pipeline:
                         if node.credential or node.cwd is not None
                         for problem in plan._call_problems(node.spec.kind, node.credential, node.cwd)
                     ]
+                    refused += unfilled(graph.nodes, lambda kind: plan.configs[kind].confinement if kind in plan.configs else None)
                     if refused:
                         raise RoutingError(*refused)
                     # A kind with a confinement runs only on a worker that confines: the workers they name start now.
@@ -1681,6 +1682,7 @@ class Pipeline:
                     graph.new_kind = lambda spec: self._route(spec, runner, workers)
                     adapter.kind_config = runner.config  # a call file's max_emitted is its kind's, as routed
                     run._carry_of = lambda task: graph.carry_of(task, runner.config)
+                    graph.confinement_of = lambda kind: runner.configs[kind].confinement if kind in runner.configs else None
                     graph.check_credential = lambda kind, credential, cwd: call_credential_problems(
                         runner.configs[kind],
                         runner.routers.get(kind),

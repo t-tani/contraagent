@@ -49,12 +49,15 @@ from contraagent._internal.remote.confine import (
     Missing,
     Plan,
     Refusal,
+    host_entry,
     host_path,
+    left_out_entry,
     prepare,
     read_patterns,
     rel_segments,
     render_path,
     settle_login,
+    through_no_link,
     unconfining,
 )
 from contraagent._internal.remote.egress import Egress, own_addresses
@@ -297,31 +300,127 @@ class Worker:
     offer: tuple[str, ...] = ()
 
 
-def kind_paths(confinement: Confinement, worker: Worker) -> tuple[tuple[HostPath, ...], tuple[tuple[HostPath, HostPath], ...]] | str:
-    """The paths of the worker's host that a confined launch's kind shows read-only, those of its
-    `read` and then its mounts' (`ConfineInput.kind_read`), and its mounts, each at its path under
-    the copy's working directory (`ConfineInput.mounts`), with their links resolved; why the
-    worker refuses the launch when one is not on its host, or is under no path of its `read` or
-    `offer`, their links resolved too."""
-    offered = [host_path(os.path.realpath(o)) for o in (*worker.read, *worker.offer)]
+@dataclass(frozen=True)
+class KindPaths:
+    """The paths of the worker's host a confined launch's kind names, resolved: those it is shown
+    read-only at their own path (`shown`, `ConfineInput.kind_read`: what `assemble` shows of its
+    `read`, then its mounts' paths), its mounts, each at its path under the copy's working
+    directory (`mounts`), and the paths its `read` names, each shown or left out (`read_host`)."""
 
-    def resolved(text: str) -> HostPath | str:
-        real = os.path.realpath(text)
-        if not os.path.exists(real):
-            return f"{text}, which its confinement shows, is not on this worker's host"
-        path = host_path(real)
-        if not any(path[: len(o)] == o for o in offered):
-            return f"{text}, which its confinement shows, is under no path of this worker's read or offer"
+    shown: tuple[HostPath, ...]
+    mounts: tuple[tuple[HostPath, HostPath], ...]
+    read_host: tuple[tuple[bool, HostPath], ...]
+
+
+def _under(a: HostPath, b: HostPath) -> bool:
+    return b[: len(a)] == a
+
+
+def offered_paths(worker: Worker) -> list[tuple[HostPath, HostPath]]:
+    """The paths of the worker's `read` and `offer`, each as written and as resolved, and the
+    resolved one again as written, so a kind may name either."""
+    out: list[tuple[HostPath, HostPath]] = []
+    for o in (*worker.read, *worker.offer):
+        real = host_path(os.path.realpath(o))
+        out += [(host_path(o), real), (real, real)]
+    return list(dict.fromkeys(out))
+
+
+def kind_paths(confinement: Confinement, worker: Worker) -> KindPaths | str:
+    """The paths of the worker's host that a confined launch's kind names (`KindPaths`), with
+    their links resolved; why the worker refuses the launch when one is not under a path of its
+    `read` or `offer`, passes through a symbolic link below it or names `..` (`through_no_link`), is
+    shown and not on its host, or when what its `read` shows cannot be assembled (`assemble`)."""
+    offered = offered_paths(worker)
+
+    def resolved(text: str, shown: bool) -> HostPath | str:
+        does = "shows" if shown else "leaves out"
+        written = host_path(text)
+        if not any(_under(o, written) for o, _ in offered):
+            return f"{text}, which its confinement {does}, is under no path of this worker's read or offer"
+        real = host_path(os.path.realpath(text))
+        if shown and not os.path.exists(render_path(real)):
+            return f"{text}, which its confinement {does}, is not on this worker's host"
+        path = through_no_link(offered, written, real)
+        if path is None:
+            return (
+                f"{text}, which its confinement {does}, passes through a symbolic link below the path of this worker's read or"
+                " offer that holds it, or names ..: name the path the link leads to"
+            )
         return path
 
-    reads = [resolved(r) for r in confinement.read if r.startswith("/")]
-    mounts = [(("cwd", *rel_segments(at)), resolved(source)) for at, source in confinement.mount.items()]
-    why = next((p for p in (*reads, *(source for _, source in mounts)) if isinstance(p, str)), None)
+    named = [(not left_out_entry(r), r.removeprefix("!")) for r in confinement.read if host_entry(r) or left_out_entry(r)]
+    read_host = [(shown, resolved(text, shown)) for shown, text in named]
+    mounts = [(("cwd", *rel_segments(at)), resolved(source, True)) for at, source in confinement.mount.items()]
+    why = next((p for p in (*(p for _, p in read_host), *(source for _, source in mounts)) if isinstance(p, str)), None)
     if why is not None:
         return why
-    shown = tuple(p for p in reads if not isinstance(p, str))
+    entries = tuple((shown, p) for shown, p in read_host if not isinstance(p, str))
     placed = tuple((at, source) for at, source in mounts if not isinstance(source, str))
-    return tuple(dict.fromkeys((*shown, *(source for _, source in placed)))), placed
+    shown = assemble(entries)
+    if isinstance(shown, str):
+        return shown
+    return KindPaths(tuple(dict.fromkeys((*shown, *(source for _, source in placed)))), placed, entries)
+
+
+def assemble(entries: Sequence[tuple[bool, HostPath]]) -> tuple[HostPath, ...] | str:
+    """What a launch is shown, at their own path, of the paths of the worker's host its kind's
+    `read` names (`entries`: each shown, True, or left out, False, resolved): each path shown that
+    holds no path left out, whole; and in place of one that does, each entry of it but the one
+    left out, an entry on the way to one left out in the same way, so that the launch sees the
+    path but what is left out. A path shown below one left out is shown again. An entry that is a
+    symbolic link, in a directory shown so, is not shown. Why not, when a directory on the way to
+    a path left out cannot be listed or is a symbolic link."""
+    left = [p for shown, p in entries if not shown]
+    out: list[HostPath] = []
+
+    def walk(d: HostPath) -> str | None:
+        below = [e for e in left if _under(d, e) and e != d]
+        if not below:
+            out.append(d)
+            return None
+        try:
+            names = sorted(os.listdir(render_path(d)))
+        except OSError as exc:
+            return f"{render_path(d)}, which holds a path its confinement leaves out, cannot be listed: {exc.strerror}"
+        for name in names:
+            entry = (*d, name)
+            if entry in left:
+                continue
+            try:
+                mode = os.lstat(render_path(entry)).st_mode
+            except OSError:
+                continue  # gone since the listing: not shown
+            if stat.S_ISLNK(mode):
+                if any(_under(entry, e) for e in below):
+                    return f"{render_path(entry)}, on the way to a path its confinement leaves out, is a symbolic link"
+                continue
+            if stat.S_ISDIR(mode) and any(_under(entry, e) for e in below):
+                if (why := walk(entry)) is not None:
+                    return why
+                continue
+            out.append(entry)
+        return None
+
+    shown = [p for s, p in entries if s]
+    for r in shown:  # a path shown below another, with nothing left out between them, is shown with it
+        if any(a != r and _under(a, r) and not any(_under(a, e) and _under(e, r) for e in left) for a in shown):
+            continue
+        if (why := walk(r)) is not None:
+            return why
+    return tuple(dict.fromkeys(out))
+
+
+def listable(shown: Sequence[HostPath], offered: Sequence[HostPath], held: Sequence[HostPath]) -> tuple[HostPath, ...]:
+    """The directories a launch may list: each above a path of the worker's host its kind shows
+    (`shown`), at or below the path of the worker's `read` or `offer` that holds it (`offered`,
+    resolved), but the root and any that a path the launch is shown or keeps holds (`held`), which
+    the launch reads already. Bubblewrap makes each, and it names only what lies on the way to a
+    mount."""
+    out = [
+        k[:n] for k in shown for n in range(1, len(k)) if any(_under(o, k[:n]) for o in offered) and not any(_under(h, k[:n]) for h in held)
+    ]
+    return tuple(dict.fromkeys(out))
 
 
 def add_on_paths(add_ons: Sequence[str], offered: Sequence[str]) -> tuple[HostPath, ...]:
@@ -457,7 +556,7 @@ def confine(
     kind = kind_paths(confinement, worker)
     if isinstance(kind, str):
         return kind
-    kind_read, mounts = kind
+    kind_read, mounts = kind.shown, kind.mounts
     add_ons = add_on_paths(needs.add_ons, (*worker.read, *worker.offer)) if confinement.add_ons else ()
     shown = (*kind_read, *add_ons)
     socket = socket_under([*(render_path(p) for p in shown), *(os.path.realpath(r) for r in worker.read)])
@@ -480,6 +579,9 @@ def confine(
     real = host_path(os.path.realpath(place))
     origin = frame.get("origin")
     env = list(launch.env.items())
+    worker_read = tuple(host_path(os.path.realpath(r)) for r in worker.read)
+    own = (real, host_path(os.path.realpath(state)), host_path(os.path.realpath(sockets)))
+    held = (*worker.host.system, *(host_path(p) for p in needs.install), *worker_read, *kind_read, *add_ons, *own)
     given = ConfineInput(
         agent=agent,
         copy=real,
@@ -493,10 +595,12 @@ def confine(
         system=worker.host.system,
         links=worker.host.links,
         workdir=tuple(rel_segments(os.path.relpath(launch.cwd, place))),
-        worker_read=tuple(host_path(os.path.realpath(r)) for r in worker.read),
+        worker_read=worker_read,
         kind_read=kind_read,
         mounts=mounts,
         add_ons=add_ons,
+        read_host=kind.read_host,
+        listable=listable(kind_read, [real for _, real in offered_paths(worker)], held),
         needs=replace(needs, secrets=tuple(os.path.realpath(s) for s in needs.secrets)),
         network=confinement.network,
         credential_env=tuple(credential),

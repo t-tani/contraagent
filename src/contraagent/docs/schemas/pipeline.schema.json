@@ -191,7 +191,7 @@
             "type": "string"
           },
           "type": "array",
-          "description": "the files of the working directory shown read-only, patterns as `changes` reads them, and absolute paths of the worker's host shown read-only at the same path",
+          "description": "the files of the working directory shown read-only, patterns as `changes` reads them, absolute paths of the worker's host shown read-only at the same path, and, after !, such paths left out of one shown (the nearest path above a path decides); a path may name {unit}, {key} and {kind}",
           "title": "Read"
         },
         "write": {
@@ -199,7 +199,7 @@
             "type": "string"
           },
           "type": "array",
-          "description": "the directories of the working directory shown writable",
+          "description": "the directories of the working directory shown writable; a path may name {unit}, {key} and {kind}",
           "title": "Write"
         },
         "network": {
@@ -216,7 +216,7 @@
             "type": "string"
           },
           "type": "object",
-          "description": "paths of the worker's host shown read-only under the working directory: each key the directory of the working directory it is shown at, each value an absolute path of the worker's host",
+          "description": "paths of the worker's host shown read-only under the working directory: each key the directory of the working directory it is shown at, each value an absolute path of the worker's host, which may name {unit}, {key} and {kind}",
           "title": "Mount"
         },
         "add_ons": {

@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from contraagent._internal.backends.base import Backend
+from contraagent._internal.backends.launch import Confinement, fill_confinement
 from contraagent._internal.contracts.contract import InputContract, OutputContract
-from contraagent._internal.dispatch.task import Task
+from contraagent._internal.dispatch.task import Task, kind_name
 
 
 class McpServers(Protocol):
@@ -86,6 +87,13 @@ class TaskAdapter:
     def env(self, task: Task) -> dict[str, str]:
         """Extra environment for this task's launch (the runner's own `CONTRAAGENT_*` win)."""
         return {}
+
+    def confinement(self, task: Task, confinement: Confinement) -> Confinement:
+        """The confinement of this task's launch: its kind's (`confinement`), each path with
+        `{unit}`, `{key}` and `{kind}` filled in for the task; raises `ValueError` for a value
+        that cannot fill a path (`Confinement`). Default: the task's unit (its key when it has
+        none), its key and its kind."""
+        return fill_confinement(confinement, unit=task.unit or task.key, key=task.key, kind=kind_name(task.kind))
 
     def definition(self, task: Task) -> dict[str, Any] | None:
         """What defines this kind of task, for the monitor.

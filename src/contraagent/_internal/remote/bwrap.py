@@ -115,11 +115,13 @@ def arguments(plan: Plan) -> list[str]:
 
 
 def spec(plan: Plan, state: HostPath, socket: HostPath, port: int = RELAY_PORT) -> dict[str, object]:
-    """What `enter.py` applies of a plan: its Landlock rules, the system calls it refuses, the
-    relay's ends, the variables' names and digest, and where it writes its mark."""
+    """What `enter.py` applies of a plan: its Landlock rules, the directories they let a process
+    list, the system calls it refuses, the relay's ends, the variables' names and digest, and
+    where it writes its mark."""
     env = dict(plan.env)
     return {
         "rules": [[render_path(r.path), r.writable] for r in plan.rules],
+        "lists": [render_path(p) for p in plan.lists],
         "refused": list(plan.seccomp),
         "socket": render_path(socket),
         "port": port,
@@ -140,6 +142,7 @@ def digest(plan: Plan) -> str:
             "namespaces": [n.value for n in plan.namespaces],
             "fds": list(plan.fds),
             "cwd": list(plan.cwd),
+            "lists": [render_path(p) for p in plan.lists],
         }
     )
     return hashlib.sha256(text.encode()).hexdigest()

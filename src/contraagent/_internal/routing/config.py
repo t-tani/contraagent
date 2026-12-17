@@ -174,11 +174,44 @@ def _host_path(path: str) -> bool:
     return path.startswith("/") and ".." not in path.split("/")
 
 
+def _host_template_problem(path: str) -> str:
+    """Why `path` is not a path of a worker's host a confinement may name: absolute, with no `..`
+    and no pattern, naming no field but `{unit}`, `{key}` and `{kind}`; '' when it is one."""
+    if not path.startswith("/"):
+        return "it is not an absolute path of the worker's host"
+    if not _host_path(path) or any(c in path for c in "*?["):
+        return "a path of the worker's host is a whole path, with no pattern and no .."
+    try:
+        fields = {f for _, f, _, _ in string.Formatter().parse(path) if f is not None}
+    except ValueError as exc:
+        return str(exc)
+    if unknown := sorted(fields - {"unit", "key", "kind"}):
+        return f"it names {', '.join(unknown)}; it may name unit, key and kind"
+    return ""
+
+
+def _left_out_problems(read: list[str]) -> list[str]:
+    """What is wrong with the paths of the worker's host a `read` leaves out (`!/...`): each must
+    lie under a path of the host the same `read` shows, and none may be one it shows."""
+    shown = [_segments(r) for r in read if r.startswith("/")]
+    out = []
+    for r in read:
+        if not r.startswith("!/"):
+            continue
+        left = _segments(r[1:])
+        if left in shown:
+            out.append(f"read holds {r!r}: it leaves out a path read also shows")
+        elif not any(left[: len(s)] == s for s in shown):
+            out.append(f"read holds {r!r}: it leaves out a path that no path of the worker's host in read holds")
+    return out
+
+
 def _confinement_problems(value: object) -> list[str]:
     """What is wrong with a `[tasks.<kind>.confinement]` table: its keys, `read` patterns as
-    `changes` takes them or absolute paths of the worker's host, `write` directories inside the
-    working directory, `network` names, and `mount` paths of the working directory, none under
-    another, each with an absolute path of the worker's host."""
+    `changes` takes them, absolute paths of the worker's host, and such paths after `!` under one
+    it shows, `write` directories inside the working directory, `network` names, and `mount`
+    paths of the working directory, none under another and naming no field, each with an absolute
+    path of the worker's host. A path of the host may name `{unit}`, `{key}` and `{kind}`."""
     if not isinstance(value, dict):
         return [f"= {value!r} is not a table of {', '.join(CONFINEMENT_KEYS)}"]
     out = []
@@ -190,13 +223,14 @@ def _confinement_problems(value: object) -> list[str]:
             out.append(f"{key} = {given!r} is not a list of paths, such as [{example}]")
             continue
         for path in given:
-            if key == "read" and path.startswith("/"):
-                whole = _host_path(path) and not any(c in path for c in "*?[{")
-                problem = "" if whole else "a path of the worker's host is a whole path, with no pattern and no .."
+            if key == "read" and path.removeprefix("!").startswith("/"):
+                problem = _host_template_problem(path.removeprefix("!"))
             else:
                 problem = _path_problem(path, pattern=key == "read")
             if problem:
                 out.append(f"{key} holds {path!r}: {problem}")
+        if key == "read":
+            out += _left_out_problems(given)
     if bad := _bad_names(value.get("network", [])):
         out.append(f"network {bad}")
     if not isinstance(value.get("add_ons", False), bool):
@@ -215,10 +249,12 @@ def _mount_problems(mount: object) -> list[str]:
     for at, source in mount.items():
         if problem := _path_problem(at, pattern=False) or ("it is the working directory" if not _segments(at) else ""):
             out.append(f"mount holds {at!r}: {problem}")
+        elif "{" in at or "}" in at:
+            out.append(f"mount holds {at!r}: a mount's path of the working directory names no field, so the check can compare it")
         elif other := next((o for o in mount if o != at and _segments(o) and _segments(o) == _segments(at)[: len(_segments(o))]), None):
             out.append(f"mount holds {at!r}: it is under {other!r}, which another mount shows")
-        if not _host_path(source):
-            out.append(f"mount holds {at!r} = {source!r}: it is not an absolute path of the worker's host, with no ..")
+        if problem := _host_template_problem(source):
+            out.append(f"mount holds {at!r} = {source!r}: {problem}")
     return out
 
 

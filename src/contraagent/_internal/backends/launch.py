@@ -16,9 +16,11 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import enum
+import glob
 import hashlib
 import json
 import math
+import string
 import sys
 import threading
 from collections.abc import Callable, Generator, Mapping
@@ -472,8 +474,12 @@ class Confinement:
     the kind, and every process the launch starts, to it (contraagent docs workers).
 
     `read`: the files of the working directory shown read-only, patterns as `changes` reads them
-    (`"tests/**"`, `"!secrets/**"`, `{unit}`, `{key}` and `{kind}` filled in), and paths of the
-    worker's host shown read-only at the same path, absolute (`"/srv/datasets/images"`).
+    (`"tests/**"`, `"!secrets/**"`), and paths of the worker's host shown read-only at the same
+    path, absolute (`"/srv/datasets/images"`), or left out of such a path after `!`
+    (`"!/srv/datasets/images/private"`): for each path of the host, the nearest of these paths
+    above it, or the path itself, decides, so a path of the host under one left out is shown
+    again. The directories above a path of the host shown, up to the worker's `read` or `offer`
+    that holds it, can be listed, and name only what is shown in them.
     `write`: the directories of the working directory shown writable, relative, with no `..`.
     `network`: the names a launch may connect to, over HTTPS at port 443 and plain HTTP at port
     80: a full DNS name, `*.` and a name (every name under it), or `*` (any name), each with
@@ -487,13 +493,62 @@ class Confinement:
     agent's own home), read-only, where the coding agent looks for them; never a file that holds
     a secret, nor an MCP server of the coding agent's own config. With none of them, a launch
     sees no file of the working directory, writes only its output and connects only to its
-    route's names."""
+    route's names.
+
+    Each path, but a mount's path in the working directory, may name `{unit}`, `{key}` and
+    `{kind}`, as `changes` does: a launch sees it filled in with its task call's values
+    (`"/srv/sessions/{unit}"`). A value fills a field only when it is a name of one segment, not
+    empty, not dots alone, with no `/`, `\\` or control character, so the path stays under the
+    part before its first field; a task call whose value does not fit is refused."""
 
     read: tuple[str, ...] = ()
     write: tuple[str, ...] = ()
     network: tuple[str, ...] = ()
     mount: Mapping[str, str] = field(default_factory=dict)
     add_ons: bool = False
+
+
+def fillable(value: str) -> bool:
+    """Whether a value of the task call may fill a field of a confinement's path (`fill_path`): a
+    name of one segment, not empty, not dots alone (`.`, `..`), with no `/`, `\\` or control
+    character, so the path it fills in stays under the part of the path before the field."""
+    return bool(value) and set(value) != {"."} and all(c not in "/\\" and " " <= c != "\x7f" for c in value)
+
+
+def fields_of(template: str) -> list[str]:
+    """The fields a path of a confinement names, in its order."""
+    return [f for _, f, _, _ in string.Formatter().parse(template) if f is not None]
+
+
+def fill_path(template: str, values: Mapping[str, str], escape: Callable[[str], str] = str) -> str | None:
+    """A path of a confinement with the task call's values (`values`, by field) filled in, each
+    escaped by `escape` (a pattern's are, as `changes` escapes them); None when a value of a field
+    it names does not fit (`fillable`)."""
+    if not all(fillable(values[f]) for f in fields_of(template)):
+        return None
+    return template.format(**{name: escape(value) for name, value in values.items()})
+
+
+def fill_confinement(confinement: Confinement, *, unit: str, key: str, kind: str) -> Confinement:
+    """The confinement of one task call: each path with `{unit}` (the call's unit, else its key),
+    `{key}` and `{kind}` filled in (`fill_path`), a value in a pattern of the working directory
+    escaped as `changes` escapes it. Raises `ValueError` for a value that does not fit."""
+    values = {"unit": unit, "key": key, "kind": kind}
+
+    def one(path: str, pattern: bool) -> str:
+        filled = fill_path(path, values, glob.escape if pattern else str)
+        if filled is None:
+            field = next(f for f in fields_of(path) if not fillable(values[f]))
+            raise ValueError(
+                f"{{{field}}} is {values[field]!r}, which cannot fill in the confinement's path {path!r}: a value there is a"
+                " name of one segment, not empty, not dots alone, with no / or \\ or control character"
+            )
+        return filled
+
+    read = tuple(one(r, pattern=not r.removeprefix("!").startswith("/")) for r in confinement.read)
+    write = tuple(one(w, pattern=False) for w in confinement.write)
+    mount = {at: one(source, pattern=False) for at, source in confinement.mount.items()}
+    return replace(confinement, read=read, write=write, mount=mount)
 
 
 class LoginStore(Protocol):

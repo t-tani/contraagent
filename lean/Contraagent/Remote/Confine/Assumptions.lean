@@ -14,7 +14,9 @@ design (H1 to H6). None is an axiom: a theorem that needs one says so in its typ
 * `EgressResolves` (H4): the egress resolves names and tells the host's own addresses right.
 * `BwrapMounts` (H5): bubblewrap makes the mounts it is given, and no other: each group of its
   mount arguments is one mount of the plan, in the plan's order (`/proc`, `/dev` and the links
-  among them), and a mount of the kind shows its path of the host (`--ro-bind` from it).
+  among them), and a mount of the kind shows its path of the host (`--ro-bind` from it). A
+  directory it makes above a mount names the next name of each mount below it and no other
+  (`listing`), as `tests/test_confined.py` and the canary's item 17 check.
 * `WorkerAsInstalled` (H6): the worker that said hello runs the code as it was installed, so
   its hello says what its canary saw.
 -/
@@ -47,7 +49,8 @@ def EgressResolves (resolve dns : String → List Address) (own hostOwn : List A
 
 /-- H5: bubblewrap makes the mounts it is given and no other: the launch's first process sees the
 plan's mounts (`made`), the new `/proc` and `/dev` and the links among them, and at the path of
-a mount of the kind the path of the host it names (`Mode.mounted`). The worker gives it one
+a mount of the kind the path of the host it names (`Mode.mounted`); a directory it makes above a
+mount names what `listing` gives. The worker gives it one
 group of mount arguments for each mount of the plan, in the plan's order, and none else
 (`tests/test_confined.py` checks the arguments). -/
 def BwrapMounts (pl : Plan) (made : List Bind) : Prop :=

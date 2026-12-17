@@ -2,7 +2,8 @@
 coding agent once the confinement holds (`python -I enter.py SPEC COMMAND...`).
 
 It sets `no_new_privs`, applies the plan's Landlock rules (ABI 2 at least: below it, a rename
-across directories is refused and git breaks), installs the seccomp filter that refuses the plan's
+across directories is refused and git breaks), with the directories it may list and read no file
+in, installs the seccomp filter that refuses the plan's
 system calls, starts the relay from the loopback port inside to the egress's socket, checks that
 `/proc/self/status` says `NoNewPrivs: 1` and `Seccomp: 2`, that the variables are the plan's and
 that no descriptor but 0, 1 and 2 is open, writes its mark, and replaces itself with the command.
@@ -14,7 +15,8 @@ tell a launch that ran confined from one whose confinement did not start.
 It is a script, run by its path with `-I`: it imports the standard library alone, so it runs
 with the worker's Python inside the confinement whatever contraagent's dependencies need.
 
-SPEC is JSON: `rules` (`[path, writable]` of each Landlock rule), `refused` (system call names),
+SPEC is JSON: `rules` (`[path, writable]` of each Landlock rule), `lists` (the directories a
+process may list), `refused` (system call names),
 `socket` and `port` (the relay's ends), `env` (`names`, and `digest`: the SHA-256 of the
 variables as `env_digest` writes them) and `mark` (the file of the mark).
 """
@@ -134,10 +136,11 @@ def _handled(abi: int) -> int:
     return _ABI1 | _REFER | (_TRUNCATE if abi >= 3 else 0) | (_IOCTL_DEV if abi >= 5 else 0)
 
 
-def landlock(rules: list[tuple[str, bool]], abi: int) -> None:
-    """Apply the rules: reading (and running) beneath each path, and writing beneath the
-    writable ones; every other access of a file is refused. Each right the ruleset handles is
-    one the kernel handles, or this fails."""
+def landlock(rules: list[tuple[str, bool]], abi: int, lists: list[str] | None = None) -> None:
+    """Apply the rules: reading (and running) beneath each path, writing beneath the writable
+    ones, and listing the directories beneath each of `lists` (and reading no file there); every
+    other access of a file is refused. Each right the ruleset handles is one the kernel handles,
+    or this fails."""
     if abi < MIN_ABI:
         raise Refused(f"Landlock ABI {abi}: a confinement needs ABI {MIN_ABI} at least")
     handled = _handled(abi)
@@ -145,8 +148,10 @@ def landlock(rules: list[tuple[str, bool]], abi: int) -> None:
     attr = ctypes.c_uint64(handled)
     ruleset = _call("landlock_create_ruleset", _CREATE_RULESET, ctypes.byref(attr), 8, 0)
     try:
-        for path, writable in rules:
-            access = handled if writable else _EXECUTE | _READ_FILE | _READ_DIR
+        for path, access in (
+            *((p, handled if w else _EXECUTE | _READ_FILE | _READ_DIR) for p, w in rules),
+            *((p, _READ_DIR) for p in lists or ()),
+        ):
             try:
                 fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
             except OSError as exc:
@@ -154,6 +159,8 @@ def landlock(rules: list[tuple[str, bool]], abi: int) -> None:
             try:
                 if not os.path.isdir(f"/proc/self/fd/{fd}"):
                     access &= files
+                    if not access:
+                        raise Refused(f"{path}, which a process may list, is not a directory")
                 beneath = _PathBeneath(access, fd)
                 _call(f"landlock_add_rule {path}", _ADD_RULE, ruleset, _RULE_PATH_BENEATH, ctypes.byref(beneath), 0)
             finally:
@@ -315,7 +322,7 @@ def enter(spec: dict, command: list[str]) -> None:
     if not command:
         raise Refused("no command")
     no_new_privs()
-    landlock([(str(p), bool(w)) for p, w in spec["rules"]], landlock_abi())
+    landlock([(str(p), bool(w)) for p, w in spec["rules"]], landlock_abi(), [str(p) for p in spec.get("lists", [])])
     seccomp(list(spec["refused"]))
     relay(int(spec["port"]), str(spec["socket"]))
     seen = status()

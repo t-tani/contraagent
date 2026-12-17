@@ -1,5 +1,6 @@
 import Lean.Data.Json
 import Contraagent.Remote.Confine
+import Contraagent.Backends.Launch
 
 /-!
 # Scenarios of a kind's confinement
@@ -11,8 +12,13 @@ addresses, what DNS answers and the requests it is asked (`egress`), hellos (`He
 (`checkProblems`, `startProblems`), pairs of a pattern and a directory (`withinDir`), patterns
 (`coversGit`), lists of patterns (`keepsGitOut`), the files of a working directory with what
 a `read` pattern matches, what the worker leaves out and what the launch needs (`sends`,
-`copyOf`), and a launch's copies of its login, as logins (`loginWriteBack`) and as contents
-(`settleLogin`). `runScenario` plays it on the specification and returns what each answers.
+`copyOf`), a launch's copies of its login, as logins (`loginWriteBack`) and as contents
+(`settleLogin`), launches' inputs whose own paths are placed well and whose kind's `read` leaves
+paths of the host out (`compile`), the paths of the host a kind's `read` names with a path (`excludedAt`), mounts
+with a directory (`listing`), the paths a worker offers with a path as written and as resolved
+(`throughNoLink`), values (`fillable`), templates with the call's values (`fillPath`), paths
+(`declaredParent`, `asGlob`) and pairs of them (`mayUnder`). `runScenario` plays it on the
+specification and returns what each answers.
 `tests/lean/confine_scenarios.py` plays the same scenario on `remote/confine.py`.
 -/
 
@@ -48,6 +54,8 @@ structure InputJ where
   kindRead : List HostPath
   mounts : List (HostPath × HostPath)
   addOns : List HostPath
+  readHost : List (Bool × HostPath)
+  listable : List HostPath
   needs : NeedsJ
   network : List String
   workerNetwork : List String
@@ -77,6 +85,8 @@ def InputJ.input (j : InputJ) : ConfineInput where
   kindRead := j.kindRead
   mounts := j.mounts
   addOns := j.addOns
+  readHost := j.readHost
+  listable := j.listable
   needs := { install := j.needs.install, env := j.needs.env, names := j.needs.names, secrets := j.needs.secrets }
   network := j.network
   workerNetwork := j.workerNetwork
@@ -132,6 +142,7 @@ def ruleKindName : RuleKind → String
   | .landlock => "landlock"
   | .seccomp => "seccomp"
   | .egress => "egress"
+  | .listable => "listable"
 
 def bwrapName : Bwrap → String
   | .missing => "missing"
@@ -156,6 +167,7 @@ def planJson (pl : Plan) : Json :=
      ("namespaces", toJson (pl.namespaces.map namespaceName)),
      ("fds", toJson pl.fds),
      ("cwd", toJson pl.cwd),
+     ("lists", toJson pl.lists),
      ("kinds", toJson (pl.kinds.map ruleKindName))]
 
 def refusedJson : ConfineError → Json
@@ -166,15 +178,16 @@ def compiledJson : Except ConfineError Plan → Json
   | .ok pl => Json.mkObj [("plan", planJson pl)]
   | .error e => refusedJson e
 
-/-- The canary's plan by what sets it apart from the launch's: its mounts, its names and the
-kinds of rule it uses, and those of its probe's. -/
-def canaryJson (probeDir : HostPath) : Except ConfineError Plan → Json
+/-- The canary's plan by what sets it apart from the launch's: its mounts, its names, the
+directories it lists and the kinds of rule it uses, and those of its probe's. -/
+def canaryJson (probeDir probeFile : HostPath) : Except ConfineError Plan → Json
   | .ok pl =>
     Json.mkObj
       [("binds", Json.arr (pl.binds.map bindJson).toArray),
        ("names", toJson pl.names),
+       ("lists", toJson pl.lists),
        ("kinds", toJson (pl.kinds.map ruleKindName)),
-       ("probeKinds", toJson ((pl.probe probeDir).kinds.map ruleKindName))]
+       ("probeKinds", toJson ((pl.probe probeDir probeFile).kinds.map ruleKindName))]
   | .error e => refusedJson e
 
 /-- An address as `{"v4": octets}` or `{"v6": groups}`. -/
@@ -361,9 +374,48 @@ def SettleJ.play (s : SettleJ) : Json :=
   let (after, outcome) := settleLogin parse s.placed s.source s.copy
   Json.arr #[optionJson Json.str after, Json.str (outcomeName outcome)]
 
+/-- A piece of a template: `{"lit": text}` or `{"field": "unit" | "key" | "kind"}`. -/
+def pieceOf (j : Json) : Except String Piece :=
+  match j.getObjValAs? String "lit" with
+  | .ok text => .ok (.lit text)
+  | .error _ => do
+    let f ← j.getObjValAs? String "field"
+    match f with
+    | "unit" => .ok (.field .unit)
+    | "key" => .ok (.field .key)
+    | "kind" => .ok (.field .kind)
+    | other => .error s!"no field {other}"
+
+instance : FromJson Piece := ⟨pieceOf⟩
+
+/-- A template and the call's values of its fields. -/
+structure FillJ where
+  template : List (List Piece)
+  unit : String
+  key : String
+  kind : String
+  deriving FromJson
+
+def FillJ.play (j : FillJ) : Json :=
+  let v := fun (f : Field) => match f with
+    | .unit => j.unit
+    | .key => j.key
+    | .kind => j.kind
+  optionJson toJson (fillPath v j.template)
+
+/-- The paths a worker offers, each as written and as resolved, and a path as written and as
+resolved. -/
+structure ThroughJ where
+  offered : List (HostPath × HostPath)
+  written : HostPath
+  real : HostPath
+  deriving FromJson
+
 structure Scenario where
+  tree : HostPath
   features : List String
   input : InputJ
+  assembled : List InputJ
   egress : EgressJ
   hellos : List HelloJ
   kinds : List KindJ
@@ -375,6 +427,14 @@ structure Scenario where
   sends : SendsJ
   logins : List LoginCaseJ
   settles : List SettleJ
+  excluded : List (List (Bool × HostPath) × HostPath)
+  listings : List (List HostPath × HostPath)
+  through : List ThroughJ
+  fillable : List String
+  fills : List FillJ
+  parents : List String
+  mayUnder : List (String × String)
+  globs : List String
   deriving FromJson
 
 /-- The hello of a worker the scenario gives none: one that confines. -/
@@ -402,7 +462,7 @@ def runScenario (text : String) : Json :=
     let copy := copyOf readMatches excluded c s.needed dir
     Json.mkObj
       [("compile", compiledJson (compile features i)),
-       ("canary", canaryJson (i.home ++ ["probe"]) (compile features i.canary)),
+       ("canary", canaryJson (i.home ++ ["probe"]) (sc.tree ++ ["p"]) (compile features (i.canary sc.tree))),
        ("egress", Json.arr answers.toArray),
        ("hellos", Json.arr hellos.toArray),
        ("check", Json.arr ((checkProblems facts ks).map problemJson).toArray),
@@ -414,6 +474,15 @@ def runScenario (text : String) : Json :=
        ("copy", Json.arr (s.paths.map fun p => Json.arr #[Json.str p, optionJson Json.str (copy p)]).toArray),
        ("logins", Json.arr (sc.logins.map fun l =>
           Json.str (outcomeName (loginWriteBack (l.source.map LoginJ.login) l.copy.copy))).toArray),
-       ("settles", Json.arr (sc.settles.map SettleJ.play).toArray)]
+       ("settles", Json.arr (sc.settles.map SettleJ.play).toArray),
+       ("assembled", Json.arr (sc.assembled.map fun j => compiledJson (compile features j.input)).toArray),
+       ("excluded", toJson (sc.excluded.map fun (es, p) => excludedAt es p)),
+       ("listings", toJson (sc.listings.map fun (ps, p) => listing (ps.map fun q => ⟨q, .readOnly⟩) p)),
+       ("through", Json.arr (sc.through.map fun t => optionJson toJson (throughNoLink t.offered t.written t.real)).toArray),
+       ("fillable", toJson (sc.fillable.map fillable)),
+       ("fills", Json.arr (sc.fills.map FillJ.play).toArray),
+       ("parents", toJson (sc.parents.map declaredParent)),
+       ("mayUnder", toJson (sc.mayUnder.map fun (a, b) => mayUnder a b)),
+       ("globs", toJson (sc.globs.map asGlob))]
 
 end Conformance.Confine

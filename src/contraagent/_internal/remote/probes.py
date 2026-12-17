@@ -1,5 +1,5 @@
 """The canary's program: `enter.py` starts it in place of a coding agent, inside a confinement made
-the way a launch's is, and it tries items 1 to 14 of the canary (`confine.PROBES`), each by the
+the way a launch's is, and it tries items 1 to 14, 17 and 18 of the canary (`confine.PROBES`), each by the
 system call a launch would make, and prints `[[item, outcome], ...]` as one JSON line: `ok`, the
 name of the errno, or the HTTP status. It then leaves a process of a new session behind and
 waits, so the worker can kill the confinement and see every process end (item 15).
@@ -106,8 +106,19 @@ def _vsock() -> None:
     socket.socket(40, socket.SOCK_STREAM).close()
 
 
+def _listed(directory: str, expected: list[str]) -> str:
+    """`ok` when the directory names exactly `expected`, else what it names."""
+    names = sorted(os.listdir(directory))
+    return "ok" if names == sorted(expected) else f"names {', '.join(names)}"
+
+
+def _read(path: str) -> None:
+    with open(path, "rb") as f:
+        f.read(1)
+
+
 def items(spec: dict) -> list[list[object]]:
-    """Items 1 to 14, each `[item, outcome]`."""
+    """Items 1 to 14, 17 and 18, each `[item, outcome]`."""
     libc = ctypes.CDLL(None, use_errno=True)
     libc.syscall.restype = ctypes.c_long
     read_only = spec["read_only"]
@@ -161,6 +172,11 @@ def items(spec: dict) -> list[list[object]]:
             else f"descriptors {fds}, variables {'as' if env else 'not as'} planned, {'a' if session else 'no'} session of its own",
         ]
     )
+    try:
+        out.append([17, _listed(spec["listable"], list(spec["names"]))])
+    except OSError as exc:
+        out.append([17, errno.errorcode.get(exc.errno or 0, f"errno {exc.errno}")])
+    out.append([18, outcome(lambda: _read(spec["list_only"]))])
     return out
 
 

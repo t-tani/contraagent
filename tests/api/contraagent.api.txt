@@ -2817,6 +2817,7 @@ class RunnerConfig(Protocol)
 
 class TaskAdapter
     def changes(self, task: Task) -> Sequence[str]
+    def confinement(self, task: Task, confinement: Confinement) -> Confinement
     def context_files(self, task: Task, backend: Backend) -> tuple[str, ...]
     def definition(self, task: Task) -> dict[str, Any] | None
     def env(self, task: Task) -> dict[str, str]

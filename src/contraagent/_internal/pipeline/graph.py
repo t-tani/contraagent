@@ -85,7 +85,7 @@ import math
 import os
 import re
 import string
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -94,6 +94,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from pydantic import BaseModel, RootModel, ValidationError
 from pydantic_core import PydanticSerializationError, to_jsonable_python
 
+from contraagent._internal.backends.launch import Confinement, fill_confinement
 from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
 from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
@@ -395,6 +396,9 @@ class Node:
     output_path: Path | None
     #: Its `changes` patterns, with `{unit}`, `{key}` and `{kind}` filled in.
     changes: tuple[str, ...] = ()
+    #: The values of `{unit}` (its unit, else its key's base), `{key}` (its key's base) and
+    #: `{kind}` that its `changes` and its kind's confinement name.
+    fields: dict[str, str] = field(default_factory=dict)
     #: The names it claims: its kind's `claims` with `{unit}`, `{key}`, `{kind}` and
     #: `{params.<name>}` filled in.
     claims: tuple[str, ...] = ()
@@ -509,6 +513,9 @@ class Graph:
         #: working directory it names (None: the run's), empty: it can; None while the kinds
         #: are not routed yet.
         self.check_credential: Callable[[str, str, Path | None], list[str]] | None = None
+        #: The confinement of a kind as its config gives it (None: none); a task call whose values
+        #: cannot fill its paths in raises.
+        self.confinement_of: Callable[[str], Confinement | None] | None = None
         #: The run-wide override's credential (`Overrides.credential`): it outranks a task call's.
         self.credential_override = ""
         self.tail: Callable[[Task], float | None] | None = None
@@ -625,6 +632,10 @@ class Graph:
             base_dir = own or self.cwd
             params, fingerprinted, files = _params_json(spec, unit, params, lambda file: bind(file, base_dir, self.roots))
             claims = _expand_claims(spec, unit, key, params)  # before the key is taken: a raise leaves no gap in ~n
+            fields = {"unit": unit or base, "key": base, "kind": spec.kind}
+            if self.confinement_of is not None and spec.executor == "agent":
+                if why := fill_refusal(self.confinement_of(spec.kind), fields):
+                    raise ValueError(f"{key}: {why}")
             out, writer = None, None
             if _writes_output(spec):
                 # A task given a key writes a file of its own: two keys on one unit never share one.
@@ -668,6 +679,7 @@ class Graph:
                 output_path=out,
                 origin=origin,
                 changes=tuple(p.format(**filled) for p in getattr(spec, "changes", ())),
+                fields=fields,
                 claims=claims,
                 priority=priority,
                 credential=credential,
@@ -1111,6 +1123,27 @@ class Graph:
                 max_emitted=node.spec.max_emitted,
             ),
         )
+
+
+def fill_refusal(confinement: Confinement | None, fields: Mapping[str, str]) -> str:
+    """Why a task call's values (`fields`) cannot fill in its kind's confinement
+    (`fill_confinement`); '' when they can, or the kind has none."""
+    try:
+        if confinement is not None:
+            fill_confinement(confinement, unit=fields["unit"], key=fields["key"], kind=fields["kind"])
+    except ValueError as exc:
+        return str(exc)
+    return ""
+
+
+def unfilled(nodes: Iterable[Node], confinement_of: Callable[[str], Confinement | None]) -> list[str]:
+    """Each agent task call of `nodes` whose values cannot fill in its kind's confinement
+    (`confinement_of`), as the call would raise it."""
+    return [
+        f"{node.key}: {why}"
+        for node in nodes
+        if node.spec.executor == "agent" and (why := fill_refusal(confinement_of(node.spec.kind), node.fields))
+    ]
 
 
 def called_as(credential: str, cwd: Path | None) -> str:

@@ -90,10 +90,13 @@ class ConfinementTable(_Table):
         None,
         description=(
             "the files of the working directory shown read-only, patterns as `changes` reads them,"
-            " and absolute paths of the worker's host shown read-only at the same path"
+            " absolute paths of the worker's host shown read-only at the same path, and, after !, such paths left out"
+            " of one shown (the nearest path above a path decides); a path may name {unit}, {key} and {kind}"
         ),
     )
-    write: list[str] | None = Field(None, description="the directories of the working directory shown writable")
+    write: list[str] | None = Field(
+        None, description="the directories of the working directory shown writable; a path may name {unit}, {key} and {kind}"
+    )
     network: list[NetworkName] | None = Field(
         None,
         description=(
@@ -105,7 +108,8 @@ class ConfinementTable(_Table):
         None,
         description=(
             "paths of the worker's host shown read-only under the working directory: each key the directory of the"
-            " working directory it is shown at, each value an absolute path of the worker's host"
+            " working directory it is shown at, each value an absolute path of the worker's host, which may name"
+            " {unit}, {key} and {kind}"
         ),
     )
     add_ons: bool | None = Field(

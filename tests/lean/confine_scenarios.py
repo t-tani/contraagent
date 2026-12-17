@@ -10,8 +10,12 @@ it is asked (`egress`), hellos (`Hello.why`, `Hello.features`), kinds with their
 each route can do and the hello of each worker (`check_problems`, `start_problems`), pairs of a
 pattern and a directory (`within_dir`), patterns (`covers_git`), lists of patterns
 (`keeps_git_out`), the files of a working directory with what a `read` pattern matches, what
-the worker leaves out and what the launch needs (`sends`, `copy_of`), and a launch's copies of its
-login, as logins (`login_write_back`) and as contents with what each names (`settle_login`).
+the worker leaves out and what the launch needs (`sends`, `copy_of`), a launch's copies of its
+login, as logins (`login_write_back`) and as contents with what each names (`settle_login`), the
+paths of the host a kind's `read` names with a path (`excluded_at`), mounts with a directory
+(`listing`), the paths a worker offers with a path as written and as resolved (`through_no_link`),
+values (`fillable`), templates with the call's values (`fill_path`), paths (`declared_parent`,
+`as_glob`) and pairs of them (`may_under`).
 `play` plays one on the code (`lake exe contraagent-lean confine`). The host paths are over a few names, so that they
 overlap and some inputs are misplaced; the addresses are public, private, loopback, link-local,
 unspecified, the host's own, and IPv4 ones written in IPv6.
@@ -25,7 +29,7 @@ import random
 from pathlib import Path
 from typing import Any
 
-from contraagent._internal.backends.launch import Confinement, Login, Needs
+from contraagent._internal.backends.launch import Confinement, Login, Needs, fill_path, fillable
 from contraagent._internal.remote.confine import (
     PROBES,
     Address,
@@ -63,17 +67,24 @@ from contraagent._internal.remote.confine import (
     UnderWorkdir,
     Unoffered,
     Unverified,
+    as_glob,
     check_problems,
     compile,
     copy_of,
     covers_git,
+    declared_parent,
     egress,
+    excluded_at,
+    host_path,
     keeps_git_out,
+    listing,
     login_write_back,
+    may_under,
     render_path,
     sends,
     settle_login,
     start_problems,
+    through_no_link,
     within_dir,
 )
 from contraagent._internal.routing.router import Route
@@ -114,7 +125,7 @@ MOUNTS = ["vendor/x", "src", "src/lib", "out", "docs/a", ".git", "a/.GIT/b", "li
 #: one of them over a writable directory, one showing a path under no shared path.
 MOUNTED = [[["cwd", "vendor", "x"], ["opt", "libs", "x"]], [["src", "v"], ["srv", "data"]], [["cwd", "d"], ["etc"]]]
 #: The paths of the worker's host a mount shows.
-HOST_PATHS = ["/srv/data", "/opt/libs/x", "/data/set", "/srvx"]
+HOST_PATHS = ["/srv/data", "/opt/libs/x", "/data/set", "/srvx", "/srv/{unit}"]
 ASK_NAMES = ["api.example.com", "a.b.example.com", "example.com", "notexample.com", "other.org", "evil.com", "canary.contraagent.invalid"]
 LIST_NAMES = [
     "*",
@@ -215,6 +226,8 @@ def _input(j: dict[str, Any]) -> ConfineInput:
         kind_read=paths("kindRead"),
         mounts=tuple((tuple(a), tuple(b)) for a, b in j["mounts"]),
         add_ons=paths("addOns"),
+        read_host=tuple((shown, tuple(p)) for shown, p in j["readHost"]),
+        listable=paths("listable"),
         needs=Needs(
             install=tuple(render_path(tuple(p)) for p in needs["install"]),
             env=tuple((a, b) for a, b in needs["env"]),
@@ -245,6 +258,7 @@ def _plan(pl: Plan) -> dict[str, Any]:
         "namespaces": [n.value for n in pl.namespaces],
         "fds": list(pl.fds),
         "cwd": list(pl.cwd),
+        "lists": [list(p) for p in pl.lists],
         "kinds": [k.value for k in pl.kinds()],
     }
 
@@ -259,17 +273,33 @@ def _compiled(answer: Plan | Missing | Misplaced) -> dict[str, Any]:
             return {"plan": _plan(answer)}
 
 
-def _canary(answer: Plan | Missing | Misplaced, probe: tuple[str, ...]) -> dict[str, Any]:
-    """The canary's plan by what sets it apart from the launch's: its mounts, its names and the
-    kinds of rule it uses, and those of its probe's."""
+def _canary(answer: Plan | Missing | Misplaced, probe: tuple[str, ...], file: tuple[str, ...]) -> dict[str, Any]:
+    """The canary's plan by what sets it apart from the launch's: its mounts, its names, the
+    directories it lists and the kinds of rule it uses, and those of its probe's."""
     if not isinstance(answer, Plan):
         return _compiled(answer)
     return {
         "binds": [_bind(b) for b in answer.binds],
         "names": list(answer.names),
+        "lists": [list(p) for p in answer.lists],
         "kinds": [k.value for k in answer.kinds()],
-        "probeKinds": [k.value for k in answer.probe(probe).kinds()],
+        "probeKinds": [k.value for k in answer.probe(probe, file).kinds()],
     }
+
+
+def _template_text(template: list[list[dict[str, str]]]) -> str:
+    """A template of the scenario as the code reads it: text, a field in braces, a brace of the
+    text doubled."""
+
+    def piece(p: dict[str, str]) -> str:
+        return "{" + p["field"] + "}" if "field" in p else p["lit"].replace("{", "{{").replace("}", "}}")
+
+    return "/" + "/".join("".join(piece(p) for p in seg) for seg in template)
+
+
+def _fill(j: dict[str, Any]) -> list[str] | None:
+    filled = fill_path(_template_text(j["template"]), {"unit": j["unit"], "key": j["key"], "kind": j["kind"]})
+    return None if filled is None else list(host_path(filled))
 
 
 def _address(j: dict[str, list[int]]) -> Address:
@@ -408,9 +438,13 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
     for path, digest in s["dir"]:
         files.setdefault(path, digest)
     copy = copy_of(read.__contains__, excluded.__contains__, c, needed, files)
+    tree = tuple(scenario["tree"])
+    through = [
+        through_no_link([(tuple(a), tuple(b)) for a, b in t["offered"]], tuple(t["written"]), tuple(t["real"])) for t in scenario["through"]
+    ]
     return {
         "compile": _compiled(compile(features, given)),
-        "canary": _canary(compile(features, given.canary()), (*given.home, "probe")),
+        "canary": _canary(compile(features, given.canary(tree)), (*given.home, "probe"), (*tree, "p")),
         "egress": answers,
         "hellos": [{"why": _why(h.why()), "features": [m.value for m in h.features()]} for h in hellos],
         "check": [_problem(p) for p in check_problems(facts, kinds)],
@@ -422,6 +456,15 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         "copy": [[p, copy.get(p)] for p in s["paths"]],
         "logins": [login_write_back(_login(c["source"]), _copy(c["copy"])).value for c in scenario["logins"]],
         "settles": [_settle(j) for j in scenario["settles"]],
+        "assembled": [_compiled(compile(features, _input(j))) for j in scenario["assembled"]],
+        "excluded": [excluded_at([(shown, tuple(e)) for shown, e in es], tuple(p)) for es, p in scenario["excluded"]],
+        "listings": [listing([Bind(tuple(q), Mode.READ_ONLY) for q in ps], tuple(p)) for ps, p in scenario["listings"]],
+        "through": [None if t is None else list(t) for t in through],
+        "fillable": [fillable(v) for v in scenario["fillable"]],
+        "fills": [_fill(j) for j in scenario["fills"]],
+        "parents": [declared_parent(p) for p in scenario["parents"]],
+        "mayUnder": [may_under(a, b) for a, b in scenario["mayUnder"]],
+        "globs": [as_glob(p) for p in scenario["globs"]],
     }
 
 
@@ -460,6 +503,8 @@ def _launch_input(rng: random.Random) -> dict[str, Any]:
         "kindRead": _some(rng, [["srv", "data"], ["opt", "libs", "x"]], 0.4),
         "mounts": _some(rng, MOUNTED, 0.4),
         "addOns": _some(rng, [["u", ".agent", "skills"], ["u", ".agent", "plugins"], ["dev", "plugin"]], 0.4),
+        "readHost": _some(rng, READ_HOST, 0.35),
+        "listable": _some(rng, [["srv"], ["opt"], ["h"], ["srv", "data"]], 0.3),
         "needs": {
             "install": _some(rng, [["opt", "agent"], ["usr", "bin", "agent"]], 0.5),
             "env": _some(rng, [["AGENT_FLAG", "1"], ["NO_UPDATE", "1"]]),
@@ -521,7 +566,10 @@ def _kinds(rng: random.Random) -> tuple[list[dict[str, Any]], list[dict[str, Any
             {
                 "name": f"k{n + 1}",
                 "confinement": {
-                    "read": _some(rng, ["tests/**", "!secrets/**", "/srv/data", "/opt/libsx", "/data/set/a"]),
+                    "read": _some(
+                        rng,
+                        ["tests/**", "!secrets/**", "/srv/data", "/opt/libsx", "/data/set/a", "/srv/{unit}/x", "!/srv/data/k", "/{key}"],
+                    ),
                     "write": _some(rng, DIRS, 0.25),
                     "network": _some(rng, ["pypi.org"]),
                     "mount": [[m, rng.choice(HOST_PATHS)] for m in _some(rng, MOUNTS, 0.15)],
@@ -554,6 +602,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     kinds, facts = _kinds(rng)
     paths = _some(rng, SEND_PATHS, 0.8)
     return {
+        "tree": rng.choice([["t"], ["srv", "t"], ["h", "t"]]),
         "features": features,
         "input": _launch_input(rng),
         "egress": {
@@ -578,7 +627,90 @@ def scenario(rng: random.Random) -> dict[str, Any]:
             "dir": [[p, f"d{i}"] for i, p in enumerate(paths) if rng.random() < 0.8],
         },
         **_logins(rng),
+        "assembled": [_assembled_input(rng) for _ in range(rng.randint(1, 3))],
+        "excluded": [[_some(rng, READ_HOST, 0.5), rng.choice(HOST_SEGMENTS)] for _ in range(rng.randint(1, 4))],
+        "listings": [[_some(rng, HOST_SEGMENTS, 0.4), rng.choice(HOST_SEGMENTS)] for _ in range(rng.randint(1, 3))],
+        "through": [_through(rng) for _ in range(rng.randint(1, 4))],
+        "fillable": _some(rng, VALUES, 0.4),
+        "fills": [_fill_json(rng) for _ in range(rng.randint(1, 4))],
+        "parents": _some(rng, TEMPLATE_TEXTS, 0.4),
+        "mayUnder": [[rng.choice(DIRS), rng.choice(MOUNTS)] for _ in range(rng.randint(1, 4))],
+        "globs": _some(rng, [*PATTERNS, "{kind}/{key}", "a{unit}b/{unit}"], 0.3),
     }
+
+
+#: The paths of the host a kind's `read` names, each shown or left out, over a few names so that
+#: they lie under one another.
+READ_HOST: list[list[Any]] = [
+    [True, ["srv"]],
+    [False, ["srv", "data"]],
+    [True, ["srv", "data", "x"]],
+    [False, ["srv", "data", "x", "y"]],
+    [True, ["opt"]],
+    [False, ["opt", "libs"]],
+    [False, ["h", "w"]],
+    [False, ["usr", "x"]],
+    [True, ["srv", "data"]],
+]
+#: Paths of the host, some under others.
+HOST_SEGMENTS = [["srv"], ["srv", "data"], ["srv", "data", "x"], ["srv", "data", "x", "y"], ["opt", "libs", "x"], ["h", "w", "1"], []]
+#: Values of the task call, some that fit and some that do not.
+VALUES = ["s1", "a b", "", ".", "..", "...", "a/b", "a\\b", "x\x00y", "tab\there", ".hidden", "a..", "ü", "{unit}", "*", "-x", "\x7f"]
+#: Templates as text, some naming fields.
+TEMPLATE_TEXTS = ["/srv/{unit}/x", "/srv/data", "/{key}", "/a/b{kind}/c", "/srv/s-{unit}", "/a/{{b}}/c", "srv/{unit}", ""]
+
+
+def _assembled_input(rng: random.Random) -> dict[str, Any]:
+    """A launch's input whose own paths are placed well, with a kind that shows a project but its
+    sessions (`p/s`) and one session again, some of what the worker shows of it, and now and then
+    a shared path of the system or the worker's `read` in or above a path left out."""
+    empty: dict[str, Any] = {"install": [], "env": [], "names": [], "secrets": []}
+    return {
+        "agent": "claude",
+        "copy": ["h", "w", "1"],
+        "write": [],
+        "outputs": [],
+        "readOnly": [],
+        "state": ["h", "s", "1"],
+        "socket": ["h", "e", "1"],
+        "tmp": ["tmp"],
+        "proc": ["proc"],
+        "dev": ["dev"],
+        "links": [],
+        "workdir": [],
+        "home": ["h"],
+        "hidden": [["h", "records.json"]],
+        "system": [["usr"], *([["p", "s", "s3"]] if rng.random() < 0.15 else [])],
+        "workerRead": [["p", "s"]] if rng.random() < 0.1 else [],
+        "kindRead": _some(rng, [["p", "src"], ["p", ".venv"], ["p", "s", "s1"], ["p", "s", "s2"], ["p"], ["p", "s", "s1", "k"]], 0.4),
+        "mounts": [],
+        "addOns": [],
+        "readHost": _some(rng, [[True, ["p"]], [False, ["p", "s"]], [True, ["p", "s", "s1"]], [False, ["p", "s", "s1", "k"]]], 0.7),
+        "listable": _some(rng, [["p"], ["p", "s"]], 0.6),
+        "needs": empty,
+        "network": [],
+        "workerNetwork": [],
+        "credentialEnv": [],
+        "pipelineEnv": [],
+        "runEnv": [],
+        "port": 0,
+    }
+
+
+def _through(rng: random.Random) -> dict[str, Any]:
+    offered = _some(rng, [[["srv"], ["srv"]], [["data"], ["mnt", "data"]], [["srv", "data"], ["srv", "data"]], [["opt"], ["opt"]]], 0.6)
+    written = rng.choice([["srv", "data", "x"], ["data", "x"], ["srv", "..", "etc"], ["opt", "a"], ["etc"]])
+    real = rng.choice([written, ["mnt", "data", "x"], ["srv", "other", "x"], ["etc"], [*written]])
+    return {"offered": offered, "written": written, "real": real}
+
+
+def _fill_json(rng: random.Random) -> dict[str, Any]:
+    pieces = [{"lit": "srv"}, {"lit": "s-"}, {"lit": ".x"}, {"lit": "a{b"}, {"field": "unit"}, {"field": "key"}, {"field": "kind"}]
+    template = [[rng.choice(pieces) for _ in range(rng.randint(1, 2))] for _ in range(rng.randint(1, 3))]
+    for seg in template:  # a segment of the text is a name: not empty, not `.`, which the code would leave out
+        if all("lit" in p for p in seg) and "".join(p["lit"] for p in seg) in ("", "."):
+            seg.append({"lit": "n"})
+    return {"template": template, "unit": rng.choice(VALUES), "key": rng.choice(VALUES), "kind": rng.choice(["fix", "a.b", ".."])}
 
 
 ACCOUNTS = ["a", "a", "b", None]

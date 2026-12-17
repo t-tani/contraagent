@@ -52,7 +52,9 @@ kind to it, with every process the launch starts. It has five keys:
 
 - `read`: what the agent sees read-only: files of the working directory, patterns as
   `changes` reads them (`"tests/**"`, `"!tests/fixtures/secrets/**"`), and paths of the
-  worker's host, absolute, each at its own path (`"/srv/datasets/news"`).
+  worker's host, absolute, each at its own path (`"/srv/datasets/news"`). A path of the host
+  after `!` leaves that path out of one shown (`"!/srv/datasets/news/private"`); see
+  [Leave paths of the host out](#leave-paths-of-the-host-out).
 - `write`: the directories of the working directory shown writable, relative, with no `..`.
 - `network`: the names a launch may connect to besides those its route uses: a DNS name,
   `*.` and a name for every name under it, or `*` for any name. A name allows HTTPS at port
@@ -74,8 +76,10 @@ directory, writes only its output and connects only to its route's names. A work
 `read`, paths of its host, and `network` add to the confinement of every launch it runs. Its
 `offer` lists the paths of its host that a kind's `read` and `mount` may name: a kind may show
 a path of the worker's `read` or `offer`, or a path under one, and no other. The worker checks
-each path again with its links resolved, and a launch whose path is not on the worker's host,
-or leads outside its `read` and `offer`, fails with the reason.
+each path again with its links resolved. A launch fails with the reason when a path it is shown
+is not on the worker's host, is under no path of its `read` and `offer`, or passes through a
+symbolic link below the path of `read` or `offer` that holds it: name the path the link leads
+to, or offer it.
 
 A socket under a path a launch is shown lets the launch connect to the process outside that
 listens there, which could then act for it. Before each launch, the worker looks for a socket
@@ -98,13 +102,13 @@ or a dataset, never a directory where programs keep their sockets.
 - whose `changes` patterns may cover `.git` and do not leave it out with `"!.git"` or
   `"!.git/**"`, as what a launch writes there would run outside the confinement later;
 - that shows a path of the worker's host, by `read` or `mount`, that its worker does not
-  offer: one under no path of the worker's `read` or `offer`;
-- that shows a path of the worker's host, by `read` or `mount`, that is the run's working
-  directory or under it: a launch sees the working directory only through its copy, so a
-  relative `read` pattern shows those files;
-- with a mount over a path the kind writes or changes: a `write` directory that is the mount's
-  path, under it or above it, or a `changes` pattern that may cover a path under it, as a
-  mount is read-only;
+  offer: one whose declared parent is under no path of the worker's `read` or `offer`;
+- that shows a path of the worker's host, by `read` or `mount`, whose declared parent is the
+  run's working directory or under it: a launch sees the working directory only through its
+  copy, so a relative `read` pattern shows those files;
+- with a mount over a path the kind writes or changes: a `write` directory that may be the
+  mount's path, under it or above it, or a `changes` pattern that may cover a path under it,
+  any value filled in, as a mount is read-only;
 - with a mount whose path names a git directory.
 
 The write-back holds to the same rule for every path. When a launch of a kind with a
@@ -161,6 +165,79 @@ worker confines no other launch. A launch that moved such a file, by renaming a 
 above it, broke only its own copy: it fails, and the worker goes on. The worker reads and
 writes what a launch wrote (its state directory, its `write` directories, its output) through
 no symbolic link the launch left there, and a launch that left one in the worker's way fails.
+
+### A path for each task
+
+Each path of a confinement may name `{unit}`, `{key}` and `{kind}`, as `changes` does: `{unit}`
+is the task's unit, or its key when its call gives one (or no unit), `{key}` its key and
+`{kind}` its kind. A launch sees the path with its task call's values filled in, so one
+declaration gives each task a directory of its own:
+
+```toml
+[tasks.audit.confinement]
+read = ["/srv/sessions/{unit}"]
+```
+
+Only a mount's path in the working directory names none, so that the check can compare it
+with `write` and `changes`. A value fills a field only when it is a name of one segment: not
+empty, not dots alone (`.`, `..`), and with no `/`, `\` or control character. A task call whose
+unit or key does not fit a path of its kind's confinement is refused before it launches: by
+`contraagent check` and by `Pipeline.run`, before anything launches, for the tasks the flow
+creates before its first wait, and at the task call for a task an async flow creates later (a
+`ValueError` in that flow call).
+
+The part of a path before its first field is its declared parent, and every path a value
+fills in lies under it: `contraagent check` asks that the worker offer the declared parent,
+and refuses one under the run's working directory. The worker shows a filled path only when it
+passes through no symbolic link below the path of its `read` or `offer` that holds it, so a
+link in one task's directory cannot lead to another's. The launch's row of `launches.jsonl`
+holds its confinement with the values filled in. The values are those of the task call, so a
+resume gives a task the same paths again.
+
+### Leave paths of the host out
+
+A path of the host after `!` in `read` leaves that path, and what is under it, out of a path
+of the host that `read` shows. For each path of the host, the nearest path of `read` above it,
+or the path itself, decides, so a path of `read` under one left out is shown again:
+
+```toml
+[tasks.audit.confinement]
+read = ["/srv/project", "!/srv/project/sessions", "/srv/project/sessions/{unit}"]
+```
+
+This shows the project, but none of its sessions other than the task's own. A path left out
+must be under a path of the host that the same `read` shows. The worker shows such a path one
+entry at a time: each entry of the directory but the one left out, and on the way down to a
+path left out, each entry of each directory on the way. A path left out does not exist for
+the launch, the same as any path the confinement does not list, and Landlock lets the launch
+read nothing in it.
+An entry that is a symbolic link is not shown in a directory the worker shows one entry at a
+time. An entry that appears after the launch starts is not shown either. Unlike a pattern of
+the working directory, which `!` leaves out whatever else matches it, a path of the host
+under one left out is shown again.
+
+### Directories above a path of the host
+
+A launch can list each directory above a path of the host its kind shows, up to the path of the
+worker's `read` or `offer` that holds it, and each directory the worker shows one entry at a
+time. Such a directory names only the entries on the way to what the launch is shown, and
+Landlock lets the launch read no file in it. A directory above the path of `read` or `offer` is
+not listed: the launch reaches what is under it by its path alone.
+
+Python needs this for a package installed in editable mode. The installer writes a `.pth`
+file into the environment's `site-packages` that names the directory holding the package (the
+project, or its `src`), and Python lists that directory to find the package in it. Show the
+environment, the package's directory and the Python the environment was made from, and offer
+the project or a directory above it, so the directory the `.pth` file names can be listed:
+
+```toml
+[workers.box]
+command = ["contraagent", "worker"]
+offer = ["/srv/project", "/opt/python"]
+
+[tasks.audit.confinement]
+read = ["/srv/project/.venv", "/srv/project/mypackage", "/opt/python"]
+```
 
 ### Claude Code, Codex and omp inside a confinement
 
@@ -316,7 +393,7 @@ user that SSH logs in as is not root and may make user namespaces, as `[workers.
 its hello and its canary, and ends its connection. For each worker it prints one line:
 
 ```
-✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 16 of 16
+✓ worker box confines: Linux 6.8.0, bubblewrap 0.9.0, Landlock ABI 4; canary 18 of 18
 ✗ worker gpu does not confine: its canary gave no outcome (bwrap: setting up uid map: Permission denied); AppArmor restricts user namespaces on its host (kernel.apparmor_restrict_unprivileged_userns=1)
 ✗ worker old does not confine: canary item 11 (a new user namespace) gave ok, not ENOSPC
 ```

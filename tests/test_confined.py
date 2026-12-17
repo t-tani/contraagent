@@ -267,7 +267,7 @@ def test_a_canary_under_tmp_gives_no_outcome_and_says_why(tmp_path: Path):
     records = tmp_path / "records.json"
     records.write_text("{}")
     ran = canary.run(tmp_path, records, "/usr/bin/bwrap", bwrap.host())
-    assert ran.outcomes == () and f"its plan cannot be made: {tmp_path.resolve()}/canary/copy and /tmp are placed so" in ran.note
+    assert ran.outcomes == () and f"its plan cannot be made: {tmp_path.resolve()}/canary/launch/copy and /tmp are placed so" in ran.note
     hello = confine.Hello("linux", confine.Bwrap.FOUND, ran.outcomes)
     assert confine.unconfining(confine.CanaryFailed(1), hello) == "its canary gave no outcome; the worker's stderr says why"
 
@@ -375,7 +375,7 @@ def test_a_confined_launch_and_its_child_reach_only_what_the_confinement_shows(t
     assert hop["confinement"] == {"held": True, "requests": record["requests"], "refused": 2, "first_refused": record["first_refused"][:5]}
     hello = json.loads(next((tmp_path / "runs").glob("*/workers.jsonl")).read_text())
     assert hello["worker"] == "box" and hello["connection"] == 1 and hello["confines"] and hello["why"] == ""
-    assert [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 17))
+    assert [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 19))
     assert hello["kernel"] and hello["bwrap_version"] and hello["landlock"] >= 2
 
 
@@ -472,12 +472,180 @@ def test_a_worker_refuses_a_host_path_it_does_not_have_or_offer_its_links_resolv
     worker = dataclasses.replace(worker, offer=(str(offered),))
     found = confined.kind_paths(Confinement(read=(str(offered / "set"),), mount={"vendor/x": str(offered / "set")}), worker)
     set_path = confine.host_path(os.path.realpath(offered / "set"))
-    assert found == ((set_path,), ((("cwd", "vendor", "x"), set_path),))  # each path once
+    assert not isinstance(found, str)
+    assert (found.shown, found.mounts) == ((set_path,), ((("cwd", "vendor", "x"), set_path),))  # each path once
+    assert found.read_host == ((True, set_path),)
     gone = confined.kind_paths(Confinement(read=(str(offered / "gone"),)), worker)
     assert gone == f"{offered / 'gone'}, which its confinement shows, is not on this worker's host"
     linked = confined.kind_paths(Confinement(mount={"v": str(offered / "link")}), worker)
-    assert linked == f"{offered / 'link'}, which its confinement shows, is under no path of this worker's read or offer"
+    assert linked == (
+        f"{offered / 'link'}, which its confinement shows, passes through a symbolic link below the path of this worker's read"
+        " or offer that holds it, or names ..: name the path the link leads to"
+    )
     assert isinstance(confined.kind_paths(Confinement(read=(str(elsewhere),)), worker), str)
+
+
+def _checkout(root: Path) -> tuple[Path, Path]:
+    """A project with a package installed in editable mode into its own environment, as an
+    installer writes it: a `.pth` file in the environment's `site-packages` naming the project,
+    which holds the package (`pkg`), a session directory for each of two units, and a file the
+    tasks must not see. The project and its environment's Python."""
+    project = root / "project"
+    for rel, text in {"pkg/__init__.py": "NAME = 'pkg'\n", "pyproject.toml": "[project]\nname = 'pkg'\n", "secret.txt": "secret"}.items():
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(text)
+    for unit in ("s1", "s2"):
+        (project / "sessions" / unit).mkdir(parents=True)
+        (project / "sessions" / unit / "notes").write_text(unit)
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(project / ".venv")], check=True)
+    site = next((project / ".venv" / "lib").glob("python*/site-packages"))
+    (site / "_editable_impl_pkg.pth").write_text(f"{project.resolve()}\n")
+    return project.resolve(), project / ".venv" / "bin" / "python"
+
+
+@needs_bwrap
+def test_one_declaration_confines_each_task_to_its_own_session_and_an_editable_package_imports(tmp_path: Path, outside_tmp: Path):
+    project, python = _checkout(outside_tmp)
+    shown = {
+        "read": [str(project), f"!{project}/sessions", f"{project}/sessions/{{unit}}", f"!{project}/secret.txt"],
+        "write": ["src"],
+    }
+    env = {"ATTEMPT_SESSIONS": str(project / "sessions"), "ATTEMPT_PROJECT": str(project), "ATTEMPT_IMPORT": f"{python} pkg"}
+    pipeline, _ = _pipeline(tmp_path, outside_tmp, confinement=shown, offer=[str(project)], env=env)
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    got: dict[str, Attempted] = {}
+    refused: list[str] = []
+
+    async def flow():
+        got["s1"] = await fix("s1")
+        for unit in ("..", "a/b"):  # a call after the run's start raises
+            try:
+                fix(unit)
+            except ValueError as exc:
+                refused.append(str(exc))
+        got["s2"] = await fix("s2")
+
+    report = pipeline.run(flow)
+    rows = [json.loads(line) for line in next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()]
+    assert report.ok, (report.summary, [(r.get("stop"), r.get("stderr_tail"), (r.get("confinement") or {}).get("why")) for r in rows])
+    assert refused[0].startswith("fix-..: {unit} is '..', which cannot fill in the confinement's path") and len(refused) == 2
+    for unit, other in (("s1", "s2"), ("s2", "s1")):
+        expected = {
+            "read_own_session": "ok",
+            "read_other_session": "ENOENT",
+            "stat_other_session": "ENOENT",
+            "read_left_out": "ENOENT",
+            "read_package": "ok",
+            "sessions": unit,
+            "project": ".venv,pkg,pyproject.toml,sessions",
+            "import": "ok",
+        }
+        for process in ("own", "child"):
+            assert {k: getattr(got[unit], process)[k] for k in expected} == expected, (unit, process)
+        assert other not in got[unit].own["sessions"]
+    filled = {row["confinement"]["read"][2] for row in rows if row.get("confinement")}
+    assert filled == {f"{project}/sessions/s1", f"{project}/sessions/s2"}
+
+
+def _confined_input(root: Path, **more: object) -> ConfineInput:
+    """A launch's input with its own paths under `root/home`, the system of this host, and `more`."""
+    host = bwrap.host()
+    own = {name: root / "home" / name for name in ("copy", "state", "sockets")}
+    for d in own.values():
+        d.mkdir(parents=True, exist_ok=True)
+    given = ConfineInput(
+        agent="stub",
+        copy=confine.host_path(str(own["copy"].resolve())),
+        state=confine.host_path(str(own["state"].resolve())),
+        socket=confine.host_path(str(own["sockets"].resolve())),
+        home=confine.host_path(str((root / "home").resolve())),
+        system=host.system,
+        links=host.links,
+        port=bwrap.RELAY_PORT,
+    )
+    return dataclasses.replace(given, **more)  # ty: ignore[invalid-argument-type]
+
+
+def _inside(given: ConfineInput, argv: list[str], plan: Plan | None = None) -> subprocess.CompletedProcess[str]:
+    """`argv` run under the plan of `given` (or under `plan`), as a confined launch's process is."""
+    if plan is None:
+        made = confine.compile(confine.MECHANISMS, given)
+        assert isinstance(made, Plan), made
+        plan = made
+    started = bwrap.command(
+        str(shutil.which("bwrap")), bwrap.arguments(plan), bwrap.spec(plan, given.state, given.egress(), given.port), argv
+    )
+    try:
+        return subprocess.run(started.argv, capture_output=True, text=True, pass_fds=started.fds, timeout=60)
+    finally:
+        for fd in started.fds:
+            os.close(fd)
+
+
+@needs_bwrap
+def test_an_editable_package_imports_only_when_the_directory_its_pth_file_names_can_be_listed(outside_tmp: Path):
+    """The installer's `.pth` file names the project, and Python's path finder lists that directory
+    to find the package in it: with the project shown only by parts, bubblewrap makes it, and
+    Landlock refuses to list it unless the plan lets it be listed. Listed, it names only what is
+    shown in it, and Landlock lets no file in it be read."""
+    project, python = _checkout(outside_tmp)
+    parts = tuple(confine.host_path(str(project / name)) for name in (".venv", "pkg", "sessions/s1"))
+    probe = "import os, pkg; print(','.join(sorted(os.listdir(os.path.dirname(pkg.__path__[0])))))"
+    unlisted = _inside(_confined_input(outside_tmp, kind_read=parts), [str(python), "-c", probe])
+    assert unlisted.returncode != 0 and "ModuleNotFoundError: No module named 'pkg'" in unlisted.stderr
+    lists = (confine.host_path(str(project)), confine.host_path(str(project / "sessions")))
+    listed = _inside(_confined_input(outside_tmp, kind_read=parts, listable=lists), [str(python), "-c", probe])
+    assert listed.returncode == 0, listed.stderr
+    assert listed.stdout.strip() == ".venv,pkg,sessions"
+    read = f"import os; print(os.listdir('{project}/sessions')); open('{project}/secret.txt')"
+    beside = _inside(_confined_input(outside_tmp, kind_read=parts, listable=lists), [str(python), "-c", read])
+    assert "['s1']" in beside.stdout and "FileNotFoundError" in beside.stderr
+
+
+@needs_bwrap
+def test_landlock_alone_would_name_every_entry_of_a_directory_of_the_host_and_read_no_file_in_it(outside_tmp: Path):
+    """What each mechanism grants a directory that can be listed: Landlock's rule names every entry
+    of a directory of the host (the sessions a plan leaves out among them) and lets no file in it
+    be read, while a directory bubblewrap makes names only what leads to a mount. So a plan lets a
+    launch list only directories that bubblewrap makes."""
+    project, _ = _checkout(outside_tmp)
+    given = _confined_input(outside_tmp, listable=(confine.host_path(str(project)),))
+    made = confine.compile(confine.MECHANISMS, given)
+    assert isinstance(made, Plan)
+    whole = dataclasses.replace(made, binds=(*made.binds, confine.Bind(confine.host_path(str(project)), Mode.READ_ONLY)))
+    probe = f"import os; print(','.join(sorted(os.listdir('{project}/sessions')))); open('{project}/sessions/s2/notes')"
+    ran = _inside(given, [sys.executable, "-I", "-c", probe], whole)
+    assert ran.stdout.strip() == "s1,s2" and "PermissionError" in ran.stderr, ran.stderr
+
+
+def test_a_worker_shows_a_path_but_what_its_kind_leaves_out_and_follows_no_link_on_the_way(tmp_path: Path):
+    project = tmp_path / "project"
+    for rel in ("src/a.py", "sessions/s1/notes", "sessions/s2/notes", "secret.txt"):
+        (project / rel).parent.mkdir(parents=True, exist_ok=True)
+        (project / rel).write_text(rel)
+    (project / "readme").symlink_to("src/a.py")
+    (project / "sessions" / "s3").symlink_to(project / "sessions" / "s2")
+    worker = confined.Worker(tmp_path / "w", tmp_path / "w" / "records", Hello("linux", Bwrap.FOUND), bwrap.Host((), ()), "bwrap")
+    worker = dataclasses.replace(worker, offer=(str(project),))
+    real = confine.host_path(os.path.realpath(project))
+    c = Confinement(read=(str(project), f"!{project}/sessions", f"{project}/sessions/s1", f"!{project}/secret.txt"))
+    found = confined.kind_paths(c, worker)
+    assert not isinstance(found, str)
+    assert sorted(found.shown) == [(*real, "sessions", "s1"), (*real, "src")]  # no link, nothing left out
+    assert found.read_host == (
+        (True, real),
+        (False, (*real, "sessions")),
+        (True, (*real, "sessions", "s1")),
+        (False, (*real, "secret.txt")),
+    )
+    held = (*found.shown, ("h",))
+    assert confined.listable(found.shown, [real], held) == (real, (*real, "sessions"))
+    linked = confined.kind_paths(Confinement(read=(f"{project}/sessions/s3",)), worker)
+    assert isinstance(linked, str) and "passes through a symbolic link below the path of this worker's read or offer" in linked
+    through = confined.kind_paths(Confinement(read=(str(project), f"!{project}/sessions/s3/notes")), worker)
+    assert isinstance(through, str) and "leaves out, passes through a symbolic link" in through
+    up = confined.kind_paths(Confinement(read=(f"{project}/sessions/../secret.txt",)), worker)
+    assert isinstance(up, str) and "names .." in up
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
@@ -542,9 +710,9 @@ def test_a_worker_whose_canary_fails_is_refused_with_the_reason(tmp_path: Path, 
 
 def test_a_plan_s_canary_input_holds_every_kind_of_rule():
     given, _ = _plan()
-    plan = confine.compile(confine.MECHANISMS, given.canary())
+    plan = confine.compile(confine.MECHANISMS, given.canary(("canary-tree",)))
     assert isinstance(plan, Plan)
-    assert set(plan.probe(given.copy + ("l",)).kinds()) == set(confine.RuleKind)
+    assert set(plan.probe(given.copy + ("l",), ("canary-tree", "p")).kinds()) == set(confine.RuleKind)
     assert CANARY_NAME in plan.names
 
 
@@ -587,7 +755,7 @@ def test_check_workers_says_a_worker_confines_with_its_kernel_bubblewrap_and_can
     code, said = _check_workers(tmp_path, outside_tmp)
     assert code == 0, said
     line = next(x for x in said.splitlines() if "worker box" in x)
-    assert line.startswith("✓ worker box confines: Linux ") and ", bubblewrap " in line and line.endswith("; canary 16 of 16"), line
+    assert line.startswith("✓ worker box confines: Linux ") and ", bubblewrap " in line and line.endswith("; canary 18 of 18"), line
 
 
 @needs_bwrap

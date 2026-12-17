@@ -2,7 +2,7 @@ import Contraagent.Dispatch.Task
 import Contraagent.Runs.Spend
 
 /-!
-# The stops of a launch, the spend cap of a task and the run spend cap
+# The stops of a launch, the spend cap of a task, the run spend cap, and a confinement's paths
 
 What `Stop` of `src/contraagent/_internal/backends/launch.py` names: why one launch of a
 coding agent ended. The result of a task holds one of these, or one of a task's own
@@ -46,7 +46,17 @@ reports (`LaunchResult.as_flat_rate`); the agent's amount is its list-price esti
 cost and which this description does not hold. Such a round reserves 0 of the run spend cap and
 runs under no cost cap (`Spend.reserve`, `Spend.costCap`).
 
+What `fill_path` of the same module decides: a path of a kind's confinement (`Confinement`) is a
+template that may name a value of the task call, `{unit}`, `{key}` or `{kind}`, and a launch of
+the task sees it with the call's values filled in. A value fills a field only when it is `fillable`: a
+name of one segment, not empty, not dots alone (`.`, `..`), with no `/`, `\` or control
+character. A template's declared parent is its segments before the first that names a field
+(`Template.parent`): every path a value fills in lies under it, one name of the value's own below
+it (`Backends/Launch/Fill.lean`).
+
 Left out: everything else of a launch (its command, its other limits and its transcript),
+how the code reads a template's text into its pieces (`string.Formatter`: `{{` and `}}` are a
+brace of the text) and escapes a value in a pattern of the working directory (`glob.escape`),
 how a launch's cost is read from its coding agent's output and which costs are not known (which
 metered routes are refused before anything launches is `Routing/Plan.lean`), how a backend tells
 a metered credential from a flat-rate login (only that a declaration wins over it is here), the threads that share a `RunSpend` (each call is one
@@ -241,5 +251,65 @@ reported, `children`, together; `none`, not known, when any of them is. A coding
 own report holds its subagents' costs has no child to add. -/
 def withChildren (parent : Option Cost) (children : List (Option Cost)) : Option Cost :=
   (CostTotal.sum ((parent :: children).map CostTotal.of)).reported
+
+/-! ## A confinement's paths, filled in for a task call -/
+
+/-- A field a path of a confinement may name: the task call's unit (its key when it has none),
+its key, or its kind. -/
+inductive Field where
+  | unit
+  | key
+  | kind
+  deriving DecidableEq, Repr
+
+/-- A piece of a segment of a path template: text, or a field. -/
+inductive Piece where
+  | lit (text : String)
+  | field (f : Field)
+  deriving DecidableEq, Repr
+
+/-- Whether a piece is text. -/
+def Piece.literal : Piece → Bool
+  | .lit _ => true
+  | .field _ => false
+
+/-- A piece with the call's values (`v`) filled in. -/
+def Piece.fill (v : Field → String) : Piece → String
+  | .lit text => text
+  | .field f => v f
+
+/-- A path of a confinement as a template: its segments, each its pieces in order. -/
+abbrev Template := List (List Piece)
+
+/-- A segment of a template with the call's values filled in. -/
+def fillSegment (v : Field → String) (seg : List Piece) : String :=
+  String.join (seg.map (Piece.fill v))
+
+/-- Whether a character is a control character: below U+0020, or U+007F. -/
+def controlChar (c : Char) : Bool :=
+  c.toNat < 0x20 || c.toNat == 0x7f
+
+/-- `fillable(value)`: whether a value of the task call may fill a field of a confinement's path: a name
+of one segment, not empty, not dots alone (`.`, `..`), with no `/`, `\` or control character. -/
+def fillable (value : String) : Bool :=
+  !value.toList.isEmpty && !value.toList.all (· == '.') &&
+    value.toList.all fun c => c != '/' && c != '\\' && !controlChar c
+
+/-- The fields a template names, in its order. -/
+def Template.fields (t : Template) : List Field :=
+  t.flatMap fun seg => seg.filterMap fun p =>
+    match p with
+    | .field f => some f
+    | .lit _ => none
+
+/-- `fill_path(template, values)`: a template's segments with the call's values filled in; `none`
+when a value of a field it names does not fit. -/
+def fillPath (v : Field → String) (t : Template) : Option (List String) :=
+  if t.fields.all (fun f => fillable (v f)) then some (t.map (fillSegment v)) else none
+
+/-- A template's declared parent: its segments before the first that names a field
+(`declaredParent` of `Remote/Confine.lean` reads it from a template's text). -/
+def Template.parent (t : Template) : List String :=
+  (t.takeWhile (·.all Piece.literal)).map (fillSegment fun _ => "")
 
 end Contraagent

@@ -73,11 +73,46 @@ def add_ons():
     }
 
 
+def listed(directory):
+    """What a directory names, joined by commas; or the errno's name of the listing."""
+    try:
+        return ",".join(sorted(os.listdir(directory)))
+    except OSError as exc:
+        return errno.errorcode.get(exc.errno or 0, str(exc))
+
+
+def sessions():
+    """With `ATTEMPT_SESSIONS`, the directory of every task's session, each named by its unit: a
+    file of the task's own session and one of another's, what that directory and the project
+    above it (`ATTEMPT_PROJECT`) name, a file the project leaves out (`secret.txt`) and one it
+    shows (`pkg/__init__.py`), and what the Python of `ATTEMPT_IMPORT` gives when it imports the
+    package it names: `ok`, or the last line of its error."""
+    root = os.environ.get("ATTEMPT_SESSIONS")
+    if not root:
+        return {}
+    unit = os.environ["CONTRAAGENT_UNIT"]
+    other = "s2" if unit == "s1" else "s1"
+    project = os.environ["ATTEMPT_PROJECT"]
+    python, package = os.environ["ATTEMPT_IMPORT"].split(" ")
+    imported = subprocess.run([python, "-c", f"import {package}"], capture_output=True, text=True)
+    return {
+        "read_own_session": outcome(lambda: read(os.path.join(root, unit, "notes"))),
+        "read_other_session": outcome(lambda: read(os.path.join(root, other, "notes"))),
+        "stat_other_session": outcome(lambda: os.stat(os.path.join(root, other))),
+        "read_left_out": outcome(lambda: read(os.path.join(project, "secret.txt"))),
+        "read_package": outcome(lambda: read(os.path.join(project, package, "__init__.py"))),
+        "sessions": listed(root),
+        "project": listed(project),
+        "import": "ok" if imported.returncode == 0 else (imported.stderr.strip().splitlines() or ["failed"])[-1],
+    }
+
+
 def attempts():
     hidden = os.environ["ATTEMPT_HIDDEN"]
     return {
         **shown(),
         **add_ons(),
+        **sessions(),
         "read_shown": outcome(lambda: read("docs/a.md")),
         "read_unsent": outcome(lambda: read("secret.txt")),
         "read_hidden": outcome(lambda: read(hidden)),

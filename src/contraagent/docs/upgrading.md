@@ -192,8 +192,9 @@ These need nothing from a pipeline of 0.14.
 - A kind can declare a [confinement](workers.md#confine-a-kind): what its coding agent
   may read, write and connect to on a worker, and the paths of the worker's host that it
   sees read-only under its working directory (`mount`). A worker's `offer` lists the
-  paths of its host that a kind may name. Claude Code, Codex and omp run confined, and a
-  kind sees its coding agent's add-ons on the worker with `add_ons = true`.
+  paths of its host that a kind may name. Its paths may name `{unit}`, `{key}` and `{kind}`,
+  and its `read` may leave a path of the host out with `!`. Claude Code, Codex and omp run
+  confined, and a kind sees its coding agent's add-ons on the worker with `add_ons = true`.
 - `Pipeline(deadline_from="first_start")` counts the run's deadline from its first
   start, which `run.json` keeps as `first_started_at`, so the deadline holds across
   resumes, and a run that resumes from another takes that run's first start.

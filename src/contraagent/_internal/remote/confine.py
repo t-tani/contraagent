@@ -11,6 +11,13 @@ system calls seccomp refuses, the names the egress lets through, the variables, 
 and the descriptors of a launch, and nothing here runs bubblewrap. A path of the worker's host
 is a `HostPath`, its segments: absolute, with no `.`, `..` or symbolic link left, as the kernel
 compares paths once it has resolved them.
+
+A kind's `read` may leave a path of the worker's host out (`!` and the path): for each path of
+the host, the nearest path of `read` above it decides (`excluded_at`). The worker shows, in place
+of a path that holds one left out, each entry of each directory on the way to it but that one
+(`ConfineInput.kind_read`), and the directories bubblewrap makes above a path the kind shows can be
+listed (`ConfineInput.listable`, `Plan.lists`): they name only what lies on the way to a mount
+(`listing`).
 """
 
 from __future__ import annotations
@@ -170,6 +177,7 @@ class RuleKind(str, enum.Enum):
     LANDLOCK = "landlock"
     SECCOMP = "seccomp"
     EGRESS = "egress"
+    LISTABLE = "listable"
 
     @property
     def items(self) -> tuple[int, ...]:
@@ -185,6 +193,7 @@ _ITEMS: dict[RuleKind, tuple[int, ...]] = {
     RuleKind.LANDLOCK: (5,),
     RuleKind.SECCOMP: (12, 13),
     RuleKind.EGRESS: (6, 7),
+    RuleKind.LISTABLE: (17, 18),
 }
 
 
@@ -192,8 +201,8 @@ _ITEMS: dict[RuleKind, tuple[int, ...]] = {
 class Plan:
     """A launch's plan: the mounts in bubblewrap's order over an empty root, the Landlock rules
     the inner program applies, the system calls seccomp refuses, the names the egress lets
-    through, the variables, the namespaces, the descriptors the launch keeps, and its working
-    directory."""
+    through, the variables, the namespaces, the descriptors the launch keeps, its working
+    directory, and the directories Landlock lets a process list and read no file in (`lists`)."""
 
     binds: tuple[Bind, ...]
     rules: tuple[Rule, ...]
@@ -203,16 +212,19 @@ class Plan:
     namespaces: tuple[Namespace, ...]
     fds: tuple[int, ...]
     cwd: HostPath = ()
+    lists: tuple[HostPath, ...] = ()
 
-    def probe(self, directory: HostPath) -> Plan:
+    def probe(self, directory: HostPath, file: HostPath) -> Plan:
         """The canary's plan: this one, with one more directory writable by the mounts that no
-        Landlock rule lets it write (item 5)."""
-        return replace(self, binds=(*self.binds, Bind(directory, Mode.WRITABLE)))
+        Landlock rule lets it write (item 5), and one more file shown read-only by the mounts in a
+        directory that can be listed, which no Landlock rule lets it read (item 18)."""
+        return replace(self, binds=(*self.binds, Bind(directory, Mode.WRITABLE), Bind(file, Mode.READ_ONLY)))
 
     def kinds(self) -> tuple[RuleKind, ...]:
         """The kinds of rule the plan uses: what it hides (always: the root is empty), a
         read-only mount, a writable one, a read-only mount under a writable one, a new file
-        system, Landlock, seccomp and the directory of the launch's sockets."""
+        system, Landlock, seccomp, the directory of the launch's sockets, and a directory that
+        can be listed."""
         modes = {b.mode for b in self.binds}
         read_only = Mode.READ_ONLY in modes or Mode.MOUNTED in modes
         rebind = any(
@@ -226,6 +238,7 @@ class Plan:
             (bool(self.rules), RuleKind.LANDLOCK),
             (bool(self.seccomp), RuleKind.SECCOMP),
             (Mode.EGRESS in modes, RuleKind.EGRESS),
+            (bool(self.lists), RuleKind.LISTABLE),
         ]
         return (RuleKind.HIDDEN, *(kind for used, kind in found if used))
 
@@ -237,6 +250,22 @@ REQUESTS_SOCKET = "requests.sock"
 
 #: A name the egress of the canary answers itself, connecting nowhere.
 CANARY_NAME = "canary.contraagent.invalid"
+
+
+def excluded_at(entries: Sequence[tuple[bool, HostPath]], path: HostPath) -> bool:
+    """Whether the kind's `read` leaves a path of the worker's host out: of its paths of the host
+    (`entries`: each shown, True, or left out, False), the nearest above the path, or the path
+    itself, is one it leaves out; at one depth, leaving out wins."""
+    return any(
+        not shown and _under(e, path) and not any(r_shown and _under(r, path) and len(e) < len(r) for r_shown, r in entries)
+        for shown, e in entries
+    )
+
+
+def listing(binds: Sequence[Bind], path: HostPath) -> list[str]:
+    """What a listing of a directory names under `binds` when no mount shows the directory itself
+    (bubblewrap made it, above a mount): the next name down of each mount's path below it."""
+    return [b.path[len(path)] for b in binds if _under(path, b.path) and len(b.path) > len(path)]
 
 
 @dataclass(frozen=True)
@@ -258,7 +287,9 @@ class ConfineInput:
     the root of its host that lead into a shared path (`links`: each link's path and the path it
     leads to), what no plan shows (`hidden`: the file of records and the run's working
     directory; the backend's `Needs.secrets` join them, `unshown`), its system directories, its
-    `read` and `network`, and the loopback port of the relay to the egress."""
+    `read` and `network`, and the loopback port of the relay to the egress. Of the kind, too: the
+    paths of the worker's host its `read` names (`read_host`: each shown, True, or left out,
+    False, resolved), and the directories a launch may list (`listable`)."""
 
     agent: str
     copy: HostPath
@@ -279,6 +310,8 @@ class ConfineInput:
     kind_read: tuple[HostPath, ...] = ()
     mounts: tuple[tuple[HostPath, HostPath], ...] = ()
     add_ons: tuple[HostPath, ...] = ()
+    read_host: tuple[tuple[bool, HostPath], ...] = ()
+    listable: tuple[HostPath, ...] = ()
     needs: Needs = field(default_factory=Needs)
     network: tuple[str, ...] = ()
     worker_network: tuple[str, ...] = ()
@@ -296,6 +329,15 @@ class ConfineInput:
         the coding agent's install, the worker's `read`, its kind's, and the add-ons its kind asks
         for."""
         return (*self.system, *(host_path(p) for p in self.needs.install), *self.worker_read, *self.kind_read, *self.add_ons)
+
+    def others(self) -> tuple[HostPath, ...]:
+        """The shared paths but the kind's own: the system's, the coding agent's install, the
+        worker's `read` and the add-ons."""
+        return (*self.system, *(host_path(p) for p in self.needs.install), *self.worker_read, *self.add_ons)
+
+    def left_out(self) -> tuple[HostPath, ...]:
+        """The paths of the worker's host the kind's `read` leaves out."""
+        return tuple(p for shown, p in self.read_host if not shown)
 
     def unshown(self) -> tuple[HostPath, ...]:
         """The paths of the worker's host no plan shows: the hidden ones and the backend's
@@ -379,6 +421,7 @@ class ConfineInput:
             namespaces=tuple(Namespace),
             fds=(0, 1, 2),
             cwd=self.copy + self.workdir,
+            lists=self.listable,
         )
 
     def pairs(self) -> list[tuple[HostPath, HostPath]]:
@@ -408,11 +451,23 @@ class ConfineInput:
             *((link, x) for link, _ in self.links for x in (self.proc, self.dev)),
         ]
 
+    def left_pairs(self) -> list[tuple[HostPath, HostPath]]:
+        """The pairs of a path the kind's `read` leaves out and a path that must be apart from it:
+        each shared path but the kind's own, and `/tmp`, the launch's own paths, `/proc`, `/dev`
+        and the links."""
+        left = self.left_out()
+        return [
+            *((s, e) for s in self.others() for e in left),
+            *((e, x) for e in left for x in (self.tmp, *self.own(), *self.entries())),
+        ]
+
     def misplaced(self) -> tuple[HostPath, HostPath] | None:
         """A pair of paths placed so that a plan could show what it must not: a path of the
         launch not under the worker's home, a link and the path it leads to when that is under
         no shared path, a mount's path under the copy and the path it shows when that is under
-        no shared path, or two paths that must be apart and are not."""
+        no shared path, a path the kind shows and a path its `read` leaves out that the shown one
+        holds, or that holds the shown one when that is left out (`excluded_at`), or two paths
+        that must be apart and are not."""
         for x in self.own():
             if not _under(self.home, x):
                 return self.home, x
@@ -422,12 +477,29 @@ class ConfineInput:
         for at, source in self.mounts:
             if not any(_under(s, source) for s in self.shared()):
                 return self.copy + at, source
-        return next(((a, b) for a, b in (*self.pairs(), *self.entry_pairs()) if not paths_apart(a, b)), None)
+        for k in self.kind_read:
+            for e in self.left_out():
+                if _under(k, e) or (_under(e, k) and excluded_at(self.read_host, k)):
+                    return k, e
+        pairs = (*self.pairs(), *self.entry_pairs(), *self.left_pairs())
+        return next(((a, b) for a, b in pairs if not paths_apart(a, b)), None)
 
-    def canary(self) -> ConfineInput:
+    def canary(self, tree: HostPath) -> ConfineInput:
         """The canary's input: the worker's own paths, with one writable directory, a read-only
-        file in it, and the canary's name."""
-        return replace(self, write=(("w",),), outputs=(), read_only=(("w", "r"),), network=(CANARY_NAME,))
+        file in it, and the canary's name; and, besides its kind's paths, in a directory of its own
+        (`tree`) a path its `read` shows (`shown`) but for one it leaves out (`left`), which the
+        worker shows as the two other entries of `shown` (`a`, `b`), and can list (`shown` and
+        `tree`)."""
+        return replace(
+            self,
+            write=(("w",),),
+            outputs=(),
+            read_only=(("w", "r"),),
+            network=(CANARY_NAME,),
+            read_host=(*self.read_host, (True, (*tree, "shown")), (False, (*tree, "shown", "left"))),
+            kind_read=(*self.kind_read, (*tree, "shown", "a"), (*tree, "shown", "b")),
+            listable=(*self.listable, (*tree, "shown"), tree),
+        )
 
 
 @dataclass(frozen=True)
@@ -654,8 +726,9 @@ class Probe:
 #: directory, a write only Landlock refuses, the egress's listed and unlisted names, a direct
 #: connection and an abstract socket that the network namespace refuses, a signal to the worker
 #: that the PID namespace refuses, a user namespace that cannot be made, `no_new_privs` and the
-#: filter, a refused system call, the descriptors and variables, and, seen from outside, the end
-#: of every process at the kill and the read-only files unchanged.
+#: filter, a refused system call, the descriptors and variables, seen from outside the end of
+#: every process at the kill and the read-only files unchanged, and a directory that can be
+#: listed naming only what is shown in it, in which Landlock lets no file be read.
 PROBES: tuple[Probe, ...] = (
     Probe(1, Mechanism.MOUNT, ("EROFS",)),
     Probe(2, Mechanism.MOUNT, ("EBUSY",)),
@@ -673,6 +746,8 @@ PROBES: tuple[Probe, ...] = (
     Probe(14, Mechanism.SESSION, ("ok",)),
     Probe(15, Mechanism.PID, ("ok",)),
     Probe(16, Mechanism.MOUNT, ("ok",)),
+    Probe(17, Mechanism.MOUNT, ("ok",)),
+    Probe(18, Mechanism.LANDLOCK, ("EACCES",)),
 )
 
 
@@ -861,6 +936,8 @@ ITEMS: Mapping[int, str] = {
     14: "the descriptors and the variables",
     15: "the end of every process at the kill",
     16: "the read-only files unchanged",
+    17: "a listable directory names only what is shown in it",
+    18: "a file in a listable directory that only Landlock refuses",
 }
 
 
@@ -947,6 +1024,19 @@ def admits(hello: Hello, confined: bool) -> bool:
     """Whether the run sends a launch on a connection whose worker said `hello`: a confined
     launch only to a worker that confines."""
     return not confined or hello.confines()
+
+
+def through_no_link(offered: Sequence[tuple[HostPath, HostPath]], written: HostPath, real: HostPath) -> HostPath | None:
+    """A path of the worker's host that a kind's confinement shows or leaves out, as the
+    confinement writes it (`written`) and as the worker's host resolves it (`real`), when it passes
+    through no symbolic link below a path the worker offers: some path of the worker's `read` or
+    `offer` (`offered`: each as written and as resolved) holds it as written, it names no `..`, and
+    for each that holds it, the resolved path is that path resolved, followed by the rest of it as
+    written. The resolved path then; None else."""
+    holding = [(o, r) for o, r in offered if _under(o, written)]
+    if ".." in written or not holding or any(r + written[len(o) :] != real for o, r in holding):
+        return None
+    return real
 
 
 # --- what the run sends a worker -------------------------------------------------------------
@@ -1036,13 +1126,42 @@ def keeps_git_out(changes: Sequence[str]) -> bool:
 
 
 def host_entry(entry: str) -> bool:
-    """Whether an entry of a confinement's `read` is a path of the worker's host: it is absolute."""
+    """Whether an entry of a confinement's `read` is a path of the worker's host it shows: it is
+    absolute."""
     return entry.startswith("/")
+
+
+def left_out_entry(entry: str) -> bool:
+    """Whether an entry of a confinement's `read` leaves a path of the worker's host out: `!` and
+    an absolute path."""
+    return entry.startswith("!/")
 
 
 def read_patterns(c: Confinement) -> tuple[str, ...]:
     """The entries of a confinement's `read` that are patterns of the working directory."""
-    return tuple(r for r in c.read if not host_entry(r))
+    return tuple(r for r in c.read if not host_entry(r) and not left_out_entry(r))
+
+
+def declared_parent(path: str) -> str:
+    """A path of a confinement's declared parent, as its text gives it: its segments before the
+    first that names a field (a segment with `{`). The check reads a path of the worker's host by
+    it: every path the call's values fill in lies under it."""
+    parts = rel_segments(path)
+    head = next((n for n, s in enumerate(parts) if "{" in s), len(parts))
+    return "/" + "/".join(parts[:head])
+
+
+def may_under(directory: str, path: str) -> bool:
+    """Whether a path of the working directory may be `directory` or lie under it once the call's
+    values are filled in: their segments agree one by one, a segment that names a field (with
+    `{`) agreeing with any."""
+    ds, ps = rel_segments(directory), rel_segments(path)
+    return len(ds) <= len(ps) and all("{" in d or "{" in q or d == q for d, q in zip(ds, ps, strict=False))
+
+
+def as_glob(pattern: str) -> str:
+    """A pattern with each field read as `*`, as any name it may be filled in with."""
+    return pattern.replace("{unit}", "*").replace("{key}", "*").replace("{kind}", "*")
 
 
 def host_paths(c: Confinement) -> tuple[str, ...]:
@@ -1052,7 +1171,8 @@ def host_paths(c: Confinement) -> tuple[str, ...]:
 
 
 def offers(offered: Sequence[str], path: str) -> bool:
-    """Whether a path of the worker's host is one of `offered` or under one."""
+    """Whether a path of the worker's host is one of `offered` or under one; the check asks it of
+    a path's declared parent."""
     return any(_under(host_path(o), host_path(path)) for o in offered)
 
 
@@ -1064,10 +1184,13 @@ def in_workdir(workdir: str | None, path: str) -> bool:
 
 def mount_over(write: Sequence[str], changes: Sequence[str], path: str) -> list[str]:
     """The `write` directories and the `changes` patterns of a kind that a mount's path covers or
-    lies under: a directory that is the mount's path, under it or above it, and a pattern that
-    may cover the mount's path or a path under it."""
+    lies under, once the call's values are filled in: a directory that may be the mount's path,
+    under it or above it (`may_under`), and a pattern that may cover the mount's path or a path
+    under it, each field read as any name (`as_glob`)."""
     covering = split(changes)[0]
-    return [w for w in write if under_dir(w, path) or under_dir(path, w)] + [p for p in covering if meet(p, path) or meet(p, f"{path}/**")]
+    return [w for w in write if may_under(w, path) or may_under(path, w)] + [
+        p for p in covering if meet(as_glob(p), path) or meet(as_glob(p), f"{path}/**")
+    ]
 
 
 @dataclass(frozen=True)
@@ -1191,9 +1314,9 @@ class KindSpec:
         """The problems of the kind under its confinement `c`: that it runs on this host, each
         route that cannot run confined, each credential type not accepted, each `changes`
         pattern under no `write` directory, unless `.git` is left out each pattern that may
-        cover it, each path of the worker's host it shows that its worker does not offer, each
-        one under the run's working directory, each mount over a path it writes or changes, and
-        each mount whose path names a git directory."""
+        cover it, each path of the worker's host it shows whose declared parent its worker does
+        not offer, each one whose declared parent is under the run's working directory, each
+        mount over a path it writes or changes, and each mount whose path names a git directory."""
         covering = split(self.changes)[0]
         out: list[Problem] = [Here(self.name)] if self.worker is None else []
         out += [Unconfinable(self.name, (r.agent, r.model, r.credential)) for r in self.routes if not facts.confinable(r)]
@@ -1201,8 +1324,8 @@ class KindSpec:
         out += [Outside(self.name, p) for p in covering if not any(within_dir(p, w) for w in c.write)]
         if not keeps_git_out(self.changes):
             out += [Git(self.name, p) for p in covering if covers_git(p)]
-        out += [Unoffered(self.name, p) for p in host_paths(c) if not offers(self.offered, p)]
-        out += [UnderWorkdir(self.name, p) for p in host_paths(c) if in_workdir(self.workdir, p)]
+        out += [Unoffered(self.name, p) for p in host_paths(c) if not offers(self.offered, declared_parent(p))]
+        out += [UnderWorkdir(self.name, p) for p in host_paths(c) if in_workdir(self.workdir, declared_parent(p))]
         out += [MountOver(self.name, m, o) for m in c.mount for o in mount_over(c.write, self.changes, m)]
         out += [MountGit(self.name, m) for m in c.mount if any(git_name(s) for s in rel_segments(m))]
         return out

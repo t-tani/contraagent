@@ -34,6 +34,7 @@ from contraagent._internal.remote.confine import (
     Unoffered,
     Unverified,
     check_problems,
+    declared_parent,
     start_problems,
     unconfining,
 )
@@ -79,13 +80,20 @@ def problem(found: Problem, hellos: Mapping[str, Hello] | None = None) -> str:
                 'add "!.git/**" to its changes'
             )
         case Unoffered(kind=kind, path=path):
+            parent = declared_parent(path)
+            if parent == path:
+                what, add = f"{path}, a path of its worker's host", "it"
+            else:
+                what, add = f"{path}, whose part before its first field, {parent}, is a path of its worker's host", parent
             return (
-                f"kind {kind}'s confinement shows {path}, a path of its worker's host that the worker does not offer: "
-                "add it, or a path above it, to the read or offer of its [workers.<name>] table"
+                f"kind {kind}'s confinement shows {what} that the worker does not offer: "
+                f"add {add}, or a path above it, to the read or offer of its [workers.<name>] table"
             )
         case UnderWorkdir(kind=kind, path=path):
+            parent = declared_parent(path)
+            what = f"{path}, which" if parent == path else f"{path}, whose part before its first field, {parent},"
             return (
-                f"kind {kind}'s confinement shows {path}, which is under the run's working directory: a launch sees "
+                f"kind {kind}'s confinement shows {what} is under the run's working directory: a launch sees "
                 "the working directory only through its copy; show those files by a relative read pattern instead "
                 '(their path in the working directory, such as "data/**")'
             )

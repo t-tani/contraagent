@@ -6,6 +6,7 @@ description."""
 
 from __future__ import annotations
 
+import dataclasses
 import ipaddress
 import json
 import random
@@ -18,7 +19,7 @@ from pydantic import BaseModel
 from contraagent import Confinement, Pipeline, PipelineConfig, RoutingError, agent_task
 from contraagent._internal.backends.base import url_names
 from contraagent._internal.backends.claude import ClaudeBackend
-from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop
+from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop, fill_confinement, fillable
 from contraagent._internal.remote import bwrap, confine, frames, mirror
 from contraagent._internal.remote.backend import RemoteBackend, _Copy, _ship_tree
 from contraagent._internal.remote.client import WorkerClient
@@ -497,3 +498,142 @@ def test_a_name_with_a_port_allows_that_port():
     assert confine.egress(names, [], resolve, confine.Connect("git.example", 443)) == confine.Refused("name")
     assert url_names(lambda: "https://gw.example:8443/v1") == ("gw.example:8443",)
     assert url_names(lambda: "https://gw.example/v1") == ("gw.example",)
+
+
+# --- a path for each task, paths left out, and directories a launch may list ---------------------
+
+
+@pytest.mark.parametrize("value", ["s1", ".hidden", "a..", "-x", "ü", "a b", "{unit}", "*"])
+def test_a_value_that_is_a_name_of_one_segment_fits(value: str):
+    assert fillable(value)
+
+
+@pytest.mark.parametrize("value", ["", ".", "..", "...", "a/b", "/", "a\\b", "x\x00y", "tab\there", "\x7f", "line\n"])
+def test_a_value_that_could_leave_its_segment_does_not_fit(value: str):
+    assert not fillable(value)
+
+
+def test_a_confinement_is_filled_in_for_a_task_call():
+    c = Confinement(
+        read=("notes/{unit}/**", "!notes/{unit}/private", "/srv/sessions/{unit}", "!/srv/sessions/{unit}/keys", "/srv/{kind}"),
+        write=("out/{key}",),
+        network=("pypi.org",),
+        mount={"lib": "/srv/libs/{unit}"},
+    )
+    filled = fill_confinement(c, unit="s[1]", key="fix-s[1]", kind="fix")
+    assert filled.read == ("notes/s[[]1]/**", "!notes/s[[]1]/private", "/srv/sessions/s[1]", "!/srv/sessions/s[1]/keys", "/srv/fix")
+    assert filled.write == ("out/fix-s[1]",) and filled.mount == {"lib": "/srv/libs/s[1]"} and filled.network == ("pypi.org",)
+    with pytest.raises(ValueError, match=r"\{unit\} is '\.\.', which cannot fill in the confinement's path 'notes/\{unit\}/\*\*'"):
+        fill_confinement(c, unit="..", key="fix", kind="fix")
+    with pytest.raises(ValueError, match=r"\{key\} is 'a/b'"):
+        fill_confinement(c, unit="s1", key="a/b", kind="fix")
+    assert fill_confinement(Confinement(read=("/srv/{kind}",)), unit="", key="", kind="fix").read == ("/srv/fix",)
+
+
+def test_check_and_the_run_s_start_refuse_a_task_call_whose_value_cannot_fill_its_kind_s_confinement(tmp_path: Path):
+    workers = {"box": {"command": ["true"], "offer": ["/srv"]}}
+    tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": {"read": ["/srv/sessions/{unit}"]}}}
+    fix = _fix()
+    pipeline = Pipeline(PipelineConfig({"workers": workers, "tasks": tasks}), runs_dir=tmp_path / "runs", backends=StubAgent().backends())
+    said = "\n".join(pipeline.check(lambda: [fix(".."), fix("s1")]).errors)
+    assert "fix-..: {unit} is '..', which cannot fill in the confinement's path '/srv/sessions/{unit}'" in said
+    assert "fix-s1" not in said
+    with pytest.raises(RoutingError, match=r"fix-a/b: \{unit\} is 'a/b'"):
+        pipeline.run(lambda: [fix("a/b")])
+
+
+def test_check_reads_a_path_with_a_field_by_the_part_before_it(tmp_path: Path):
+    workers = {"box": {"command": ["true"], "offer": ["/srv/sessions"]}}
+    shown = {
+        "read": ["/srv/sessions/{unit}/notes", "/srv/s-{unit}"],
+        "write": ["notes/{unit}"],
+        "mount": {"notes/x": "/srv/sessions/{key}"},
+    }
+    said = _check(tmp_path, {"fix": {"agent": "stub", "worker": "box", "confinement": shown}}, workers)
+    assert "/srv/sessions/{unit}/notes" not in said and "shows /srv/sessions/{key}" not in said
+    assert (
+        "kind fix's confinement shows /srv/s-{unit}, whose part before its first field, /srv, is a path of its worker's host that the "
+        "worker does not offer: add /srv, or a path above it" in said
+    )
+    assert "kind fix's confinement mounts at 'notes/x', over 'notes/{unit}', which the kind writes or changes" in said
+    assert confine.declared_parent("/srv/sessions/{unit}/notes") == "/srv/sessions" and confine.declared_parent("/a/b") == "/a/b"
+    project = (tmp_path / "project").resolve()
+    project.mkdir()
+    under = {"read": [str(project / "{unit}")]}
+    config = PipelineConfig(
+        {
+            "workers": {"box": {"command": ["true"], "offer": [str(tmp_path.resolve())]}},
+            "tasks": {"fix": {"agent": "stub", "worker": "box", "confinement": under}},
+        }
+    )
+    fix = _fix()
+    report = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project).check(lambda: [fix("a")])
+    said = "\n".join(report.errors)
+    assert f"kind fix's confinement shows {project}/{{unit}}, whose part before its first field, {project}, is under the run's" in said
+
+
+def test_a_confinement_table_leaves_out_only_under_what_it_shows_and_names_no_field_in_a_mount_s_path():
+    read = ["/srv/p", "!/srv/p/sessions", "/srv/p/sessions/{unit}", "!/srv/p/sessions/{unit}/keys", "!/opt/x", "!/srv/p", "/srv/{nope}"]
+    config = PipelineConfig({"tasks": {"fix": {"confinement": {"read": read, "mount": {"lib/{unit}": "/srv/l/{unit}"}}}}})
+    errors: list[str] = []
+    config.task_tables(errors)
+    said = "\n".join(errors)
+    assert "'!/srv/p/sessions'" not in said and "'!/srv/p/sessions/{unit}/keys'" not in said and "'/srv/p/sessions/{unit}'" not in said
+    assert "read holds '!/opt/x': it leaves out a path that no path of the worker's host in read holds" in said
+    assert "read holds '!/srv/p': it leaves out a path read also shows" in said
+    assert "read holds '/srv/{nope}': it names nope; it may name unit, key and kind" in said
+    assert "mount holds 'lib/{unit}': a mount's path of the working directory names no field" in said
+    assert "'/srv/l/{unit}'" not in said
+
+
+def test_the_nearest_path_of_read_above_a_path_decides_whether_it_is_left_out():
+    entries = ((True, ("p",)), (False, ("p", "sessions")), (True, ("p", "sessions", "s1")), (False, ("p", "sessions", "s1", "keys")))
+    assert not confine.excluded_at(entries, ("p", "src"))
+    assert confine.excluded_at(entries, ("p", "sessions")) and confine.excluded_at(entries, ("p", "sessions", "s2", "notes"))
+    assert not confine.excluded_at(entries, ("p", "sessions", "s1", "notes"))
+    assert confine.excluded_at(entries, ("p", "sessions", "s1", "keys", "k"))
+    assert not confine.excluded_at(entries, ("q",))
+    assert confine.excluded_at(((True, ("p",)), (False, ("p",))), ("p", "x"))  # at one depth, leaving out wins
+
+
+def _left_input(**more: object) -> confine.ConfineInput:
+    given = confine.ConfineInput(
+        agent="claude",
+        copy=("h", "w", "1"),
+        state=("h", "s", "1"),
+        socket=("h", "e", "1"),
+        home=("h",),
+        system=(("usr",),),
+        read_host=((True, ("p",)), (False, ("p", "sessions")), (True, ("p", "sessions", "s1"))),
+        kind_read=(("p", "src"), ("p", ".venv"), ("p", "sessions", "s1")),
+        listable=(("p",), ("p", "sessions")),
+    )
+    return dataclasses.replace(given, **more)  # ty: ignore[invalid-argument-type]
+
+
+def test_a_plan_shows_nothing_a_kind_s_read_leaves_out_and_lists_only_what_leads_to_a_mount():
+    given = _left_input()
+    plan = confine.compile(confine.MECHANISMS, given)
+    assert isinstance(plan, confine.Plan)
+    assert plan.lists == (("p",), ("p", "sessions")) and confine.RuleKind.LISTABLE in plan.kinds()
+    assert bwrap.spec(plan, given.state, given.egress())["lists"] == ["/p", "/p/sessions"]
+    assert sorted(confine.listing(plan.binds, ("p",))) == [".venv", "sessions", "src"]
+    assert confine.listing(plan.binds, ("p", "sessions")) == ["s1"]
+    assert not any(b.path[:2] == ("p", "sessions") and b.path[2:3] != ("s1",) for b in plan.binds)
+    for path in (("p", "sessions", "s2"), ("p", "sessions")):
+        assert not any(r.path == path[: len(r.path)] for r in plan.rules)  # no Landlock rule lets it be read
+    in_left = _left_input(kind_read=(("p", "src"), ("p", "sessions", "s2")))
+    assert confine.compile(confine.MECHANISMS, in_left) == confine.Misplaced(("p", "sessions", "s2"), ("p", "sessions"))
+    above = _left_input(kind_read=(("p",),))
+    assert confine.compile(confine.MECHANISMS, above) == confine.Misplaced(("p",), ("p", "sessions"))
+    system = _left_input(system=(("usr",), ("p", "sessions", "s3")))
+    assert confine.compile(confine.MECHANISMS, system) == confine.Misplaced(("p", "sessions", "s3"), ("p", "sessions"))
+
+
+def test_a_path_shown_passes_through_no_link_below_the_path_the_worker_offers_that_holds_it():
+    offered = [(("srv",), ("srv",)), (("data",), ("mnt", "data"))]
+    assert confine.through_no_link(offered, ("srv", "s1"), ("srv", "s1")) == ("srv", "s1")
+    assert confine.through_no_link(offered, ("data", "s1"), ("mnt", "data", "s1")) == ("mnt", "data", "s1")
+    assert confine.through_no_link(offered, ("srv", "s1"), ("srv", "s2")) is None  # s1 leads to s2
+    assert confine.through_no_link(offered, ("srv", "..", "etc"), ("etc",)) is None
+    assert confine.through_no_link(offered, ("etc",), ("etc",)) is None

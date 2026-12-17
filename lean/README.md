@@ -24,7 +24,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
 | `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results, emitted rows, questions, the outcomes of notices and deadlines to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
-| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; whether a credential is metered, as its table declares or else as its backend says (`is_metered` of `backends/base.py`); what a launch round reports it cost, the money its credential is charged, on a metered credential and on a flat-rate login, what it reserves and the cost cap it runs under; what a launch reports it cost with its subagents |
+| `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; whether a credential is metered, as its table declares or else as its backend says (`is_metered` of `backends/base.py`); what a launch round reports it cost, the money its credential is charged, on a metered credential and on a flat-rate login, what it reserves and the cost cap it runs under; what a launch reports it cost with its subagents; a path of a confinement filled in with a task call's values, and which values may fill it |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
@@ -45,7 +45,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Remote/Client.lean` | `remote/client.py` | the requests of a launch on a worker, which the worker relays: which ones the run records, in which task's logs, as which session, with which function, and what it replies |
 | `Contraagent/Remote/Mirror.lean` | `remote/mirror.py` | which changes of a worker's copy of a working directory are written back, and when |
 | `Contraagent/Remote/Worker.lean` | `remote/worker.py` | a worker's file of records on its host: which launch it starts or refuses, when it stops a group, and when it tells its connection that a launch ended |
-| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the namespaces, the variables, the names its egress lets through), what the egress answers, the canary's verdict, what the check, the run's start and the worker refuse, and what the worker writes back of a launch's copy of its login |
+| `Contraagent/Remote/Confine.lean` | `remote/confine.py` | a kind's confinement: the files the run sends a worker, the plan a worker builds for a launch (what it mounts read-only or writable, the Landlock rules, the directories it may list, the namespaces, the variables, the names its egress lets through), which paths of the host its `read` leaves out, what the egress answers, the canary's verdict, what the check, the run's start and the worker refuse, which path of the host passes through no link below what the worker offers, and what the worker writes back of a launch's copy of its login |
 
 A description holds the fields that its module decides by. What only travels with
 a task or a result is left out, and the first comment of each file says what.
@@ -2124,6 +2124,22 @@ one or more for each promise of the documentation:
   what a plan shows is under one of them, and any other path does not exist in it, but as a
   directory above a mount (`Plan.sees_listed`, `Plan.unlisted_absent`). Their working
   directory is under the copy (`Plan.cwd_shown`).
+- A path of the worker's host that the kind's `read` leaves out (the nearest of its paths above
+  it leaves it out) is never readable: no mount shows it, a process may neither read nor write
+  it, and the Landlock rules alone refuse both (`Plan.leftOut_unread`). A directory bubblewrap
+  makes above a mount names only what lies on the way to a mount (`listing_leads`), and one the
+  kind leaves out only a path of its `read` shown again below it (`Plan.leftOut_listing`);
+  that Landlock lets a process list such a directory and read no file in it is the canary's
+  item 18, not proved. How the worker shows a path one entry at a time but what is left out
+  (`confined.assemble`) and which directories it lets a launch list (`confined.listable`) is the
+  worker's code, tested and not proved: the plan is refused as misplaced when a path it shows
+  lies in or above a path left out.
+- A placeholder's value never names a path outside its declared parent: a value fills a field
+  only when it is a name of one segment, so the filled path is the declared parent followed by
+  names alone (`fillPath_parent`, `fillPath_named`, `fillPath_within`), and the worker shows it
+  only when it passes through no link below the path of its `read` or `offer` that holds it, so
+  the path the host resolves it to lies under the declared parent as that path resolves
+  (`throughNoLink_resolved`, `fill_resolved_within`).
 - The coding agent's add-ons that a kind asks for are shown read-only at their own path, and
   no process writes under one (`Plan.addOn_read_only`). No file that the coding agent's backend
   names as holding a secret (its login, settings or config, `Needs.secrets`) is shown: nothing a
@@ -2181,9 +2197,9 @@ one or more for each promise of the documentation:
   `api_key`, `oauth_token`, `gateway`, `bedrock`, `vertex`, `subscription` and `ambient`
   (`unaccepted_iff`), a `changes`
   pattern under no `write` directory (`outside_iff`) or one that may cover `.git` when the
-  patterns do not leave it out (`git_iff`), a path of the worker's host that its worker does not
-  offer (`unoffered_iff`) or that is the run's working directory or under it, which a launch sees
-  only through its copy (`underWorkdir_iff`), a mount over what the kind writes or changes or on a
+  patterns do not leave it out (`git_iff`), a path of the worker's host whose declared parent its
+  worker does not offer (`unoffered_iff`) or is the run's working directory or under it, which a
+  launch sees only through its copy (`underWorkdir_iff`), a mount over what the kind writes or changes or on a
   git directory (`mountOver_iff`, `mountGit_iff`), a kind without a confinement on a worker of a
   confined kind (`mixed_iff`), and a worker that does not confine, macOS and a worker that runs
   as root among them (`unverified_iff`, `not_linux_refused`, `Hello.root_iff`, `root_refused`).
