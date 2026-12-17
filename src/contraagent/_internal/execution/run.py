@@ -1181,7 +1181,11 @@ class Run:
 
     def _journal_attempt(self, result: TaskResult, *, followed: bool) -> None:
         """Journal `result` as `record_attempt` says: of an attempt a fresh attempt follows in its
-        task's runner (`followed`), or of a result the queue ended (`_journal_queue_result`)."""
+        task's runner (`followed`), or of a result the queue ended (`_journal_queue_result`). Of a
+        result the queue ended whose task the run holds a cancel of, flow code gets the cancel
+        whatever the attempt ended with: the progress line says `cancelled`, and the row records
+        the attempt as it ended."""
+        cancelled = not followed and self._cancel_of is not None and self._cancel_of(result.task.key) is not None
         key = result.task.key
         try:
             row = self.journal.append(result, on_launch_error=lambda exc: self._record_failed(layout.LAUNCHES, exc, key), followed=followed)
@@ -1196,7 +1200,9 @@ class Run:
             self._estimates.observe_attempt(row.model_dump())
         launched = result.launch_result
         rounds = launched.rounds if launched is not None else None
-        line = f"[end] {result.task.key}: {result.stop} in {result.wall_s:.1f}s"
+        line = f"[end] {result.task.key}: {STOP_CANCELLED if cancelled else result.stop} in {result.wall_s:.1f}s"
+        if cancelled and result.stop != STOP_CANCELLED:  # the cancel came as the attempt ended
+            line += f", its attempt ended {result.stop} as the cancel came"
         if rounds and rounds > 1 and launched is not None and launched.round_errors and launched.round_errors[0]:
             # Why the first round went back: the correction is otherwise only a count here.
             first = " ".join(launched.round_errors[0][0].split())
@@ -1481,7 +1487,9 @@ class Run:
         that raised, and the queue's own result of a task it cancelled while the task was queued
         (attempt 0). `Journal.attempt_of` names its row. The row of an attempt that ended
         `cancelled` holds the reason of the cancel the run recorded (`Pending.cancel(reason)`,
-        `unawaited`), whatever reason the runner gave it."""
+        `unawaited`), whatever reason the runner gave it. Its progress line says what flow code
+        gets: `cancelled` once the run recorded a cancel of the task, also of an attempt that ended
+        otherwise as the cancel came."""
         if res.stop == STOP_CANCELLED and self._cancel_of is not None and (reason := self._cancel_of(res.task.key)) is not None:
             res = replace(res, reason=reason)
         self._journal_attempt(res, followed=False)

@@ -626,7 +626,8 @@ def test_a_second_cancel_records_nothing_and_answers_as_the_first_in_every_invoc
 def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
     """A running Python task cannot be stopped: it ends ok after the cancel. Its attempt is
     journaled as it ended, and flow code gets the cancel, never its value: not by an await, and
-    not by `Pending.output`, which raises as for any task that failed."""
+    not by `Pending.output`, which raises as for any task that failed. The progress line of its
+    end says what flow code gets, as the report does, and names how the attempt ended."""
     started, release = threading.Event(), threading.Event()
 
     @python_task
@@ -651,10 +652,15 @@ def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
                 _ = pending.output
             return said, failed.stop, failed.result.reason
 
-    report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
+    lines: list[str] = []
+    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path, log=lines.append).run(
+        flow, run_id="r"
+    )
     assert report.value == (True, "cancelled", "enough found")
     [row] = [row for row in journal(report) if row["key"] == "python:slow-s"]
     assert row["ok"] and row["stop"] == "completed"
+    [end] = [line for line in lines if line.startswith("[end] python:slow-s:")]
+    assert end.startswith("[end] python:slow-s: cancelled in ") and end.endswith(", its attempt ended completed as the cancel came")
     assert report.results["python:slow-s"].stop == "cancelled"
     # The report counts what flow code got: the cancel, never the attempt's ok.
     assert report.summary["cancelled"] == ["python:slow-s"] and report.summary["ok"] == 1
