@@ -147,7 +147,7 @@ class Journal:
         run_dir = self.path.parent
         held = notices.read(notices.path_of(run_dir, task.key))
         return JournalRow(
-            ts=now_iso(),
+            ts=now_iso("milliseconds"),
             run_id=self.run_id,
             run_group=self.run_group,
             key=task.key,
@@ -199,6 +199,7 @@ class Journal:
             flow_call=task.origin.flow_call if task.origin is not None else None,
             replayed=result.replayed,
             played=result.played,
+            raised=result.raised,
             **(self._row_extras(result) if self._row_extras else {}),
         )
 

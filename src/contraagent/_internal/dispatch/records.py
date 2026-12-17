@@ -11,6 +11,8 @@ standard library and pydantic.
 * `Executor`: who executes a task.
 * `Loop`, `Frame`: a flow path (`Origin.flow`, plan and flow call `flow`).
 * `Changes`: the files one attempt changed.
+* `Raised`: the exception a Python task's function raised, and the line of its source it
+  passed through last.
 * `TokenUsage`, `OtherModel`, `Hop`: one launch of an attempt on one route.
 * `SafetyStop`: a safety classifier that stopped part of a launch, which went on.
 * `Window`, `WINDOWS`, `QuotaWindow`, `QuotaReading`: a subscription's utilization, as a
@@ -98,6 +100,22 @@ class Changes(RecordModel):
     #: The created files left in place though the attempt failed: its kind keeps them
     #: (`keep_failed_changes`).
     kept: tuple[str, ...] = ()
+
+
+class Raised(RecordModel):
+    """The exception a Python task's function raised in one attempt: its class (`type`, with
+    its module unless a builtin) and message, and the last line of the function's own body
+    the exception passed through (`file`, `line`): the line that raised it, or the call that
+    led to the line that did. `file` is the function's source file as its kind's definition
+    names it (relative to the run's working directory when under it); empty, with `line`
+    None, when no frame of the function is known (a function without source)."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow", frozen=True)
+
+    type: str
+    message: str = ""
+    file: str = ""
+    line: int | None = None
 
 
 class Played(RecordModel):

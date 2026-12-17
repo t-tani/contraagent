@@ -512,6 +512,7 @@ class PlanNode(PlanRow):
     deferred_cause: DeferralCause | None = Field(
         None, description="the same as data; null when it was not deferred, or the run recorded no cause"
     )
+    deferred_at: str = Field("", description="when the queue deferred it (`deferred.jsonl`), ISO 8601; empty when it was not")
     cancelled: str = Field(
         "",
         description="why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` "
@@ -881,6 +882,11 @@ class AgentProcess(_Process):
         description="the worker that runs it (`[workers.<name>]`), whose host's processes `pid` and `children` are, "
         "as the worker last reported them; empty for this host",
     )
+    started_at: str = Field(
+        "",
+        description="when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second "
+        "for a run of an earlier release); empty when no marker holds it",
+    )
 
 
 class InflightPythonTask(Closed):
@@ -891,6 +897,11 @@ class InflightPythonTask(Closed):
     unit: str
     pid: int
     age_s: int
+    started_at: str = Field(
+        "",
+        description="when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second "
+        "for a run of an earlier release); empty when no marker holds it",
+    )
 
 
 class Procs(Closed):

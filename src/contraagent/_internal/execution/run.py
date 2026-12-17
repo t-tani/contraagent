@@ -583,6 +583,9 @@ class Run:
         # of its attempt once its answer came, from 0, in the order the queue reported them:
         # the order of the tasks that run (`_close_cut_cancels`).
         self._starts: dict[str, int] = {}
+        #: A task's kind's own cap of tasks running at once, as the runner of the latest queue (`queue`) gives it:
+        #: what `plan.jsonl` records of it.
+        self._cap_of: Callable[[Task], int | None] = lambda _task: None
         self._start_numbers = itertools.count()
         # The tasks whose life of emitted rows could not begin as they started, with why
         # (`_begin_life`): they do not start (`_mark_started`).
@@ -891,7 +894,7 @@ class Run:
                 held = notices.read(notices.path_of(self.dir, key))
                 life = marker.get("life")
                 row = JournalRow(
-                    ts=now_iso(),
+                    ts=now_iso("milliseconds"),
                     run_id=self.run_id,
                     run_group=self.journal.run_group,
                     key=key,
@@ -1417,6 +1420,7 @@ class Run:
                 unfinished=self._unfinished,
                 emitted_count=emitted_counts(self.dir),
             )
+        self._cap_of = lambda task: runner.config(task).max_concurrent
         q = WorkQueue(
             _Marking(runner, self._mark_started, on_cancel=self._cancel_closes, note=self._note_group, wait=self._wait_lost),
             follow_up=follow_up,
@@ -1687,10 +1691,11 @@ class Run:
         `flow_call` null. `base_kind` is there only for an implementation kind, `credential`
         and `cwd` only for a task whose call names one (`Task.credential`, `Task.cwd`),
         `input_files` only for a task
-        whose params (its payload's, as JSON) hold input files."""
+        whose params (its payload's, as JSON) hold input files, `max_concurrent` only for a task whose
+        kind has a cap of its own."""
         origin = task.origin
         row = PlanRow(
-            ts=now_iso(),
+            ts=now_iso("milliseconds"),
             key=task.key,
             kind=kind_name(task.kind),
             unit=self._unit_of(task),
@@ -1706,6 +1711,7 @@ class Run:
             credential=task.credential,
             cwd=task.cwd.as_posix() if task.cwd is not None else "",
             input_files=input_files_of(getattr(task.payload, "params", None)),
+            max_concurrent=self._cap_of(task),
         ).to_dict()
         with self._never_fails(layout.PLAN, task.key):
             self._append(layout.PLAN, row)
@@ -1724,7 +1730,9 @@ class Run:
             self._keep_marker(task)
         else:
             self._unmark(task)
-        row = DeferredRow(ts=now_iso(), key=task.key, kind=kind_name(task.kind), unit=self._unit_of(task), reason=reason, cause=cause)
+        row = DeferredRow(
+            ts=now_iso("milliseconds"), key=task.key, kind=kind_name(task.kind), unit=self._unit_of(task), reason=reason, cause=cause
+        )
         with self._never_fails(layout.DEFERRED, task.key):
             self._append(layout.DEFERRED, row.to_dict())
         self._log(logging.INFO, f"[deferred] {task.key}: {reason}")
@@ -1824,7 +1832,7 @@ class Run:
             "unit": self._unit_of(task),
             "claims": list(task.claims),
             "executor": task.executor,
-            "started_at": now_iso(),
+            "started_at": now_iso("milliseconds"),
             "journal_rows": rows,
             # What a resume records of the attempt when the run's end cuts it after its cancel
             # (`_close_cut_cancels`): the life of its emitted rows, and the number of its start

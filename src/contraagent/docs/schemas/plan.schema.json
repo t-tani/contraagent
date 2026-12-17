@@ -71,7 +71,7 @@
   "properties": {
     "ts": {
       "default": "",
-      "description": "when it was queued (absent for a node rebuilt from the journal)",
+      "description": "when it was queued, to the millisecond (to the second in a row of an earlier release); absent for a node rebuilt from the journal",
       "title": "Ts",
       "type": "string"
     },
@@ -184,6 +184,19 @@
       "description": "an implementation kind's base kind (`agent_task(implementations=)`), its group unless `groups` lists it; else empty",
       "title": "Base Kind",
       "type": "string"
+    },
+    "max_concurrent": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "its kind's own cap of tasks running at once (`[tasks.<kind>] max_concurrent`), as the queue read it when it accepted the task; absent when the kind has none, and in a row of a release before it was recorded",
+      "title": "Max Concurrent"
     }
   },
   "required": [

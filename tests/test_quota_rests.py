@@ -445,6 +445,7 @@ def test_with_no_hop_left_the_run_defers_and_records_why(tmp_path):
     plan = Monitor(tmp_path / "runs").plan(report.run_id)
     nodes = {n["key"]: n for n in plan["nodes"]}
     assert nodes["note-a"]["state"] == "pending" and nodes["note-a"]["deferred"] == rows[0]["reason"]
+    assert {nodes[r["key"]]["deferred_at"] for r in rows} == {r["ts"] for r in rows}  # when, for the overview's time axis
     cause = nodes["note-a"]["deferred_cause"]
     assert cause["cause"] == "rest" and cause["rests"][0]["credential"] == "personal" and cause["rests"][0]["cap"] == 90.0
     # The run's caps, and the rest that began: what the monitor shows beside the readings.

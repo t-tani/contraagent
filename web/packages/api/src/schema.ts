@@ -412,6 +412,12 @@ export type components = {
              * @default
              */
             worker?: string;
+            /**
+             * Started At
+             * @description when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second for a run of an earlier release); empty when no marker holds it
+             * @default
+             */
+            started_at?: string;
         };
         /**
          * AnswerHanding
@@ -1647,6 +1653,12 @@ export type components = {
             pid: number;
             /** Age S */
             age_s: number;
+            /**
+             * Started At
+             * @description when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second for a run of an earlier release); empty when no marker holds it
+             * @default
+             */
+            started_at?: string;
         };
         /**
          * Info
@@ -1701,7 +1713,10 @@ export type components = {
          *     `Stop.value` (or a Python task's completed/error).
          */
         JournalRow: {
-            /** Ts */
+            /**
+             * Ts
+             * @description when the attempt ended, ISO 8601, to the millisecond (to the second in a row of an earlier release)
+             */
             ts: string;
             /**
              * Run Id
@@ -1893,6 +1908,8 @@ export type components = {
              * @default
              */
             resumed_from?: string;
+            /** @description of a Python task whose function raised: the exception's class and message, and the last line of the function's body it passed through, in the function's source file as its kind's definition names it (`Raised`); null for any other attempt, and in a row of a release before it was recorded */
+            raised?: components["schemas"]["Raised"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -2406,7 +2423,7 @@ export type components = {
         PlanNode: {
             /**
              * Ts
-             * @description when it was queued (absent for a node rebuilt from the journal)
+             * @description when it was queued, to the millisecond (to the second in a row of an earlier release); absent for a node rebuilt from the journal
              * @default
              */
             ts?: string;
@@ -2487,6 +2504,11 @@ export type components = {
              */
             base_kind?: string;
             /**
+             * Max Concurrent
+             * @description its kind's own cap of tasks running at once (`[tasks.<kind>] max_concurrent`), as the queue read it when it accepted the task; absent when the kind has none, and in a row of a release before it was recorded
+             */
+            max_concurrent?: number | null;
+            /**
              * State
              * @enum {string}
              */
@@ -2526,6 +2548,12 @@ export type components = {
             deferred?: string;
             /** @description the same as data; null when it was not deferred, or the run recorded no cause */
             deferred_cause?: components["schemas"]["DeferralCause"] | null;
+            /**
+             * Deferred At
+             * @description when the queue deferred it (`deferred.jsonl`), ISO 8601; empty when it was not
+             * @default
+             */
+            deferred_at?: string;
             /**
              * Cancelled
              * @description why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not
@@ -2757,6 +2785,33 @@ export type components = {
             pct?: number | null;
             /** Resets At */
             resets_at?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * Raised
+         * @description The exception a Python task's function raised in one attempt: its class (`type`, with
+         *     its module unless a builtin) and message, and the last line of the function's own body
+         *     the exception passed through (`file`, `line`): the line that raised it, or the call that
+         *     led to the line that did. `file` is the function's source file as its kind's definition
+         *     names it (relative to the run's working directory when under it); empty, with `line`
+         *     None, when no frame of the function is known (a function without source).
+         */
+        Raised: {
+            /** Type */
+            type: string;
+            /**
+             * Message
+             * @default
+             */
+            message?: string;
+            /**
+             * File
+             * @default
+             */
+            file?: string;
+            /** Line */
+            line?: number | null;
         } & {
             [key: string]: unknown;
         };

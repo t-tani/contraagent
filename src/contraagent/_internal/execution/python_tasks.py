@@ -38,6 +38,7 @@ import json
 import logging
 import secrets
 import time
+import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -48,6 +49,7 @@ from contraagent._internal.contracts.contract import check_input, record_contrac
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope, enriched
 from contraagent._internal.dispatch.python_task import InvalidInput
 from contraagent._internal.dispatch.queue import RunnerConfig, TaskRunner
+from contraagent._internal.dispatch.records import Raised
 from contraagent._internal.dispatch.task import (
     STOP_COMPLETED,
     STOP_ERROR,
@@ -69,6 +71,27 @@ from contraagent._internal.runs import failures, layout
 from contraagent._internal.runs.files import write_document
 
 _logger = logging.getLogger(__name__)
+
+#: The implementation's source: the frames of a Python task's call before its function's own.
+_INTERNAL = Path(__file__).resolve().parents[1]
+
+
+def raised(exc: BaseException) -> Raised:
+    """What a Python task's function raised (`Raised`): the exception's class and message, and
+    the last line of the function's body the exception passed through. The function's frame
+    is the first of the traceback outside the implementation, whose call runs it; its file is shown
+    as the kind's definition shows it: relative to the working directory when under it."""
+    frames = [(frame.f_code, line) for frame, line in traceback.walk_tb(exc.__traceback__)]
+    own = next((code for code, _ in frames if not Path(code.co_filename).resolve().is_relative_to(_INTERNAL)), None)
+    cls = type(exc)
+    name = cls.__qualname__ if cls.__module__ == "builtins" else f"{cls.__module__}.{cls.__qualname__}"
+    if own is None:
+        return Raised(type=name, message=str(exc)[:300])
+    file = Path(own.co_filename).resolve()
+    with contextlib.suppress(ValueError):
+        file = file.relative_to(Path.cwd().resolve())
+    line = [line for code, line in frames if code is own][-1]
+    return Raised(type=name, message=str(exc)[:300], file=file.as_posix(), line=line)
 
 
 @dataclass(frozen=True)
@@ -274,6 +297,7 @@ class PythonTaskRunner:
         t0 = time.monotonic()
         reason = ""
         error: Exception | None = None
+        how: Raised | None = None
         written = Written()
         payload = task.payload
         context = TaskContext(
@@ -298,11 +322,13 @@ class PythonTaskRunner:
         except InvalidInput as exc:  # an argument off its annotation, or an input file changed: no retry
             stop, reason = STOP_INVALID_INPUT, f"invalid input: {exc}"[:300]
         except Exception as exc:  # a Python task's failure is its result
-            stop, error = STOP_ERROR, exc
+            stop, error, how = STOP_ERROR, exc, raised(exc)
             reason = f"{type(exc).__name__}: {exc}"[:300]
         ok = stop in (STOP_COMPLETED, STOP_PARTIAL)
         refused = stop == STOP_INVALID_INPUT  # as for an input that fails its contract: no round
-        result = TaskResult(task=task, ok=ok, stop=stop, wall_s=time.monotonic() - t0, reason=reason, rounds=0 if refused else None)
+        result = TaskResult(
+            task=task, ok=ok, stop=stop, wall_s=time.monotonic() - t0, reason=reason, rounds=0 if refused else None, raised=how
+        )
         retry = error is not None and isinstance(error, retry_on)
         if self._recorder is not None:
             self._recorder.record_python(task, result, outs, retry, written)

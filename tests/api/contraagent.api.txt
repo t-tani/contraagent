@@ -532,6 +532,13 @@ class PythonTask[**P, Out]
 class QuotaRule(Protocol)
     def __call__(self, credential: str, reading: QuotaReading, /) -> str | tuple[str, datetime] | None
 
+class Raised(RecordModel)
+    file: str = ''
+    line: int | None = None
+    message: str = ''
+    model_config: ConfigDict = ConfigDict(extra='allow', frozen=True)
+    type: str
+
 class RecordingError(ContraagentError)
 
 @dataclass(frozen=True)
@@ -711,6 +718,7 @@ class TaskResult
         max_corrections: int | None = None,
         played: Played | None = None,
         question: int | None = None,
+        raised: Raised | None = None,
     ) -> None
     @classmethod
     def cancelled(cls, task: Task, reason: str = '') -> TaskResult
@@ -730,6 +738,7 @@ class TaskResult
     payload: Any = None
     played: Played | None = None
     question: int | None = None
+    raised: Raised | None = None
     reason: str = ''
     replayed: bool = False
     retryable: bool = True
@@ -3428,6 +3437,7 @@ class AgentProcess(_Process)
     pid: int
     plugin: str
     role: str = Field(description="the role it runs as, from the prompt's TELEMETRY line; empty when none")
+    started_at: str = Field('', description="when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second for a run of an earlier release); empty when no marker holds it")
     unit: str
     worker: str = Field('', description="the worker that runs it (`[workers.<name>]`), whose host's processes `pid` and `children` are, as the worker last reported them; empty for this host")
 
@@ -3639,6 +3649,7 @@ class InflightPythonTask(Closed)
     kind: str
     model_config: ConfigDict = ConfigDict(extra='forbid')
     pid: int
+    started_at: str = Field('', description="when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second for a run of an earlier release); empty when no marker holds it")
     unit: str
 
 class Info(Closed)
@@ -3693,6 +3704,7 @@ class JournalRow(RecordModel)
     outside: str = ''
     played: Played | None = None
     quota: list[QuotaReading] = Field(default_factory=list)
+    raised: Raised | None = Field(None, description="of a Python task whose function raised: the exception's class and message, and the last line of the function's body it passed through, in the function's source file as its kind's definition names it (`Raised`); null for any other attempt, and in a row of a release before it was recorded")
     reason: str = Field('', description='why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel (`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it')
     replayed: bool = False
     rerun: str = ''
@@ -3706,7 +3718,7 @@ class JournalRow(RecordModel)
     signal: int | None = None
     skipped_hops: list[SkippedHop] = Field(default_factory=list)
     stop: str = Field(json_schema_extra={'enum': list(JOURNAL_STOPS)})
-    ts: str
+    ts: str = Field(description='when the attempt ended, ISO 8601, to the millisecond (to the second in a row of an earlier release)')
     unit: str = ''
     unread_events: dict[str, int] = Field(default_factory=dict)
     usage: TokenUsage | None = None
@@ -3851,6 +3863,7 @@ class PlanNode(PlanRow)
     credential: str = Field('', description='the credential its call options name (`.options(credential=)`), which every route of its kind ran it as; empty when it names none, or a run-wide override outranks it')
     cwd: str = Field('', description="the task's working directory, absolute, when its call options name one (`.options(cwd=)`); empty when they name none: the run's (`run.json` `cwd`)")
     deferred: str = Field('', description='why the queue deferred it, never launched (`deferred.jsonl`): a deadline, a resting credential; empty when it was not')
+    deferred_at: str = Field('', description='when the queue deferred it (`deferred.jsonl`), ISO 8601; empty when it was not')
     deferred_cause: DeferralCause | None = Field(None, description='the same as data; null when it was not deferred, or the run recorded no cause')
     executor: Executor = 'agent'
     flow: list[Frame] = Field(default_factory=list, description='the flow path: frames of flow code that created it, outermost first')
@@ -3861,6 +3874,7 @@ class PlanNode(PlanRow)
     key: str
     kind: str
     level: int = Field(description='depth in the dependency graph, 0 for a task that waits for nothing')
+    max_concurrent: int | None = Field(None, description="its kind's own cap of tasks running at once (`[tasks.<kind>] max_concurrent`), as the queue read it when it accepted the task; absent when the kind has none, and in a row of a release before it was recorded")
     model_config: ConfigDict = ConfigDict(extra='allow', serialize_by_alias=True)
     priority: float = Field(0.0, description="its task call's `priority`: a tie-breaker in the queue, higher first")
     rerun: str = Field('', description='why a resume ran it again although an earlier attempt of the run had finished it (its outside state changed, ...), from its last journal row; empty when no earlier attempt had')
@@ -3868,7 +3882,7 @@ class PlanNode(PlanRow)
     state: TaskState
     stop: str = ''
     def to_dict(self) -> dict[str, Any]
-    ts: str = Field('', description='when it was queued (absent for a node rebuilt from the journal)')
+    ts: str = Field('', description='when it was queued, to the millisecond (to the second in a row of an earlier release); absent for a node rebuilt from the journal')
     unit: str = ''
     wall_s: float = 0.0
 
