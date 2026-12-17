@@ -1,7 +1,8 @@
 """Call options (`AgentTask.options`, `PythonTask.options`) and cancellation: by default a task
 runs to its end whatever happens to the flow call that created it; one called with
 `.options(cancellable=True)` is cancelled (stop `cancelled`) once every flow call that
-created it or waited for it was closed."""
+created it or waited for it was closed. A call with `.options(once=True)` gives the task the
+flow created under its key for the same call."""
 
 import asyncio
 import errno
@@ -126,7 +127,7 @@ def test_options_of_a_python_task_keep_its_parameter_types_and_take_no_credentia
         ranked.options(credential="team")  # type: ignore[call-arg]
 
 
-@pytest.mark.parametrize("word", ["key", "after", "priority", "credential", "cancellable"])
+@pytest.mark.parametrize("word", ["key", "after", "priority", "credential", "cancellable", "once"])
 def test_a_call_option_given_to_the_call_names_options(word):
     with pytest.raises(TypeError, match=rf"{word}= is a call option.*probe\.options\({word}=\.\.\.\)"):
         probe("a", **{word: "x"})
@@ -140,12 +141,104 @@ def test_a_call_option_given_to_the_call_names_options(word):
         ({"after": "other"}, "probe.options(...): after takes a list of tasks"),
         ({"credential": " team"}, "probe.options(...): credential must name a [credentials.<name>]"),
         ({"cancellable": 1}, "probe.options(...): cancellable must be True or False"),
+        ({"once": "yes"}, "probe.options(...): once must be True or False"),
     ],
 )
 def test_options_are_checked_where_they_are_given(given, says):
     with pytest.raises(TypeError) as caught:
         probe.options(**given)
     assert says in str(caught.value)
+
+
+# --- once: the task of a key, created once --------------------------------------------------
+
+
+def test_a_call_with_once_gives_the_task_of_its_key_again_for_the_same_call(tmp_path):
+    """Two calls with one key and the same params, in one flow call and in another, give one
+    task: one `Pending`, one launch and one journal row; without `once` the second is `<key>~2`."""
+    agent = StubAgent({"probe": answered})
+    once = probe.options(key="order-1", once=True)
+    seen: list = []
+
+    async def again():
+        return once("q")
+
+    async def flow():
+        first = once("q")
+        second = once("q")
+        third = await asyncio.create_task(again())
+        seen.extend([first is second is third, first.key, probe.options(key="order-1")("q").key])
+        return (await first).text, (await third).text
+
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.value == ("q", "q") and seen == [True, "order-1", "order-1~2"]
+    assert [launch.key for launch in agent.launches].count("order-1") == 1
+    assert [row["key"] for row in journal(report)].count("order-1") == 1
+
+
+def test_a_call_with_once_raises_when_the_task_of_its_key_was_called_otherwise(tmp_path):
+    raised: list[str] = []
+
+    async def flow():
+        once = probe.options(key="order-1", once=True)
+        first = once("q")
+        for other in (lambda: once("r"), lambda: once.options(priority=2)("q"), lambda: once.options(after=["x"])("q")):
+            try:
+                other()
+            except ValueError as exc:
+                raised.append(str(exc))
+        return (await first).text
+
+    report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow)
+    assert report.value == "q"
+    assert [message.split(" than ")[0] for message in raised] == [
+        "task key 'order-1' is called again with other unit",
+        "task key 'order-1' is called again with other priority",
+        "task key 'order-1' is called again with other after",
+    ]
+
+
+def test_calls_with_once_give_one_task_across_a_resume(tmp_path):
+    """The resume calls the key twice again: the task is skipped, launched by neither invocation
+    again, and its journal holds the one attempt."""
+    agent = StubAgent({"probe": answered})
+
+    @python_task
+    def tally(n: int, start: int = 0) -> int:
+        return start + n
+
+    async def flow():
+        once = probe.options(key="order-1", once=True)
+        counted = tally.options(once=True)
+        values = [(await once("q")).text, (await once("q")).text, await counted(2), await counted(2, start=0)]
+        return values
+
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.value == ["q", "q", 2, 2]
+    again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
+    assert again.value == report.value and [launch.key for launch in agent.launches] == ["order-1"]
+    assert [row["key"] for row in journal(again) if row.get("stop") != "skipped"] == ["order-1", "python:tally"]
+
+
+def test_the_orders_example_launches_each_order_once_although_the_plan_gives_one_again(tmp_path):
+    """The tasks topic's orders: the plan gives `order-1` twice; the flow calls its work each
+    time, and the call with `once=True` gives the task of its key, so it launches once. The
+    resume gives the plan's rows again and launches nothing."""
+    from contraagent.docs.examples.orders import flow
+    from contraagent.testing import writes
+
+    first, second = {"id": "order-1", "part": "the parser"}, {"id": "order-2", "part": "the printer"}
+    agent = StubAgent(
+        {
+            "plan": writes({"orders": 2}, emits=[first, second, first]),
+            "work": lambda launch: {"summary": f"done: {launch.unit}"},
+        }
+    )
+    report = pipeline(tmp_path, agent).run(flow.run_orders, "request-1", run_id="r")
+    assert report.ok and report.value == {"order-1": "done: the parser", "order-2": "done: the printer"}
+    assert sorted(launch.key for launch in agent.launches) == ["plan-request-1", "work-order-1", "work-order-2"]
+    again = pipeline(tmp_path, agent).run(flow.run_orders, "request-1", run_id="r", resume=True)
+    assert again.value == report.value and len(agent.launches) == 3
 
 
 # --- cancellation ----------------------------------------------------------------------------

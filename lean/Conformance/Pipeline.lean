@@ -937,6 +937,7 @@ def refusalName : GraphRefusal → String
   | .outside => "outside"
   | .oneWriter _ => "one_writer"
   | .filledBefore _ => "filled_before"
+  | .calledOtherwise _ => "called_otherwise"
 
 /-- The running entry of the task of `id`. -/
 def runningOf (s : PipelineState) (id : String) : Option QueueEntry :=

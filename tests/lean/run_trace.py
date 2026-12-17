@@ -1397,6 +1397,7 @@ def install(rec: Recorder) -> None:
         named = [(a.key if isinstance(a, Pending) else str(a)) for a in after]
         with rec.step("call", "call", call=call.id if call is not None else None, decl=decl, unit=unit, asked=key, after=named) as step:
             assert step is not None
+            made = len(self.nodes)
             try:
                 pending = real_add(self, spec, unit=unit, key=key, after=after, **rest)
             except ValueError as exc:
@@ -1408,6 +1409,9 @@ def install(rec: Recorder) -> None:
             except BaseException:
                 step.dropped = True
                 raise
+            if len(self.nodes) == made:  # a call with once=True gave the task of its key: it changed nothing, no step
+                step.dropped = True
+                return pending
             trace.holding.know(pending.key)
             if len(trace.holding.keys) > LARGEST:  # no longer noted: the run is not played
                 trace.outside.append(TOO_LARGE)
