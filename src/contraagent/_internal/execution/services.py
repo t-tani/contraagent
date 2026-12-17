@@ -11,7 +11,13 @@ service while it runs:
   before the task's first attempt; a task that claims it while it starts waits for
   that start. How many tasks hold the name at once is its claim capacity, as for any
   claim: they all share the one service;
-* the service runs until the run ends;
+* the service runs until the run ends, or until a Python task restarts it
+  (`restart_service`, `Services.restart`): the service stops when it is up, with the cause
+  `restart`, and starts again at once, in this process and for that task, whether its last
+  start raised or not; the restart gives its new address. A start that raises then leaves
+  it down and resting, as any start that raises does, and the restart raises
+  `ServiceFailed`. A name that stands for no service raises KeyError, and a run that is
+  ending raises `ServiceFailed`, both before anything stops;
 * a start that raises fails the task that started it and every task that claims the
   name after it, each with stop `launch_failed` and the start's exception as its
   reason; the run goes on. With a cool-off (`Services(cooloff_s=)`), the first task
@@ -26,7 +32,8 @@ service while it runs:
 
 A task reaches a service by its address, what the context manager gives (a string, or
 None for a service with nothing to reach): an agent task in its environment
-(`envvars.service(name)`), a Python task by `service_address(name)`. `services.jsonl`
+(`envvars.service(name)`), a Python task by `service_address(name)`, each the address its
+service had as the task started holding it, or went on after a question. `services.jsonl`
 records each start and stop (`ServiceEvent`).
 
 Only a task that really runs holds its services: a Python task whose function runs, an
@@ -50,6 +57,7 @@ from contraagent._internal.backends import live_processes
 from contraagent._internal.dispatch.queue import RunnerConfig, TaskRunner, claim_entry
 from contraagent._internal.dispatch.records import ServiceEvent, ServiceStopCause
 from contraagent._internal.dispatch.task import Deferral, Task, TaskResult
+from contraagent._internal.errors import ContraagentError
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import failures, layout
 from contraagent._internal.runs.files import append_lines
@@ -73,13 +81,18 @@ class Service(Protocol):
     def __call__(self, name: str, /) -> AbstractContextManager[str | None]: ...
 
 
-class ServiceFailed(Exception):
-    """A service a task claims could not start for it; the message says which and why."""
+class ServiceFailed(ContraagentError):
+    """A service could not start: for a task that claims its name, which then fails
+    `launch_failed`, or for a restart (`restart_service`). The message says which service and
+    why: the exception its start raised, now or before while it rests, or that the run is
+    ending."""
 
 
 _addresses: ContextVar[Mapping[str, str | None] | None] = ContextVar("contraagent_service_addresses", default=None)
 #: The claim names of the task running here, beside the addresses of its services.
 _claims: ContextVar[tuple[str, ...]] = ContextVar("contraagent_service_claims", default=())
+#: The services of the run of the task running here, and the task's key, for `restart_service`.
+_owner: ContextVar[tuple[Services, str] | None] = ContextVar("contraagent_service_owner", default=None)
 _POINTER = "(contraagent docs tasks, Services)"
 
 
@@ -103,6 +116,30 @@ def service_address(name: str) -> str | None:
         )
     claimed = ", ".join(sorted(held)) or "none"
     raise KeyError(f"service_address({name!r}): the running task claims no service of that name (its services: {claimed}) {_POINTER}")
+
+
+def restart_service(name: str) -> str | None:
+    """Restart the service claim name `name` stands for, in a Python task of the run, and give
+    its address, what its start gave this time (None when it gives none). The service stops
+    when it is up, then starts again, in the run's own process, for this task, whatever its
+    last start did; `services.jsonl` records the stop, with the cause `restart`, and the start.
+    It blocks until the start ended. Called on the thread the task runs on.
+
+    The task need not claim `name`, and should not: a task that asks for the restart holds its
+    claim while it waits for the answer. A task that holds the service as it restarts keeps
+    the address it was given; a task that starts holding it after, and an agent task that goes
+    on after a question, is given the new one.
+
+    `ServiceFailed` when the start raises: the service is then down and rests, as after any
+    start that raises, so a task that claims the name fails until the cool-off has passed,
+    and a later restart tries again. `ServiceFailed` too while the run is ending, and nothing
+    stops. KeyError when no task is running here, as in flow code, and when the pipeline
+    defines no service of that name; the message says which."""
+    owner = _owner.get()
+    if owner is None:
+        raise KeyError(f"restart_service({name!r}): no task is running here; call it in a Python task of the run {_POINTER}")
+    services, key = owner
+    return services.restart(name, key)
 
 
 def service_environment() -> dict[str, str]:
@@ -185,7 +222,7 @@ class Services:
         start."""
         names = self.names(task)
         if not names or self._plays(task):
-            with _running(task, {}):
+            with _running(self, task, {}):
                 yield
             return
         clashes = env_clashes(names)
@@ -201,11 +238,31 @@ class Services:
                 self._release(name)
             raise
         try:
-            with _running(task, addresses):
+            with _running(self, task, addresses):
                 yield
         finally:
             for name in addresses:
                 self._release(name)
+
+    def restart(self, name: str, key: str) -> str | None:
+        """Restart the service of claim name `name` for the task of `key` (`restart_service`):
+        stop it when it is up, with the cause `restart`, then start it, whether it rests after a
+        start that raised or not; its new address. `ServiceFailed` when the start raises (the
+        service then rests) or the run is ending (nothing stops); KeyError when `name` stands
+        for no service."""
+        if claim_entry(self._services, name) is None:
+            raise KeyError(
+                f"restart_service({name!r}): the pipeline defines no service of that name: give one in "
+                f"Pipeline(services={{{name!r}: ...}}) {_POINTER}"
+            )
+        state = self._state(name)
+        with state.lock:
+            if self._closed or live_processes.launches_refused():
+                raise ServiceFailed(f"service {name!r} did not start: the run is ending")
+            self._stop(name, state, "restart")
+            state.failed = ""
+            self._start(name, state, key)
+            return state.address
 
     def close(self, cause: ServiceStopCause = "run_end") -> None:
         """Stop every service still up, the last started first; no service starts after."""
@@ -242,11 +299,11 @@ class Services:
             if self._closed or live_processes.launches_refused():
                 raise ServiceFailed(f"service {name!r} did not start: the run is ending")
             if state.context is None:
-                self._start(name, state, task)
+                self._start(name, state, task.key)
             state.holders += 1
             return state.address
 
-    def _start(self, name: str, state: _State, task: Task) -> None:
+    def _start(self, name: str, state: _State, key: str) -> None:
         t0 = time.monotonic()
         try:
             context = state.service(name)
@@ -258,15 +315,15 @@ class Services:
             error = f"{type(exc).__name__}: {exc}"
             state.failed = f"service {name!r} did not start: {error}"[:300]
             state.failed_at = time.monotonic()
-            self._record(ServiceEvent(ts=now_iso(), event="start", name=name, key=task.key, error=error, wall_s=_since(t0)))
+            self._record(ServiceEvent(ts=now_iso(), event="start", name=name, key=key, error=error, wall_s=_since(t0)))
             self._log(f"[service] {state.failed}", True)
             raise ServiceFailed(state.failed) from exc
         state.context, state.address = context, address
         with self._lock:
             self._starts += 1
             state.started = self._starts
-        self._record(ServiceEvent(ts=now_iso(), event="start", name=name, key=task.key, address=address, wall_s=_since(t0)))
-        self._log(f"[service] {name} started for {task.key}" + (f" at {address}" if address else ""), False)
+        self._record(ServiceEvent(ts=now_iso(), event="start", name=name, key=key, address=address, wall_s=_since(t0)))
+        self._log(f"[service] {name} started for {key}" + (f" at {address}" if address else ""), False)
 
     def _release(self, name: str) -> None:
         state = self._state(name)
@@ -297,12 +354,15 @@ class Services:
 
 
 @contextmanager
-def _running(task: Task, addresses: Mapping[str, str | None]) -> Generator[None]:
-    """`task` runs here, holding the services of `addresses` (`service_address`)."""
+def _running(services: Services, task: Task, addresses: Mapping[str, str | None]) -> Generator[None]:
+    """`task` runs here, holding the services of `addresses` (`service_address`), in the run
+    whose services are `services` (`restart_service`)."""
     held, claims = _addresses.set(addresses), _claims.set(tuple(task.claims))
+    owner = _owner.set((services, task.key))
     try:
         yield
     finally:
+        _owner.reset(owner)
         _claims.reset(claims)
         _addresses.reset(held)
 

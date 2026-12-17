@@ -510,9 +510,9 @@ class TimeBoxRecord(RecordModel):
 
 # --- service -----------------------------------------------------------------
 
-#: Why a service stopped: the run ended (`run_end`), or the run was stopped by a signal
-#: (`interrupted`).
-ServiceStopCause = Literal["run_end", "interrupted"]
+#: Why a service stopped: the run ended (`run_end`), the run was stopped by a signal
+#: (`interrupted`), or a Python task restarted it (`restart`), which starts it again.
+ServiceStopCause = Literal["run_end", "interrupted", "restart"]
 
 
 class ServiceEvent(RecordModel):
@@ -525,7 +525,7 @@ class ServiceEvent(RecordModel):
     ts: str = Field(description="when the start or the stop ended (UTC ISO 8601)")
     event: Literal["start", "stop"]
     name: str = Field(description="the claim name the service stands for")
-    key: str | None = Field(default=None, description="`start`: the task whose claim started it")
+    key: str | None = Field(default=None, description="`start`: the task whose claim started it, or the Python task that restarted it")
     address: str | None = Field(default=None, description="`start`: what the service gave its tasks to reach it; null for none")
     cause: ServiceStopCause | None = Field(default=None, description="`stop`: why it stopped")
     error: str | None = Field(

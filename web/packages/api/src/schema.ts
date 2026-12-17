@@ -3047,7 +3047,7 @@ export type components = {
              * Stop Cause
              * @description why it stopped; null while it is up
              */
-            stop_cause?: ("run_end" | "interrupted") | null;
+            stop_cause?: ("run_end" | "interrupted" | "restart") | null;
             /**
              * Stop Error
              * @description the exception its stop raised; empty when the stop went well

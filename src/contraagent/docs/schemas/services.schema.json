@@ -32,7 +32,7 @@
         }
       ],
       "default": null,
-      "description": "`start`: the task whose claim started it",
+      "description": "`start`: the task whose claim started it, or the Python task that restarted it",
       "title": "Key"
     },
     "address": {
@@ -53,7 +53,8 @@
         {
           "enum": [
             "run_end",
-            "interrupted"
+            "interrupted",
+            "restart"
           ],
           "type": "string"
         },

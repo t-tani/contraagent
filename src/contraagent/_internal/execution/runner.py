@@ -195,6 +195,19 @@ class _Kept:
     snapshots: list[tuple[Any, Any]] = field(default_factory=list)
 
 
+def _with_services(paused: Paused) -> Paused:
+    """`paused`, its answer round given the address of each service its task holds as the
+    round starts (`service_environment`): a restart while the task waited gave a new one."""
+    held = service_environment()
+    if not held:
+        return paused
+    return replace(
+        paused,
+        launch=replace(paused.launch, env={**paused.launch.env, **held}),
+        session=replace(paused.session, env={**paused.session.env, **held}),
+    )
+
+
 @dataclass(frozen=True)
 class _Session:
     """A session kept for its answer round (`_Kept.session`)."""
@@ -1367,12 +1380,13 @@ class AgentRunner:
         round, resumed with `prompt` (`_launch_on`). A launch whose agent ended its turn while the
         task's life held a question whose answer no session was handed, but for those in `given`
         (`_unanswered`), keeps its session for its answer round (`_keep_session`)."""
-        if session is None:
+        paused = _with_services(session.paused) if session is not None else None
+        if session is None or paused is None:
             backend = self.backend_for_route(task, route)
             launch, told = self._noticed(task, self.launch(task, route, backend, credential))
             launch = self._emitting(task, launch)
         else:
-            backend, launch, told = session.backend, session.paused.launch, session.told
+            backend, launch, told = session.backend, paused.launch, session.told
         asks = self._asks(launch)
         contracts = self.adapter.output_contracts(task)
         # With declared outputs the launch is resumed until every one holds,
@@ -1390,7 +1404,7 @@ class AgentRunner:
                 told=told,
                 cost_words=cost_words,
                 asked=(lambda: self._unanswered(launch, given)) if asks else None,
-                going_on=session.paused if session is not None else None,
+                going_on=paused,
                 prompt=prompt,
             )
         except NotReserved:

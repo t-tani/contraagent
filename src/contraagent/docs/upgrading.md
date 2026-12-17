@@ -105,10 +105,16 @@ the run, so install 0.15 there too.
 A launch now ends only once no process of its process group is alive, on this host
 and on a worker. A command that the coding agent left running, such as a server it
 started for a test, is stopped as the launch ends (SIGTERM, then SIGKILL after 5
-seconds). On Linux a process that left the group is stopped too. A task that relied on
-such a process after its launch starts it itself. A resume stops the processes that
-the earlier invocation's agents left before it starts a task, and fails, naming the
-process groups, when a kill does not end them.
+seconds). On Linux a process that left the group is stopped too, also one started in a
+session of its own. A task that relied on such a process after its launch starts it
+itself. A resume stops the processes that the earlier invocation's agents left before it
+starts a task, and fails, naming the process groups, when a kill does not end them.
+
+A helper that later attempts and other tasks use becomes a
+[service](tasks.md#a-helper-that-outlives-each-launch-restarted-on-request). The run
+starts it in its own process and stops it as the run ends. A task that finds it broken
+asks flow code to restart it, and a Python task restarts it with
+`contraagent.restart_service(name)`.
 
 ## Cancelled and failed tasks in flow code
 

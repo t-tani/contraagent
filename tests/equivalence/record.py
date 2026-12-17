@@ -118,6 +118,7 @@ FLOWS = [
     Flow("race", "flow", "fastest", {"problem": "the cache is never cleared"}, scenario="serial"),
     Flow("partial", "flow", "topics", {"names": UNITS}),
     Flow("preserve", "flow", "reports", {"units": {"q3": ["Revenue", "Costs"]}}),
+    Flow("restart", "flow", "build_all", {"units": UNITS}),
     Flow("retries", "flow", "topics", {"names": UNITS}),
     Flow("review", "flow", "docs", {"units": UNITS}),
     Flow("review", "flow", "docs", {"units": UNITS}, scenario="approve"),

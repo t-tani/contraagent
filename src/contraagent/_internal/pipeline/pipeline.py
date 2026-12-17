@@ -1186,7 +1186,8 @@ class Pipeline:
         `claim_capacity` takes them. The first task that claims the name starts it, before
         its first attempt; every task that claims it shares it while it runs, as many at
         once as the name's claim capacity lets; and it runs until the run ends, a run
-        that raises or is interrupted included. A task reaches it by its address: an agent
+        that raises or is interrupted included, in this process, not in a launch. A Python
+        task restarts it with `contraagent.restart_service(name)`. A task reaches it by its address: an agent
         task in its environment (`CONTRAAGENT_SERVICE_<NAME>`), a Python task by
         `contraagent.service_address(name)`. A start that raises fails each task that
         claims the name, with stop `launch_failed`, for the rest of the run, or, with
