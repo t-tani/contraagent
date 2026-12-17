@@ -672,8 +672,10 @@ class Run:
         given = previous.get("first_started_at") if parse_iso(previous.get("first_started_at")) else first_started_at
         kept = parse_iso(given)
         first = str(given) if kept is not None else started
-        # When the run's first invocation began, as `time.time()` reads it (`run.json` `first_started_at`).
+        # When the run's first invocation began, as `time.time()` reads it, and as `run.json`
+        # `first_started_at` writes it.
         self._first_started: float = kept.timestamp() if kept is not None else clock
+        self.first_started_at: str = first
         write_document(
             self.dir / layout.RUN_INFO,
             json.dumps(

@@ -135,6 +135,15 @@ An agent task is partial when the runner stopped its launch for its time and wha
 it wrote passes its checks: `agent_task(partial_on=["timeout", "stalled"])`, in
 [Contracts](contracts.md#a-launch-stopped-for-its-time).
 
+### Milestones
+
+A Python task names the phases of its own work with `contraagent.milestone(name,
+facts)`: `facts` is a JSON object of what holds at that point. A milestone writes
+nothing to the run. `contraagent.testing.RunSteps` notes it as a run step, so a test
+that replays a run on a model of its own aligns the model with the task's phases
+([Testing](testing.md#test-the-steps-of-a-run)). Each attempt reaches its milestones
+from the first: a retry does, and so does a resume that runs the task again.
+
 ## The flow
 
 A flow is a function, with no decorator. A flow that gives a task another task's

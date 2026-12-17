@@ -51,6 +51,7 @@ from typing import Any, NamedTuple
 
 from pydantic import BaseModel
 
+from contraagent._internal.dispatch import steps
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.routing.config import PipelineConfig
 from contraagent._internal.runs import emitted as emitted_log
@@ -302,6 +303,31 @@ def emitted() -> list[Any]:
     model = task.emits
     told = log.told()
     return [model.model_validate_json(json.dumps(row.row, ensure_ascii=False)) for row in told]
+
+
+def milestone(name: str, facts: Mapping[str, Any] | None = None) -> None:
+    """Mark that the Python task whose function runs reached the milestone `name`, a point of its
+    work, with `facts`, a JSON object (a dict) of what it holds there. It writes nothing to the
+    run: `contraagent.testing.RunSteps` notes it as a run step (`milestone`) among the run's other
+    steps, in the order they came, with the task's key and attempt and, of a kind that emits rows,
+    how many rows the task's current life held as it was reached, so that a test can align a model
+    of the task's work with what the run did. Each attempt reaches its own milestones: a fresh
+    attempt (`retry_on`) reaches them again under its number, and so does the task's attempt in a
+    resume that runs it again, from attempt 0; a task that a resume skips, or that a replay or a
+    stub run plays, reaches none. ValueError for an empty name, TypeError for facts that are not a
+    JSON object, NoCurrentRun outside a Python task of a run (flow code included)."""
+    run_dir, task, log = _current_task("milestone")
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"{task.key}: contraagent.milestone: a milestone has a name, not {name!r}")
+    if facts is not None and not isinstance(facts, Mapping):
+        raise TypeError(f"{task.key}: contraagent.milestone({name!r}): its facts are a JSON object (a dict), not {type(facts).__name__}")
+    held = json.loads(_json(dict(facts or {}), f"{task.key}: contraagent.milestone({name!r}): its facts"))
+    try:
+        count = len(log.told()) if task.emits is not None else None
+    except OSError:  # the rows it emitted cannot be read: its place among them is not known
+        count = None
+    with steps.noted("milestone", run_dir=run_dir, task=task, name=name, facts=held, emitted=count):
+        pass
 
 
 def notices() -> Iterator[str]:

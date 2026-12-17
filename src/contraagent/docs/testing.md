@@ -446,10 +446,21 @@ A pipeline whose flow has a specification of its own, such as a model in Lean of
 its flow does with each result, checks a run against it by replaying the run's steps
 on the model and comparing what each wrote. `contraagent.testing.RunSteps` notes those
 steps while a run runs. Each `RunStep` is one thing flow code observed, with what the
-run answered: a resume, a task call, a notice, a cancel and whether it holds, a
-deadline and its time, a row or a result the run gave flow code, an item of an
-`Arrivals`, and the end of an invocation, cut or not. The steps come in the order flow
-code saw them, those of a resume and of a run that resumes from another included.
+run answered: the start of a run or a resume, a task call and its params, a notice or
+an answer to a question, a cancel and whether it holds, a deadline and its time, a row,
+a question or a result the run gave flow code, with its value or its output, an item of
+an `Arrivals`, and the end of an invocation, cut or not. The steps come in the order flow
+code saw them, those of a resume and of a run that resumes from another included. The
+first step of each invocation names the run's first start and the config file it runs
+with, by its path and a digest of its tables, so a replay tells two runs apart without
+the file. A replay needs only the steps, not the run's files.
+
+A Python task marks the phases of its own work with `contraagent.milestone(name,
+facts)`. Each milestone is a step too, noted as the task's function reaches it, among
+the steps of flow code, with the task's attempt and, for a kind that emits rows, how
+many rows its life held then. A test aligns a model of the task's work with what the
+run did by them: each attempt reaches its milestones from the first, after a retry and
+after a resume that runs the task again, and a task the resume skips reaches none.
 
 A reader of the pipeline's own files (`StepReader`) runs after each step, before the run
 goes on, and the step holds what it read under the reader's name (`step.read`). A

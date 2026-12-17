@@ -1109,6 +1109,8 @@ def log(name: str, row: Mapping[str, Any] | BaseModel) -> None
 
 def max_passes(n: int, /) -> Callable[[F], F]
 
+def milestone(name: str, facts: Mapping[str, Any] | None = None) -> None
+
 def notices() -> Iterator[str]
 
 def pipeline_table(name: str) -> dict[str, Any]
@@ -4464,16 +4466,25 @@ class RunStep(BaseModel)
     after: tuple[str, ...] = ()
     arrivals: int | None = None
     attempt: int | None = None
+    config_path: str | None = None
+    config_sha256: str | None = None
     cut: bool | None = None
+    emitted: int | None = None
     error: str | None = None
+    facts: dict[str, Any] | None = None
+    first_started_at: str | None = None
     flow_call: str | None = None
     item: dict[str, Any] | None = None
     key: str | None = None
     kind: str | None = None
+    milestone: str | None = None
     model_config: ConfigDict = ConfigDict(frozen=True, extra='forbid')
     notice_id: str | None = None
     ok: bool | None = None
+    output: Any = None
+    params: dict[str, Any] | None = None
     place: int | None = None
+    question: int | None = None
     read: dict[str, Any] = Field(default_factory=dict)
     reason: str | None = None
     recorded: bool | None = None
@@ -4481,12 +4492,13 @@ class RunStep(BaseModel)
     row: int | None = None
     run_id: str
     seconds: float | None = None
-    step: Literal['resume', 'call', 'notify', 'cancel', 'deadline', 'give', 'arrival', 'end']
+    step: Literal['start', 'resume', 'call', 'notify', 'cancel', 'deadline', 'give', 'arrival', 'milestone', 'end']
     stop: str | None = None
     text: str | None = None
     time: str | None = None
     unfinished: tuple[str, ...] = ()
     unit: str | None = None
+    value: Any = None
 
 class RunSteps
     def __init__(

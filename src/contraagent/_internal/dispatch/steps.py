@@ -24,10 +24,17 @@ The points, and where the code makes them, in the words of `lean/Contraagent/Pip
     deadline    a deadline flow code makes (`FlowDriver.deadline`): `driver`, `seconds`; its
                 answer the `Deadline`
     give        the driver gives flow code its next row or result (`FlowDriver._give_next`):
-                `driver`, `key`, `row` (the row's number, or None), `result` (the result, or None)
+                `driver`, `key`, `row` (the row's number, or None), `result` (the result, or None);
+                or a question of a running task (`FlowDriver._raise_asks`), with `question` (its
+                number) besides
     arrival     flow code asks an `Arrivals` for its next item (`FlowDriver._next_arrival`,
                 `nextArrival`): `driver`, `made`; its answer the driver's: the item's source, a
                 future to wait on, or None at its end
+    answer      flow code answers a question (`FlowDriver._answer_question`, `answer`): `driver`,
+                `key`, `number`, `value` (the answer flow code gave)
+    milestone   a Python task's function reaches a milestone (`contraagent.milestone`): `run_dir`,
+                `task` (the task's `TaskContext`), `name`, `facts`, `emitted` (the rows its life held
+                then, or None for a kind that emits none); no step of the description
     stop        the run begins to stop (`_Wiring.stop`), once: `wiring`
 
 Only the standard library: the code of every layer above this one makes its steps here.
