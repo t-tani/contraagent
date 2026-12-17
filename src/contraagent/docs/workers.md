@@ -72,6 +72,14 @@ directory, writes only its output and connects only to its route's names. A work
 a path of the worker's `read` or `offer`, or a path under one, and no other. The worker checks
 each path again with its links resolved, and a launch whose path is not on the worker's host,
 or leads outside its `read` and `offer`, fails with the reason.
+
+A socket under a path a launch is shown lets the launch connect to the process outside that
+listens there, which could then act for it. Before each launch, the worker looks for a socket
+under each path of the host the kind shows, by `read` or `mount`, and under each path of its
+own `read`, and the launch fails with the socket's path when it finds one. A socket made
+there later, while the launch runs, is not looked for, and the launch can reach it: show
+only paths whose content does not change while launches run, such as an installed library
+or a dataset, never a directory where programs keep their sockets.
 `examples/reference/pipeline.toml` shows each key.
 
 `contraagent check`, and the run's start, refuse a kind with a confinement:

@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -322,6 +323,44 @@ def kind_paths(confinement: Confinement, worker: Worker) -> tuple[tuple[HostPath
     return tuple(dict.fromkeys((*shown, *(source for _, source in placed)))), placed
 
 
+def socket_under(paths: Sequence[str]) -> tuple[str, str] | None:
+    """The first socket under one of `paths` (paths of the worker's host a launch is shown, each a
+    file or a directory), with the path it is under; None when there is none. A shown socket
+    lets a launch connect to the process outside that listens there, which could then act for
+    it. The search follows no symbolic link: the link's target is shown only when a path of
+    `paths` holds it, and is searched there. A directory the worker cannot read is passed over,
+    as the launch, of the same user, cannot read it either."""
+
+    def walk(top: str) -> str | None:
+        pending = [top]
+        while pending:
+            try:
+                with os.scandir(pending.pop()) as entries:
+                    listed = list(entries)
+            except OSError:
+                continue
+            for entry in listed:
+                try:
+                    if stat.S_ISSOCK(entry.stat(follow_symlinks=False).st_mode):
+                        return entry.path
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                except OSError:
+                    continue
+        return None
+
+    for path in paths:
+        try:
+            mode = os.lstat(path).st_mode
+        except OSError:
+            continue
+        if stat.S_ISSOCK(mode):
+            return path, path
+        if stat.S_ISDIR(mode) and (found := walk(path)) is not None:
+            return found, path
+    return None
+
+
 #: The variables of a credential that name a file of the worker's host (a key file): a confined
 #: launch gets a copy of the file in its state directory.
 CREDENTIAL_FILES = ("GOOGLE_APPLICATION_CREDENTIALS",)
@@ -384,6 +423,12 @@ def confine(
     if isinstance(kind, str):
         return kind
     kind_read, mounts = kind
+    socket = socket_under([*(render_path(p) for p in kind_read), *(os.path.realpath(r) for r in worker.read)])
+    if socket is not None:
+        return (
+            f"{socket[0]} is a socket under {socket[1]}, which the launch is shown: the launch could connect to the "
+            "process outside its confinement that listens there; show a path that holds no socket"
+        )
     try:  # a plan mounts at these: each is a directory of the copy, made through no link
         for at, _ in mounts:
             beneath.make_dirs(place, "/".join(at))

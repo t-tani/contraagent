@@ -2190,9 +2190,14 @@ hypothesis of the theorems that need it (`Contraagent/Remote/Confine/Assumptions
    live tests support it.
 2. What the canary measured is what the launch's child sees, since the canary starts the way a
    launch starts (`MeasuredAsSeen`).
-3. No process outside the confinement acts for the launch (`NoOutsideActs`). A plan mounts no
-   socket but the egress's and passes no descriptor but 0, 1 and 2 (`Plan.only_egress`), which is
-   proved; what remains is the egress itself and what runs behind a name the confinement lists.
+3. No process outside the confinement acts for the launch (`NoOutsideActs`). A plan makes no
+   socket mount but the directory of the launch's sockets and passes no descriptor but 0, 1 and
+   2 (`Plan.only_egress`), which is proved; what remains is the egress itself, what runs behind
+   a name the confinement lists, and a socket under a path of the host a launch is shown (its
+   kind's `read` and mounts, the worker's `read`), whose process outside could act for the
+   launch. The worker refuses a launch when it finds such a socket before the launch
+   (`confined.socket_under`, tested, not proved), but a socket made there while the launch runs
+   is reachable, so a kind shows only paths whose content does not change.
 4. The egress resolves names and tells the host's own addresses right (`EgressResolves`). Its
    decision is proved; domain fronting, data sent through DNS or through a listed API, and what a
    listed service does are not described.

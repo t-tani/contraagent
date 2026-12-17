@@ -286,6 +286,10 @@ A confinement does not promise the rest:
 - A launch sees the names of the directories above each path it is shown and, in
   `/proc/self/mountinfo`, the device and the directory of the worker's file system that each
   of its mounts comes from.
+- A socket under a path a launch is shown lets the launch connect to the process outside
+  that listens there. The worker refuses a launch when it finds a socket under a path of the
+  host the kind shows or under the worker's `read`, but a socket made there while the launch
+  runs is reachable. Show only paths whose content does not change while launches run.
 
 ## What a run records
 

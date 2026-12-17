@@ -42,7 +42,9 @@ settings of user namespaces, why the canary gave no outcome), on which nothing i
 pid the canary signals from inside, which the worker picks so that no process inside has it;
 which of the coding agent's install paths a worker mounts when one lies in another or in a
 system directory; how the worker resolves the paths of its host a kind shows and checks them
-again against its `read` and `offer` (`confined.kind_paths`); the records a run keeps (`workers.jsonl`, `launches.jsonl`); the words
+again against its `read` and `offer` (`confined.kind_paths`), and refuses a launch when a socket lies under
+one of them or under the worker's `read` (`confined.socket_under`); the records a run keeps
+(`workers.jsonl`, `launches.jsonl`); the words
 of a refusal; and how a backend reads a login file (`parse`, an argument of `settleLogin`), and
 the lock and the replacing of the file that make a write-back one step.
 -/

@@ -397,6 +397,58 @@ def test_a_worker_refuses_a_host_path_it_does_not_have_or_offer_its_links_resolv
     assert isinstance(confined.kind_paths(Confinement(read=(str(elsewhere),)), worker), str)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
+def test_a_worker_refuses_a_launch_shown_a_socket_under_a_kind_s_path_a_mount_or_its_own_read(tmp_path: Path):
+    from contraagent._internal.backends.launch import Launch
+
+    with tempfile.TemporaryDirectory(prefix="cs") as short:  # a socket's path is at most 107 bytes
+        host = Path(os.path.realpath(short))
+        for rel in ("set/deep/er", "lib", "tools", "clean/sub"):
+            (host / rel).mkdir(parents=True)
+        (host / "clean" / "sub" / "f.txt").write_text("f")
+        (host / "clean" / "link").symlink_to(host / "set")  # a link is not followed
+        listening = []
+        for rel in ("set/deep/er/a.sock", "lib/b.sock", "tools/c.sock"):
+            s = socket.socket(socket.AF_UNIX)
+            s.bind(str(host / rel))
+            listening.append(s)
+        try:
+            worker = confined.Worker(tmp_path, tmp_path / "records.json", Hello("linux", Bwrap.FOUND), bwrap.Host((), ()), "bwrap")
+            worker = dataclasses.replace(worker, offer=(str(host),))
+
+            def refused(confinement: Confinement, read: tuple[str, ...] = ()) -> str | None:
+                place = tmp_path / "w"
+                (place / "cwd").mkdir(parents=True, exist_ok=True)
+                launch = Launch(prompt="p", label="fix-a", cwd=place / "cwd", confinement=confinement)
+                made = confined.confine(
+                    dataclasses.replace(worker, read=read),
+                    "claude",
+                    launch,
+                    Needs(),
+                    place,
+                    tmp_path / "s",
+                    tmp_path / "e",
+                    tmp_path / "e.jsonl",
+                    {},
+                )
+                return made if isinstance(made, str) else None
+
+            said = refused(Confinement(read=(str(host / "set"),)))
+            assert said == (
+                f"{host / 'set/deep/er/a.sock'} is a socket under {host / 'set'}, which the launch is shown: the launch could "
+                "connect to the process outside its confinement that listens there; show a path that holds no socket"
+            )
+            assert (refused(Confinement(mount={"vendor/lib": str(host / "lib")})) or "").startswith(
+                f"{host / 'lib/b.sock'} is a socket under"
+            )
+            assert (refused(Confinement(), read=(str(host / "tools"),)) or "").startswith(f"{host / 'tools/c.sock'} is a socket under")
+            assert confined.socket_under([str(host / "clean")]) is None
+            assert confined.socket_under([str(host / "lib" / "b.sock")]) == (str(host / "lib" / "b.sock"),) * 2
+        finally:
+            for s in listening:
+                s.close()
+
+
 @needs_bwrap
 def test_a_worker_whose_canary_fails_is_refused_with_the_reason(tmp_path: Path, outside_tmp: Path):
     fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60)
