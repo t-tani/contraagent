@@ -43,7 +43,9 @@ pid the canary signals from inside, which the worker picks so that no process in
 which of the coding agent's install paths a worker mounts when one lies in another or in a
 system directory; how the worker resolves the paths of its host a kind shows and checks them
 again against its `read` and `offer` (`confined.kind_paths`), and refuses a launch when a socket lies under
-one of them or under the worker's `read` (`confined.socket_under`); the records a run keeps
+one of them or under the worker's `read` (`confined.socket_under`); which directories the
+backend names as its coding agent's add-ons and secrets, and the links in an add-on the worker
+follows to a path it offers (`confined.add_on_paths`); the records a run keeps
 (`workers.jsonl`, `launches.jsonl`); the words
 of a refusal; and how a backend reads a login file (`parse`, an argument of `settleLogin`), and
 the lock and the replacing of the file that make a write-back one step.
@@ -96,12 +98,15 @@ def Mechanism.all : List Mechanism :=
   [.mount, .landlock, .egress, .network, .pid, .userns, .seccomp, .session]
 
 /-- What a coding agent's backend gives for a confined launch (`Backend.confined(launch)`):
-the paths of its install, shown read-only; the variables it adds; and the names its route
-uses (the model's API and the login's). A backend that gives none cannot run confined. -/
+the paths of its install, shown read-only; the variables it adds; the names its route uses
+(the model's API and the login's); and the files of the worker's host that hold its secrets
+(`secrets`: its logins, its settings and config files), which no plan shows. A backend that
+gives none cannot run confined. -/
 structure Needs where
   install : List HostPath := []
   env : List (String × String) := []
   names : List String := []
+  secrets : List HostPath := []
   deriving DecidableEq, Repr
 
 /-- The variables that name a coding agent's state directories, with the folder of the
@@ -124,13 +129,17 @@ session directory under the copy (`outputs`), the files of the copy shown read-o
 directory, the directory of its sockets (`socket`), the confinement's `network`, its variables
 (the credential's, `Pipeline(env=)`'s and the run's own), its working directory under the
 copy (`workdir`), the paths of the worker's host its kind shows read-only (`kindRead`: those
-of its `read` and its mounts' paths), and its mounts (`mounts`: each a path under the copy and
-the path of the worker's host it shows there).
+of its `read` and its mounts' paths), its mounts (`mounts`: each a path under the copy and
+the path of the worker's host it shows there), and the add-ons of its coding agent that its
+kind asks for (`addOns`: the directories of the worker's host where the coding agent keeps
+them, and the paths their links lead to that the worker offers), shown read-only at their
+own path, where links of the state directory lead.
 Of the worker: the directory that holds its records and its copies (`home`), `/tmp`, `/proc`
 and `/dev` (each made new), the links at the root of its host that lead into a shared path
 (`links`: each link's path and the path it leads to), what no plan shows (`hidden`: the file
-of records and the run's working directory), its system directories, its `read` and
-`network`, and the loopback port of the relay to the egress. -/
+of records and the run's working directory, and with them the backend's `secrets`), its
+system directories, its `read` and `network`, and the loopback port of the relay to the
+egress. -/
 structure ConfineInput where
   agent : String
   copy : HostPath
@@ -150,6 +159,7 @@ structure ConfineInput where
   workerRead : List HostPath := []
   kindRead : List HostPath := []
   mounts : List (HostPath × HostPath) := []
+  addOns : List HostPath := []
   needs : Needs := {}
   network : List String := []
   workerNetwork : List String := []
@@ -234,9 +244,13 @@ def egressEnv (port : Nat) : List (String × String) :=
 namespace ConfineInput
 
 /-- The paths of the worker's host a launch sees read-only at their own path: the system's, the
-coding agent's install, the worker's `read` and its kind's. -/
+coding agent's install, the worker's `read`, its kind's, and the add-ons its kind asks for. -/
 def shared (i : ConfineInput) : List HostPath :=
-  i.system ++ i.needs.install ++ i.workerRead ++ i.kindRead
+  i.system ++ i.needs.install ++ i.workerRead ++ i.kindRead ++ i.addOns
+
+/-- The paths of the worker's host no plan shows: the hidden ones and the backend's secrets. -/
+def unshown (i : ConfineInput) : List HostPath :=
+  i.hidden ++ i.needs.secrets
 
 /-- The launch's own paths on the worker's host. -/
 def own (i : ConfineInput) : List HostPath :=
@@ -293,12 +307,13 @@ def plan (i : ConfineInput) : Plan where
   cwd := i.copy ++ i.workdir
 
 /-- The pairs of paths that must be apart: the launch's own paths, each of them and `/tmp`, each
-shared path and the worker's home, `/tmp` and every hidden path, each hidden path and the
-launch's own paths, and each mount's path under the copy and each writable directory. -/
+shared path and the worker's home, `/tmp` and every path no plan shows (`unshown`), each of
+these and the launch's own paths, and each mount's path under the copy and each writable
+directory. -/
 def pairs (i : ConfineInput) : List (HostPath × HostPath) :=
   [(i.copy, i.state), (i.copy, i.socket), (i.state, i.socket)] ++ i.own.map (fun x => (x, i.tmp)) ++
-    i.shared.flatMap (fun s => ([i.home, i.tmp] ++ i.hidden).map fun x => (s, x)) ++
-    i.hidden.flatMap (fun h => i.own.map fun x => (h, x)) ++
+    i.shared.flatMap (fun s => ([i.home, i.tmp] ++ i.unshown).map fun x => (s, x)) ++
+    i.unshown.flatMap (fun h => i.own.map fun x => (h, x)) ++
     i.mounts.flatMap (fun m => i.areas.map fun w => (i.copy ++ m.1, i.copy ++ w))
 
 /-- The pairs of paths of what a plan makes that is no path of the worker's host: each of

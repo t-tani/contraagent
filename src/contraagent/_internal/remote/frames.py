@@ -213,7 +213,11 @@ def launch_to_json(launch: Launch) -> dict[str, Any]:
             value = (
                 None
                 if value is None
-                else {**{k: list(getattr(value, k)) for k in ("read", "write", "network")}, "mount": dict(value.mount)}
+                else {
+                    **{k: list(getattr(value, k)) for k in ("read", "write", "network")},
+                    "mount": dict(value.mount),
+                    "add_ons": value.add_ons,
+                }
             )
         out[f.name] = value
     return out
@@ -246,7 +250,7 @@ def launch_from_json(data: dict[str, Any]) -> Launch:
 
 def _confinement(value: dict[str, Any]) -> Confinement:
     lists = {k: tuple(value.get(k, ())) for k in ("read", "write", "network")}
-    return Confinement(**lists, mount=dict(value.get("mount", {})))
+    return Confinement(**lists, mount=dict(value.get("mount", {})), add_ons=bool(value.get("add_ons", False)))
 
 
 def _credential(value: dict[str, Any]) -> Credential:

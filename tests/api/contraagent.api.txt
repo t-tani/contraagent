@@ -174,7 +174,9 @@ class Confinement
         write: tuple[str, ...] = (),
         network: tuple[str, ...] = (),
         mount: Mapping[str, str] = dict(),
+        add_ons: bool = False,
     ) -> None
+    add_ons: bool = False
     mount: Mapping[str, str] = field(default_factory=dict)
     network: tuple[str, ...] = ()
     read: tuple[str, ...] = ()
@@ -1969,11 +1971,17 @@ class Needs
         env: tuple[tuple[str, str], ...] = (),
         names: tuple[str, ...] = (),
         login: LoginStore | None = None,
+        secrets: tuple[str, ...] = (),
+        add_ons: tuple[str, ...] = (),
+        links: tuple[tuple[str, str], ...] = (),
     ) -> None
+    add_ons: tuple[str, ...] = ()
     env: tuple[tuple[str, str], ...] = ()
     install: tuple[str, ...] = ()
+    links: tuple[tuple[str, str], ...] = ()
     login: LoginStore | None = None
     names: tuple[str, ...] = ()
+    secrets: tuple[str, ...] = ()
 
 class OmpBackend(Backend)
     def __init__(

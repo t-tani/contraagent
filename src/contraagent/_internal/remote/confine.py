@@ -249,13 +249,16 @@ class ConfineInput:
     one its requests go to the run through, `REQUESTS_SOCKET`), the confinement's `network`, its
     variables (the credential's, `Pipeline(env=)`'s and the run's own), its working directory
     under the copy (`workdir`), the paths of the worker's host its kind shows read-only
-    (`kind_read`: those of its `read` and its mounts' paths), and its mounts (`mounts`: each a
-    path under the copy and the path of the worker's host it shows there). Of the worker: the
-    directory that holds its records and its copies (`home`), `/tmp`, `/proc` and `/dev` (each
-    made new), the links at the root of its host that
-    lead into a shared path (`links`: each link's path and the path it leads to), what no plan
-    shows (`hidden`: the file of records and the run's working directory), its system
-    directories, its `read` and `network`, and the loopback port of the relay to the egress."""
+    (`kind_read`: those of its `read` and its mounts' paths), its mounts (`mounts`: each a path
+    under the copy and the path of the worker's host it shows there), and the add-ons of its
+    coding agent its kind asks for (`add_ons`: the directories where the coding agent keeps them
+    and the paths their links lead to that the worker offers), shown read-only at their own
+    path, where links of the state directory lead. Of the worker: the directory that holds its
+    records and its copies (`home`), `/tmp`, `/proc` and `/dev` (each made new), the links at
+    the root of its host that lead into a shared path (`links`: each link's path and the path it
+    leads to), what no plan shows (`hidden`: the file of records and the run's working
+    directory; the backend's `Needs.secrets` join them, `unshown`), its system directories, its
+    `read` and `network`, and the loopback port of the relay to the egress."""
 
     agent: str
     copy: HostPath
@@ -275,6 +278,7 @@ class ConfineInput:
     worker_read: tuple[HostPath, ...] = ()
     kind_read: tuple[HostPath, ...] = ()
     mounts: tuple[tuple[HostPath, HostPath], ...] = ()
+    add_ons: tuple[HostPath, ...] = ()
     needs: Needs = field(default_factory=Needs)
     network: tuple[str, ...] = ()
     worker_network: tuple[str, ...] = ()
@@ -289,8 +293,14 @@ class ConfineInput:
 
     def shared(self) -> tuple[HostPath, ...]:
         """The paths of the worker's host a launch sees read-only at their own path: the system's,
-        the coding agent's install, the worker's `read` and its kind's."""
-        return (*self.system, *(host_path(p) for p in self.needs.install), *self.worker_read, *self.kind_read)
+        the coding agent's install, the worker's `read`, its kind's, and the add-ons its kind asks
+        for."""
+        return (*self.system, *(host_path(p) for p in self.needs.install), *self.worker_read, *self.kind_read, *self.add_ons)
+
+    def unshown(self) -> tuple[HostPath, ...]:
+        """The paths of the worker's host no plan shows: the hidden ones and the backend's
+        secrets."""
+        return (*self.hidden, *(host_path(p) for p in self.needs.secrets))
 
     def own(self) -> tuple[HostPath, ...]:
         """The launch's own paths on the worker's host."""
@@ -373,17 +383,18 @@ class ConfineInput:
 
     def pairs(self) -> list[tuple[HostPath, HostPath]]:
         """The pairs of paths that must be apart: the launch's own paths, each of them and
-        `/tmp`, each shared path and the worker's home, `/tmp` and every hidden path, each
-        hidden path and the launch's own paths, and each mount's path under the copy and each
-        writable directory."""
+        `/tmp`, each shared path and the worker's home, `/tmp` and every path no plan shows
+        (`unshown`), each of these and the launch's own paths, and each mount's path under the
+        copy and each writable directory."""
         own = self.own()
+        unshown = self.unshown()
         return [
             (self.copy, self.state),
             (self.copy, self.socket),
             (self.state, self.socket),
             *((x, self.tmp) for x in own),
-            *((s, x) for s in self.shared() for x in (self.home, self.tmp, *self.hidden)),
-            *((h, x) for h in self.hidden for x in own),
+            *((s, x) for s in self.shared() for x in (self.home, self.tmp, *unshown)),
+            *((h, x) for h in unshown for x in own),
             *((self.copy + at, self.copy + w) for at, _ in self.mounts for w in self.areas()),
         ]
 

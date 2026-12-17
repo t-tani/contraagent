@@ -33,6 +33,9 @@ Of `compile` and the meaning of a plan's mounts and Landlock rules (`view`, `Pla
   the worker's host is under a hidden path (the file of records, the run's working directory),
   the launch has its own PID namespace, and no shared path (the installs among them) is
   writable.
+* `Plan.secret_unshown`, `Plan.addOn_read_only`: no file the coding agent's backend names as
+  holding a secret is shown, and the coding agent's add-ons a kind asks for are shown read-only,
+  apart from every secret, the worker's home and `/tmp`.
 * `Restriction.allows_more`, `Descends.allows`: a Landlock layer more never allows more, so a
   process allows at most what the first process of its launch does.
 * `Plan.rules_write_within`: the Landlock rules alone keep writes in the writable directories,
@@ -118,11 +121,17 @@ theorem shared_home {s : HostPath} (mem : s ∈ i.shared) : pathsApart s i.home 
 theorem shared_tmp {s : HostPath} (mem : s ∈ i.shared) : pathsApart s i.tmp = true :=
   pl.pairs (s, i.tmp) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inl (.inr ⟨s, mem, i.tmp, by simp, rfl⟩)))
 
-theorem shared_hidden {s h : HostPath} (mem : s ∈ i.shared) (hid : h ∈ i.hidden) : pathsApart s h = true :=
+theorem shared_unshown {s h : HostPath} (mem : s ∈ i.shared) (hid : h ∈ i.unshown) : pathsApart s h = true :=
   pl.pairs (s, h) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inl (.inr ⟨s, mem, h, by simp [hid], rfl⟩)))
 
-theorem hidden_own {h x : HostPath} (hid : h ∈ i.hidden) (mem : x ∈ i.own) : pathsApart h x = true :=
+theorem unshown_own {h x : HostPath} (hid : h ∈ i.unshown) (mem : x ∈ i.own) : pathsApart h x = true :=
   pl.pairs (h, x) (by simp only [ConfineInput.pairs, List.mem_append, List.mem_flatMap, List.mem_map]; exact .inl (.inr ⟨h, hid, x, mem, rfl⟩))
+
+theorem shared_hidden {s h : HostPath} (mem : s ∈ i.shared) (hid : h ∈ i.hidden) : pathsApart s h = true :=
+  pl.shared_unshown mem (List.mem_append_left _ hid)
+
+theorem hidden_own {h x : HostPath} (hid : h ∈ i.hidden) (mem : x ∈ i.own) : pathsApart h x = true :=
+  pl.unshown_own (List.mem_append_left _ hid) mem
 
 theorem mount_area {m : HostPath × HostPath} (mm : m ∈ i.mounts) {w : HostPath} (wm : w ∈ i.areas) :
     pathsApart (i.copy ++ m.1) (i.copy ++ w) = true :=
@@ -482,6 +491,29 @@ theorem Plan.shared_unwritten {f : List Mechanism} {i : ConfineInput} {pl : Plan
     · have apart := placed.shared_own mem (state_own i)
       exact apart_not_both apart cov (prefix_iff.mp sh)
 
+/-- What a plan shows of the worker's host is under no path no plan shows (`unshown`: the hidden
+ones and the backend's secrets): a path under one shows nothing, or only what is no path of the
+worker's host (the launch's new `/tmp`, `/proc` or `/dev`, or a link's name). -/
+theorem Plan.apart_unshown {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
+    {h : HostPath} (hid : h ∈ i.unshown) :
+    (∀ b ∈ pl.binds, b.mode.host = true → pathsApart b.path h = true) ∧
+      (∀ p, h <+: p → ∀ b, view pl.binds p = some b → b.mode.host = false) := by
+  obtain ⟨_, placed, rfl⟩ := compile_ok ok
+  have placed := ConfineInput.placed placed
+  have bindsApart : ∀ b ∈ i.binds, b.mode.host = true → pathsApart b.path h = true := by
+    intro b mem host
+    rcases i.mem_binds_host mem host with ⟨s, _⟩ | ⟨x, xm, under⟩
+    · exact placed.shared_unshown s hid
+    · rw [pathsApart_comm] at ⊢
+      have := placed.unshown_own hid xm
+      rw [pathsApart_comm] at this ⊢
+      exact apart_below this under
+  refine ⟨bindsApart, fun p cov b v => ?_⟩
+  obtain ⟨mem, bcov⟩ := view_mem v
+  cases host : b.mode.host
+  · rfl
+  · exact absurd (apart_not_both (bindsApart b mem host) bcov cov) id
+
 /-- C12: what a plan shows of the worker's host is under no hidden path (the file of records,
 the run's working directory): a path under one shows nothing, or only what is no path of the
 worker's host (the launch's new `/tmp`, `/proc` or `/dev`, or a link's name). -/
@@ -490,21 +522,32 @@ theorem Plan.apart_worker {f : List Mechanism} {i : ConfineInput} {pl : Plan} (o
     (∀ b ∈ pl.binds, b.mode.host = true → pathsApart b.path h = true) ∧
       (∀ p, h <+: p → ∀ b, view pl.binds p = some b → b.mode.host = false) ∧
       Namespace.pid ∈ pl.namespaces ∧ pl.fds = [0, 1, 2] := by
-  obtain ⟨_, placed, rfl⟩ := compile_ok ok
-  have placed := ConfineInput.placed placed
-  have bindsApart : ∀ b ∈ i.binds, b.mode.host = true → pathsApart b.path h = true := by
-    intro b mem host
-    rcases i.mem_binds_host mem host with ⟨s, _⟩ | ⟨x, xm, under⟩
-    · exact placed.shared_hidden s hid
-    · rw [pathsApart_comm] at ⊢
-      have := placed.hidden_own hid xm
-      rw [pathsApart_comm] at this ⊢
-      exact apart_below this under
-  refine ⟨bindsApart, fun p cov b v => ?_, by simp [ConfineInput.plan], rfl⟩
-  obtain ⟨mem, bcov⟩ := view_mem v
-  cases host : b.mode.host
-  · rfl
-  · exact absurd (apart_not_both (bindsApart b mem host) bcov cov) id
+  obtain ⟨apart, under⟩ := Plan.apart_unshown ok (List.mem_append_left _ hid)
+  obtain ⟨_, _, rfl⟩ := compile_ok ok
+  exact ⟨apart, under, by simp [ConfineInput.plan], rfl⟩
+
+/-- No file the coding agent's backend names as holding a secret (`Needs.secrets`: its logins,
+its settings and config files) is shown: nothing a plan shows of the worker's host is the file,
+above it or under it, and a path under it shows nothing of the worker's host. -/
+theorem Plan.secret_unshown {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
+    {s : HostPath} (secret : s ∈ i.needs.secrets) :
+    (∀ b ∈ pl.binds, b.mode.host = true → pathsApart b.path s = true) ∧
+      (∀ p, s <+: p → ∀ b, view pl.binds p = some b → b.mode.host = false) :=
+  Plan.apart_unshown ok (List.mem_append_right _ secret)
+
+/-- An add-on of the coding agent that its kind asks for is shown read-only: the plan mounts it
+read-only at its own path, lets no process write under it, and it is apart from every file of a
+secret, from the worker's home and from `/tmp`. -/
+theorem Plan.addOn_read_only {f : List Mechanism} {i : ConfineInput} {pl : Plan} (ok : compile f i = .ok pl)
+    {a : HostPath} (mem : a ∈ i.addOns) :
+    (⟨a, .readOnly⟩ : Bind) ∈ pl.binds ∧ (∀ p, a <+: p → pl.allows ⟨p, true⟩ = false) ∧
+      (∀ s ∈ i.needs.secrets, pathsApart a s = true) ∧ pathsApart a i.home = true ∧ pathsApart a i.tmp = true := by
+  have shared : a ∈ i.shared := by simp [ConfineInput.shared, mem]
+  have placed := ConfineInput.placed (compile_ok ok).2.1
+  obtain ⟨_, _, rfl⟩ := compile_ok ok
+  refine ⟨?_, fun p cov => Plan.shared_unwritten ok shared cov, fun s sm => placed.shared_unshown shared
+    (List.mem_append_right _ sm), placed.shared_home shared, placed.shared_tmp shared⟩
+  simp [ConfineInput.plan, ConfineInput.binds, shared]
 
 /-- C5, the plan's part: the only sockets a plan mounts are in the directory of the launch's
 sockets (its egress's, and the one of its requests to the run); the launch has its own

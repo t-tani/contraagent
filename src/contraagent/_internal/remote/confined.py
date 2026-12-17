@@ -231,6 +231,7 @@ class Confined:
             "write": list(self.confinement.write),
             "network": list(self.confinement.network),
             "mount": dict(self.confinement.mount),
+            "add_ons": [render_path(p) for p in self.given.add_ons],
             "digest": bwrap.digest(self.plan),
             "held": not why,
             "why": why,
@@ -321,6 +322,40 @@ def kind_paths(confinement: Confinement, worker: Worker) -> tuple[tuple[HostPath
     shown = tuple(p for p in reads if not isinstance(p, str))
     placed = tuple((at, source) for at, source in mounts if not isinstance(source, str))
     return tuple(dict.fromkeys((*shown, *(source for _, source in placed)))), placed
+
+
+def add_on_paths(add_ons: Sequence[str], offered: Sequence[str]) -> tuple[HostPath, ...]:
+    """What a worker shows of its coding agent's add-ons (`Needs.add_ons`): each directory that
+    is on its host, its links resolved, and each path a link in one leads to outside it that is
+    under a path of `offered` (the worker's `read` and `offer`, their links resolved), so a
+    plugin linked from elsewhere loads as it does outside. The search follows no link, and a
+    link to a path the worker does not offer leads nowhere inside."""
+    held = [host_path(os.path.realpath(o)) for o in offered]
+    shown: list[HostPath] = []
+    for given in add_ons:
+        real = os.path.realpath(given)
+        if not os.path.isdir(real):
+            continue
+        top = host_path(real)
+        shown.append(top)
+        pending = [real]
+        while pending:
+            try:
+                with os.scandir(pending.pop()) as entries:
+                    listed = list(entries)
+            except OSError:
+                continue
+            for entry in listed:
+                try:
+                    if entry.is_symlink():
+                        target = host_path(os.path.realpath(entry.path))
+                        if target[: len(top)] != top and any(target[: len(o)] == o for o in held) and os.path.exists(entry.path):
+                            shown.append(target)
+                    elif entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+                except OSError:
+                    continue
+    return tuple(dict.fromkeys(shown))
 
 
 def socket_under(paths: Sequence[str]) -> tuple[str, str] | None:
@@ -423,7 +458,9 @@ def confine(
     if isinstance(kind, str):
         return kind
     kind_read, mounts = kind
-    socket = socket_under([*(render_path(p) for p in kind_read), *(os.path.realpath(r) for r in worker.read)])
+    add_ons = add_on_paths(needs.add_ons, (*worker.read, *worker.offer)) if confinement.add_ons else ()
+    shown = (*kind_read, *add_ons)
+    socket = socket_under([*(render_path(p) for p in shown), *(os.path.realpath(r) for r in worker.read)])
     if socket is not None:
         return (
             f"{socket[0]} is a socket under {socket[1]}, which the launch is shown: the launch could connect to the "
@@ -435,6 +472,11 @@ def confine(
     except (beneath.Unfit, ValueError) as exc:
         return f"a path its confinement mounts at is not a directory of its copy: {exc}"
     state.mkdir(parents=True, exist_ok=True)
+    try:  # the launch of an earlier round wrote the state directory: through no link it left
+        for at, target in needs.links if confinement.add_ons else ():
+            beneath.link(state, at, os.path.realpath(target))
+    except (beneath.Unfit, ValueError) as exc:
+        return f"its state directory is not as the worker made it: {exc}"
     real = host_path(os.path.realpath(place))
     origin = frame.get("origin")
     env = list(launch.env.items())
@@ -454,7 +496,8 @@ def confine(
         worker_read=tuple(host_path(os.path.realpath(r)) for r in worker.read),
         kind_read=kind_read,
         mounts=mounts,
-        needs=needs,
+        add_ons=add_ons,
+        needs=replace(needs, secrets=tuple(os.path.realpath(s) for s in needs.secrets)),
         network=confinement.network,
         credential_env=tuple(credential),
         worker_network=worker.network,

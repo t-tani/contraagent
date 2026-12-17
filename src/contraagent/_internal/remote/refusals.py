@@ -6,12 +6,12 @@ agent that writes the pipeline (contraagent docs workers)."""
 from __future__ import annotations
 
 import secrets
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool
-from contraagent._internal.backends.launch import Launch
+from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool, model_provider
+from contraagent._internal.backends.launch import Launch, Needs
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.remote.client import WorkerClient, WorkerError
 from contraagent._internal.remote.confine import (
@@ -125,25 +125,85 @@ def kind_specs(plan: RoutingPlan, changes: Mapping[str, Sequence[str]], cwd: Pat
     return out
 
 
+def _members(plan: RoutingPlan, route: Route) -> list[Credential]:
+    """The credentials a route launches with: its credential, or a pool's members."""
+    credential = plan.credentials.get(route.credential)
+    if credential is None:
+        return []
+    return [plan.credentials[m] for m in credential.members] if isinstance(credential, Pool) else [credential]
+
+
+def _accepted(plan: RoutingPlan, route: Route) -> list[Credential]:
+    """The credentials a route launches with that the check accepts (`ambient` for none named)."""
+    return [m for m in _members(plan, route) or [AMBIENT] if m.type in ACCEPTED_CREDENTIALS]
+
+
 def route_facts(plan: RoutingPlan) -> RouteFacts:
     """What the check asks of a route, answered by the plan's backends and credentials."""
-
-    def members(route: Route) -> list[Credential]:
-        credential = plan.credentials.get(route.credential)
-        if credential is None:
-            return []
-        return [plan.credentials[m] for m in credential.members] if isinstance(credential, Pool) else [credential]
 
     def confinable(route: Route) -> bool:
         """Whether the route's coding agent can run it confined with each credential the check
         accepts (one it does not accept is refused as such, not twice)."""
         backend = plan.backends.get(route.agent)
-        accepted = [m for m in members(route) or [AMBIENT] if m.type in ACCEPTED_CREDENTIALS]
         return backend is not None and all(
-            backend.confined(Launch(prompt="", model=route.model, credential=m)) is not None for m in accepted
+            backend.confined(Launch(prompt="", model=route.model, credential=m)) is not None for m in _accepted(plan, route)
         )
 
-    return RouteFacts(confinable, lambda route: [m.type for m in members(route)])
+    return RouteFacts(confinable, lambda route: [m.type for m in _members(plan, route)])
+
+
+def _confined_needs(plan: RoutingPlan) -> Iterator[tuple[str, Route, Credential, Needs]]:
+    """What each route of each confined kind needs to run confined, by credential it accepts, as
+    its backend tells on this host: the kind's name, the route, the credential and its `Needs`."""
+    for kind, rc in plan.configs.items():
+        if rc.confinement is None:
+            continue
+        router = plan.routers.get(kind)
+        for route in router.routes if router is not None else (Route(rc.agent, rc.model, rc.credential),):
+            named = replace(route, credential=route.credential or rc.credential)
+            backend = plan.backends.get(named.agent)
+            if backend is None:
+                continue
+            for member in _accepted(plan, named):
+                needs = backend.confined(Launch(prompt="", model=named.model, credential=member, confinement=rc.confinement))
+                if needs is not None:
+                    yield kind_name(kind), named, member, needs
+
+
+def add_on_notes(plan: RoutingPlan) -> dict[str, list[str]]:
+    """`contraagent check`'s note, by kind, of the add-ons a confined kind that asks for them shows
+    (`Confinement.add_ons`): the directories each route's coding agent names on this host, which
+    a worker of this host shows when they are there."""
+    out: dict[str, list[str]] = {}
+    for kind, route, _, needs in _confined_needs(plan):
+        notes = out.setdefault(kind, []) if needs.add_ons else []
+        for a in needs.add_ons:
+            if f"{route.agent} {a}" not in notes:
+                notes.append(f"{route.agent} {a}")
+    return out
+
+
+def unnamed_messages(plan: RoutingPlan) -> list[str]:
+    """`contraagent check`'s reminders of the confined kinds' routes whose coding agent knows no
+    name of their model's provider (`Needs.names` empty): a login of a provider that the coding
+    agent does not ship, such as one an extension adds, which calls hosts only the extension
+    knows. Each names the provider, and what the kind's `confinement.network` and its worker's
+    `network` list now, which must hold those hosts."""
+    workers = plan.config.workers()
+    out: list[str] = []
+    for kind, route, member, needs in _confined_needs(plan):
+        if needs.names:
+            continue
+        rc = plan.configs[next(k for k in plan.configs if kind_name(k) == kind)]
+        worker = workers.get(rc.worker) if rc.worker else None
+        listed = [*(rc.confinement.network if rc.confinement else ()), *(worker.network if worker is not None else ())]
+        provider = model_provider(route.model) or getattr(member, "provider", "")
+        out.append(
+            f"workers: kind {kind} runs {_route(route.identity)} confined, and {route.agent} knows no host of "
+            f"its provider {provider or '(not named)'}: the hosts of its API and of its login's refresh must be in the "
+            f"kind's confinement network or its worker's ({', '.join(listed) or 'none listed'})"
+        )
+    return list(dict.fromkeys(out))
 
 
 def worker_line(name: str, hello: Hello) -> str:

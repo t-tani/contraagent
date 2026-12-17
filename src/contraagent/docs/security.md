@@ -221,9 +221,11 @@ shell command, a stdio MCP server, a hook and contraagent's own stop hook.
   worker, and never leaves this host.
 - Of the worker's host, a launch sees the system directories, the coding agent's install,
   the worker's `read`, the paths its kind's `read` and `mount` name, which the worker offers,
+  the coding agent's [add-ons](workers.md#a-coding-agents-add-ons) when its kind asks for them,
   and its own copy and state directory. It writes none of them but its copy's `write`
   directories, its output and its state directory. It sees no home directory, no
-  credential file and no variable of the worker's but its route's credential. It sees no
+  credential file, no file its coding agent keeps a secret in (its login, settings or
+  config), and no variable of the worker's but its route's credential. It sees no
   other launch's copy and nothing of the worker: its records, its processes and its
   connection.
 - A file shown read-only stays as the run sent it. The worker compares each one at its path

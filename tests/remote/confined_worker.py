@@ -40,8 +40,15 @@ class Attempts(Backend):
         return CredentialBinding(isolated=True)
 
     def confined(self, launch: Launch) -> Needs | None:
+        """Its own directory; a login of the file `ATTEMPT_LOGIN_SOURCE` names; the file
+        `ATTEMPT_SECRET` names as its secret; and, when the kind asks for its add-ons, the
+        directory `ATTEMPT_ADD_ONS` names, which `addons` of its state directory leads to."""
         login = os.environ.get("ATTEMPT_LOGIN_SOURCE", "") if launch.credential.type in ("subscription", "ambient") else ""
-        return Needs(install=(str(HERE),), login=LoginFile(Path(login)) if login else None)
+        secrets = (os.environ["ATTEMPT_SECRET"],) if os.environ.get("ATTEMPT_SECRET") else ()
+        asked = launch.confinement is not None and launch.confinement.add_ons and os.environ.get("ATTEMPT_ADD_ONS")
+        add_ons = (os.environ["ATTEMPT_ADD_ONS"],) if asked else ()
+        links = (("addons", os.environ["ATTEMPT_ADD_ONS"]),) if asked else ()
+        return Needs(install=(str(HERE),), login=LoginFile(Path(login)) if login else None, secrets=secrets, add_ons=add_ons, links=links)
 
     def read_login(self, data: bytes) -> Login | None:
         try:

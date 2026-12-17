@@ -351,10 +351,13 @@ class CodexBackend(ResumeById, Backend):
         `HOME` is its state directory, which the launch writes too: its links are removed and
         made there by descriptors, through no link the launch left (`beneath`)."""
         found: dict[str, Path] = {}
-        for plug in launch.plugin_dirs:
-            for skill in sorted((Path(plug) / "skills").glob("*/SKILL.md")):
-                found.setdefault(skill.parent.name, skill.parent.resolve())
         state = confined_state()
+        own = [Path(p) / "skills" for p in launch.plugin_dirs]
+        if state is not None and launch.confinement is not None and launch.confinement.add_ons:
+            own.append(self._user_skills())  # the user's add-ons, after the plugins'
+        for skills in own:
+            for skill in sorted(skills.glob("*/SKILL.md")):
+                found.setdefault(skill.parent.name, skill.parent.resolve())
         if state is not None:
             beneath.remove(state, ".agents/skills")
             with beneath.directory(state, ".agents/skills", create=True) as fd:
@@ -380,7 +383,11 @@ class CodexBackend(ResumeById, Backend):
         when it cannot). Its state is the launch's state directory (`CODEX_HOME`), and its
         sandbox is off inside the confinement (`CONFINED_SANDBOX`). A login's `auth.json` (in its
         `config_dir`, else in the worker's `CODEX_HOME` or `~/.codex`) is copied there
-        (`Needs.login`). None for any other credential."""
+        (`Needs.login`). Its secrets are that `CODEX_HOME`'s `auth.json` and `config.toml`. Its
+        add-ons, when the kind asks for them, are the user's skills (`~/.agents/skills`), each of
+        which the launch's `.agents/skills` leads to after its plugins' (`skill_home`), and the
+        `prompts` of that `CODEX_HOME`, which `prompts` of the state directory leads to. None for
+        any other credential."""
         c = launch.credential
         login: LoginFile | None = None
         match c:
@@ -395,7 +402,24 @@ class CodexBackend(ResumeById, Backend):
             case _:
                 return None
         found = installed(self.binary, self._base_env.get("PATH"))
-        return Needs(install=found.paths, env=found.env(), names=names, login=login)
+        home = self._login_home(c)
+        secrets = (str(home / AUTH), str(home / "config.toml"))
+        if launch.confinement is None or not launch.confinement.add_ons:
+            return Needs(install=found.paths, env=found.env(), names=names, login=login, secrets=secrets)
+        prompts = home / "prompts"
+        return Needs(
+            install=found.paths,
+            env=found.env(),
+            names=names,
+            login=login,
+            secrets=secrets,
+            add_ons=(str(self._user_skills()), str(prompts)),
+            links=(("prompts", str(prompts)),) if prompts.is_dir() else (),
+        )
+
+    def _user_skills(self) -> Path:
+        """Where the user keeps codex's skills on this host: `.agents/skills` of its `HOME`."""
+        return Path(self._base_env.get("HOME") or str(Path.home())) / ".agents" / "skills"
 
     def metered(self, credential: Credential, model: str = "") -> bool:
         """A ChatGPT login (`subscription`) is flat-rate; an API key and a gateway are metered.
@@ -421,7 +445,7 @@ class CodexBackend(ResumeById, Backend):
             provider = None
         return provider not in (None, "openai")
 
-    def _login_home(self, c: Subscription | Ambient) -> Path:
+    def _login_home(self, c: Credential) -> Path:
         """The `CODEX_HOME` of a login: a subscription's `config_dir`, else the one this host's
         `CODEX_HOME` names, else `~/.codex`."""
         named = c.config_dir if isinstance(c, Subscription) else None

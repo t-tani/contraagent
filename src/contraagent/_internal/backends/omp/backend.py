@@ -146,7 +146,9 @@ _KEY_ENV = {
 
 #: The names a confined launch on an omp provider connects to, by provider: its model's API
 #: (`api_key`, `oauth_token`) and, for a login of the provider (`subscription`, `ambient`), the
-#: names of its login too (`CONFINED_LOGIN_NAMES`). A provider not here does not run confined.
+#: names of its login too (`CONFINED_LOGIN_NAMES`). A key of a provider not here does not run
+#: confined; a login of one does, with no name of its own: an omp extension's provider calls
+#: hosts only the extension knows, which the kind's `confinement.network` lists.
 CONFINED_NAMES: dict[str, tuple[str, ...]] = {
     "anthropic": (ANTHROPIC_API,),
     "openai": ("api.openai.com",),
@@ -162,6 +164,14 @@ CONFINED_NAMES: dict[str, tuple[str, ...]] = {
 CONFINED_LOGIN_NAMES: dict[str, tuple[str, ...]] = {"anthropic": LOGIN_NAMES}
 
 
+#: Where a confined launch's omp looks for its installed plugins: `.omp/plugins` of its home,
+#: the state directory (its agent directory is moved, so it reads no `XDG_DATA_HOME`).
+PLUGINS_LINK = ".omp/plugins"
+#: The files of omp's agent directory that hold its secrets: its logins (`agent.db`, with the
+#: files SQLite keeps beside it) and its config files.
+SECRETS = ("agent.db", "agent.db-wal", "agent.db-shm", "agent.db-journal", "config.yml", "config.yaml", "models.yml", "models.json")
+
+
 def agent_dir(env: dict[str, str], profile: str = "") -> Path:
     """omp's agent directory, which holds its `agent.db`: the profile's, `profiles/<profile>/agent`
     of its config root (`PI_CONFIG_DIR`, else `~/.omp`), for a profile; else
@@ -171,6 +181,24 @@ def agent_dir(env: dict[str, str], profile: str = "") -> Path:
     if profile:
         return root / "profiles" / profile / "agent"
     return Path(env["PI_CODING_AGENT_DIR"]).expanduser() if env.get("PI_CODING_AGENT_DIR") else root / "agent"
+
+
+def plugins_dir(env: dict[str, str], profile: str = "") -> Path:
+    """omp's directory of installed plugins (`omp plugin install`, `omp plugin link`), whose
+    extensions it loads, a provider's among them: `plugins` of its data directory. That is `omp`
+    of `XDG_DATA_HOME` (with `profiles/<profile>` for a profile) when it exists and the agent
+    directory is not moved by `PI_CODING_AGENT_DIR`, else its config root (`PI_CONFIG_DIR`, else
+    `~/.omp`, with `profiles/<profile>`)."""
+    home = Path(env.get("HOME") or Path.home())
+    root = home / (env.get("PI_CONFIG_DIR") or ".omp")
+    config = root / "profiles" / profile if profile else root
+    moved = bool(env.get("PI_CODING_AGENT_DIR")) and not profile and agent_dir(env) != root / "agent"
+    if env.get("XDG_DATA_HOME") and not moved:
+        data = Path(env["XDG_DATA_HOME"]) / "omp"
+        data = data / "profiles" / profile if profile else data
+        if data.is_dir():
+            return data / "plugins"
+    return config / "plugins"
 
 
 def provider_base_url_env(provider: str) -> str:
@@ -530,16 +558,23 @@ class OmpBackend(Backend):
         (`CLAUDE_CONFIG_DIR`, `isolation_args`) and its tool rules (`CONTRAAGENT_OMP_DENY`), and
         the names of its model's provider (`CONFINED_NAMES`): for an `api_key` or an
         `oauth_token`, its API; for a login (`subscription`, and `ambient`, the worker's own
-        login of the model's provider), with the login's names (`CONFINED_LOGIN_NAMES`); the
-        `base_url`'s for a `gateway` (as this host reads an `env:` one). Its state is the
-        launch's state directory: its agent directory (`PI_CODING_AGENT_DIR`), where it
-        reads its logins, takes the place of any profile (`--profile` is left out), and its
-        native addon is unpacked there (`PI_NATIVES_DIR`). A login's row of `agent.db` (of the
-        profile's agent directory, else of `PI_CODING_AGENT_DIR` or `~/.omp/agent`) is copied
-        into a new `agent.db` there (`OmpLogin`). None for a provider not in `CONFINED_NAMES`
-        and for any other credential."""
+        login of the model's provider), with the login's names (`CONFINED_LOGIN_NAMES`), and no
+        name for a provider not there, such as one an omp extension adds, whose names the kind's
+        `confinement.network` lists; the `base_url`'s for a `gateway` (as this host reads an
+        `env:` one). Its state is the launch's state directory: its agent directory
+        (`PI_CODING_AGENT_DIR`), where it reads its logins, takes the place of any profile
+        (`--profile` is left out), and its native addon is unpacked there (`PI_NATIVES_DIR`). A
+        login's row of `agent.db` (of the profile's agent directory, else of
+        `PI_CODING_AGENT_DIR` or `~/.omp/agent`) is copied into a new `agent.db` there
+        (`OmpLogin`), whatever its provider. Its secrets are that agent directory's `agent.db`
+        and its config files. Its add-ons, when the kind asks for them, are the plugins installed
+        for the profile (`plugins_dir`), which omp loads as it does outside: `.omp/plugins` of
+        the state directory, where its omp looks, leads to them. None for a key of a provider not
+        in `CONFINED_NAMES`, an `ambient` launch on a model that names no provider, and any other
+        credential."""
         c = launch.credential
         login: OmpLogin | None = None
+        profile = (c.profile or "") if isinstance(c, Subscription) else ""
         match c:
             case Gateway():
                 names = url_names(lambda: c.endpoint(self._base_env))
@@ -549,17 +584,24 @@ class OmpBackend(Backend):
                 names = (ANTHROPIC_API,)
             case Subscription() | Ambient():
                 provider = LOGIN_PROVIDERS.get(c.provider, c.provider) if isinstance(c, Subscription) else model_provider(launch.model)
-                if provider not in CONFINED_NAMES:
+                if not provider:
                     return None
-                names = (*CONFINED_NAMES[provider], *CONFINED_LOGIN_NAMES.get(provider, ()))
-                profile = (c.profile or "") if isinstance(c, Subscription) else ""
+                names = (*CONFINED_NAMES.get(provider, ()), *CONFINED_LOGIN_NAMES.get(provider, ()))
                 login = OmpLogin(agent_dir(self._base_env, profile) / "agent.db", provider)
             case _:
                 return None
         found = installed(self.binary, self._base_env.get("PATH"))
         rules = deny.env(launch.limits.disallowed_tools, Path(launch.cwd)) if deny_args(launch) else {}
         env = {"CLAUDE_CONFIG_DIR": str(ISOLATION), **rules}
-        return Needs(install=found.paths, env=(*env.items(), *found.env()), names=names, login=login)
+        agent = agent_dir(self._base_env, profile)
+        secrets = tuple(str(agent / name) for name in SECRETS)
+        asked = launch.confinement is not None and launch.confinement.add_ons
+        plugins = plugins_dir(self._base_env, profile)
+        add_ons = (str(plugins),) if asked else ()
+        links = ((PLUGINS_LINK, str(plugins)),) if asked else ()
+        return Needs(
+            install=found.paths, env=(*env.items(), *found.env()), names=names, login=login, secrets=secrets, add_ons=add_ons, links=links
+        )
 
     def read_login(self, data: bytes) -> Login | None:
         """The `data` of a login's row (`read_omp_login`): its `accountId` with its `email`, and its

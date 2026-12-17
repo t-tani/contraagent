@@ -124,7 +124,7 @@ def test_codex_s_skills_are_made_again_through_no_link_the_launch_left(tmp_path:
     (elsewhere / "skills" / "precious" / "SKILL.md").write_text("the worker user's own")
     (state / ".agents").symlink_to(elsewhere)
     with confined_in(state), pytest.raises(beneath.Unfit):
-        CodexBackend().skill_home(SimpleNamespace(plugin_dirs=(), label="fix-a"))
+        CodexBackend().skill_home(SimpleNamespace(plugin_dirs=(), label="fix-a", confinement=None))
     assert (elsewhere / "skills" / "precious" / "SKILL.md").read_text() == "the worker user's own"
 
 
@@ -134,7 +134,7 @@ def test_codex_s_skills_are_linked_in_the_state_directory(tmp_path: Path):
     (plugin / "skills" / "review" / "SKILL.md").write_text("review")
     (state / ".agents" / "skills" / "stale").mkdir(parents=True)
     with confined_in(state):
-        home = CodexBackend().skill_home(SimpleNamespace(plugin_dirs=(str(plugin),), label="fix-a"))
+        home = CodexBackend().skill_home(SimpleNamespace(plugin_dirs=(str(plugin),), label="fix-a", confinement=None))
     assert home == state and sorted(p.name for p in (state / ".agents" / "skills").iterdir()) == ["review"]
     assert (state / ".agents" / "skills" / "review" / "SKILL.md").read_text() == "review"
 

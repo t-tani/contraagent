@@ -290,12 +290,20 @@ class Attempted(BaseModel):
     child: dict[str, str]
 
 
-def _worker(cache: Path, *left_out: str) -> list[str]:
-    return ["env", f"XDG_CACHE_HOME={cache}", sys.executable, str(HERE / "confined_worker.py"), *left_out]
+def _worker(cache: Path, *left_out: str, env: dict | None = None) -> list[str]:
+    given = [f"{k}={v}" for k, v in (env or {}).items()]
+    return ["env", f"XDG_CACHE_HOME={cache}", *given, sys.executable, str(HERE / "confined_worker.py"), *left_out]
 
 
 def _pipeline(
-    tmp_path: Path, cache: Path, *left_out: str, confinement: dict | None = None, offer: list[str] | None = None, env: dict | None = None
+    tmp_path: Path,
+    cache: Path,
+    *left_out: str,
+    confinement: dict | None = None,
+    offer: list[str] | None = None,
+    env: dict | None = None,
+    worker_env: dict | None = None,
+    worker_read: list[str] | None = None,
 ) -> tuple[Pipeline, Path]:
     project = tmp_path / "project"
     for rel, text in {"docs/a.md": "doc", "src/main.py": "main", "src/keep.txt": "keep", "secret.txt": "secret"}.items():
@@ -304,7 +312,15 @@ def _pipeline(
     (tmp_path / "host-secret.txt").write_text("host")
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": _worker(cache, *left_out), "grace_s": 5, "kill_grace_s": 11, "offer": offer or []}},
+            "workers": {
+                "box": {
+                    "command": _worker(cache, *left_out, env=worker_env),
+                    "grace_s": 5,
+                    "kill_grace_s": 11,
+                    "offer": offer or [],
+                    "read": worker_read or [],
+                }
+            },
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {
                 "fix": {
@@ -388,6 +404,63 @@ def test_a_confined_launch_sees_its_kind_s_host_paths_and_mounts_read_only_and_n
     assert (data / "lib" / "m.txt").read_text() == "lib/m.txt" and not (project / "vendor").exists()
     row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
     assert row["confinement"]["held"] and row["confinement"]["mount"] == {"vendor/lib": str(data / "lib")}
+
+
+@needs_bwrap
+def test_a_confined_launch_sees_its_coding_agent_s_add_ons_read_only_only_when_its_kind_asks(tmp_path: Path, outside_tmp: Path):
+    add_ons, offered, elsewhere = outside_tmp / "home" / "addons", outside_tmp / "offered", outside_tmp / "elsewhere"
+    for directory in (add_ons, offered / "plugin", elsewhere / "plugin"):
+        directory.mkdir(parents=True)
+    (add_ons / "skill.md").write_text("skill")
+    (offered / "plugin" / "p.txt").write_text("linked")
+    (elsewhere / "plugin" / "e.txt").write_text("unoffered")
+    (add_ons / "linked").symlink_to(offered / "plugin")
+    (add_ons / "unoffered").symlink_to(elsewhere / "plugin")
+    env = {"ATTEMPT_ADD_ON": "skill.md", "ATTEMPT_ADD_ON_LINKED": "linked/p.txt", "ATTEMPT_ADD_ON_UNOFFERED": "unoffered/e.txt"}
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    seen: dict[bool, Attempted] = {}
+    for asked in (True, False):
+        pipeline, _ = _pipeline(
+            tmp_path / str(asked),
+            outside_tmp,
+            confinement={"read": ["docs/**"], "write": ["src"], "add_ons": asked},
+            offer=[str(offered)],
+            env=env,
+            worker_env={"ATTEMPT_ADD_ONS": str(add_ons)},
+        )
+
+        async def flow(asked: bool = asked):
+            seen[asked] = await fix("a")
+
+        report = pipeline.run(flow)
+        assert report.ok, report
+        row = json.loads(next((tmp_path / str(asked) / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
+        assert row["confinement"]["add_ons"] == ([str(add_ons.resolve()), str((offered / "plugin").resolve())] if asked else [])
+    expected = {"read_add_on": "ok", "write_add_on": "EROFS", "read_add_on_linked": "ok", "read_add_on_unoffered": "ENOENT"}
+    for process in ("own", "child"):
+        assert {k: getattr(seen[True], process)[k] for k in expected} == expected
+        assert getattr(seen[False], process)["read_add_on"] == "ENOENT"  # no link: the kind did not ask
+    assert (add_ons / "skill.md").read_text() == "skill"
+
+
+@needs_bwrap
+def test_a_worker_refuses_a_launch_that_would_show_a_file_its_coding_agent_keeps_a_secret_in(tmp_path: Path, outside_tmp: Path):
+    tools = outside_tmp / "tools"
+    tools.mkdir()
+    (tools / "auth.json").write_text("{}")
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    pipeline, _ = _pipeline(tmp_path, outside_tmp, worker_read=[str(tools)], worker_env={"ATTEMPT_SECRET": str(tools / "auth.json")})
+
+    async def flow():
+        await fix("a")
+
+    report = pipeline.run(flow)
+    row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
+    assert not report.ok and row["stop"] == "launch_failed"
+    assert (
+        f"{tools.resolve()} and {(tools / 'auth.json').resolve()} are placed so that a plan could show what it must not"
+        in row["stderr_tail"]
+    )
 
 
 def test_a_worker_refuses_a_host_path_it_does_not_have_or_offer_its_links_resolved(tmp_path: Path):

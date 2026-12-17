@@ -2122,6 +2122,13 @@ one or more for each promise of the documentation:
   what a plan shows is under one of them, and any other path does not exist in it, but as a
   directory above a mount (`Plan.sees_listed`, `Plan.unlisted_absent`). Their working
   directory is under the copy (`Plan.cwd_shown`).
+- The coding agent's add-ons that a kind asks for are shown read-only at their own path, and
+  no process writes under one (`Plan.addOn_read_only`). No file that the coding agent's backend
+  names as holding a secret (its login, settings or config, `Needs.secrets`) is shown: nothing a
+  plan shows of the worker's host is that file, above it or under it, and a plan that would
+  show one is refused as misplaced (`Plan.secret_unshown`). Which paths are add-ons, and that a
+  link in one is followed only to a path the worker offers, is the worker's code
+  (`confined.add_on_paths`), tested and not proved.
 - They write only in the `write` directories, the output files' and session directories, the
   state directory, `/tmp` and `/dev` (`Plan.writes_listed`), and never a file shown read-only
   (`Plan.readOnly_unwritten`).

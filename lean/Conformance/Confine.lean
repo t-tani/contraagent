@@ -25,6 +25,7 @@ structure NeedsJ where
   install : List HostPath
   env : List (String × String)
   names : List String
+  secrets : List HostPath
   deriving FromJson
 
 structure InputJ where
@@ -46,6 +47,7 @@ structure InputJ where
   workerRead : List HostPath
   kindRead : List HostPath
   mounts : List (HostPath × HostPath)
+  addOns : List HostPath
   needs : NeedsJ
   network : List String
   workerNetwork : List String
@@ -74,7 +76,8 @@ def InputJ.input (j : InputJ) : ConfineInput where
   workerRead := j.workerRead
   kindRead := j.kindRead
   mounts := j.mounts
-  needs := { install := j.needs.install, env := j.needs.env, names := j.needs.names }
+  addOns := j.addOns
+  needs := { install := j.needs.install, env := j.needs.env, names := j.needs.names, secrets := j.needs.secrets }
   network := j.network
   workerNetwork := j.workerNetwork
   credentialEnv := j.credentialEnv
