@@ -87,7 +87,7 @@ from contraagent._internal.routing.quota import CredentialRests, QuotaRule, caps
 from contraagent._internal.routing.router import Router
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import cancels as cancels_log
-from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs import emitted, layout, notices, remembered
 from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.arrivals import RecordedArrival
 from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, read_log, read_rows, write_document
@@ -780,11 +780,12 @@ class Run:
 
     def _end_cut_lines(self) -> None:
         """End the last line of each log this run appends to whose write was cut (`files.end_line`):
-        the logs of `layout.LOGS`, the tasks' notices logs, their emitted rows logs and the
-        pipeline logs, not the transcripts a coding agent writes. With the run lock held, no
-        other process of the run writes them; a notices log is ended under the lock of the run's
-        notices, and an emitted rows log under that of the run's emitted rows, which a sender and
-        a tool call take too. A line whole but for its newline is read from then on, and a line
+        the logs of `layout.LOGS`, the tasks' notices logs, their emitted rows logs, their
+        remembered values logs and the pipeline logs, not the transcripts a coding agent writes.
+        With the run lock held, no other process of the run writes them; a notices log is ended
+        under the lock of the run's notices, an emitted rows log under that of the run's emitted
+        rows, which a sender and a tool call take too, and a remembered values log under that of
+        the run's remembered values. A line whole but for its newline is read from then on, and a line
         cut inside a row stays no row: ended by the next append instead, it would become a row
         after the rows the run counted as it opened (`Journal.count`). The journal's must be ended
         (`Journal.end_line`); a line of another log that cannot be is said and counted
@@ -800,6 +801,9 @@ class Run:
         for log in sorted((self.dir / layout.EMITTED).glob("*.jsonl")):
             with self._never_fails(layout.EMITTED, path=log):
                 emitted.end_line(log)
+        for log in sorted((self.dir / layout.REMEMBERED).glob("*.jsonl")):
+            with self._never_fails(layout.REMEMBERED, path=log):
+                remembered.end_line(log)
         for log in sorted((self.dir / layout.PIPELINE).glob("*.jsonl")):
             with self._never_fails(layout.PIPELINE, path=log):
                 end_line(log)

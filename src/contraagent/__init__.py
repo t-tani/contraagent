@@ -68,6 +68,7 @@ from contraagent._internal.execution.pipeline_files import (
     milestone,
     notices,
     pipeline_table,
+    remember,
     save,
 )
 from contraagent._internal.execution.recording import RecordingError
@@ -165,6 +166,7 @@ __all__ = [
     "notices",
     "pipeline_table",
     "python_task",
+    "remember",
     "restart_service",
     "save",
     "service_address",

@@ -112,6 +112,7 @@ through the monitor's API, which is public.
 | `deadlines.jsonl` | the time of each deadline flow code made, which a deadline made again on a resume takes | yes: `deadlines.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `emitted/<key>.jsonl` | the rows a task emitted while it ran and the questions it asked, by life | yes: `emitted.schema.json` |
+| `remembered/<key>.jsonl` | the values a Python task remembered (`contraagent.remember`), each with its name and the task's fingerprint | yes: `remembered.schema.json` |
 | `notices/<key>.jsonl` | the notices sent to a task, the answers to its questions among them, each handing of them to a session, and the refused notices and answers of flow code | yes: `notices.schema.json` |
 | `calls/<key>.json` | the call file an agent task's launch was given | yes: the model `contraagent.backends.CallFile` |
 | `out/` | the tasks' outputs, at the paths their kinds' `output_name` gives | yes: each one's schema is its task's output; for rows, each line's is the row's model |
@@ -152,6 +153,7 @@ last run.
 | the journal (`journal.jsonl`) | copied: the rows a resume of the earlier run reads, that run's own `resumed_from.jsonl` first, into `resumed_from.jsonl`, which every later run reads before the new run's `journal.jsonl`. A task the new run skips also gets a row in `journal.jsonl` (`resumed_from`) as flow code is given its result, the monitor's record, which a resume passes over for the copied row |
 | the in-flight markers (`inflight/`) | copied, without the process: the marker of each task an attempt of which the earlier run's end cut, so a later run runs it again until one finishes it |
 | the emitted rows (`emitted/`) | copied, the cut last line of each log ended |
+| the remembered values (`remembered/`) | copied, the cut last line of each log ended |
 | the notices (`notices/`) | copied, the cut last line of each log ended and its current life closed |
 | the arrivals (`arrivals.jsonl`) | copied, the cut last line ended |
 | the cancels (`cancels.jsonl`) | copied, the cut last line ended |
@@ -192,6 +194,7 @@ This release writes run format 2 and reads run formats 1 and 2. A `run.json` wit
 | `cursor.json` | `cursor.schema.json` |
 | `emitted/<key>.jsonl` | `emitted.schema.json` (one line) |
 | `notices/<key>.jsonl` | `notices.schema.json` (one line) |
+| `remembered/<key>.jsonl` | `remembered.schema.json` (one line) |
 | the config file (`pipeline.toml`) | `pipeline.schema.json` |
 
 - **What changes the run format**: a record or a field removed or renamed, a field

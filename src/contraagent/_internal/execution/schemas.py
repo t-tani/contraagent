@@ -614,6 +614,21 @@ class EmittedLogRow(RootModel[LifeBegan | RowEmitted | LifeEnded | QuestionAsked
     over a line of another shape."""
 
 
+class RememberedLogRow(RecordModel):
+    """One line of `runs/<run>/remembered/<key>.jsonl`, a value the Python task of `<key>` remembered
+    (`contraagent.remember(name, fn)`): what `fn` returned, which every later run of the task with
+    the same fingerprint gets back for the name, without calling `fn` (`<key>` as a file name:
+    `runs.layout.file_name`). The first line of a name and a fingerprint is the value; a reader
+    passes over a line of another shape."""
+
+    name: str = Field(description="the name the task's function remembered the value under")
+    fingerprint: str = Field(description="the fingerprint of the task as it ran (`Task.fingerprint`)")
+    value: Any = Field(description="the value, as JSON: what `fn` returned")
+    attempt: int = Field(ge=0, description="the attempt of the task that remembered it, from 0")
+    session: str = Field(description="the session of the attempt that remembered it")
+    at: str = _at()
+
+
 #: Why a refused notice of flow code was not sent (`runs.notices.Refusal`).
 _NOTICE_REFUSALS = (
     "`ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`; "

@@ -1,8 +1,9 @@
 """`contraagent.milestone`: the points a Python task's function reaches and names, which
 `contraagent.testing.RunSteps` notes among the run's other steps, as a pipeline's own tests use
 them to align a model of a task's work with what the run did: across a retry, and across a run
-killed outright (SIGKILL) and its resume, beside an agent task that a real process runs. Written
-with contraagent's public API alone."""
+killed outright (SIGKILL) and its resume, beside an agent task that a real process runs, where the
+value the task remembered (`contraagent.remember`) before the kill comes back. Written with
+contraagent's public API alone."""
 
 from __future__ import annotations
 
@@ -82,20 +83,28 @@ think = agent_task("think", instructions="Think.", output=Note, emits=Row, max_t
 THINK = {"think": [Acts().emits(Row(i=0)).sleeps(600), Acts().exits(Note(text="done"))]}
 
 
+def draw(gate: str) -> str:
+    """A value that differs at each call, noted beside `gate`, as a fresh id would."""
+    with open(f"{gate}.drawn", "a", encoding="utf-8") as f:
+        f.write("drawn\n")
+    return os.urandom(4).hex()
+
+
 @python_task(emits=Row)
-def build(unit: str, gate: str) -> int:
-    """Reaches `prepared`, emits its row unless its life holds it, waits until `gate` exists, and
-    reaches `built`."""
-    contraagent.milestone("prepared", {"unit": unit})
+def build(unit: str, gate: str) -> str:
+    """Remembers an id, reaches `prepared`, emits its row unless its life holds it, waits until
+    `gate` exists, and reaches `built`."""
+    token = contraagent.remember("token", lambda: draw(gate))
+    contraagent.milestone("prepared", {"unit": unit, "token": token})
     if not contraagent.emitted():
         contraagent.emit(Row(i=0))
     while not Path(gate).exists():
         time.sleep(0.05)
     contraagent.milestone("built", {"rows": len(contraagent.emitted())})
-    return 1
+    return token
 
 
-async def build_flow(gate: str) -> tuple[str, int]:
+async def build_flow(gate: str) -> tuple[str, str]:
     thinking = think("q")
     built = build("b", gate)
     return (await thinking).text, await built
@@ -120,8 +129,9 @@ def noted(path: Path) -> list[RunStep]:
 def test_a_run_killed_outright_and_resumed_reaches_the_milestones_of_its_task_again(tmp_path):
     """The run is killed outright while its Python task waits after `prepared` and its agent task's
     launch runs. The steps file holds what it made up to the kill and no `end`; the resume names
-    both tasks as cut, and the Python task starts over from attempt 0: it reaches `prepared` again,
-    its new life holding the row it carried, then `built`."""
+    both tasks as cut, and the Python task starts over from attempt 0: it gets back the id it
+    remembered before the kill without drawing another, reaches `prepared` again, its new life
+    holding the row it carried, then `built`."""
     agent = ProcessAgent(THINK, home=tmp_path / "agent")
     steps = tmp_path / "steps.jsonl"
     here = str(Path(__file__).resolve().parent)
@@ -138,16 +148,19 @@ def test_a_run_killed_outright_and_resumed_reaches_the_milestones_of_its_task_ag
         run.wait()
     killed = noted(steps)
     assert killed[0].step == "start" and "end" not in [s.step for s in killed]
-    assert [(s.milestone, s.attempt, s.emitted) for s in killed if s.step == "milestone"] == [("prepared", 0, 0)]
+    [prepared] = [s for s in killed if s.step == "milestone"]
+    assert (prepared.milestone, prepared.attempt, prepared.emitted) == ("prepared", 0, 0)
+    token = (prepared.facts or {})["token"]
 
     (tmp_path / "gate").touch()
     with RunSteps(path=steps):
         report = pipeline(tmp_path, agent).run(build_flow, str(tmp_path / "gate"), run_id="r", resume=True)
-    assert report.value == ("done", 1)
+    assert report.value == ("done", token)
+    assert (tmp_path / "gate.drawn").read_text(encoding="utf-8") == "drawn\n"  # one draw, before the kill
     after = noted(steps)[len(killed) :]
     assert after[0].step == "resume" and after[0].unfinished == ("python:build-b", "think-q")
     assert [(s.milestone, s.attempt, s.emitted, s.facts) for s in after if s.step == "milestone"] == [
-        ("prepared", 0, 1, {"unit": "b"}),  # its new life began with the row it carried
+        ("prepared", 0, 1, {"unit": "b", "token": token}),  # its new life began with the row it carried
         ("built", 0, 1, {"rows": 1}),
     ]
     assert after[-1].step == "end" and after[-1].cut is False
