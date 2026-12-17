@@ -22,6 +22,8 @@ import {
 import { RememberedSet } from '../../core/memory.js';
 import { base, factStyles, prose } from '@contraagent/elements/styles';
 import { contractChipStyles } from './contract-parts.js';
+import { codeStrings } from '../../words/panels.js';
+import '@contraagent/elements/code/define';
 
 const OPEN_FIRST = new Set(['instructions', 'schema', 'agent']);
 
@@ -82,6 +84,9 @@ export class CaDefinition extends LitElement {
       .py-sig { font-family: var(--mono); font-size: var(--font-size-md); padding: 10px 14px; background: var(--well); border: 1px solid var(--line);
         border-radius: var(--radius-md); overflow-x: auto; white-space: pre; }
       .py-where { margin: 6px 2px 12px; font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-muted); overflow-wrap: anywhere; }
+      .py-where { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+      .py-file { color: var(--text-muted); font-family: var(--mono); }
+      .py-src { --cae-code-max-height: 520px; --cae-code-mark: var(--status-failed); }
       .py-doc { margin: 0 0 12px; padding: 8px 12px; border-left: 3px solid var(--line2); color: var(--text-2); white-space: pre-wrap; line-height: 1.6; }
       .src { display: grid; grid-template-columns: auto minmax(0, 1fr); background: var(--well); border: 1px solid var(--line);
         border-radius: var(--radius-md); font-family: var(--mono); font-size: var(--font-size-xs); line-height: 1.55; max-height: 520px; overflow: auto; }
@@ -91,6 +96,8 @@ export class CaDefinition extends LitElement {
   ];
 
   @property({ attribute: false }) definition: TaskDefinition | null = null;
+  /** A Python task's source line that raised (journal `raised`), marked in the source; null for none. */
+  @property({ attribute: false }) mark: number | null = null;
   /** Remember open files and the rendered/source choice under this id (in the history entry, or the embedded monitor's memory). */
   @property() memory = 'definition';
 
@@ -181,8 +188,8 @@ export class CaDefinition extends LitElement {
     ];
     return html`${def.signature ? html`<div class="py-sig hl">${unsafeHTML(highlight(`def ${def.signature}`, 'python'))}</div>` : nothing}
       <div class="py-where">
-        ${def.function ?? def.kind}${
-          def.file ? html` | <span title=${def.file}>${def.file.replace(/^.*\//, '')}${def.line ? `:${def.line}` : ''}</span>` : nothing
+        <span>${def.function ?? def.kind}</span>${
+          def.file ? html`<span class="py-file" title=${def.file}>${def.file.replace(/^.*\//, '')}${def.line ? `:${def.line}` : ''}</span>` : nothing
         }
       </div>
       ${def.doc ? html`<div class="py-doc">${def.doc}</div>` : nothing}
@@ -190,10 +197,9 @@ export class CaDefinition extends LitElement {
       ${
         src
           ? html`<h4 class="sect-h">${msg('Source')}</h4>
-            <div class="src">
-              <pre class="ln">${Array.from({ length: lines }, (_, i) => first + i).join('\n')}</pre>
-              <pre class="hl">${unsafeHTML(highlight(src.text.replace(/\n$/, ''), 'python'))}</pre>
-            </div>`
+            <cae-code class="py-src" .code=${src.text.replace(/\n$/, '')} language="python" .start=${first} wrap
+              .highlight=${this.mark !== null && this.mark >= first && this.mark < first + lines ? [this.mark] : []}
+              label=${def.file ?? ''} .strings=${codeStrings()}></cae-code>`
           : nothing
       }`;
   }

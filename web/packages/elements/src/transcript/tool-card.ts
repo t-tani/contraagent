@@ -88,18 +88,22 @@ function webOutput(h: CardHost, c: ToolCard, folded: boolean) {
  * keeps its file name, which is what tells one call from the next; any other
  * text is cut at its end. The text is one string either way: a selection copies it whole.
  */
-function summaryLine(summary: string): TemplateResult {
+function summaryLine(summary: string, full = summary): TemplateResult {
   const cut = summary.lastIndexOf('/');
   const path = cut > 0 && cut < summary.length - 1 && !/\s/.test(summary);
   return path
-    ? html`<span class="tp path" title=${summary}><span class="tp-a">${summary.slice(0, cut)}</span><span class="tp-z">${summary.slice(cut)}</span></span>`
-    : html`<span class="tp">${summary}</span>`;
+    ? html`<span class="tp path" title=${full}><span class="tp-a">${summary.slice(0, cut)}</span><span class="tp-z">${summary.slice(cut)}</span></span>`
+    : html`<span class="tp" title=${full === summary ? nothing : full}>${summary}</span>`;
 }
 
-/** A call's status in words, after its mark: a call that has not ended is running while the transcript is live, else interrupted. */
+/**
+ * A call's status in words, after its mark, for a call that did not simply finish: one that failed,
+ * one running while the transcript is live, else one interrupted. A call that finished says so to a
+ * screen reader only: most calls finish, and the marks are for those that did not.
+ */
 function statusOf(h: CardHost, c: ToolCard): TemplateResult {
   const { s } = h;
-  if (c.status === 'ok') return html`<span class="st-ok"><span aria-hidden="true">✓</span> ${s.done}</span>`;
+  if (c.status === 'ok') return html`<span class="sr">${s.done}</span>`;
   if (c.status === 'error') return html`<span class="st-err"><span aria-hidden="true">✕</span> ${s.failed}</span>`;
   if (h.live) return html`<span class="st-run"><i class="pdot"></i>${s.running}</span>`;
   return html`<span class="st-int" title=${s.interruptedTip}><span aria-hidden="true">◌</span> ${s.interrupted}</span>`;
@@ -127,7 +131,7 @@ export function toolCard(h: CardHost, c: ToolCard): TemplateResult {
       e.preventDefault();
       (e.currentTarget as HTMLElement).click();
     }}>
-      <span class="tn">${c.name || s.tool}</span>${summaryLine(c.summary)}<span class="ti ${n ? '' : 'intent'}"
+      <span class="tn">${c.name || s.tool}</span>${summaryLine(c.summary, c.full)}<span class="ti ${n ? '' : 'intent'}"
         >${n ? s.results(n) : c.intent}</span
       >${statusOf(h, c)}
     </div>

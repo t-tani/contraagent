@@ -22,6 +22,8 @@ export interface ToolCard {
   icon: string;
   /** One line: the command, pattern, path or URL. */
   summary: string;
+  /** The summary in full, its tooltip, when `summary` shortens it (a path relative to the session's working directory). */
+  full?: string;
   /** Why the call was made, beside the summary. */
   intent?: string;
   /** A web search's query: shown above the pages it returned (`links`). */

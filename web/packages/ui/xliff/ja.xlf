@@ -3238,10 +3238,6 @@
   <source>Has a level below</source>
   <target>下の階層あり</target>
 </trans-unit>
-<trans-unit id="s5d51d4e0b343cf54">
-  <source>Usage: <x id="0" equiv-text="${readingChange(start, next)}"/></source>
-  <target>利用率: <x id="0" equiv-text="${readingChange(start, next)}"/></target>
-</trans-unit>
 <trans-unit id="sb0cc319c72ab8ad8">
   <source>weekly <x id="0" equiv-text="${pct(a.seven_day_pct)}"/> → <x id="1" equiv-text="${pct(b.seven_day_pct)}"/></source>
   <target>週 <x id="0" equiv-text="${pct(a.seven_day_pct)}"/> → <x id="1" equiv-text="${pct(b.seven_day_pct)}"/></target>
@@ -3282,10 +3278,6 @@
 <trans-unit id="s293fdc5b26f6a12d">
   <source>First failure: <x id="0" equiv-text="${why}"/></source>
   <target>最初の失敗: <x id="0" equiv-text="${why}"/></target>
-</trans-unit>
-<trans-unit id="s5c523ca29a31127a">
-  <source>First failed check: <x id="0" equiv-text="${first}"/></source>
-  <target>最初の検証エラー: <x id="0" equiv-text="${first}"/></target>
 </trans-unit>
 <trans-unit id="s1be67f9f8eed1f67">
   <source>Done after a model switch</source>
@@ -3813,6 +3805,10 @@
 <trans-unit id="s72c1e4f8d28bd422">
   <source>All tasks done</source>
   <target>すべて完了</target>
+</trans-unit>
+<trans-unit id="s328900b326ff73f9">
+  <source><x id="0" equiv-text="${tokenCount(totalTokens(s))}"/> tokens</source>
+  <target>トークン <x id="0" equiv-text="${tokenCount(totalTokens(s))}"/></target>
 </trans-unit>
 </body>
 </file>

@@ -131,11 +131,16 @@ export class CaTaskView extends LitElement {
     return this.asks[d.key] ?? d.asks ?? [];
   }
 
-  /** The view shown: a Python task has no transcript, so it opens on its output; a task that emits no rows, or asked no question, has no view of them. */
+  /**
+   * The view shown: a Python task has no transcript, so it opens on its output, or, when its last
+   * attempt raised, on its definition, where the source marks the line; a task that emits no rows,
+   * or asked no question, has no view of them.
+   */
   private shownView(d: TaskDetail): TaskView {
     const none = (this.view === 'emitted' && !this.lives.value.length) || (this.view === 'asks' && !this.asksOf(d).length);
     const view = none ? 'transcript' : this.view;
-    return view === 'transcript' && isPy(d) && !d.stream ? 'output' : view;
+    if (view !== 'transcript' || !isPy(d) || d.stream) return view;
+    return d.rows[d.rows.length - 1]?.raised?.line ? 'definition' : 'output';
   }
 
   private revealSearch(query: string, nth: number): void {

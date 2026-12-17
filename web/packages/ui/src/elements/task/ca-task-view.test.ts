@@ -317,7 +317,8 @@ describe('ca-task-view', () => {
     const { client } = fakeClient({ 'review-a': stopped });
     const el = await view({ client, taskKey: 'review-a' });
     const chips = [...root(el).querySelectorAll('.runchip')];
-    expect(text(chips[1])).toBe('✓passed Attempt 2 | done | 1.5s | 2 safety stops');
+    // Its facts apart by space, each a part of its own: no separators.
+    expect([...chips[1]!.querySelectorAll('.rc-f')].map(text)).toEqual(['Attempt 2', 'done', '1.5s', '2 safety stops']);
     expect(chips[1]!.className).toContain('ok');
     const fold = [...root(el).querySelectorAll('details.io-fold')].find((d) => text(d.querySelector('summary')) === '3 safety stops');
     expect(fold!.querySelector('summary')!.getAttribute('title')).toBe(
