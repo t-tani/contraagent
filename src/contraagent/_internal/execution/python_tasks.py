@@ -304,6 +304,7 @@ class PythonTaskRunner:
             key=task.key,
             attempt=task.attempt,
             session=f"{task.attempt}.{secrets.token_hex(3)}",
+            fingerprint=task.fingerprint,
             emits=getattr(payload, "emits", None),
             max_emitted=getattr(payload, "max_emitted", None),
             notices_ended=functools.partial(ended, task.key) if (ended := self._notices_ended) is not None else (lambda: False),

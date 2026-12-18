@@ -51,11 +51,13 @@ from typing import Any, NamedTuple
 
 from pydantic import BaseModel
 
+from contraagent._internal.dispatch import steps
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.routing.config import PipelineConfig
 from contraagent._internal.runs import emitted as emitted_log
 from contraagent._internal.runs import layout
 from contraagent._internal.runs import notices as notices_log
+from contraagent._internal.runs import remembered as remembered_log
 from contraagent._internal.runs.emitted import Refusal
 from contraagent._internal.runs.files import append_lines, write_document
 
@@ -65,15 +67,17 @@ ASK_S = 0.25
 
 @dataclass(frozen=True)
 class TaskContext:
-    """The Python task whose function runs, for `emit` and `notices`: its key, the attempt
-    (from 0, as `Task.attempt`), the session of the attempt (`<attempt>.<hex>`, as an agent
-    task's sessions are named), the model of the rows its kind emits (None: it emits none),
-    the most rows a life of it may hold (None: no cap) and whether the run ended the task's
-    current life of notices in memory, its `closed` row not written (`Run._notices_ended`)."""
+    """The Python task whose function runs, for `emit`, `notices`, `milestone` and `remember`:
+    its key, the attempt (from 0, as `Task.attempt`), the session of the attempt
+    (`<attempt>.<hex>`, as an agent task's sessions are named), its fingerprint
+    (`Task.fingerprint`), the model of the rows its kind emits (None: it emits none), the most
+    rows a life of it may hold (None: no cap) and whether the run ended the task's current life
+    of notices in memory, its `closed` row not written (`Run._notices_ended`)."""
 
     key: str
     attempt: int
     session: str
+    fingerprint: str = ""
     emits: type[BaseModel] | None = None
     max_emitted: int | None = None
     notices_ended: Callable[[], bool] = lambda: False
@@ -302,6 +306,58 @@ def emitted() -> list[Any]:
     model = task.emits
     told = log.told()
     return [model.model_validate_json(json.dumps(row.row, ensure_ascii=False)) for row in told]
+
+
+def remember[T](name: str, fn: Callable[[], T]) -> T:
+    """The value of `name` for the Python task whose function runs: what `fn()` returned the first
+    time a run of the task with its fingerprint called it. `fn` returns a JSON value (a dict with
+    string keys, a list, a string, a number, a bool or None, at any depth), which reads back from
+    its JSON equal to itself. The first call calls `fn` and keeps its value in the task's
+    remembered values log (`remembered/<key>.jsonl`, on disk when this returns); every later call
+    of the name, by this attempt, a fresh attempt (`retry_on`), a resume that runs the task again
+    after the run was cut, failed or killed, or a run that resumes from the run, returns that value
+    and does not call `fn`, as long as the task's fingerprint (`Task.fingerprint`: its params, its
+    definition, its outside state) is the one it had. A run with another fingerprint calls `fn`
+    again and keeps its own. So a piece of work, or a value such as a time or an id, is done or
+    drawn once, whatever runs the function again.
+
+    What `fn` raises reaches the caller and nothing is kept: the next call calls `fn` again. When
+    another thread of the task kept a value of the name while `fn` ran, the value kept first is
+    returned. The values are the task's own: flow code never reads them, they are no emitted rows,
+    and no cap or carry of the kind applies to them. A replay or a stub run that plays the task
+    does not run its function. ValueError for an empty name, TypeError for a value that is not JSON
+    or reads back as another value (a tuple, a model: nothing is kept), OSError when the log cannot
+    be written (nothing is kept), NoCurrentRun outside a Python task of a run (flow code included)."""
+    run_dir, task, _ = _current_task("remember")
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"{task.key}: contraagent.remember: a remembered value has a name, not {name!r}")
+    log = remembered_log.path_of(run_dir, task.key)
+    return remembered_log.remember(log, name, task.fingerprint, fn, attempt=task.attempt, session=task.session)
+
+
+def milestone(name: str, facts: Mapping[str, Any] | None = None) -> None:
+    """Mark that the Python task whose function runs reached the milestone `name`, a point of its
+    work, with `facts`, a JSON object (a dict) of what it holds there. It writes nothing to the
+    run: `contraagent.testing.RunSteps` notes it as a run step (`milestone`) among the run's other
+    steps, in the order they came, with the task's key and attempt and, of a kind that emits rows,
+    how many rows the task's current life held as it was reached, so that a test can align a model
+    of the task's work with what the run did. Each attempt reaches its own milestones: a fresh
+    attempt (`retry_on`) reaches them again under its number, and so does the task's attempt in a
+    resume that runs it again, from attempt 0; a task that a resume skips, or that a replay or a
+    stub run plays, reaches none. ValueError for an empty name, TypeError for facts that are not a
+    JSON object, NoCurrentRun outside a Python task of a run (flow code included)."""
+    run_dir, task, log = _current_task("milestone")
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"{task.key}: contraagent.milestone: a milestone has a name, not {name!r}")
+    if facts is not None and not isinstance(facts, Mapping):
+        raise TypeError(f"{task.key}: contraagent.milestone({name!r}): its facts are a JSON object (a dict), not {type(facts).__name__}")
+    held = json.loads(_json(dict(facts or {}), f"{task.key}: contraagent.milestone({name!r}): its facts"))
+    try:
+        count = len(log.told()) if task.emits is not None else None
+    except OSError:  # the rows it emitted cannot be read: its place among them is not known
+        count = None
+    with steps.noted("milestone", run_dir=run_dir, task=task, name=name, facts=held, emitted=count):
+        pass
 
 
 def notices() -> Iterator[str]:

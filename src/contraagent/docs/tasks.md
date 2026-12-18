@@ -135,6 +135,36 @@ An agent task is partial when the runner stopped its launch for its time and wha
 it wrote passes its checks: `agent_task(partial_on=["timeout", "stalled"])`, in
 [Contracts](contracts.md#a-launch-stopped-for-its-time).
 
+### Work done once
+
+A Python task may run again: a fresh attempt after an exception of its `retry_on`, a
+resume after the run failed or was killed, and a run that resumes from the run. A piece
+of work it must not do twice, or a value it must not draw twice (an id, a time, a
+resource it created), goes into `contraagent.remember(name, fn)`. The first call calls
+`fn` and keeps the JSON value it returns in the run's records. Every later call of the
+same name, by a run of the task with the same fingerprint, returns that value without
+calling `fn`:
+
+::code{file="examples/remember/flow.py" from="@python_task" to="async def reports("}
+
+A value belongs to the task's key and fingerprint. A change of the task's params, its
+definition or its outside state gives it another fingerprint, and the next run calls
+`fn` again and keeps its own value. When `fn` raises, nothing is kept, and the next run
+calls it again. `fn` returns a JSON value (a dict with string keys, a list, a string, a
+number, a bool or None), and gets it back equal: a tuple or a model raises `TypeError`.
+The values are the task's own. Flow code never reads them, and they are not emitted
+rows: no cap applies to them, and they need no carry. A run that resumes from another
+copies them with the rest of its records.
+
+### Milestones
+
+A Python task names the phases of its own work with `contraagent.milestone(name,
+facts)`: `facts` is a JSON object of what holds at that point. A milestone writes
+nothing to the run. `contraagent.testing.RunSteps` notes it as a run step, so a test
+that replays a run on a model of its own aligns the model with the task's phases
+([Testing](testing.md#test-the-steps-of-a-run)). Each attempt reaches its milestones
+from the first: a retry does, and so does a resume that runs the task again.
+
 ## The flow
 
 A flow is a function, with no decorator. A flow that gives a task another task's

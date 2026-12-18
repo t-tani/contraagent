@@ -87,7 +87,7 @@ from contraagent._internal.routing.quota import CredentialRests, QuotaRule, caps
 from contraagent._internal.routing.router import Router
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import cancels as cancels_log
-from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs import emitted, layout, notices, remembered
 from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.arrivals import RecordedArrival
 from contraagent._internal.runs.files import LogRows, append_lines, end_line, parse_rows, read_document, read_log, read_rows, write_document
@@ -682,6 +682,9 @@ class Run:
         self._started: float = clock
         self._first_started: float = kept.timestamp() if kept is not None else clock
         self._chain_started: float = chain_kept.timestamp() if chain_kept is not None else self._first_started
+        # The run's first start and its chain's, as `run.json` writes them (`steps`, `start`, `resume`).
+        self.first_started_at: str = first
+        self.chain_started_at: str = chain
         write_document(
             self.dir / layout.RUN_INFO,
             json.dumps(
@@ -787,11 +790,12 @@ class Run:
 
     def _end_cut_lines(self) -> None:
         """End the last line of each log this run appends to whose write was cut (`files.end_line`):
-        the logs of `layout.LOGS`, the tasks' notices logs, their emitted rows logs and the
-        pipeline logs, not the transcripts a coding agent writes. With the run lock held, no
-        other process of the run writes them; a notices log is ended under the lock of the run's
-        notices, and an emitted rows log under that of the run's emitted rows, which a sender and
-        a tool call take too. A line whole but for its newline is read from then on, and a line
+        the logs of `layout.LOGS`, the tasks' notices logs, their emitted rows logs, their
+        remembered values logs and the pipeline logs, not the transcripts a coding agent writes.
+        With the run lock held, no other process of the run writes them; a notices log is ended
+        under the lock of the run's notices, an emitted rows log under that of the run's emitted
+        rows, which a sender and a tool call take too, and a remembered values log under that of
+        the run's remembered values. A line whole but for its newline is read from then on, and a line
         cut inside a row stays no row: ended by the next append instead, it would become a row
         after the rows the run counted as it opened (`Journal.count`). The journal's must be ended
         (`Journal.end_line`); a line of another log that cannot be is said and counted
@@ -807,6 +811,9 @@ class Run:
         for log in sorted((self.dir / layout.EMITTED).glob("*.jsonl")):
             with self._never_fails(layout.EMITTED, path=log):
                 emitted.end_line(log)
+        for log in sorted((self.dir / layout.REMEMBERED).glob("*.jsonl")):
+            with self._never_fails(layout.REMEMBERED, path=log):
+                remembered.end_line(log)
         for log in sorted((self.dir / layout.PIPELINE).glob("*.jsonl")):
             with self._never_fails(layout.PIPELINE, path=log):
                 end_line(log)
@@ -1210,18 +1217,28 @@ class Run:
         task's runner (`followed`), or of a result the queue ended (`_journal_queue_result`). Of a
         result the queue ended whose task the run holds a cancel of, flow code gets the cancel
         whatever the attempt ended with: the progress line says `cancelled`, and the row records
-        the attempt as it ended."""
+        the attempt as it ended. The row is a step of the run (`steps`, `finished`), whether or not
+        it could be written; so is the start of the fresh attempt that follows (`started`)."""
         cancelled = not followed and self._cancel_of is not None and self._cancel_of(result.task.key) is not None
         key = result.task.key
-        try:
-            row = self.journal.append(result, on_launch_error=lambda exc: self._record_failed(layout.LAUNCHES, exc, key), followed=followed)
-        except Exception as exc:  # the task's result stands; the run fails at its end
-            with self._failures_lock:
-                self._row_failed.add(key)
-            self._record_failed(layout.JOURNAL, exc, key)
+
+        def launch_failed(exc: Exception) -> None:
+            self._record_failed(layout.LAUNCHES, exc, key)
+
+        with steps.noted("finished", run=self, result=result):  # a step of the run, written or not
+            try:
+                row = self.journal.append(result, on_launch_error=launch_failed, followed=followed)
+            except Exception as exc:  # the task's result stands; the run fails at its end
+                with self._failures_lock:
+                    self._row_failed.add(key)
+                self._record_failed(layout.JOURNAL, exc, key)
+                row = None
+        if followed:  # the fresh attempt starts: a step of the run
+            with steps.noted("started", run=self, key=key, attempt=result.task.attempt + 1):
+                if row is not None:
+                    self._mark_fresh(result.task, row.attempt_id)
+        if row is None:
             return
-        if followed:
-            self._mark_fresh(result.task, row.attempt_id)
         if self._estimates is not None:
             self._estimates.observe_attempt(row.model_dump())
         launched = result.launch_result
@@ -1839,7 +1856,8 @@ class Run:
         is ignored by the monitor, so a crash leaves nothing that looks live.
 
         `NotStarted`, and no marker, for a task whose life of emitted rows could not begin
-        (`_begin_life`), and for one whose marker cannot be written."""
+        (`_begin_life`), and for one whose marker cannot be written. Once the marker is written,
+        the attempt starts: a step of the run (`steps`, `started`)."""
         if (why := self._unbegun.get(task.key)) is not None:
             raise NotStarted(f"the life of its emitted rows could not begin ({why})")
         rows = self.journal.count()
@@ -1850,6 +1868,8 @@ class Run:
         except Exception as exc:
             raise NotStarted(f"its in-flight marker could not be written ({type(exc).__name__}: {exc})") from exc
         self._marked[task.key] = rows
+        with steps.noted("started", run=self, key=task.key, attempt=task.attempt):  # the attempt starts: a step of the run
+            pass
 
     def _write_marker(self, task: Task, rows: int, *, running: bool) -> None:
         """Write `task`'s in-flight marker, holding `rows` (`journal_rows`), on disk when this

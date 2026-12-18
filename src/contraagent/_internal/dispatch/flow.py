@@ -984,13 +984,15 @@ class FlowDriver:
         """The questions of `key` given to the flow code are at least `count`: when fewer were,
         they are `count`, each is given as an item too, in its order (`gave`), each open `Asks` of
         the key that waits gets the next, its callback caused by the key, and each `Arrivals` that
-        waits with a source of the task is woken (`_wake`). Whether one got it or woke."""
+        waits with a source of the task is woken (`_wake`). Whether one got it or woke. Each
+        question given is a step of the run (`steps`, `give`)."""
         given = self._asks_given_of(key)
         if count <= given:
             return False
-        self._asks_given[key] = count
         for number in range(given, count):
-            self._gave.setdefault(ArrivalItem(key, ask=number), len(self._gave))
+            with steps.noted("give", driver=self, key=key, row=None, result=None, question=number):
+                self._asks_given[key] = number + 1
+                self._gave.setdefault(ArrivalItem(key, ask=number), len(self._gave))
         fed = False
         with self._loop.caused_by(_Led((key,), frozenset((key,)))):
             for asks in self._asks_of.get(key, ()):
@@ -1494,14 +1496,16 @@ class FlowDriver:
         """Flow code answers the question of `number` of the task of `key` (`Ask.answer`), once:
         the run sends the answer (`FlowRun.answer`), and once it returned the question is noted
         answered. What sending it raises reaches flow code, and the question stays unanswered.
-        RuntimeError for a second answer, or one to a question the flow code was not given."""
-        if (key, number) in self._answered:
-            raise RuntimeError(f"{key}: question {number} has an answer already; a question is answered once")
-        if number >= self._asks_given_of(key):
-            raise RuntimeError(f"{key}: question {number} was not given to the flow code; answer the questions an Asks gives")
-        with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
-            self._run.answer(key, number, answer)
-        self._answered[(key, number)] = None
+        RuntimeError for a second answer, or one to a question the flow code was not given. A step
+        of the run (`steps`, `answer`)."""
+        with steps.noted("answer", driver=self, key=key, number=number, value=answer):
+            if (key, number) in self._answered:
+                raise RuntimeError(f"{key}: question {number} has an answer already; a question is answered once")
+            if number >= self._asks_given_of(key):
+                raise RuntimeError(f"{key}: question {number} was not given to the flow code; answer the questions an Asks gives")
+            with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
+                self._run.answer(key, number, answer)
+            self._answered[(key, number)] = None
 
     # --- arrivals ----------------------------------------------------------------
 

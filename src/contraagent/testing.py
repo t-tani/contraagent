@@ -129,8 +129,9 @@ process and resume it in its own. Linux and macOS only; only Linux has the subre
 a child in a session of its own outlives its launch.
 
 The **run steps** (`RunSteps`) are what flow code observes of a run, noted step by step as the
-run makes them, with what the run answered, for a test that replays a run on a specification of
-its own flow and compares what each wrote. While it is entered, it notes the run steps of every
+run makes them, with what the run answered, and the milestones its Python tasks reach, for a test
+that replays a run on a specification of its own flow and compares what each wrote. A step holds
+what a replay needs of it, so the replay reads no file of the run. While it is entered, it notes the run steps of every
 run of this process, one run at a time, its resumes and a run that resumes from another included,
 each a `RunStep` (`RunSteps.steps`, in the order noted; `of(run_id)`, those of one run):
 
@@ -146,31 +147,66 @@ each a `RunStep` (`RunSteps.steps`, in the order noted; `of(run_id)`, those of o
 The steps (`RunStep.step`), named as the Lean description of a run names them
 (`lean/Contraagent/Pipeline/Pipeline.lean`):
 
+* `start`: the first invocation of a run begins, a run that resumes from none;
 * `resume`: an invocation begins on what earlier ones left: a resume, or the first invocation of a
   run that resumes from another (`resumed_from`); `unfinished` names the tasks whose attempt the
-  end of an earlier invocation cut, which it runs again;
-* `call`: a task call of flow code created a task (`key`, `kind`, `unit`, `after`), or the run
-  refused it (`error`);
-* `notify`: flow code sent a task a notice (`key`, `text`, `notice_id`);
+  end of an earlier invocation cut, which it runs again; it and `start` name the run's first start
+  and its chain's (`first_started_at`, `chain_started_at`, as `run.json` writes them) and the
+  config file the invocation runs with: its
+  path (`config_path`) and the SHA-256 of its tables as canonical JSON (`config_sha256`), which
+  tells two configs apart and holds none of their values, credentials included;
+* `call`: a task call of flow code created a task (`key`, `kind`, `unit`, `params` as JSON,
+  `after`), or the run refused it (`error`);
+* `notify`: flow code sent a task a notice (`key`, `text`, `notice_id`), or answered one of its
+  questions (`key`, `question`, its number, and `value`, the answer as JSON): an answer is a notice
+  of flow code;
 * `cancel`: flow code cancelled a task (`key`, `reason`); `recorded` is what `Pending.cancel`
   returned: whether the cancel holds;
 * `deadline`: flow code made a deadline (`seconds`), and the run gave it its time (`time`), from
   the clock, or on a resume the time it recorded;
-* `give`: the run gave flow code a task's next row (`key`, `row`, the row's number) or its result
-  (`stop`, `ok`, `reason`, `attempt`), the cancel in place of the result of a task it cancelled;
+* `started`: an attempt of a task started (`key`, `attempt`): the run wrote its in-flight marker as
+  the task started, or as a fresh attempt followed the one before it;
+* `finished`: an attempt of a task finished (`key`, `attempt`, `stop`, `ok`, `reason`): the run
+  appended its journal row, before the result reaches flow code, if it does: the stop is the
+  attempt's own, also when flow code gets the cancel in its place;
+* `give`: the run gave flow code a task's next row (`key`, `row`, the row's number, `value`, the
+  row as JSON), its next question (`key`, `question`, its number, `value`, the question as JSON),
+  or its result (`stop`, `ok`, `reason`, `attempt`, and `output`, the output flow code gets as
+  JSON), the cancel in place of the result of a task it cancelled;
 * `arrival`: an `Arrivals` gave flow code its next item (`arrivals`, `place`, and `item` as
   `arrivals.jsonl` writes it);
+* `milestone`: a Python task's function reached a milestone (`contraagent.milestone`): `key`,
+  `attempt`, `milestone`, its name, `facts`, and `emitted`, of a kind that emits rows, how many
+  rows the task's life held then, so that the rows numbered below it came before it, whenever the
+  run gave them to flow code; each attempt reaches its own, a retry and a resume that runs the task
+  again from the first, and a task a resume skips none;
 * `end`: the invocation ended, at its flow's end (`cut` False), or cut by an interrupt, a signal or
   an error (`cut` True, `error`). A run killed outright notes no `end`: the `resume` that follows
   names what it cut.
 
-`flow_call` names the flow call whose code made a step, and `error` the exception flow code got
-of it. A reader (`StepReader`, by its name in `readers=`) runs after each step, inside it, before
-the run goes on, and the step holds what it read (`RunStep.read`); it reads the files as they are
-then, with what the run's threads wrote meanwhile. `path=` appends each step to a file as it is
-noted, one JSON object per line (`RunStep.model_validate_json` reads one), so a run killed
-outright leaves the steps it made. The Lean check of contraagent's own runs watches the same steps
-where the code makes them.
+The steps come in the order the run made them, those of its threads as they happened. Of one
+task, a downstream project may rely on this order: its `started` steps come after the `call` that
+created it; each attempt's `finished` comes after its `started`, and its milestones between the
+two; a fresh attempt's `started` comes after the `finished` of the attempt before it; and the
+`finished` of the attempt whose result flow code gets comes before the `give` of that result. The
+rows a task emitted are given as the run's poll finds them, before or after the `finished` of the
+attempt that emitted them, and all before the task's result. Not every step has its pair: a task a
+resume skips (`give` of `skipped`) neither starts nor finishes, an attempt deferred before it
+launched has no `finished` (the task starts again later, or flow code gets `deferred`), an attempt
+that stops to wait for an answer goes on with no new `started`, and the `finished` of a task the
+run cancelled while it was queued, or could not start (`launch_failed`), has no `started` before
+it.
+
+`flow_call` names the flow call whose code made a step, and `error` the exception flow code got of
+it. A step is noted as the run makes it: a milestone in the thread of its task, at its place among
+the steps of flow code, which do not wait for it. A reader (`StepReader`, by its name in
+`readers=`) runs after each step, inside it, before the run goes on, and the step holds what it
+read (`RunStep.read`); it reads the files as they are then, with what the run's threads wrote
+meanwhile. `path=` appends each step to a file as it is noted, one JSON object per line
+(`RunStep.model_validate_json` reads one), so a run killed outright leaves the steps it made; a
+recorder that appends to the file after such a kill ends the line the kill cut first, which is then
+a line that reads as no step. The Lean check of contraagent's own runs watches the same steps where
+the code makes them.
 
 `contraagent docs testing` shows a flow tested on each.
 """

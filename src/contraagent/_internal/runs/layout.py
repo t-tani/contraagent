@@ -88,6 +88,9 @@ STREAMS = "streams"
 NOTICES = "notices"
 #: The folder of the tasks' emitted rows logs (`emitted`), one for each task that began a life.
 EMITTED = "emitted"
+#: The folder of the Python tasks' remembered values logs (`remembered`), one for each task that
+#: remembered a value.
+REMEMBERED = "remembered"
 CONTRACTS = "contracts"
 DEFINITIONS = "definitions"
 CALLS = "calls"
@@ -112,7 +115,23 @@ LOGS = (JOURNAL, LAUNCHES, PLAN, FLOW_CALLS, DEFERRED, RESTS, SERVICES, SPEND, A
 
 #: Every entry of a run directory contraagent writes, and the pipeline's own folder: all
 #: of it but `out/`, the tasks' outputs.
-OWN = (RUN_INFO, *LOGS, RESUMED_FROM, CURSOR, TRENDS, STREAMS, NOTICES, EMITTED, CONTRACTS, DEFINITIONS, CALLS, INFLIGHT, REMOTE, PIPELINE)
+OWN = (
+    RUN_INFO,
+    *LOGS,
+    RESUMED_FROM,
+    CURSOR,
+    TRENDS,
+    STREAMS,
+    NOTICES,
+    EMITTED,
+    REMEMBERED,
+    CONTRACTS,
+    DEFINITIONS,
+    CALLS,
+    INFLIGHT,
+    REMOTE,
+    PIPELINE,
+)
 
 #: Names the host that drives a run in `run.json` (`host_id`); unset, the host name.
 HOST_ID_ENV = "CONTRAAGENT_HOST_ID"
@@ -182,6 +201,11 @@ def notices(key: str, format: int = FORMAT) -> str:
 def emitted(key: str, format: int = FORMAT) -> str:
     """The emitted rows log of task `key` (`runs.emitted`), relative to the directory of a run of run format `format`."""
     return f"{EMITTED}/{file_name(key, format)}.jsonl"
+
+
+def remembered(key: str, format: int = FORMAT) -> str:
+    """The remembered values log of task `key` (`runs.remembered`), relative to the directory of a run of run format `format`."""
+    return f"{REMEMBERED}/{file_name(key, format)}.jsonl"
 
 
 def stream_name(log: str) -> str | None:

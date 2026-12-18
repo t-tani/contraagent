@@ -22,8 +22,10 @@ in-flight markers of the tasks the earlier run's end cut, without the process (s
 run runs them again, and the new run keeps a marker of one it defers), `out/` (the tasks' output files, and
 each file a task fills in as the earlier run left it), `emitted/` (the rows each task
 emitted, so a task the new run skips gives the flow the rows its recorded life emitted,
-in their order, before its result), `notices/` (the notices sent to each task, so that a
-person's notices stay in force for a task the new run runs again, as on a resume),
+in their order, before its result), `remembered/` (the values each Python task remembered,
+so a task the new run runs again with the same fingerprint gets them back, as on a resume),
+`notices/` (the notices sent to each task, so that a person's notices stay in force for a task
+the new run runs again, as on a resume),
 `pipeline/` (the pipeline logs and documents), `definitions/`, `spend.jsonl` (what every launch
 of the earlier run reserved and cost, the runs it resumed from included, which the new run's run
 spend cap counts with what its own launches spend, as a resume counts what the earlier invocations
@@ -35,7 +37,8 @@ earlier run's flow code made, which the new run's deadlines take). The new run's
 takes the first start of the earlier run's chain of runs as its own (`chain_started_at`), so the
 run's deadline counted from it (`Pipeline(deadline_from="chain_start")`) holds across the chain; its
 own first start (`first_started_at`) is its own. A copied log's last line
-cut short is ended, as a resume ends its own (`runs.emitted.end_line`, `runs.notices.end_line`),
+cut short is ended, as a resume ends its own (`runs.emitted.end_line`, `runs.notices.end_line`,
+`runs.remembered.end_line`),
 and a copied notices log whose life the earlier run left open is
 closed (`runs.notices.close`), as a resume closes its own: a notice of flow code is handed
 only in the invocation that sent it. As the flow is given the result of a task it skips
@@ -83,20 +86,26 @@ from typing import Any
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.journal import last_rows, own_rows, places, unfinished_keys, unread_warnings, without_process
 from contraagent._internal.platform.locks import locks
-from contraagent._internal.runs import emitted, layout, notices
+from contraagent._internal.runs import emitted, layout, notices, remembered
 from contraagent._internal.runs.files import end_line, read_document, read_log, write_document
 from contraagent._internal.runs.source import parse_info
 from contraagent._internal.runs.times import parse_iso
 
 #: The folders copied into the new run directory as it starts.
-COPIED = (layout.OUT, layout.EMITTED, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
+COPIED = (layout.OUT, layout.EMITTED, layout.REMEMBERED, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
 #: The logs copied into the new run directory as it starts.
 COPIED_LOGS = (layout.SPEND, layout.ARRIVALS, layout.CANCELS, layout.DEADLINES)
 #: The folders of a task's own documents, copied as the flow is given its result.
 TAKEN_OVER = (layout.CONTRACTS, layout.CALLS)
 #: The folders whose files of a task (`file_name(key)`) a new run reads by their names
 #: (`COPIED`, `TAKEN_OVER`), with the suffix of their files; `DEFINITIONS` holds a kind's.
-NAMED = ((layout.EMITTED, ".jsonl"), (layout.NOTICES, ".jsonl"), (layout.CONTRACTS, ".json"), (layout.CALLS, ".json"))
+NAMED = (
+    (layout.EMITTED, ".jsonl"),
+    (layout.REMEMBERED, ".jsonl"),
+    (layout.NOTICES, ".jsonl"),
+    (layout.CONTRACTS, ".json"),
+    (layout.CALLS, ".json"),
+)
 
 
 class EarlierRunError(ContraagentError):
@@ -259,6 +268,8 @@ class EarlierRun:
                 self._moved(path, path, run_dir)
             for log in sorted((run_dir / layout.EMITTED).glob("*.jsonl")):
                 emitted.end_line(log)
+            for log in sorted((run_dir / layout.REMEMBERED).glob("*.jsonl")):
+                remembered.end_line(log)
             for log in sorted((run_dir / layout.NOTICES).glob("*.jsonl")):
                 notices.end_line(log)
                 notices.close(log)

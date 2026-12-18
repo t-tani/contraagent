@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 import contraagent
 from contraagent import Pipeline, agent_task, python_task
-from contraagent.testing import RunStep, RunSteps, StubAgent, writes
+from contraagent.testing import RunStep, RunSteps, StubAgent, asks, writes
 
 
 class Finding(BaseModel):
@@ -116,6 +116,16 @@ def test_the_steps_of_a_run_and_its_resume_come_one_row_each_in_the_order_flow_c
         results = {s.key: (s.stop, s.ok) for s in invocation if s.step == "give" and s.row is None}
         assert results["verify-a"][1] and results["verify-b"][1] and results["python:tally-alpha"][1]
 
+    # Each task of the first invocation was called, started, finished and given its result, in
+    # that order; the resume skips each, so none starts or finishes again.
+    for key in ("survey-alpha", "verify-a", "verify-b", "python:tally-alpha"):
+        course = [s.step for s in steps[: end + 1] if s.key == key and s.step in ("call", "started", "finished", "give") and s.row is None]
+        assert course == ["call", "started", "finished", "give"], (key, course)
+        finished = next(s for s in steps if s.step == "finished" and s.key == key)
+        # The survey's own stop, also when the cancel came first and flow code got the cancel.
+        assert finished.attempt == 0 and finished.stop in (("completed", "cancelled") if key == "survey-alpha" else ("completed",))
+    assert not [s for s in steps[end + 1 :] if s.step in ("started", "finished")]
+
     # The resume gives the deadline the time the first invocation recorded, and the tasks it skips.
     deadlines = [s.time for s in steps if s.step == "deadline"]
     assert len(deadlines) == 2 and deadlines[0] == deadlines[1] and deadlines[0] is not None
@@ -135,6 +145,86 @@ def test_the_steps_of_a_run_and_its_resume_come_one_row_each_in_the_order_flow_c
     assert all(s.read["tally"] is None for s in steps[: names.index("call", names.index("arrival"))])
     assert steps[tallied].read["tally"] == {"unit": "alpha", "real": 2}
     assert all(s.read["tally"] == {"unit": "alpha", "real": 2} for s in steps[tallied:])
+
+
+def test_each_step_holds_what_a_replay_needs_without_the_run_s_files(tmp_path):
+    """The first step of each invocation names the run's first start, its chain's, and the config file it runs
+    with, by its path and a digest that holds none of its values; a task call holds its params, and
+    a result given its output, as JSON."""
+    config = tmp_path / "pipeline.toml"
+    config.write_text('[credentials.team]\ntype = "api_key"\nkey = "env:TEAM_API_KEY"\n\n[pipeline.audit]\nenough = 2\n', encoding="utf-8")
+    stub = agent()
+
+    def at(root: Path) -> Pipeline:
+        return Pipeline(config, runs_dir=root / "runs", backends=stub.backends(), cwd=root, log=lambda line: None)
+
+    with RunSteps(path=tmp_path / "steps.jsonl") as noted:
+        at(tmp_path).run(audit, "alpha", run_id="r")
+        config.write_text(config.read_text(encoding="utf-8").replace("enough = 2", "enough = 3"), encoding="utf-8")
+        at(tmp_path).run(audit, "alpha", run_id="r", resume=True)
+        at(tmp_path).run(audit, "alpha", run_id="r2", resume_from="r")
+    info = json.loads((tmp_path / "runs" / "r" / "run.json").read_text(encoding="utf-8"))
+    begun = [s for s in noted.steps if s.step in ("start", "resume")]
+    assert [(s.step, s.run_id) for s in begun] == [("start", "r"), ("resume", "r"), ("resume", "r2")]
+    taken = json.loads((tmp_path / "runs" / "r2" / "run.json").read_text(encoding="utf-8"))
+    assert [s.first_started_at for s in begun] == [info["first_started_at"]] * 2 + [taken["first_started_at"]]  # r2's own
+    assert {s.chain_started_at for s in begun} == {info["chain_started_at"]}  # the run that resumes from r takes its chain's
+    assert {s.config_path for s in begun} == {config.resolve().as_posix()}
+    first, changed, taken = (s.config_sha256 for s in begun)
+    assert first is not None and first != changed == taken  # the config changed between the invocations
+    assert "TEAM_API_KEY" not in (tmp_path / "steps.jsonl").read_text(encoding="utf-8")
+
+    steps = noted.of("r")
+    tally_call = next(s for s in steps if s.step == "call" and s.kind == "tally")
+    assert tally_call.params == {"real": 2}
+    outputs = {s.key: s.output for s in steps if s.step == "give" and s.ok}
+    assert outputs["survey-alpha"] == {"files": 3} and outputs["verify-a"] == {"real": True} and outputs["python:tally-alpha"] == 2
+    rows = [(s.row, s.value) for s in steps[: steps.index(begun[1])] if s.step == "give" and s.row is not None]
+    assert rows == [(0, {"id": "a"}), (1, {"id": "b"}), (2, {"id": "c"})]
+
+
+class Query(BaseModel):
+    topic: str
+
+
+class Said(BaseModel):
+    text: str
+
+
+ask_owner = agent_task("ask_owner", instructions="Ask about ${unit}.", output=Coverage, asks=Query, answers=Said, max_turns=5, timeout_s=60)
+
+
+def test_a_question_given_and_its_answer_are_steps_with_their_values(tmp_path):
+    """The run gives flow code a question as it gives a row, a `give` with its number and its value;
+    an answer is a notice of flow code, a `notify` that names the question, with its value. A second
+    answer to the same question is a step too, with the error flow code got."""
+
+    async def flow() -> str:
+        asking = ask_owner("alpha")
+        async for ask in asking.asks():
+            ask.answer(Said(text=f"look at {ask.question.topic}"))
+            try:
+                ask.answer(Said(text="again"))
+            except RuntimeError:
+                pass
+        return str((await asking).files)
+
+    stub = StubAgent({"ask_owner": asks(Query(topic="parser"), lambda answer: Coverage(files=len(answer["text"])))})
+    with RunSteps() as noted:
+        report = pipeline(tmp_path, stub).run(flow, run_id="r")
+    assert report.value == "14"  # the length of the answer's text
+    given = next(s for s in noted.steps if s.step == "give" and s.question is not None)
+    assert (given.key, given.question, given.value, given.row) == ("ask_owner-alpha", 0, {"topic": "parser"}, None)
+    answered, again = [s for s in noted.steps if s.step == "notify"]
+    assert (answered.key, answered.question, answered.value, answered.flow_call, answered.error) == (
+        "ask_owner-alpha",
+        0,
+        {"text": "look at parser"},
+        "0",
+        None,
+    )
+    assert again.question == 0 and again.value == {"text": "again"} and "has an answer already" in (again.error or "")
+    assert noted.steps.index(given) < noted.steps.index(answered)
 
 
 def test_a_run_that_resumes_from_another_begins_with_its_resume(tmp_path):
