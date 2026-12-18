@@ -42,8 +42,10 @@ class Reading(BaseModel):
     note: str
 
 
-def pipeline(tmp_path, agent, log=None, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log or (lambda line: None), **kw)
+def pipeline(tmp_path, agent, progress=None, **kw) -> Pipeline:
+    return Pipeline(
+        None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=progress or (lambda line: None), **kw
+    )
 
 
 def keys(agent) -> list[str]:
@@ -153,7 +155,7 @@ def test_changed_params_for_the_same_outputs_are_a_divergence_and_a_warning(tmp_
     agent.launches.clear()
     state["note"] = "b"  # what a clock or randomness gives the flow
     lines: list[str] = []
-    rep = pipeline(tmp_path, agent, log=lines.append).run(reading(state), run_id="r", resume=True)
+    rep = pipeline(tmp_path, agent, progress=lines.append).run(reading(state), run_id="r", resume=True)
     assert rep.ok and keys(agent) == ["check-u"]
     why = reruns(rep)["check-u"]
     assert why.startswith("divergence: the flow gave it other params for the same outputs") and why.endswith("changed: its params")

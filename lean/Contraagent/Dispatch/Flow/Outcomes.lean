@@ -57,8 +57,8 @@ theorem enqueue_unawaited (s : FlowDriverState) (key : Key) : Unawaited s (s.enq
   · dsimp only
     split <;> exact Unawaited.of_eq rfl
 
-theorem created_unawaited (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    Unawaited s (s.created call key cancellable) := by
+theorem created_unawaited (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    Unawaited s (s.created call key cancelUnawaited) := by
   unfold FlowDriverState.created
   split
   · split
@@ -66,9 +66,9 @@ theorem created_unawaited (s : FlowDriverState) (call : Option FlowCallPath) (ke
     · exact Unawaited.refl s
   · exact Unawaited.refl s
 
-theorem add_unawaited (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    Unawaited s (s.add call key cancellable) :=
-  (created_unawaited s call key cancellable).trans (enqueue_unawaited _ key)
+theorem add_unawaited (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    Unawaited s (s.add call key cancelUnawaited) :=
+  (created_unawaited s call key cancelUnawaited).trans (enqueue_unawaited _ key)
 
 theorem ownWaited_unawaited (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) :
     Unawaited s (s.ownWaited call key) := by

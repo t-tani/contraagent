@@ -68,7 +68,7 @@ def run(tmp_path, backends, config=None, note="a note"):
         cwd=work,
         preflight="off",
         retry_wait_s=0,
-        log=lambda line: None,
+        progress=lambda line: None,
     )
     handle = {}
     report = pipeline.run(lambda: handle.setdefault("echo", echo("u", Note(text=note))))

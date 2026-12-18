@@ -5,7 +5,7 @@ import Contraagent.Pipeline.Pipeline.Unstarted
 
 A row of the cancels log names the cause of its cancel (`CancelCause`). Flow code's cancel of a task
 through what its task call returned (`Pending.cancel(reason)`) is of cause `flow`, and the driver's
-cancel of a `Task.cancellable` task no flow call waits for any more is of the cause the outside
+cancel of a `Task.cancelUnawaited` task no flow call waits for any more is of the cause the outside
 answers (`PipelineEnv.unawaitedCause`): `redone` when a result that a resume redoes led to it, as
 when a time box deferred a task, or a task failed, and an `asyncio.TaskGroup` closed the flow call
 that waited for the cancelled one; else `flow` (`cancelTask_cause`).

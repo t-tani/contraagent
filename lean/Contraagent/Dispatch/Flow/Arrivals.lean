@@ -294,9 +294,9 @@ theorem ownWaited_quiet (s : FlowDriverState) (call : Option FlowCallPath) (key 
     · exact own_quiet s path key
     · exact Quiet.refl s
 
-theorem add_quiet (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    Quiet s (s.add call key cancellable) := by
-  have created : Quiet s (s.created call key cancellable) := by
+theorem add_quiet (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    Quiet s (s.add call key cancelUnawaited) := by
+  have created : Quiet s (s.created call key cancelUnawaited) := by
     unfold FlowDriverState.created
     cases call with
     | none => exact Quiet.refl s
@@ -2778,7 +2778,7 @@ theorem Reachable.arrivalsHold {replay : List (Key × Nat)} {s : FlowDriverState
     · simp
   | createTop _ ih => exact ih.quiet (create_quiet _ none)
   | create up _ _ ih => exact ih.quiet (create_quiet _ _)
-  | add call key cancellable _ ih => exact ih.quiet (add_quiet _ call key cancellable)
+  | add call key cancelUnawaited _ ih => exact ih.quiet (add_quiet _ call key cancelUnawaited)
   | wait call key _ ih => exact ih.quiet (wait_quiet _ call key)
   | @followUp s result _ ih =>
     obtain ⟨t, quiet, eq⟩ := followUp_kept replay s result
@@ -3207,11 +3207,11 @@ theorem Reachable.closeArrivals_cancels {replay : List (Key × Nat)} {s : FlowDr
         exact ⟨mem, has, free⟩
 
 /-- A flow call that ends cancels nothing by closing its `EmittedRows` and its `Arrivals`: the
-keys its end adds to the cancels are each the key of a cancellable task the flow call created or
+keys its end adds to the cancels are each the key of a `cancelUnawaited` task the flow call created or
 waited for, and there are none unless it ends `closed`. -/
 theorem endCall_cancels (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) :
     (∀ key ∈ (s.endCall call state).cancels ++ (s.endCall call state).toCancel, key ∈ s.cancels ++ s.toCancel
-        ∨ (state = .closed ∧ ∃ found, s.callOf call = some found ∧ key ∈ found.cancellable))
+        ∨ (state = .closed ∧ ∃ found, s.callOf call = some found ∧ key ∈ found.cancelUnawaitedKeys))
       ∧ s.cancels <:+ (s.endCall call state).cancels ∧ s.toCancel <+: (s.endCall call state).toCancel := by
   /- Each key that cancelling the unwaited tasks of `keys` adds is one of them. -/
   have each : ∀ (keys : List Key) (u : FlowDriverState),
@@ -3258,7 +3258,7 @@ theorem endCall_cancels (s : FlowDriverState) (call : FlowCallPath) (state : Flo
       dsimp only
       by_cases closed : (state == FlowCallState.closed) = true
       · rw [ite_eq_left closed]
-        obtain ⟨within, cancels, toCancel⟩ := each (found.cancellable.mergeSort fun a b => decide (a ≤ b))
+        obtain ⟨within, cancels, toCancel⟩ := each (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b))
           { (s.setCall call fun c => { c with state := state }) with
             running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
             arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }

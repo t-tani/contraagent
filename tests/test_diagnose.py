@@ -50,7 +50,7 @@ def flow_of(instructions: str = "Write."):
 
 
 def pipeline(tmp_path, agent: StubAgent) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def signs(found, kind: str) -> dict[str, tuple[str, ...]]:

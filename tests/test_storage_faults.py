@@ -69,9 +69,9 @@ def three():
 
 
 def run(root: Path, flow=three, *, lines: list[str] | None = None, stub: StubAgent | None = None, run_id: str = "r", **kw):
-    log = lines.append if lines is not None else (lambda line: None)
+    progress = lines.append if lines is not None else (lambda line: None)
     config = PipelineConfig({}) if stub is not None else None
-    return Pipeline(config, runs_dir=root / "runs", cwd=root, stub=stub, log=log).run(flow, run_id=run_id, **kw)
+    return Pipeline(config, runs_dir=root / "runs", cwd=root, stub=stub, progress=progress).run(flow, run_id=run_id, **kw)
 
 
 def unreadable(monkeypatch, name: str) -> None:
@@ -276,7 +276,7 @@ def test_a_row_whole_but_for_its_newline_is_read_from_the_open_on(tmp_path):
     marker = run_dir / layout.task_entry(layout.INFLIGHT, row["key"])
     marker.parent.mkdir(exist_ok=True)
     marker.write_text(json.dumps({"key": row["key"], "journal_rows": 0}))
-    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    resumed = Run("r", tmp_path / "runs", progress=lambda line: None)
     try:
         assert files.read_rows(journal) == [row] and not marker.exists()  # its row follows its marker
         resumed._mark_started(Task(kind="count", key=row["key"]))  # it runs again
@@ -414,7 +414,7 @@ def test_a_task_whose_cut_attempt_is_deferred_before_it_starts_runs_again_at_the
 
 def test_a_deferral_after_a_start_keeps_the_marker_only_of_a_task_whose_attempt_an_earlier_end_cut(tmp_path):
     row, marker = cut_after_its_row(run(tmp_path, lambda: count("a")).run_dir)
-    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    resumed = Run("r", tmp_path / "runs", progress=lambda line: None)
     try:
         cut, other = Task(kind="count", key=row["key"]), Task(kind="count", key="python:count-b")
         for task in (cut, other):  # each starts, and its runner finds no way to launch it
@@ -463,7 +463,7 @@ def test_a_deferral_keeps_the_marker_of_a_task_whose_row_could_not_be_written(tm
     run_dir = run(tmp_path, lambda: count("a")).run_dir
     [row] = files.read_rows(run_dir / layout.JOURNAL)
     marker = run_dir / layout.task_entry(layout.INFLIGHT, row["key"])
-    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    resumed = Run("r", tmp_path / "runs", progress=lambda line: None)
     try:
         task = Task(kind="count", key=row["key"])
         resumed._mark_started(task)
@@ -493,7 +493,7 @@ def test_the_open_ends_the_cut_line_of_an_emitted_rows_log(tmp_path):
     whole.write_bytes(whole.read_bytes().removesuffix(b"\n"))
     inside.write_bytes(inside.read_bytes()[:-8])
     assert emitted.count_of(whole, 0) is None  # read by its complete lines only
-    Run("r", tmp_path / "runs", log=lambda line: None).close()
+    Run("r", tmp_path / "runs", progress=lambda line: None).close()
     assert whole.read_bytes().endswith(b"\n") and emitted.count_of(whole, 0) == 1
     assert inside.read_bytes().endswith(b"\n") and emitted.count_of(inside, 0) is None
 
@@ -542,7 +542,7 @@ def test_a_plan_write_that_fails_while_the_flow_runs_does_not_stop_it(tmp_path, 
 
 
 def test_a_deferral_that_cannot_be_written_does_not_stop_the_queue(tmp_path):
-    run_ = Run("r", tmp_path, lock=False, log=lambda line: None)
+    run_ = Run("r", tmp_path, lock=False, progress=lambda line: None)
     (run_.dir / layout.DEFERRED).mkdir()
     queue = run_.queue(run_.python_runner(), deadline_s=-1, grace_s=0)
     queue.add(make_python_task("late", lambda: None))
@@ -561,7 +561,7 @@ def test_a_service_event_that_cannot_be_written_is_counted(tmp_path):
         yield None
 
     (tmp_path / "runs" / "r" / layout.SERVICES).mkdir(parents=True)
-    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, services={"db": service}, log=lambda line: None)
+    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, services={"db": service}, progress=lambda line: None)
     report = pipeline.run(lambda: use("a"), run_id="r")
     assert report.ok and report.summary["record_failures"][layout.SERVICES] >= 1
 
@@ -645,10 +645,12 @@ def test_omp_rpc_reports_its_transcript_to_the_run_of_the_launch_s_thread(tmp_pa
 def test_a_replay_whose_transcript_cannot_be_written_plays_on(tmp_path):
     recordings = tmp_path / "recordings"
     stub = StubAgent(default=writes_example())
-    recorded = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, stub=stub, record=recordings, log=lambda line: None)
+    recorded = Pipeline(
+        PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, stub=stub, record=recordings, progress=lambda line: None
+    )
     assert recorded.run(lambda: note("a"), run_id="first").ok
     (tmp_path / "runs" / "second" / layout.stream("note-a")).mkdir(parents=True)
-    replayed = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, replay=recordings, log=lambda line: None)
+    replayed = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, replay=recordings, progress=lambda line: None)
     report = replayed.run(lambda: note("a"), run_id="second")
     assert report.ok and report.summary["record_failures"] == {layout.STREAMS: 1}
 

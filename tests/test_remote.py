@@ -94,7 +94,7 @@ def _worker(tmp_path: Path, **env: str) -> list[str]:
 
 def test_a_launch_runs_in_the_worker_s_copy_and_its_output_comes_back(tmp_path: Path):
     launch, out = _task(tmp_path)
-    client = WorkerClient("here", _worker(tmp_path), run="uid-1", grace_s=5, kill_grace_s=5)
+    client = WorkerClient("here", _worker(tmp_path), run="uid-1", timeout_grace_s=5, kill_grace_s=5)
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
     finally:
@@ -115,7 +115,7 @@ def test_a_worker_that_does_not_answer_ends_the_launch_at_its_deadline(tmp_path:
     launch, out = _task(tmp_path)
     launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=1)})
     command = [sys.executable, str(HERE / "silent_worker.py"), "silent"]
-    client = WorkerClient("silent", command, run="uid-2", grace_s=0.5, kill_grace_s=0.5)
+    client = WorkerClient("silent", command, run="uid-2", timeout_grace_s=0.5, kill_grace_s=0.5)
     t0 = time.monotonic()
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
@@ -130,7 +130,7 @@ def test_a_worker_that_does_not_answer_ends_the_launch_at_its_deadline(tmp_path:
 def test_a_frame_that_does_not_read_cuts_the_connection(tmp_path: Path):
     launch, out = _task(tmp_path)
     command = [sys.executable, str(HERE / "silent_worker.py"), "garbage"]
-    client = WorkerClient("garbage", command, run="uid-3", grace_s=5, kill_grace_s=5)
+    client = WorkerClient("garbage", command, run="uid-3", timeout_grace_s=5, kill_grace_s=5)
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
     finally:
@@ -143,7 +143,7 @@ def test_a_cut_connection_stops_the_agent_on_the_worker(tmp_path: Path):
     launch, out = _task(tmp_path)
     pid_file = tmp_path / "agent.pid"
     command = _worker(tmp_path, FAKE_AGENT_SLEEP="60", FAKE_AGENT_PID=str(pid_file))
-    client = WorkerClient("cut", command, run="uid-4", grace_s=5, kill_grace_s=5)
+    client = WorkerClient("cut", command, run="uid-4", timeout_grace_s=5, kill_grace_s=5)
     results: list[LaunchResult] = []
     thread = threading.Thread(target=lambda: results.append(RemoteBackend(ClaudeBackend(), client).run(launch)))
     thread.start()
@@ -169,7 +169,7 @@ def test_a_launch_whose_agent_left_a_command_running_ends_once_the_command_is_st
     launch, out = _task(tmp_path)
     launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=15)})
     left = tmp_path / "left.pid"
-    client = WorkerClient("left", _worker(tmp_path, FAKE_AGENT_BACKGROUND=str(left)), run="uid-12", grace_s=1, kill_grace_s=12)
+    client = WorkerClient("left", _worker(tmp_path, FAKE_AGENT_BACKGROUND=str(left)), run="uid-12", timeout_grace_s=1, kill_grace_s=12)
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
         assert not processes.alive(int(left.read_text()))
@@ -183,7 +183,7 @@ def test_a_launch_the_run_ended_returns_once_its_agent_has_stopped(tmp_path: Pat
     launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=1)})
     pid_file = tmp_path / "agent.pid"
     command = _worker(tmp_path, FAKE_AGENT_SLEEP="60", FAKE_AGENT_PID=str(pid_file), FAKE_AGENT_TERM_S="3")
-    client = WorkerClient("ended", command, run="uid-13", grace_s=0.5, kill_grace_s=20)
+    client = WorkerClient("ended", command, run="uid-13", timeout_grace_s=0.5, kill_grace_s=20)
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
         pid = int(pid_file.read_text())
@@ -202,7 +202,7 @@ def test_a_launch_on_a_worker_out_of_reach_returns_once_its_lease_and_kill_grace
     command = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, str(HERE / "partition_worker.py"), str(down)]
     # The first hello may be slow on a busy host; the next connection, to a host out of reach, never says
     # hello, and the run does not wait for it past the lease and the kill grace.
-    client = WorkerClient("far", command, run="uid-15", grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=10)
+    client = WorkerClient("far", command, run="uid-15", timeout_grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=10)
     results: list[LaunchResult] = []
     thread = threading.Thread(target=lambda: results.append(RemoteBackend(ClaudeBackend(), client).run(launch)))
     thread.start()
@@ -230,7 +230,7 @@ def test_a_launch_out_of_reach_whose_agent_stops_slowly_returns_once_its_agent_h
     given = {"PATH": f"{HERE}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")}
     given |= {"FAKE_AGENT_SLEEP": "60", "FAKE_AGENT_PID": str(pid_file), "FAKE_AGENT_TERM_S": "8"}
     command = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, str(HERE / "partition_worker.py"), str(down)]
-    client = WorkerClient("far", command, run="uid-k", grace_s=1, kill_grace_s=MIN_KILL_GRACE_S, lease_s=3, start_timeout_s=10)
+    client = WorkerClient("far", command, run="uid-k", timeout_grace_s=1, kill_grace_s=MIN_KILL_GRACE_S, lease_s=3, start_timeout_s=10)
     results: list[LaunchResult] = []
     thread = threading.Thread(target=lambda: results.append(RemoteBackend(ClaudeBackend(), client).run(launch)))
     thread.start()
@@ -269,7 +269,7 @@ def test_a_worker_whose_run_reads_nothing_still_stops_its_launch_by_its_lease(tm
     given = {"PATH": f"{HERE}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")}
     given |= {"FAKE_AGENT_CHATTY": "1", "FAKE_AGENT_PID": str(pid_file)}
     command = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, str(HERE / "partition_worker.py"), str(down), "stall"]
-    client = WorkerClient("far", command, run="uid-17", grace_s=1, kill_grace_s=12, lease_s=3, start_timeout_s=10)
+    client = WorkerClient("far", command, run="uid-17", timeout_grace_s=1, kill_grace_s=12, lease_s=3, start_timeout_s=10)
     results: list[LaunchResult] = []
     thread = threading.Thread(target=lambda: results.append(RemoteBackend(ClaudeBackend(), client).run(launch)))
     thread.start()
@@ -299,7 +299,7 @@ def test_a_launch_ends_by_its_deadline_while_a_frame_to_a_worker_that_reads_noth
     a, b = (dataclasses.replace(launch, limits=Limits(timeout_s=3)) for launch in (a, b))
     (Path(b.cwd) / "big.bin").write_bytes(b"\0" * (4 << 20))
     command = [sys.executable, str(HERE / "silent_worker.py"), "deaf"]
-    client = WorkerClient("deaf", command, run="uid-18", grace_s=0.5, kill_grace_s=0.5, lease_s=2, start_timeout_s=10)
+    client = WorkerClient("deaf", command, run="uid-18", timeout_grace_s=0.5, kill_grace_s=0.5, lease_s=2, start_timeout_s=10)
     first = client._open()
     results: dict[str, LaunchResult] = {}
 
@@ -351,7 +351,9 @@ def test_a_process_the_worker_reports_with_no_command_line_is_shown_without_one(
     launch = dataclasses.replace(launch, limits=Limits(timeout_s=8))
     notes: list[list[dict] | None] = []
     command = [sys.executable, str(HERE / "silent_worker.py"), "ps"]
-    client = WorkerClient("ps", command, run="uid-p", grace_s=0.5, kill_grace_s=0.5, note=lambda key, worker, procs: notes.append(procs))
+    client = WorkerClient(
+        "ps", command, run="uid-p", timeout_grace_s=0.5, kill_grace_s=0.5, note=lambda key, worker, procs: notes.append(procs)
+    )
     t0 = time.monotonic()
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
@@ -371,7 +373,7 @@ def test_a_frame_the_run_fails_to_take_cuts_the_connection(tmp_path: Path):
             raise RuntimeError("the run's record of processes failed")
 
     command = [sys.executable, str(HERE / "silent_worker.py"), "ps"]
-    client = WorkerClient("ps", command, run="uid-q", grace_s=0.5, kill_grace_s=0.5, note=note)
+    client = WorkerClient("ps", command, run="uid-q", timeout_grace_s=0.5, kill_grace_s=0.5, note=note)
     t0 = time.monotonic()
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
@@ -403,7 +405,7 @@ def test_a_read_only_input_file_in_the_working_directory_reaches_the_copy(tmp_pa
         stream_path=run / "streams" / "summarize-a.jsonl",
         limits=Limits(timeout_s=30),
     )
-    client = WorkerClient("here", _worker(tmp_path), run="uid-ro", grace_s=5, kill_grace_s=11)
+    client = WorkerClient("here", _worker(tmp_path), run="uid-ro", timeout_grace_s=5, kill_grace_s=11)
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
     finally:
@@ -415,7 +417,9 @@ def test_a_read_only_input_file_in_the_working_directory_reaches_the_copy(tmp_pa
 def test_a_file_left_unreadable_under_the_changes_fails_the_launch_and_its_end_reaches_the_run(tmp_path: Path):
     launch, _ = _task(tmp_path)
     launch = dataclasses.replace(launch, changes=("notes/**",), limits=Limits(timeout_s=20))
-    client = WorkerClient("here", _worker(tmp_path, FAKE_AGENT_UNREADABLE="notes/secret.md"), run="uid-u", grace_s=0.5, kill_grace_s=11)
+    client = WorkerClient(
+        "here", _worker(tmp_path, FAKE_AGENT_UNREADABLE="notes/secret.md"), run="uid-u", timeout_grace_s=0.5, kill_grace_s=11
+    )
     t0 = time.monotonic()
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
@@ -432,7 +436,7 @@ def test_a_round_resumes_in_its_copy_and_one_whose_copy_a_cut_took_runs_as_a_ses
     (project / "notes").mkdir()
     argv = tmp_path / "argv.jsonl"
     launch = dataclasses.replace(launch, changes=("notes/**",), env={**launch.env, "FAKE_AGENT_WRITE": "notes/r1.md=one"})
-    client = WorkerClient("here", _worker(tmp_path, FAKE_AGENT_ARGV=str(argv)), run=f"uid-r{cut}", grace_s=5, kill_grace_s=11)
+    client = WorkerClient("here", _worker(tmp_path, FAKE_AGENT_ARGV=str(argv)), run=f"uid-r{cut}", timeout_grace_s=5, kill_grace_s=11)
     backend = RemoteBackend(ClaudeBackend(), client)
     launch = backend.resumable(launch)  # as the runner makes a launch that a later round may resume
     try:
@@ -594,8 +598,10 @@ def test_a_resume_starts_a_task_whose_lost_launch_may_still_run_once_its_lease_a
     given = {"PATH": f"{HERE}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")}
     given |= {"FAKE_AGENT_SLEEP": "60", "FAKE_AGENT_PID": str(pid_file)}
     command = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, str(HERE / "partition_worker.py"), str(down)]
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
-    client = WorkerClient("far", command, run="uid-16", grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=10, lost=run._note_lost)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
+    client = WorkerClient(
+        "far", command, run="uid-16", timeout_grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=10, lost=run._note_lost
+    )
 
     class OnTheWorker:
         def config(self, task: Task) -> Any:
@@ -628,7 +634,7 @@ def test_a_resume_starts_a_task_whose_lost_launch_may_still_run_once_its_lease_a
         assert first.is_alive(), "the launch returned while a process of it could still run"
         run.close()  # and its process ends: a resume takes the run over, the launch still waiting
 
-        resumed = Run("r1", tmp_path / "runs", log=lambda line: None)
+        resumed = Run("r1", tmp_path / "runs", progress=lambda line: None)
         starts: dict[str, tuple[float, bool]] = {}
 
         class Records:
@@ -658,7 +664,7 @@ def test_a_resumed_run_launches_on_the_worker_its_earlier_process_used(tmp_path:
     for _ in range(2):  # the run's process, then the process that resumes it: one run uid
         launch, out = _task(tmp_path)
         launch = Launch(**{**launch.__dict__, "limits": Limits(timeout_s=8)})
-        client = WorkerClient("again", _worker(tmp_path), run="uid-14", grace_s=1, kill_grace_s=5)
+        client = WorkerClient("again", _worker(tmp_path), run="uid-14", timeout_grace_s=1, kill_grace_s=5)
         try:
             result = RemoteBackend(ClaudeBackend(), client).run(launch)
         finally:
@@ -680,7 +686,7 @@ def test_a_kind_on_a_worker_runs_there_and_its_output_reaches_the_flow(tmp_path:
     project.mkdir()
     config = PipelineConfig(
         {
-            "workers": {"here": {"command": _worker(tmp_path), "grace_s": 5, "kill_grace_s": 11}},
+            "workers": {"here": {"command": _worker(tmp_path), "timeout_grace_s": 5, "kill_grace_s": 11}},
             "tasks": {"summarize": {"agent": "claude", "worker": "here"}},
         }
     )
@@ -689,7 +695,7 @@ def test_a_kind_on_a_worker_runs_there_and_its_output_reaches_the_flow(tmp_path:
     async def flow():
         got.append(await summarize("a"))
 
-    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, log=lambda line: None).run(flow)
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, progress=lambda line: None).run(flow)
     assert report.ok, report
     assert got and got[0].summary.endswith("/w/summarize-a-1/cwd")
     assert not any(project.iterdir())  # the agent worked in the worker's copy, not here
@@ -705,7 +711,7 @@ def test_a_kind_on_a_worker_it_names_wrong_is_refused(tmp_path: Path):
 
 def test_a_worker_table_without_a_command_is_refused():
     with pytest.raises(ConfigError, match=r"\[workers.here\].command must be a list"):
-        PipelineConfig({"workers": {"here": {"grace_s": 5}}}).workers()
+        PipelineConfig({"workers": {"here": {"timeout_grace_s": 5}}}).workers()
 
 
 def test_a_running_launch_s_processes_on_the_worker_reach_the_run(tmp_path: Path):
@@ -713,7 +719,7 @@ def test_a_running_launch_s_processes_on_the_worker_reach_the_run(tmp_path: Path
     pid_file = tmp_path / "agent.pid"
     notes: list[tuple[str, str, list[dict] | None]] = []
     command = _worker(tmp_path, FAKE_AGENT_SLEEP="3", FAKE_AGENT_PID=str(pid_file))
-    client = WorkerClient("ps", command, run="uid-5", grace_s=5, kill_grace_s=5, note=lambda *n: notes.append(n))
+    client = WorkerClient("ps", command, run="uid-5", timeout_grace_s=5, kill_grace_s=5, note=lambda *n: notes.append(n))
     try:
         result = RemoteBackend(ClaudeBackend(), client).run(launch)
     finally:
@@ -763,7 +769,7 @@ def _edit_pipeline(tmp_path: Path, project: Path, **env: str) -> Any:
     write = agent_task("write", instructions="Write.", output=Summary, changes=["notes/**"], max_turns=3, timeout_s=60, max_corrections=0)
     config = PipelineConfig(
         {
-            "workers": {"here": {"command": _worker(tmp_path, **env), "exclude": [".venv"], "grace_s": 5, "kill_grace_s": 11}},
+            "workers": {"here": {"command": _worker(tmp_path, **env), "exclude": [".venv"], "timeout_grace_s": 5, "kill_grace_s": 11}},
             "tasks": {"write": {"agent": "claude", "worker": "here"}},
         }
     )
@@ -771,7 +777,7 @@ def _edit_pipeline(tmp_path: Path, project: Path, **env: str) -> Any:
     async def flow():
         await write("a")
 
-    return Pipeline(config, runs_dir=project / "runs", cwd=project, log=lambda line: None).run(flow)
+    return Pipeline(config, runs_dir=project / "runs", cwd=project, progress=lambda line: None).run(flow)
 
 
 def test_a_kept_attempt_s_declared_changes_come_back_and_nothing_else(tmp_path: Path):
@@ -800,7 +806,9 @@ def test_a_change_made_here_meanwhile_refuses_the_write_back(tmp_path: Path):
     (project / "notes").mkdir()
     (project / "notes" / "old.md").write_text("old\n", encoding="utf-8")
     launch = Launch(**{**launch.__dict__, "changes": ("notes/**",)})
-    client = WorkerClient("meanwhile", _worker(tmp_path, FAKE_AGENT_WRITE="notes/old.md=theirs"), run="uid-6", grace_s=5, kill_grace_s=5)
+    client = WorkerClient(
+        "meanwhile", _worker(tmp_path, FAKE_AGENT_WRITE="notes/old.md=theirs"), run="uid-6", timeout_grace_s=5, kill_grace_s=5
+    )
     backend = RemoteBackend(ClaudeBackend(), client)
     try:
         assert backend.run(launch).ok
@@ -819,7 +827,7 @@ def test_a_later_round_writes_its_copy_through_no_link_an_earlier_round_left(tmp
     launch, _ = _task(tmp_path)
     own = tmp_path / "worker-own"
     own.mkdir()
-    client = WorkerClient("rounds", _worker(tmp_path, FAKE_AGENT_LINK=str(own)), run="uid-7", grace_s=5, kill_grace_s=5)
+    client = WorkerClient("rounds", _worker(tmp_path, FAKE_AGENT_LINK=str(own)), run="uid-7", timeout_grace_s=5, kill_grace_s=5)
     backend = RemoteBackend(ClaudeBackend(), client)
     try:
         first = backend.run(launch)

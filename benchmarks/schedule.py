@@ -622,7 +622,7 @@ def run_seed(scenario_name: str, seed: int, scale: float) -> dict[str, Any]:
                 overrides=Overrides(agent="stub"),
                 max_concurrent=scenario.slots,
                 keep_transcripts=False,
-                log=lambda line: None,
+                progress=lambda line: None,
                 deadline_s=scenario.deadline_min * scale if scenario.deadline_min is not None else None,
                 grace_s=GRACE_MIN * scale,
                 finishing_kinds=scenario.finishing_kinds,

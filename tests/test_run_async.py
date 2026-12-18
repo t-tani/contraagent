@@ -109,7 +109,7 @@ async def flow(n: int):
 
 
 def pipeline(tmp_path) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def test_pipeline_run_async_awaited_from_a_running_loop(tmp_path):

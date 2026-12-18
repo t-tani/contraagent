@@ -146,7 +146,7 @@ def test_a_task_asks_ends_its_turn_and_its_resumed_session_reads_the_answer(ws, 
             ask.answer(await give_word(f"{agent}-{ask.number}"))  # starts once the asking task gave its slot up
         return await pending
 
-    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=1, log=print)
+    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=1, progress=print)
     report = pipeline.run(flow, run_id=f"ask-{agent}")
     [row] = [r for r in journal(report.run_dir) if r["key"] == f"ask_{agent}-a"]
     output = _output(report.run_dir, f"ask_{agent}")
@@ -172,7 +172,7 @@ def test_a_question_no_flow_call_reads_gets_no_reader(ws, agent):
     async def flow() -> Written:
         return await kind("a")  # reads no question
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"unread-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"unread-{agent}")
     [row] = journal(report.run_dir)
     output = _output(report.run_dir, f"unread_{agent}")
     sent = [r for r in files.read_rows(notices.path_of(report.run_dir, f"unread_{agent}-a")) if "sent" in r]
@@ -274,7 +274,7 @@ def test_a_task_asks_for_its_service_to_restart_and_its_answer_round_reaches_the
             ask.answer(await restart_words(f"a-{ask.number}"))
         return await pending
 
-    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, services={"words": _words(starts)}, log=print)
+    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, services={"words": _words(starts)}, progress=print)
     report = pipeline.run(flow, run_id="restart-claude")
     events = files.read_rows(report.run_dir / "services.jsonl")
     [row] = [r for r in journal(report.run_dir) if r["key"] == "read_word-a"]

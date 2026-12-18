@@ -6,7 +6,7 @@ import Contraagent.Runs.Files
 What `src/contraagent/_internal/runs/cancels.py` keeps: the cancels log of a run (`cancels.jsonl`),
 a row for each task the run cancelled, with the task's key, the reason of the cancel and its cause.
 Flow code cancels a task through what its task call returned (`Pending.cancel(reason)`), and the flow
-driver cancels a `Task.cancellable` task that no flow call waits for any more, with the reason
+driver cancels a `Task.cancelUnawaited` task that no flow call waits for any more, with the reason
 `unawaited` (`Dispatch/Flow.lean`'s `cancelUnwaited`). The run appends the cancel's row before it
 tells the queue (`Pipeline/Pipeline.lean`'s `cancelTask`).
 
@@ -55,7 +55,7 @@ structure CancelRow where
   deriving DecidableEq, Repr
 
 /-- The reason of a cancel that flow code did not ask for: the flow driver cancelled a
-`Task.cancellable` task that no flow call waits for any more (`UNAWAITED`). -/
+`Task.cancelUnawaited` task that no flow call waits for any more (`UNAWAITED`). -/
 def unawaitedReason : String := "unawaited"
 
 namespace Cancels

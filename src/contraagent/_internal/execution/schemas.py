@@ -65,7 +65,7 @@ from contraagent._internal.runs.notices import Refusal as NoticeRefusal
 # --- journal ---------------------------------------------------------------
 
 #: The `stop` values contraagent writes: every `Stop`, `skipped`, a Python task's `partial`, and
-#: `cancelled` (a task called with `.options(cancellable=True)` that no flow call waited for).
+#: `cancelled` (a task called with `.options(cancel_unawaited=True)` that no flow call waited for).
 #: The schema lists them as an enum; a row a domain's own code wrote with another value still validates.
 JOURNAL_STOPS: tuple[str, ...] = (*(s.value for s in Stop), STOP_SKIPPED, STOP_PARTIAL, STOP_CANCELLED)
 
@@ -785,7 +785,7 @@ class SpendLogRow(RecordModel):
 class CancelsLogRow(RecordModel):
     """One line of `runs/<run>/cancels.jsonl`, the run's cancels log (`runs.cancels`): the run
     cancelled the task of `key` for `reason`, flow code's (`Pending.cancel(reason)`) or `unawaited`
-    (a task called with `.options(cancellable=True)` that no flow call waits for any more), of
+    (a task called with `.options(cancel_unawaited=True)` that no flow call waits for any more), of
     `cause`. The run appends it before it tells the queue. A line of cause `flow` holds in every
     later invocation of the run, which cancels the task of the key as it is queued, so it never
     starts again: the log holds one such line of a key at most, and a reader takes a key's first

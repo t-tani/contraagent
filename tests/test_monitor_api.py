@@ -507,7 +507,9 @@ def review_run(tmp_path_factory):
     )
     runs = tmp_path_factory.mktemp("review") / "runs"
     examples = Path(example.__file__).resolve().parents[1]  # the run's working directory holds the flow's file
-    rep = Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=examples, log=lambda line: None).run(example.docs, units=["a", "b"])
+    rep = Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=examples, progress=lambda line: None).run(
+        example.docs, units=["a", "b"]
+    )
     assert rep.ok, rep.failed
     return runs
 

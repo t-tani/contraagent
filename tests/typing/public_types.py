@@ -168,9 +168,9 @@ async def waits() -> None:
 
 # Call options: `.options()` returns the task as it is typed, so a call through it keeps its
 # params and output types, and a generic helper that gives a key keeps them too.
-assert_type(triage.options(key="k", priority=2, credential="team", cancellable=True), AgentTask[TriageParams, Triage])
+assert_type(triage.options(key="k", priority=2, credential="team", cancel_unawaited=True), AgentTask[TriageParams, Triage])
 assert_type(review["fast"].options(after=["triage-a"]), AgentTask[TriageParams, Triage])
-assert_type(output_of(count.options(key="k").options(priority=1, cancellable=True)), int)
+assert_type(output_of(count.options(key="k").options(priority=1, cancel_unawaited=True)), int)
 assert_type(triage.options(key="k").options(key=None, credential=None), AgentTask[TriageParams, Triage])
 
 
@@ -183,7 +183,7 @@ async def keyed() -> None:
     assert_type(await triage.options(key="k")("a", params), Triage)
     assert_type(await attempt(triage, "a", params, key="k"), Triage)
     assert_type(await attempt(review["deep"], "a", params, key="k"), Triage)
-    assert_type(count.options(cancellable=True)("a", text="..."), Pending[int])
+    assert_type(count.options(cancel_unawaited=True)("a", text="..."), Pending[int])
     assert_type(await publish.options(key="p")("a"), None)
 
 

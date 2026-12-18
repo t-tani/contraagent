@@ -396,7 +396,7 @@ theorem Safe.launch {c : ConnectionConfig} {s : ConnectionState} {clock now : Ti
           rw [zero]
           simp only [List.countP_cons, List.countP_nil]
           split <;> simp
-        · have : ([{ id := s.next, key, workspace, deadline := now + timeout + c.grace }] : List RemoteLaunch).countP
+        · have : ([{ id := s.next, key, workspace, deadline := now + timeout + c.timeoutGrace }] : List RemoteLaunch).countP
               (RemoteLaunch.unreleasedOf k) = 0 := by
             simp [RemoteLaunch.unreleasedOf, e]
           rw [this]
@@ -416,7 +416,7 @@ theorem Safe.launch {c : ConnectionConfig} {s : ConnectionState} {clock now : Ti
           rw [zero]
           simp only [List.countP_cons, List.countP_nil]
           split <;> simp
-        · have : ([{ id := s.next, key, workspace, deadline := now + timeout + c.grace }] : List RemoteLaunch).countP
+        · have : ([{ id := s.next, key, workspace, deadline := now + timeout + c.timeoutGrace }] : List RemoteLaunch).countP
               (RemoteLaunch.unreleasedIn w) = 0 := by
             simp [RemoteLaunch.unreleasedIn, e]
           rw [this]

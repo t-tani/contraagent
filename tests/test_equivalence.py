@@ -124,7 +124,7 @@ DIFFERENCES: dict[str, list[Allowed]] = {
 #: Flows that 0.6.2's examples do not have, and why they were added.
 NEW = {
     "ask.review_all": "the example of questions: reviews that ask flow code to run tests and wait for the answer (Pending.asks)",
-    "cancel.review": "the example of cancellable tasks: probes whose findings stop being needed (.options(cancellable=True))",
+    "cancel.review": "the example of cancel_unawaited tasks: probes whose findings stop being needed (.options(cancel_unawaited=True))",
     "cancel.review.block": "the same, where the first probe blocks the change and the probes still queued are cancelled",
     "converge.improve": "the example of a loop that stops when it stops improving: a range, a measure that stays flat, a time box",
     "deadline.review_in_time": "the example of a deadline: a review read with a deadline, which it beats (contraagent.deadline)",

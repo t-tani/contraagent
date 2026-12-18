@@ -4,7 +4,7 @@ import Contraagent.Remote.Connection
 /-!
 # Scenarios of a connection to a worker
 
-A scenario is a connection's grace and kill grace, and a list of steps, each a call of a
+A scenario is a connection's timeout grace and kill grace, and a list of steps, each a call of a
 `Connection` (`launch`, `receive`, `cancel`, `cut`, `tick`, `request`) with the clock's reading and
 what the call takes. `runScenario` plays it on the specification and returns what each `launch`
 and each `request` answers, what the connection reported in the order it happened, and the
@@ -29,7 +29,7 @@ structure Step where
   deriving FromJson
 
 structure Scenario where
-  grace : Int
+  timeoutGrace : Int
   killGrace : Int
   steps : List Step
   deriving FromJson
@@ -53,7 +53,7 @@ def runScenario (text : String) : Json :=
   match Json.parse text >>= fun json => (FromJson.fromJson? json : Except String Scenario) with
   | .error message => Json.mkObj [("error", message)]
   | .ok sc =>
-    let c : ConnectionConfig := { grace := sc.grace, killGrace := sc.killGrace }
+    let c : ConnectionConfig := { timeoutGrace := sc.timeoutGrace, killGrace := sc.killGrace }
     let (s, answers) := sc.steps.foldl
       (fun (acc : ConnectionState × Array Json) step =>
         let (s, out) := acc

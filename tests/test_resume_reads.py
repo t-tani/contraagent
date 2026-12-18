@@ -42,11 +42,11 @@ def test_a_resume_skips_a_finished_task_whoever_sent_it_notices(tmp_path):
     def flow():
         return [told("a"), told("b")]
 
-    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None)
     assert pipeline.run(flow, run_id="r").ok and sorted(calls) == ["a", "b"]
     calls.clear()
     lines: list[str] = []
-    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lines.append)
+    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lines.append)
     assert pipeline.run(flow, run_id="r", resume=True).ok and calls == []
     assert not any("runs again" in line for line in lines)
     first = [row for row in files.read_rows(run_dir / layout.JOURNAL) if row["key"] == "python:told-a"][0]
@@ -62,7 +62,7 @@ def survey_ran(runs_dir: Path, *, ended: bool) -> Path:
     as the task's first attempt started. The run ended that life as the task ended; or a
     power loss cut the run between the task's journal row and that end (`ended=False`), so
     the log holds no `ended` row."""
-    first = Run("r", runs_dir, log=lambda line: None)
+    first = Run("r", runs_dir, progress=lambda line: None)
     try:
         first.journal.emits = lambda task: True  # its kind declares emitted rows (`agent_task(emits=)`)
         log = emitted.path_of(first.dir, KEY)
@@ -86,7 +86,7 @@ def survey_ran(runs_dir: Path, *, ended: bool) -> Path:
 def test_a_resume_skips_a_task_whose_emitted_rows_ended(tmp_path):
     log = survey_ran(tmp_path / "runs", ended=True)
     ran: list[int] = []
-    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    resumed = Run("r", tmp_path / "runs", progress=lambda line: None)
     try:
         queue = resumed.queue(resumed.python_runner(), resume=True)
         queue.add(make_python_task("survey", lambda: ran.append(1)))
@@ -103,7 +103,7 @@ def test_a_resume_runs_again_a_task_whose_emitted_rows_have_no_end(tmp_path):
     survey_ran(tmp_path / "runs", ended=False)
     ran: list[int] = []
     lines: list[str] = []
-    resumed = Run("r", tmp_path / "runs", log=lines.append)
+    resumed = Run("r", tmp_path / "runs", progress=lines.append)
     try:
         queue = resumed.queue(resumed.python_runner(), resume=True)
         queue.add(make_python_task("survey", lambda: ran.append(1)))
@@ -115,7 +115,7 @@ def test_a_resume_runs_again_a_task_whose_emitted_rows_have_no_end(tmp_path):
 
 
 def test_the_row_of_an_attempt_names_the_current_life_of_its_notices_and_the_life_of_rows_the_run_began(tmp_path):
-    run_ = Run("r", tmp_path / "runs", lock=False, log=lambda line: None)
+    run_ = Run("r", tmp_path / "runs", lock=False, progress=lambda line: None)
     run_.journal.emits = lambda task: task.key in {"a", "c"}
 
     def row(key: str) -> dict:
@@ -151,7 +151,7 @@ def test_a_task_whose_life_of_emitted_rows_cannot_begin_does_not_start(tmp_path)
     """As a task whose running marker cannot be written: its rows would have no life to go to,
     and its journal row none to name."""
     lines: list[str] = []
-    run_ = Run("r", tmp_path / "runs", log=lines.append)
+    run_ = Run("r", tmp_path / "runs", progress=lines.append)
     ran: list[int] = []
     try:
         run_.journal.emits = lambda task: True

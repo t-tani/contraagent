@@ -14,7 +14,7 @@ class Count(BaseModel):
 
 
 def pipeline(tmp_path) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None)
 
 
 def rows(report) -> list[dict]:
@@ -138,7 +138,7 @@ def test_the_retries_example_restores_the_index_and_its_second_attempt_succeeds(
     monkeypatch.setattr(flow.index, "up", False)
     monkeypatch.setattr(flow.LocalIndex, "lookup", drops_once)
     agent = StubAgent({"summarize": {"text": "t"}})
-    report = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=agent.backends(), log=lambda line: None).run(
+    report = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=agent.backends(), progress=lambda line: None).run(
         flow.topics, names=["caching"]
     )
     assert report.ok

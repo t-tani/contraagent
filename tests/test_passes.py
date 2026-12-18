@@ -425,7 +425,7 @@ def accept(unit: str, n: int = 0) -> bool:
 
 def pipeline(tmp_path, agent=None, **kw):
     agent = agent or StubAgent({})
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def rows(rep, name):

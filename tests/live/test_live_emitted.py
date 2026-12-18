@@ -139,7 +139,7 @@ def run(agent: str, route: dict, resume: bool):
         got = [row.n async for row in pending.emitted()]
         return got, (await pending).count
 
-    pipeline = Pipeline(HERE / "pipeline.toml", runs_dir=HERE / "runs", cwd=HERE, log=print)
+    pipeline = Pipeline(HERE / "pipeline.toml", runs_dir=HERE / "runs", cwd=HERE, progress=print)
     return pipeline.run(flow, run_id=f"carry-{agent}", resume=resume)
 
 
@@ -212,7 +212,7 @@ def test_the_rows_an_agent_emits_reach_the_flow_in_order_while_it_runs(ws, agent
             got.append((row.n, row.parity.value, row.tag.text))
         return await pending
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"emitted-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"emitted-{agent}")
     [row] = journal(report.run_dir)
     log = emitted.path_of(report.run_dir, f"count_{agent}-c")
     print(f"\n  {agent}: {row['stop']} rounds={row.get('rounds')} got={got} life={row.get('emitted_life')}")
@@ -239,7 +239,7 @@ def test_a_notice_of_flow_code_stops_the_rows_and_the_journal_says_so(ws, agent)
                 pending.notify(NOTICE)
         return await pending
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"steer-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"steer-{agent}")
     [row] = journal(report.run_dir)
     out = report.run_dir / "out" / f"slow_{agent}" / "s.json"
     output = json.loads(out.read_text()) if out.exists() else {}

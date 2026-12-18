@@ -37,7 +37,7 @@ def make_run(tmp_path, run_id="r"):
             await check(u, Given(doc=await write(u)))
 
     runs = tmp_path / "runs"
-    Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow, run_id=run_id)
+    Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(flow, run_id=run_id)
     return runs
 
 

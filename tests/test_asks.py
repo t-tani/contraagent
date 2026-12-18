@@ -70,7 +70,7 @@ def check(command: str) -> Checked:
 
 
 def pipeline(tmp_path: Path, agent: StubAgent) -> Pipeline:
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def rows(path: Path) -> list[dict]:
@@ -473,7 +473,12 @@ def test_a_task_that_waits_for_an_answer_holds_no_slot(tmp_path):
 
     agent = StubAgent({"review": reply})
     report = Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, max_concurrent=1
+        PipelineConfig({}),
+        runs_dir=tmp_path / "runs",
+        backends=agent.backends(),
+        cwd=tmp_path,
+        progress=lambda line: None,
+        max_concurrent=1,
     ).run(flow, run_id="r")
     assert report.ok, report.failed
     assert report.value == "{'passed': True, 'output': ''}"
@@ -636,7 +641,7 @@ def test_a_failed_attempt_that_waited_removes_no_file_of_a_task_whose_changes_ov
 
 
 def test_a_task_cancelled_while_it_waits_ends_its_attempt_with_its_launch(tmp_path):
-    """A cancellable task that waits is cancelled when flow code stops reading it: its attempt
+    """A `cancel_unawaited` task that waits is cancelled when flow code stops reading it: its attempt
     ends `cancelled` without a launch, and its journal row holds the launch that asked."""
 
     @python_task(kind="gate")
@@ -656,7 +661,7 @@ def test_a_task_cancelled_while_it_waits_ends_its_attempt_with_its_launch(tmp_pa
     got = asyncio.Event()
 
     async def asker():
-        async for _ in edit_a.options(cancellable=True)("a").asks():
+        async for _ in edit_a.options(cancel_unawaited=True)("a").asks():
             got.set()
             await asyncio.Event().wait()  # holds the question, never answers
 
@@ -799,7 +804,9 @@ def test_a_new_session_that_asks_a_question_of_an_earlier_session_again_waits_fo
 
     cfg = PipelineConfig({"tasks": {"retried": {"retries": 1}}})
     agent = StubAgent({"retried": reply})
-    report = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow, run_id="r")
+    report = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
+        flow, run_id="r"
+    )
     assert report.ok, report.failed
     assert report.value == "ruff: None"
 
@@ -824,7 +831,7 @@ def test_an_answer_round_keeps_the_hops_and_the_spend_of_the_attempt(tmp_path):
 
     agent = StubAgent({"review": reply})
     report = Pipeline(
-        PipelineConfig(FALLBACK), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None
+        PipelineConfig(FALLBACK), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None
     ).run(flow, run_id="r")
     assert report.ok, report.failed
     row = _row(report, "review-a")
@@ -847,7 +854,9 @@ def test_an_answer_round_that_the_spend_cap_keeps_back_ends_on_the_attempt_s_lau
 
     agent = StubAgent({"capped": reply})
     cfg = PipelineConfig(FALLBACK if fallback else {})
-    report = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow, run_id="r")
+    report = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
+        flow, run_id="r"
+    )
     row = _row(report, "capped-a")
     assert row["stop"] == "budget" and row["cost_usd"] == 2.0 and len(row["hops"]) == 1
     assert row["reason"].endswith("no answer round launches: 2 USD of the task, max_spend_usd 1"), row["reason"]
@@ -877,7 +886,12 @@ def test_an_answer_round_whose_reservation_is_not_written_fails_its_launch(tmp_p
 
     agent = StubAgent({"budgeted": reply})
     report = Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, max_run_spend_usd=10
+        PipelineConfig({}),
+        runs_dir=tmp_path / "runs",
+        backends=agent.backends(),
+        cwd=tmp_path,
+        progress=lambda line: None,
+        max_run_spend_usd=10,
     ).run(flow, run_id="r")
     first = next(r for r in files.read_rows(report.run_dir / layout.JOURNAL) if r["key"] == "budgeted-a")
     assert first["stop"] == "launch_failed" and "the run's spend log could not be written" in first["reason"]
@@ -923,7 +937,7 @@ def test_an_answer_round_on_a_credential_that_rests_now_passes_its_hop_over(tmp_
 
     agent = StubAgent({"review": reply})
     report = Pipeline(
-        _resting(tmp_path, fallback), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None
+        _resting(tmp_path, fallback), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None
     ).run(flow, run_id="r")
     if not fallback:
         assert [r.stop for r in report.results.values()] == ["deferred"] and len(seen) == 1
@@ -954,7 +968,7 @@ def test_an_answer_round_s_429_moves_the_breaker_and_the_task_to_the_next_hop(tm
 
     agent = StubAgent({"review": reply})
     report = Pipeline(
-        PipelineConfig(FALLBACK), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None
+        PipelineConfig(FALLBACK), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None
     ).run(flow, run_id="r")
     assert report.ok, report.failed
     row = _row(report, "review-a")
@@ -1005,7 +1019,7 @@ def test_an_answer_round_s_429_cools_its_pool_member_and_the_next_member_goes_on
     f.write_text(POOL + ('\n[[defaults.fallbacks]]\nagent = "claude"\nmodel = "m2"\n' if fallback else ""))
     agent = StubAgent({"review": reply})
     report = Pipeline(
-        PipelineConfig.load(f), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None
+        PipelineConfig.load(f), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None
     ).run(flow, run_id="r")
     assert report.ok, report.failed
     seen = [(launch.launch.credential.label, launch.resumed) for launch in agent.launches_of("review-a")]

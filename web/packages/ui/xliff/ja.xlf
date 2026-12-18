@@ -3559,7 +3559,7 @@
 </trans-unit>
 <trans-unit id="cancel-unawaited">
   <source>No flow call waited for it</source>
-  <note from="lit-localize">Why the run cancelled a task: it was called with cancellable=True, and no flow call waited for its result any longer</note>
+  <note from="lit-localize">Why the run cancelled a task: it was called with cancel_unawaited=True, and no flow call waited for its result any longer</note>
   <target>待つフロー呼び出しなし</target>
 </trans-unit>
 <trans-unit id="s19c827256eba2f9e">

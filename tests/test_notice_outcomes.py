@@ -63,7 +63,7 @@ def wait_for(ready, timeout: float = 10.0) -> bool:
 
 def pipeline(tmp_path: Path, agent: StubAgent) -> Pipeline:
     return Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, retry_wait_s=0
+        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, retry_wait_s=0
     )
 
 
@@ -300,7 +300,7 @@ def test_held_notices_whose_append_fails_at_an_end_are_decided_all_the_same(tmp_
 
     async def flow():
         first = verify("first")
-        s = survey.options(cancellable=True, after=[first])("alpha")
+        s = survey.options(cancel_unawaited=True, after=[first])("alpha")
         await verify("second")
         rows = s.emitted()
         sent = s.notify("Look again.", id="again")  # held: the survey has not started
@@ -328,7 +328,7 @@ def test_held_notices_decided_in_memory_are_decided_in_the_order_sent(tmp_path, 
 
     async def flow():
         first = verify("first")
-        s = survey.options(cancellable=True, after=[first])("alpha")
+        s = survey.options(cancel_unawaited=True, after=[first])("alpha")
         await verify("second")
         rows = s.emitted()
         sent = [s.notify("Look again.", id="again"), s.notify("Look once more.", id="again")]

@@ -147,7 +147,7 @@ def test_a_key_in_the_env_file_of_a_call_s_own_directory_refuses_a_task_that_req
             backends=backends,
             cwd=repo,
             preflight="off",
-            log=lambda line: None,
+            progress=lambda line: None,
         )
 
     assert pipeline().check(lambda: needs_zdr("a")).ok
@@ -179,7 +179,7 @@ def test_omp_s_model_list_is_the_one_of_the_directory_its_launches_run_in(tmp_pa
     def pipeline(cwd: Path) -> Pipeline:
         backends = {"omp": OmpBackend(base_env=env, trace=False)}
         config = PipelineConfig(tomllib.loads(ROUTED))
-        return Pipeline(config, runs_dir=tmp_path / "runs", backends=backends, cwd=cwd, preflight="off", log=lambda line: None)
+        return Pipeline(config, runs_dir=tmp_path / "runs", backends=backends, cwd=cwd, preflight="off", progress=lambda line: None)
 
     plain = agent_task("private", instructions="n", output=Note, max_turns=1, timeout_s=10)
     assert pipeline(run).check(lambda: plain("a")).ok

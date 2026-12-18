@@ -87,7 +87,7 @@ def load_config(tmp_path):
 
 def build(tmp_path, backend, *, routers=None, kinds=("write", "read")):
     plan = RoutingPlan.build(load_config(tmp_path), kinds, {"stub": backend})
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     runner = run.agent_runner(backend, plan.configs, adapter=Adapter(), routers=routers, keep_transcripts=True, cwd=tmp_path)
     return run, runner, plan
 
@@ -131,14 +131,14 @@ def test_queue_runs_dag_journals_and_resumes(tmp_path):
 
 
 def test_python_steps_and_run_lock(tmp_path):
-    run = Run("r2", tmp_path / "runs", log=lambda line: None)
+    run = Run("r2", tmp_path / "runs", progress=lambda line: None)
     order = []
     run.run_python_steps([("one", lambda: order.append(1)), ("two", lambda: order.append(2))])
     assert order == [1, 2]
     assert [(r["kind"], r["executor"], r["agent"]) for r in run.rows()] == [("one", "python", ""), ("two", "python", "")]
     with pytest.raises(RunLocked):
         Run("r2", tmp_path / "runs")
-    boom = Run("r3", tmp_path / "runs", log=lambda line: None)
+    boom = Run("r3", tmp_path / "runs", progress=lambda line: None)
     with pytest.raises(RuntimeError):
         boom.run_python_steps([("bad", lambda: (_ for _ in ()).throw(RuntimeError("x"))), ("never", lambda: None)])
     assert [r["kind"] for r in boom.rows()] == ["bad"]
@@ -230,7 +230,7 @@ def test_the_queue_journals_the_result_of_an_agent_task_whose_runner_raised(tmp_
         def run(self, task):
             raise RuntimeError("the runner broke")
 
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     q = run.queue(Raises(), max_concurrent=1, retry_wait_s=0)
     q.add(Task("write", unit="u", key="write-u"))
     q.run()
@@ -404,7 +404,7 @@ def inflight_marker(run: Run, key: str, **fields) -> None:
 
 
 def test_an_in_flight_marker_whose_pid_another_process_now_has_is_not_running(tmp_path):
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     pid, ticks = os.getpid(), processes.start_ticks(os.getpid())
     assert ticks is not None
     inflight_marker(run, "python:mine", pid=pid, start_ticks=ticks)
@@ -417,12 +417,12 @@ def test_an_in_flight_marker_whose_pid_another_process_now_has_is_not_running(tm
 
 
 def test_a_resumed_run_removes_the_in_flight_markers_an_earlier_attempt_left(tmp_path):
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     inflight_marker(run, "python:crashed", pid=os.getpid(), start_ticks=processes.start_ticks(os.getpid()))
     run.close()
-    unlocked = Run("r1", tmp_path / "runs", lock=False, log=lambda line: None)  # holds no lock: leaves them
+    unlocked = Run("r1", tmp_path / "runs", lock=False, progress=lambda line: None)  # holds no lock: leaves them
     assert [p.name for p in (unlocked.dir / layout.INFLIGHT).iterdir()] == [f"{layout.file_name('python:crashed')}.json"]
-    resumed = Run("r1", tmp_path / "runs", log=lambda line: None)
+    resumed = Run("r1", tmp_path / "runs", progress=lambda line: None)
     assert list((resumed.dir / layout.INFLIGHT).iterdir()) == []
     assert Monitor(resumed.runs_dir).procs("r1")["python_tasks"] == []
     resumed.close()
@@ -433,7 +433,7 @@ def test_a_launch_names_its_agent_s_process_group_in_its_task_s_marker(tmp_path)
     from contraagent._internal.backends.process import run_process
     from contraagent._internal.execution.run import _Marking
 
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     seen: list[dict] = []
 
     class Launching:
@@ -452,7 +452,7 @@ def test_a_launch_names_its_agent_s_process_group_in_its_task_s_marker(tmp_path)
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
 def test_a_resume_stops_the_agents_an_earlier_attempt_left_before_it_starts_a_task(tmp_path):
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     stubborn = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(60)"
     plain = "import time; print(flush=True); time.sleep(60)"
     left = [subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True) for code in (stubborn, plain)]
@@ -462,7 +462,7 @@ def test_a_resume_stops_the_agents_an_earlier_attempt_left_before_it_starts_a_ta
         groups = [{"pgid": p.pid, "start": processes.start_ticks(p.pid)} for p in left]
         inflight_marker(run, "agent:cut", pid=os.getpid(), start_ticks=processes.start_ticks(os.getpid()), groups=groups)
         run.close()  # the earlier attempt ended without stopping its agents, as a process killed outright does
-        resumed = Run("r1", tmp_path / "runs", log=lambda line: None)
+        resumed = Run("r1", tmp_path / "runs", progress=lambda line: None)
         assert [p.wait(timeout=1) for p in left] == [-signal.SIGKILL, -signal.SIGTERM]
         resumed.close()
     finally:
@@ -480,7 +480,7 @@ def test_a_resume_that_cannot_stop_an_agent_an_earlier_attempt_left_fails_in_bou
     from contraagent._internal.execution import run as run_module
     from contraagent._internal.platform import groups
 
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     left = subprocess.Popen(
         [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"], stdout=subprocess.PIPE, start_new_session=True
     )
@@ -494,7 +494,7 @@ def test_a_resume_that_cannot_stop_an_agent_an_earlier_attempt_left_fails_in_bou
         monkeypatch.setattr(run_module, "stop_named", lambda named: groups.stop_named(named, kill_after_s=0.2))
         began = time.monotonic()
         with pytest.raises(ContraagentError, match=f"process group {left.pid} of agents"):
-            Run("r1", tmp_path / "runs", log=lambda line: None)
+            Run("r1", tmp_path / "runs", progress=lambda line: None)
         assert time.monotonic() - began < 5 and left.poll() is None
     finally:
         if left.poll() is None:
@@ -512,7 +512,7 @@ def test_a_run_resumed_from_another_stops_the_agents_that_run_left_and_waits_out
     from contraagent._internal.runs.times import iso_of
 
     runs = tmp_path / "runs"
-    run = Run("r1", runs, log=lambda line: None)
+    run = Run("r1", runs, progress=lambda line: None)
     left = subprocess.Popen(
         [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"], stdout=subprocess.PIPE, start_new_session=True
     )
@@ -526,7 +526,7 @@ def test_a_run_resumed_from_another_stops_the_agents_that_run_left_and_waits_out
         run.close()  # killed outright: its agent group is left, and so is the launch on the worker
         earlier = EarlierRun(runs, "r1")
         assert {"agent:cut", "agent:far"} <= earlier.unfinished  # the new run runs them again
-        new = Run("r2", runs, fresh=True, resumed_from=earlier.info, log=lambda line: None)
+        new = Run("r2", runs, fresh=True, resumed_from=earlier.info, progress=lambda line: None)
         earlier.copy_into(new.dir)
         try:
             assert left.wait(timeout=1) == -signal.SIGTERM
@@ -546,7 +546,7 @@ def test_python_tasks_are_checked_by_contracts(tmp_path):
     from contraagent._internal.dispatch import make_python_task
     from contraagent.engine import InputContract, OutputContract
 
-    run = Run("rc", tmp_path / "runs", log=lambda line: None)
+    run = Run("rc", tmp_path / "runs", progress=lambda line: None)
     out, src = tmp_path / "out.json", tmp_path / "src.json"
     ran = []
 

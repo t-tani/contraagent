@@ -66,7 +66,7 @@ inductive ConnectionEvent where
   deriving DecidableEq, Repr
 
 /-- One launch the connection sent (`_Launch`). `deadline`: when the connection stops waiting for
-the worker's end, the launch's `timeout_s` and the connection's grace after it was sent.
+the worker's end, the launch's `timeout_s` and the connection's timeout grace after it was sent.
 `stop`: its end as the runner gets it, `none` while it runs. `released`: the worker said
 its group ended. `reported`: the end it has is the worker's, whose `ended` came before the
 connection ended the launch itself; the runner takes a launch's outputs and changes only from
@@ -84,12 +84,12 @@ structure RemoteLaunch where
   deriving DecidableEq, Repr
 
 /-- What `Connection` is built with: how long past a launch's `timeout_s` it waits for the
-worker's end (`grace_s`), how long after it ends a launch itself it waits for the worker's
+worker's end (`timeout_grace_s`), how long after it ends a launch itself it waits for the worker's
 `ended` before it is cut (`kill_grace_s`), and how long the worker goes on with no frame from
 the run before it stops its launches as at the end of its connection (`lease_s`, which the
 run's hello tells the worker; the run writes a frame at least four times within it). -/
 structure ConnectionConfig where
-  grace : Duration
+  timeoutGrace : Duration
   killGrace : Duration
   lease : Duration := 0
   deriving Repr
@@ -174,7 +174,7 @@ def launch (c : ConnectionConfig) (now : Time) (key : Key) (workspace : String) 
     match s.launches.find? (blocks key workspace) with
     | some l => (.waits l.id, s)
     | none =>
-      let l : RemoteLaunch := { id := s.next, key, workspace, deadline := now + timeout + c.grace }
+      let l : RemoteLaunch := { id := s.next, key, workspace, deadline := now + timeout + c.timeoutGrace }
       (.sent s.next,
         { s with
           launches := s.launches ++ [l]

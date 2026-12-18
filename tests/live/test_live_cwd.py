@@ -49,7 +49,7 @@ def test_an_agent_in_a_directory_of_its_own_writes_its_output_into_out(tmp_path,
         runs_dir=tmp_path / "runs",  # outside both working directories
         cwd=tmp_path / "repo",
         backends={"claude": ClaudeBackend(), "opencode": OpencodeBackend()},
-        log=print,
+        progress=print,
     ).run(lambda: find.options(cwd=tree)("a"))
     rows = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     print(f"  {agent}: {[(r['stop'], r['rounds'], r['reason'][:200]) for r in rows]}")

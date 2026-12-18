@@ -231,7 +231,7 @@ class Noted(FlowDriver):
         self, op: str, answer: Any = None, before: list[int] | None = None, asks_before: list[int] | None = None, **fields: Any
     ) -> int:
         call = self.current
-        blank = {"parent": None, "call": call.id if call is not None else None, "key": "", "cancellable": False}
+        blank = {"parent": None, "call": call.id if call is not None else None, "key": "", "cancelUnawaited": False}
         self.ops.append({"op": op, **blank, "stop": "", "how": "", "flag": False, **fields})
         self.answers.append(answer)
         self.waits.append(self.waiting() if before is None else before)
@@ -389,7 +389,7 @@ class Noted(FlowDriver):
         return task
 
     def add(self, task: Task) -> None:
-        self.note("add", key=task.key, cancellable=task.cancellable)
+        self.note("add", key=task.key, cancelUnawaited=task.cancel_unawaited)
         super().add(task)
 
     def _waiting(self, item: Any) -> Any:
@@ -464,9 +464,9 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
                     driver.note("cancelled", call=call.id)
             return super().cancel(msg)
 
-    def task(key: str, stop: str, cancellable: bool) -> Task:
+    def task(key: str, stop: str, cancel_unawaited: bool) -> Task:
         stops.setdefault(key, stop)  # a key that two steps name ends as the first says
-        return Task("step", key=key, cancellable=cancellable)
+        return Task("step", key=key, cancel_unawaited=cancel_unawaited)
 
     async def lend(rows: Any, close: bool) -> None:
         """Flow code in a flow call other than the one that created `rows`: it asks them for
@@ -485,8 +485,8 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
         task created, or a Task that waits, awaited once the rows are read. With a tenth item
         (`ask` or `close`), a Task of its own, created first and awaited with those, asks the
         rows for their next row (`lend`)."""
-        _, key, stop, cancellable, added, mode, count, action, row_stop, *lent = step
-        made = task(key, stop, cancellable)
+        _, key, stop, cancel_unawaited, added, mode, count, action, row_stop, *lent = step
+        made = task(key, stop, cancel_unawaited)
         if added:
             driver.add(made)
         rows = driver.iterate(made)
@@ -498,11 +498,11 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
             taken = 0
             async for row in rows:
                 if action == "wait":
-                    await driver.wait(task(row, row_stop, cancellable))
+                    await driver.wait(task(row, row_stop, cancel_unawaited))
                 elif action == "add":
-                    driver.add(task(row, row_stop, cancellable))
+                    driver.add(task(row, row_stop, cancel_unawaited))
                 elif action == "task":
-                    children.append(asyncio.create_task(run([["wait", row, row_stop, cancellable]])))
+                    children.append(asyncio.create_task(run([["wait", row, row_stop, cancel_unawaited]])))
                 taken += 1
                 if mode != "all" and taken >= count:
                     break
@@ -538,8 +538,8 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
         answer would stall. Each question is answered as `how` says (`respond`), or all of them
         once the reading ends (`after`). With a ninth item (`ask` or `close`), a Task of its own
         asks the `Asks` for its next question (`lend`)."""
-        _, key, stop, cancellable, added, mode, count, how, *lent = step
-        made = task(key, stop, cancellable)
+        _, key, stop, cancel_unawaited, added, mode, count, how, *lent = step
+        made = task(key, stop, cancel_unawaited)
         if added:
             driver.add(made)
         reading = driver.iterate_asks(made)
@@ -602,8 +602,8 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
             if source[0] == "deadline":
                 given.append(driver.deadline(source[1] / 1_000_000))
                 continue
-            kind, key, stop, cancellable, added = source
-            made = task(key, stop, cancellable)
+            kind, key, stop, cancel_unawaited, added = source
+            made = task(key, stop, cancel_unawaited)
             if added:
                 driver.add(made)
             given.append(driver.iterate(made) if kind == "rows" else driver.iterate_asks(made) if kind == "asks" else made)
@@ -794,7 +794,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
 def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bool) -> list[Any]:
     """A random flow as data: a list of steps, each a list named by its first item. A step
     names a new task, or one that an earlier step named. `busy`: more of its tasks are
-    cancellable, fail and are named again, and more of its steps create tasks and Tasks."""
+    `cancel_unawaited`, fail and are named again, and more of its steps create tasks and Tasks."""
 
     def name() -> str:
         if used and rng.random() < (0.5 if busy else 0.25):
@@ -815,9 +815,9 @@ def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bo
     for _ in range(rng.randint(1, 4)):
         kind = rng.choice(kinds)
         stop = rng.choices(["completed", "error", "deferred"], [55, 25, 20] if busy else [75, 15, 10])[0]
-        cancellable = rng.random() < (0.9 if busy else 0.5)
+        cancel_unawaited = rng.random() < (0.9 if busy else 0.5)
         if kind in ("wait", "add"):
-            made.append([kind, name(), stop, cancellable])
+            made.append([kind, name(), stop, cancel_unawaited])
         elif kind == "read":
             # Read the rows of a task, created first or not; to their end, or as far as a few
             # rows and then left open, closed by `async with` or closed at once; each row
@@ -825,7 +825,7 @@ def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bo
             mode = rng.choice(["all", "break", "with", "close"])
             action = rng.choice(["none", "none", "wait", "add", "task"])
             row_stop = rng.choices(["completed", "error"], [85, 15])[0]
-            made.append(["read", name(), stop, cancellable, rng.random() < 0.7, mode, rng.randint(0, 3), action, row_stop])
+            made.append(["read", name(), stop, cancel_unawaited, rng.random() < 0.7, mode, rng.randint(0, 3), action, row_stop])
         elif kind == "asks":
             # Read the questions of a task, created first or not; to their end, or as far as a few
             # and then left, closed by `async with` or at once, or held open while the flow call
@@ -833,7 +833,7 @@ def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bo
             mode = rng.choice(["all", "break", "with", "close", "hold"])
             how = rng.choice(["each", "each", "none", "twice", "after"])
             lent = [rng.choice(["ask", "close"])] if rng.random() < 0.1 else []
-            made.append(["asks", name(), stop, cancellable, rng.random() < 0.7, mode, rng.randint(0, 3), how, *lent])
+            made.append(["asks", name(), stop, cancel_unawaited, rng.random() < 0.7, mode, rng.randint(0, 3), how, *lent])
         elif kind == "merge":
             # Read the rows, results and questions of a few tasks and deadlines through an
             # `Arrivals`, to the end, as a race, or as far as a few items; each item starting
@@ -844,14 +844,14 @@ def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bo
                 if which == "deadline":
                     sources.append(["deadline", rng.choice([0, 200_000, 500_000, 1_500_000, 3_000_000])])
                 else:
-                    sources.append([which, name(), rng.choice([stop, "completed"]), cancellable, rng.random() < 0.7])
+                    sources.append([which, name(), rng.choice([stop, "completed"]), cancel_unawaited, rng.random() < 0.7])
             mode = rng.choice(["all", "first", "break", "with", "close"])
             action = rng.choice(["none", "none", "wait", "add", "addrows"])
             row_stop = rng.choices(["completed", "error"], [85, 15])[0]
             lent = [rng.choice(["ask", "close"])] if rng.random() < 0.1 else []
             made.append(["merge", sources, mode, rng.randint(0, 3), action, row_stop, *lent])
         elif kind == "gather":
-            items = [below() if rng.random() < 0.5 else ["wait", name(), stop, cancellable] for _ in range(rng.randint(1, 3))]
+            items = [below() if rng.random() < 0.5 else ["wait", name(), stop, cancel_unawaited] for _ in range(rng.randint(1, 3))]
             made.append(["gather", items, rng.random() < 0.3])
         elif kind == "task":
             made.append(["task", below(), rng.random() < 0.7])
@@ -867,7 +867,7 @@ def _steps(rng: random.Random, names: Any, used: list[str], depth: int, busy: bo
 
 def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: a flow of a few levels whose tasks end well, fail or are deferred,
-    some of them cancellable, some named by more than one step, some skipped on a resume,
+    some of them `cancel_unawaited`, some named by more than one step, some skipped on a resume,
     some the queue's own from the start, some emitting rows that flow code reads, some asking
     questions that flow code reads and answers, or that the driver answers itself, with waits
     that nothing answers, flow code that fails by itself and flow code that goes on when it
@@ -884,7 +884,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     # What random steps seldom reach, begun by a Task of its own that the flow does not await.
     opening = rng.random()
     if opening < 0.1:
-        # A cancellable task whose creator is cancelled at once: before the queue is attached,
+        # A `cancel_unawaited` task whose creator is cancelled at once: before the queue is attached,
         # when it is attached late.
         early = [["add", next(source), "completed", True], ["never"]]
         flow = [["task", [["group", [early, [["fail"]]]]], False], *flow]
@@ -901,7 +901,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         )
         flow = [["task", [["keep", [["never"]]], *again], False], *flow]
     elif opening < 0.4:
-        # A cancellable task whose creator is cancelled while another flow call waits for it,
+        # A `cancel_unawaited` task whose creator is cancelled while another flow call waits for it,
         # which is cancelled later, when the results come in that order.
         key, first, second = next(source), next(source), next(source)
         creator = [["add", key, "completed", True], ["never"]]
@@ -912,7 +912,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
             *flow,
         ]
     elif opening < 0.55:
-        # A cancellable task whose rows flow code stops reading before their end, while another
+        # A `cancel_unawaited` task whose rows flow code stops reading before their end, while another
         # flow call reads them too, or waits for the task, or neither: closing the rows cancels
         # the task only when no flow call waits for it any more.
         key = next(source)
@@ -935,7 +935,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         reader = [["read", key, "completed", True, True, "all", 0, "add", "completed"]]
         flow = [["task", [["catch", [["group", [reader, [["wait", fails, "error", False]]]]]]], False], *flow]
     elif opening < 0.75:
-        # A cancellable task whose creator is cancelled while another flow call reads its rows:
+        # A `cancel_unawaited` task whose creator is cancelled while another flow call reads its rows:
         # the task is cancelled once that flow call closes them before their end or is closed,
         # not when it leaves them by a `break` and returns.
         key, first = next(source), next(source)
@@ -974,7 +974,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     # What random merges seldom reach, begun before the rest of the flow.
     merging = rng.random()
     if merging < 0.15:
-        # A race of two cancellable tasks: the first result that is ok wins, and leaving the
+        # A race of two `cancel_unawaited` tasks: the first result that is ok wins, and leaving the
         # `async with` cancels the other.
         race = [["result", next(source), rng.choice(["completed", "completed", "error"]), True, True] for _ in range(2)]
         flow = [["merge", race, "first", 0, "none", "completed"], *flow]

@@ -314,8 +314,8 @@ theorem create_made (s : FlowDriverState) (parent : Option FlowCallPath) :
     (s.create parent).1.arrivalsMade = s.arrivalsMade := by
   cases parent <;> rfl
 
-theorem add_made (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    (s.add call key cancellable).arrivalsMade = s.arrivalsMade := by
+theorem add_made (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    (s.add call key cancelUnawaited).arrivalsMade = s.arrivalsMade := by
   unfold FlowDriverState.add
   rw [enqueue_made]
   unfold FlowDriverState.created

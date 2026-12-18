@@ -54,7 +54,7 @@ summary = agent_task(
 
 
 async def reviews_until_the_deadline(changes: list[str]) -> Summary:
-    pending = [review.options(cancellable=True)(change) for change in changes]
+    pending = [review.options(cancel_unawaited=True)(change) for change in changes]
     end = contraagent.deadline()  # the run's deadline: Pipeline(deadline_s=)
     verdicts: dict[str, Verdict] = {}
     async with contraagent.arrivals(*pending, end) as arrived:

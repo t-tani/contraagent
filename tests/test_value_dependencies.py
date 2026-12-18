@@ -72,7 +72,7 @@ class Agent(StubAgent):
 
 
 def pipeline(tmp_path, agent) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def plan(rep) -> dict[str, dict[str, Any]]:

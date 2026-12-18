@@ -101,7 +101,7 @@ Rules:
   past the run's grace window too: the result closes no flow call, and the flow code that
   waits for it decides what follows (`answer` makes the exception it receives).
 * The tasks a closed flow call created run to their end, as a task nothing awaits does,
-  but a `Task.cancellable` one: once the flow call that created it and every flow call
+  but a `Task.cancel_unawaited` one: once the flow call that created it and every flow call
   that waited for it are closed, and no flow call waits for it (each `await` waits on a
   future of its own, which closing its flow call cancels, and no `EmittedRows` of it is
   open), the driver cancels it (`WorkQueue.cancel`; before `attach`, as it attaches), for
@@ -141,7 +141,7 @@ Rules:
   flow call that reads a task's rows makes its own (RuntimeError in another).
 * Closing an `EmittedRows` before its end (`await rows.aclose()`, or the end of
   `async with rows:`) tells the driver that its flow call stopped reading: a
-  `Task.cancellable` task that a flow call created and whose result was not given is
+  `Task.cancel_unawaited` task that a flow call created and whose result was not given is
   cancelled when no flow call waits for it any more (no await of it goes on and no other
   `EmittedRows` of it is open), whether or not the flow call that created it is closed.
   One left open (a `break` out of `async for`) closes as its flow call ends, which cancels
@@ -166,7 +166,7 @@ Rules:
   the driver gave that it did not give, each recorded at its place (`FlowRun.arrival`) before it
   reaches the flow code. A give of an item wakes each `Arrivals` that waits with a source of its
   task, and its flow code asks it again. Closing an `Arrivals` before its end (`aclose`, the end
-  of `async with`) closes the `EmittedRows` it reads, and a `Task.cancellable` task with a
+  of `async with`) closes the `EmittedRows` it reads, and a `Task.cancel_unawaited` task with a
   creator of a source it still waited on is cancelled when no flow call waits for it any more,
   as closing an `EmittedRows` does; one left open closes as its flow call ends, which cancels
   nothing by itself. `lean/Contraagent/Dispatch/Flow.lean` describes the rules.
@@ -674,8 +674,8 @@ class FlowCall:
     _closing: bool = field(default=False, init=False, repr=False)
     # Why the driver closes it, when it waits for what nothing answers: its `error` then.
     _stopped: BaseException | None = field(default=None, init=False, repr=False)
-    # The keys of the cancellable tasks it created or waited for (`Task.cancellable`).
-    _cancellable: set[str] = field(default_factory=set, init=False, repr=False)
+    # The keys of the `cancel_unawaited` tasks it created or waited for (`Task.cancel_unawaited`).
+    _cancel_unawaited_keys: set[str] = field(default_factory=set, init=False, repr=False)
     # The `EmittedRows` its code created, in that order: they close as it ends.
     _rows: list[EmittedRows[Any]] = field(default_factory=list, init=False, repr=False)
     # The `Arrivals` its code created, in that order (the number of each is its place here):
@@ -761,7 +761,7 @@ class FlowDriver:
         # numbers) and how many that flow call had queued before, the same in every run.
         self._queued_keys: dict[str, tuple[tuple[int, ...], int]] = {}
         self._open: set[str] = set()  # keys queued whose result has not come
-        # The cancellable tasks whose result has not come, by key: the flow call that created each.
+        # The `cancel_unawaited` tasks whose result has not come, by key: the flow call that created each.
         self._creators: dict[str, FlowCall] = {}
         # The keys to cancel as the queue is attached: closed before it was.
         self._to_cancel: list[str] = []
@@ -1320,9 +1320,9 @@ class FlowDriver:
         call = _call.get()
         if call is not None:
             self._record(call)
-            if task.cancellable and task.key not in self.done and task.key not in self._creators:
+            if task.cancel_unawaited and task.key not in self.done and task.key not in self._creators:
                 self._creators[task.key] = call
-                call._cancellable.add(task.key)
+                call._cancel_unawaited_keys.add(task.key)
         top = call._top.id if call is not None and call._top is not None else ""
         self._created.setdefault(top, {})[task.key] = None
         self._used.update(task.after)
@@ -1341,7 +1341,7 @@ class FlowDriver:
         self._used.add(key)
         result = self.done.get(key)
         if call is not None and key in self._creators:
-            call._cancellable.add(key)
+            call._cancel_unawaited_keys.add(key)
         if result is not None and call is not None:  # given before: a resume by its key, at once
             call.frontier, call._reached = (key,), {}
             call._received.add(key)
@@ -1370,7 +1370,7 @@ class FlowDriver:
         key = task.key
         self._used.add(key)
         if key in self._creators:
-            call._cancellable.add(key)
+            call._cancel_unawaited_keys.add(key)
         rows: EmittedRows[Any] = EmittedRows._of(self, len(self._emitted_rows), key, call)
         self._emitted_rows.append(rows)
         self._rows_of.setdefault(key, []).append(rows)
@@ -1413,7 +1413,7 @@ class FlowDriver:
 
     def _close_rows(self, rows: EmittedRows[Any]) -> None:
         """Flow code closes `rows`: one that is open is closed, and a read that waits for its
-        next row ends. A cancellable task with a creator that no flow call waits for any more
+        next row ends. A `cancel_unawaited` task with a creator that no flow call waits for any more
         is cancelled: the flow code stopped reading its rows before their end. One that an open
         `Arrivals` reads is closed through the `Arrivals` alone (RuntimeError); once that
         `Arrivals` ended or was closed, so is the `EmittedRows`, and closing it changes nothing."""
@@ -1615,7 +1615,7 @@ class FlowDriver:
         `made` does not have; or what a wait waits for (`waits_for`), whose result `made` does not
         have. Any other raises ValueError, and nothing changes. As a wait does, the task of an
         `EmittedRows`, of an `Asks` or of a result is counted among the own of the flow call of
-        `made` (a cancellable one with a creator), and queued when it is not; a `SentNotice` is no
+        `made` (a `cancel_unawaited` one with a creator), and queued when it is not; a `SentNotice` is no
         wait for its task, and a `Deadline` is of no task."""
         call = made._call
         if isinstance(source, EmittedRows):
@@ -1671,7 +1671,7 @@ class FlowDriver:
         if made not in self._arrivals_of.setdefault(key, []):
             self._arrivals_of[key].append(made)
         if key in self._creators:
-            call._cancellable.add(key)
+            call._cancel_unawaited_keys.add(key)
         if task is not None:
             self._enqueue(task, call)
 
@@ -1873,7 +1873,7 @@ class FlowDriver:
         """Flow code closes `made`, in any flow call: one that is open is closed, and so is each
         open `EmittedRows` it reads; a read of it that waits ends. Then the task of each source on
         which it still waited, an open `EmittedRows` or a result it did not give, in the order of
-        its sources, is cancelled when it is cancellable, has a creator and no flow call waits for
+        its sources, is cancelled when it is `cancel_unawaited`, has a creator and no flow call waits for
         it any more, as closing an `EmittedRows` cancels one."""
         if made._state != "open":
             return
@@ -2272,7 +2272,7 @@ class FlowDriver:
             top.unawaited = self._unused(top.id)
             self._ended(top)
         if state == "closed":
-            for key in sorted(call._cancellable):
+            for key in sorted(call._cancel_unawaited_keys):
                 self._cancel_unwaited(key)
 
     def _observe(self, child: FlowCall, at_once: bool) -> None:
@@ -2305,7 +2305,7 @@ class FlowDriver:
             _logger.exception("on_flow_call('end') of flow call %s raised", call.id)
 
     def _cancel_unwaited(self, key: str) -> None:
-        """Cancel the cancellable task of `key` when the flow call that created it is closed
+        """Cancel the `cancel_unawaited` task of `key` when the flow call that created it is closed
         and no flow call waits for it: every flow call that waited for it was closed too, and
         no `EmittedRows` of it is open."""
         creator = self._creators.get(key)
@@ -2316,7 +2316,7 @@ class FlowDriver:
         self._cancel_task(key)
 
     def _cancel_task(self, key: str) -> None:
-        """Cancel the cancellable task of `key` for the reason `unawaited`: it has no creator any
+        """Cancel the `cancel_unawaited` task of `key` for the reason `unawaited`: it has no creator any
         more. Of cause `redone` when a result that a resume redoes led to it (`_redone_led`), else
         `flow`. What recording the cancel raises is logged, and the task runs on."""
         del self._creators[key]
@@ -2336,7 +2336,7 @@ class FlowDriver:
         code would have made all the same, after an unrelated failure or deferral reached the flow
         call, is taken for one a resume redoes, and a resume runs its task again."""
         for call in self.calls.values():
-            if key in call._cancellable and any(self._redone(k) for k in call._received):
+            if key in call._cancel_unawaited_keys and any(self._redone(k) for k in call._received):
                 return True
         return False
 
@@ -2436,7 +2436,7 @@ class EmittedRows[Row]:
     its rows. It is read in the flow call that created it: RuntimeError in another.
 
     `async with rows:` closes it as the block ends, `await rows.aclose()` at once: closing
-    it before its end cancels a cancellable task (`.options(cancellable=True)`) that no
+    it before its end cancels a task called with `.options(cancel_unawaited=True)` that no
     flow call waits for any more. One left open, as a `break` leaves it, closes as its
     flow call ends, and cancels nothing. Given to an `Arrivals` (`contraagent.arrivals`), it is
     read through the `Arrivals` alone, and closed through it while it is open: a read of it, or
@@ -2840,7 +2840,7 @@ class Arrivals:
     `async with contraagent.arrivals(...) as arrived:` closes it as the block ends, `await
     arrived.aclose()` at once: closing it before its end closes each `EmittedRows` it reads, and
     cancels the task of each source it still waited on, called with
-    `.options(cancellable=True)`, that no flow call waits for any more; a `SentNotice` and an
+    `.options(cancel_unawaited=True)`, that no flow call waits for any more; a `SentNotice` and an
     `Asks` are no wait for their task, and a `Deadline` is of no task: they cancel nothing. One
     left open, as a `break` leaves it, closes as its flow call ends, and cancels nothing.
 

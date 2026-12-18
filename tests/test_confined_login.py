@@ -247,7 +247,7 @@ def _run(tmp_path: Path, cache: Path, refreshed: dict) -> tuple[Path, dict]:
     worker = ["env", f"XDG_CACHE_HOME={cache}", f"ATTEMPT_LOGIN_SOURCE={source}", sys.executable, str(HERE / "confined_worker.py")]
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": worker, "grace_s": 5, "kill_grace_s": 11}},
+            "workers": {"box": {"command": worker, "timeout_grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"login": {"type": "subscription"}},
             "tasks": {
                 "fix": {"agent": "stub", "worker": "box", "credential": "login", "confinement": {"read": ["docs/**"], "write": ["src"]}}
@@ -255,7 +255,9 @@ def _run(tmp_path: Path, cache: Path, refreshed: dict) -> tuple[Path, dict]:
         }
     )
     env = {"ATTEMPT_HIDDEN": str(tmp_path / "host-secret.txt"), "ATTEMPT_LOGIN": json.dumps(refreshed)}
-    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, env=env, log=lambda line: None)
+    pipeline = Pipeline(
+        config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, env=env, progress=lambda line: None
+    )
     fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
 
     async def flow():

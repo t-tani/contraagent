@@ -133,7 +133,7 @@ def test_a_post_tool_hook_s_objection_is_fixed_in_the_same_session(ws, agent):
     def flow():
         note(f"n-{agent}", Topic(topic="green tea"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"hooks-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"hooks-{agent}")
     [row] = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     calls = [json.loads(line) for line in seen.read_text().splitlines()] if seen.exists() else []
     text = (ws / "notes" / f"n-{agent}.md").read_text() if (ws / "notes" / f"n-{agent}.md").exists() else ""
@@ -196,7 +196,7 @@ def test_an_edit_with_the_agent_s_own_tool_reaches_its_hooks_with_its_file_path(
     def flow():
         edit(f"e-{agent}", Note(note=f"notes/e-{agent}.md"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"edit-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"edit-{agent}")
     seen = {
         when: [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
         for when in ("pre", "post")
@@ -249,7 +249,7 @@ def test_a_check_the_stop_hook_fails_is_fixed_in_the_same_session(ws, agent):
     def flow():
         doc(f"d-{agent}", Topic(topic="green tea"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"stop-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"stop-{agent}")
     [row] = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     print(f"\n  {agent}: {row['stop']} ok={row['ok']} rounds={row.get('rounds')} hook_errors={row.get('hook_errors')}")
     assert report.ok, report.failed
@@ -319,7 +319,7 @@ def test_an_agent_that_never_writes_its_output_spends_max_corrections(ws, agent)
     def flow():
         idle(f"i-{agent}")
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"idle-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"idle-{agent}")
     [row] = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     stops = [line.split("\t", 1) for line in log.read_text().splitlines()] if log.exists() else []
     active = [bool(json.loads(sent or "{}").get("stop_hook_active")) for _, sent in stops]

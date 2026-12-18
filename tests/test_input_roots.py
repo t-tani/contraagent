@@ -45,7 +45,7 @@ def pipeline(tmp_path: Path, agent: StubAgent | None = None, **options) -> Pipel
     agent = agent or StubAgent({"review": {"approved": True}, "note": "a note"})
     (tmp_path / "work").mkdir(exist_ok=True)
     options.setdefault("backends", agent.backends())
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path / "work", log=lambda line: None, **options)
+    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path / "work", progress=lambda line: None, **options)
 
 
 def reviewing(path: str = "2026/x.csv", root: str | None = "data"):
@@ -237,7 +237,9 @@ def test_an_output_file_is_of_the_root_out_wherever_the_run_directory_is(tmp_pat
     prints = []
     for runs in ("runs", "elsewhere/deeper"):
         (tmp_path / "work").mkdir(exist_ok=True)
-        p = Pipeline(PipelineConfig({}), runs_dir=tmp_path / runs, backends=agent.backends(), cwd=tmp_path / "work", log=lambda line: None)
+        p = Pipeline(
+            PipelineConfig({}), runs_dir=tmp_path / runs, backends=agent.backends(), cwd=tmp_path / "work", progress=lambda line: None
+        )
         report = p.run(flow, run_id="r")
         assert report.ok, report.failed
         [row] = [r for r in rows(report.run_dir, "journal.jsonl") if r["key"] == "review-a"]

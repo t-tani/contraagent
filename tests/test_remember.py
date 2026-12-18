@@ -49,7 +49,7 @@ def fetch(unit: str, version: int) -> str:
 
 
 def pipeline(root: Path) -> Pipeline:
-    return Pipeline(None, runs_dir=root / "runs", backends=StubAgent({}).backends(), log=lambda line: None)
+    return Pipeline(None, runs_dir=root / "runs", backends=StubAgent({}).backends(), progress=lambda line: None)
 
 
 async def flow(version: int = 1) -> str:

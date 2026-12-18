@@ -330,7 +330,7 @@ def taskCallSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv)
   | .error _ => []
   | .ok node =>
     ({ s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } : PipelineState).driveSteps
-      cfg env (s.driver.add call node.key env.task.cancellable) [env.task]
+      cfg env (s.driver.add call node.key env.task.cancelUnawaited) [env.task]
 
 /-- The run steps the run makes as flow code makes a deadline (`deadline`). -/
 def deadlineSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
@@ -1486,7 +1486,7 @@ theorem ObservedStep.keeps_result (step : ObservedStep cfg done began ids s step
     (same : done' = done) (h : Reachable cfg began ids s) (apart : IdsApart ids) {key : Key} {r : FlowResult}
     (held : r ∈ s.driver.resultsOf key) : r ∈ s'.driver.resultsOf key := by
   cases step with
-  | called env call decl unit asked after node made _ => rw [taskCall_called made]; exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.add_frame _ call node.key env.task.cancellable).toSameRows held)
+  | called env call decl unit asked after node made _ => rw [taskCall_called made]; exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.add_frame _ call node.key env.task.cancelUnawaited).toSameRows held)
   | refused env call decl unit asked after why refused => rw [taskCall_refused refused]; exact held
   | createTop env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.create_frame _ none).toSameRows held)
   | create env up _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.create_frame _ _).toSameRows held)

@@ -10,7 +10,7 @@ run's inbox, a Python task with no unit, as a notice:
 checked against `Decision`; a notice that is not a decision is kept in the pipeline log
 `inbox` and emits nothing. The flow reads the rows inside `async with`, and leaves the
 block once every unit has a decision. The inbox is called with
-`.options(cancellable=True)`, so leaving the block cancels it: its reading of notices
+`.options(cancel_unawaited=True)`, so leaving the block cancels it: its reading of notices
 ends, its function returns, and the run can end. Until then the run waits for it.
 
 The rows are in the order the notices were sent, so a resume gives the flow the same
@@ -61,7 +61,7 @@ async def release(units: list[str]) -> dict[str, str]:
     """The note of each unit a person approved, by unit."""
     drafts = {unit: draft(unit) for unit in units}
     decided: dict[str, Decision] = {}
-    async with inbox.options(cancellable=True)().emitted() as decisions:
+    async with inbox.options(cancel_unawaited=True)().emitted() as decisions:
         async for decision in decisions:
             if decision.unit in drafts:
                 decided[decision.unit] = decision  # a later decision on a unit replaces an earlier one

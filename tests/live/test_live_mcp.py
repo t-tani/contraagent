@@ -156,7 +156,7 @@ def test_the_agent_calls_a_tool_of_its_plugin_s_mcp_server(ws, agent):
     def flow():
         got["p"] = look("k", Key(key="teal"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(flow, run_id=f"mcp-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"mcp-{agent}")
     [row] = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     called = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
     output = got["p"].output if report.ok else None

@@ -74,7 +74,7 @@ def pipeline(tmp_path, agent=None, **options) -> Pipeline:
         runs_dir=tmp_path / "runs",
         backends=(agent or StubAgent()).backends(),
         cwd=tmp_path,
-        log=lines.append,
+        progress=lines.append,
         retry_wait_s=options.pop("retry_wait_s", 0),
         **options,
     )
@@ -546,7 +546,7 @@ def test_the_example_shares_one_index_server_among_the_tasks_that_claim_it(tmp_p
     from contraagent.docs.examples.services import flow
 
     agent = StubAgent({"summarize": {"text": "t"}, "review": {"missing": []}})
-    p = flow.pipeline(runs_dir=tmp_path / "runs", cwd=tmp_path, backends=agent.backends(), log=lambda line: None)
+    p = flow.pipeline(runs_dir=tmp_path / "runs", cwd=tmp_path, backends=agent.backends(), progress=lambda line: None)
     report = p.run(flow.topics, names=["caching", "queues", "storage"])
     assert report.ok, report.failed
     out = report.run_dir / "out" / "find_sources"
@@ -576,7 +576,7 @@ def test_a_stub_run_starts_a_service_only_for_a_task_whose_function_runs(tmp_pat
         played("b")
 
     stub = StubAgent({"lookup": written, "played": {"address": "played"}}, execute=["look"])
-    p = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, stub=stub, services={"index": server}, log=lambda line: None)
+    p = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, stub=stub, services={"index": server}, progress=lambda line: None)
     report = p.run(flow)
     assert report.ok, report.failed
     assert server.calls == []  # the agent task is played, so is the Python task: neither starts it
@@ -608,12 +608,18 @@ def test_a_replay_starts_a_service_only_for_a_task_that_really_runs(tmp_path):
 
     server = Server()
     lines: list[str] = []
-    replay = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, replay=recordings, services={"index": server}, log=lines.append)
+    replay = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, replay=recordings, services={"index": server}, progress=lines.append)
     report = replay.run(flow, ["a"])
     assert report.ok, report.failed
     assert server.calls == [] and events(report) == []  # every task played: no service started
     executed = Pipeline(
-        None, runs_dir=tmp_path / "runs", cwd=tmp_path, replay=recordings, execute=["look"], services={"index": server}, log=lines.append
+        None,
+        runs_dir=tmp_path / "runs",
+        cwd=tmp_path,
+        replay=recordings,
+        execute=["look"],
+        services={"index": server},
+        progress=lines.append,
     )
     report = executed.run(flow, ["a"], run_id="executed")
     assert report.ok, report.failed
@@ -628,7 +634,7 @@ def test_a_replay_starts_a_service_only_for_a_task_that_really_runs(tmp_path):
         record_missing=True,
         backends=StubAgent({"lookup": written}).backends(),
         services={"index": server},
-        log=lines.append,
+        progress=lines.append,
     )
     report = missing.run(flow, ["a", "b"], run_id="missing")
     assert report.ok, report.failed

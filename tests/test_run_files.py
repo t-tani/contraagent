@@ -352,7 +352,7 @@ def test_two_tasks_whose_keys_share_a_readable_name_keep_their_rows_apart(tmp_pa
         await b
         return rows
 
-    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None).run(flow)
+    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None).run(flow)
     assert report.ok, report.failed
     assert report.value == [[("A", 0), ("A", 1), ("A", 2)], [("B", 0), ("B", 1), ("B", 2)]]
     assert sorted(p.name for p in (report.run_dir / layout.EMITTED).glob("*.jsonl")) == ["pair_x.jsonl", "pair_x~ba45220b.jsonl"]

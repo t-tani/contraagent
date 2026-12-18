@@ -1,6 +1,6 @@
 """Call options (`AgentTask.options`, `PythonTask.options`) and cancellation: by default a task
 runs to its end whatever happens to the flow call that created it; one called with
-`.options(cancellable=True)` is cancelled (stop `cancelled`) once every flow call that
+`.options(cancel_unawaited=True)` is cancelled (stop `cancelled`) once every flow call that
 created it or waited for it was closed. A call with `.options(once=True)` gives the task the
 flow created under its key for the same call."""
 
@@ -40,7 +40,7 @@ probe = agent_task("probe", instructions="Answer the question.", output=Answer, 
 
 
 def pipeline(tmp_path, agent, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def journal(report) -> list[dict]:
@@ -61,7 +61,7 @@ def first(unit: str) -> str:
 
 
 def test_options_returns_the_same_declaration_with_its_options(tmp_path):
-    keyed = probe.options(key="first", priority=2).options(cancellable=True)
+    keyed = probe.options(key="first", priority=2).options(cancel_unawaited=True)
     assert type(keyed) is type(probe) and keyed is not probe
     assert keyed.kind == probe.kind and keyed.digest() == probe.digest() and probe.differences(keyed) == []
     again = keyed.options(priority=5)  # what is not given keeps its value
@@ -71,7 +71,7 @@ def test_options_returns_the_same_declaration_with_its_options(tmp_path):
     def flow():
         for task, unit in ((probe, "a"), (keyed, "b"), (again, "c")):
             pending = task(unit)
-            seen.append((pending.key, pending._node.priority, pending._node.cancellable, pending._node.spec is probe))
+            seen.append((pending.key, pending._node.priority, pending._node.cancel_unawaited, pending._node.spec is probe))
 
     report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow)
     assert report.ok, report.failed
@@ -100,7 +100,7 @@ def test_the_graph_computes_the_digest_of_one_declaration_once(tmp_path, monkeyp
 
 def test_an_option_not_given_keeps_its_value_and_none_clears_it(tmp_path):
     keyed = probe.options(key="x", credential="team", priority=2)
-    kept = keyed.options(cancellable=True)  # key, credential and priority not given: kept
+    kept = keyed.options(cancel_unawaited=True)  # key, credential and priority not given: kept
     cleared = kept.options(key=None, credential=None)
     assert kept._options.key == "x" and kept._options.credential == "team" and kept._options.priority == 2.0
     assert cleared._options.key is None and cleared._options.credential == "" and cleared._options.priority == 2.0
@@ -127,7 +127,7 @@ def test_options_of_a_python_task_keep_its_parameter_types_and_take_no_credentia
         ranked.options(credential="team")  # type: ignore[call-arg]
 
 
-@pytest.mark.parametrize("word", ["key", "after", "priority", "credential", "cancellable", "once"])
+@pytest.mark.parametrize("word", ["key", "after", "priority", "credential", "cancel_unawaited", "once"])
 def test_a_call_option_given_to_the_call_names_options(word):
     with pytest.raises(TypeError, match=rf"{word}= is a call option.*probe\.options\({word}=\.\.\.\)"):
         probe("a", **{word: "x"})
@@ -140,7 +140,7 @@ def test_a_call_option_given_to_the_call_names_options(word):
         ({"priority": "high"}, "probe.options(...): priority must be a finite number"),
         ({"after": "other"}, "probe.options(...): after takes a list of tasks"),
         ({"credential": " team"}, "probe.options(...): credential must name a [credentials.<name>]"),
-        ({"cancellable": 1}, "probe.options(...): cancellable must be True or False"),
+        ({"cancel_unawaited": 1}, "probe.options(...): cancel_unawaited must be True or False"),
         ({"once": "yes"}, "probe.options(...): once must be True or False"),
     ],
 )
@@ -278,9 +278,9 @@ def test_by_default_a_task_of_a_closed_flow_call_runs_to_its_end_and_is_journale
     assert any(row.get("state") == "closed" for row in calls)
 
 
-def test_a_queued_cancellable_task_is_cancelled_and_never_launched(tmp_path):
+def test_a_queued_cancel_unawaited_task_is_cancelled_and_never_launched(tmp_path):
     agent = StubAgent({"probe": answered})
-    report = pipeline(tmp_path, agent).run(closing_flow(probe.options(cancellable=True)), run_id="r")
+    report = pipeline(tmp_path, agent).run(closing_flow(probe.options(cancel_unawaited=True)), run_id="r")
     assert report.value == "closed"
     assert agent.launches == []
     result = report.results["probe-q"]
@@ -302,7 +302,7 @@ def test_a_queued_cancellable_task_is_cancelled_and_never_launched(tmp_path):
 
     async def calm():  # the cancel held in its invocation only: the resume runs the task
         try:
-            return (await probe.options(cancellable=True)("q")).text
+            return (await probe.options(cancel_unawaited=True)("q")).text
         except TaskFailed as failed:
             return f"{failed.stop}: {failed.result.reason}"
 
@@ -314,7 +314,7 @@ def test_a_task_a_live_flow_call_waits_for_is_not_cancelled(tmp_path):
     shared = []
 
     async def maker(gated):
-        shared.append(pending := probe.options(cancellable=True, after=[gated])("q"))
+        shared.append(pending := probe.options(cancel_unawaited=True, after=[gated])("q"))
         await pending
 
     async def fails(gated):
@@ -350,7 +350,7 @@ def test_a_flow_call_that_waits_only_later_finds_the_task_cancelled(tmp_path):
     shared = []
 
     async def maker(gated):
-        shared.append(pending := probe.options(cancellable=True, after=[gated])("q"))
+        shared.append(pending := probe.options(cancel_unawaited=True, after=[gated])("q"))
         await pending
 
     async def fails(gated):
@@ -410,7 +410,7 @@ def test_a_running_python_task_runs_to_its_end_when_it_is_cancelled_and_the_flow
     monkeypatch.setattr(WorkQueue, "cancel", cancel_then_release)
 
     async def runs():
-        return await slow.options(cancellable=True)("s")
+        return await slow.options(cancel_unawaited=True)("s")
 
     async def fails():
         await door("d")
@@ -490,7 +490,7 @@ time.sleep(600)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a fake coding agent is a #! script")
-def test_a_running_cancellable_agent_task_has_its_launch_stopped_and_is_not_retried(tmp_path):
+def test_a_running_cancel_unawaited_agent_task_has_its_launch_stopped_and_is_not_retried(tmp_path):
     bindir = tmp_path / "bin"
     write_fake_cli(bindir, "claude", SLOW_CLAUDE)
     work = tmp_path / "work"
@@ -515,7 +515,7 @@ def test_a_running_cancellable_agent_task_has_its_launch_stopped_and_is_not_retr
         raise RuntimeError("closed")
 
     async def thinks():
-        return await thinker.options(cancellable=True)("q")
+        return await thinker.options(cancel_unawaited=True)("q")
 
     async def fails():
         await door("d")
@@ -531,7 +531,9 @@ def test_a_running_cancellable_agent_task_has_its_launch_stopped_and_is_not_retr
 
     backend = ClaudeBackend(base_env={"PATH": f"{bindir}{os.pathsep}/usr/bin:/bin", "HOME": str(tmp_path)})
     t0 = time.monotonic()
-    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends={"claude": backend}, cwd=work, preflight="off", log=lambda line: None)
+    pipeline = Pipeline(
+        None, runs_dir=tmp_path / "runs", backends={"claude": backend}, cwd=work, preflight="off", progress=lambda line: None
+    )
     report = pipeline.run(flow)
     assert time.monotonic() - t0 < 60
     assert report.value == "closed"
@@ -756,7 +758,7 @@ def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
             return said, failed.stop, failed.result.reason
 
     lines: list[str] = []
-    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path, log=lines.append).run(
+    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path, progress=lines.append).run(
         flow, run_id="r"
     )
     assert report.value == (True, "cancelled", "enough found")
@@ -786,7 +788,7 @@ def boxed(decides: bool):
     """A time box whose `asyncio.TaskGroup` closes the flow call that waits for a probe: the
     group's other flow call awaits `late`, which the box defers at its deadline, and lets the
     deferral pass. The probe is of a finishing kind of the box and waits for a task outside it,
-    so it is still queued as the group closes. Called with `cancellable=True`, the close cancels
+    so it is still queued as the group closes. Called with `cancel_unawaited=True`, the close cancels
     it (`decides` False); else flow code cancels it with a reason as it catches the deferral."""
 
     async def part(block):
@@ -797,7 +799,7 @@ def boxed(decides: bool):
             await late("x")  # deferred: not a finishing kind
 
         async def waits_probe():
-            made.append(pending := probe.options(cancellable=not decides, after=[block])("wanted"))
+            made.append(pending := probe.options(cancel_unawaited=not decides, after=[block])("wanted"))
             return (await pending).text
 
         said = None
@@ -858,7 +860,7 @@ def test_a_task_flow_code_cancelled_as_its_time_box_closed_does_not_run_again(tm
 
 def test_a_task_cancelled_as_a_failed_sibling_closed_its_group_runs_again_on_a_resume(tmp_path):
     """One task at a time: `first` fails in the first invocation, after its retry too, its flow call
-    raises, and the group closes the other flow call, whose cancellable `second` is still queued:
+    raises, and the group closes the other flow call, whose cancel_unawaited `second` is still queued:
     it is cancelled, never launched, of cause `redone`, for a resume runs the failed task again. On
     the resume `first` ends ok, `second` runs, and flow code gets both values."""
     fixed: list[bool] = []
@@ -869,8 +871,8 @@ def test_a_task_cancelled_as_a_failed_sibling_closed_its_group_runs_again_on_a_r
     async def flow():
         got: dict[str, str] = {}
 
-        async def take(unit: str, cancellable: bool):
-            got[unit] = (await probe.options(cancellable=cancellable)(unit)).text
+        async def take(unit: str, cancel_unawaited: bool):
+            got[unit] = (await probe.options(cancel_unawaited=cancel_unawaited)(unit)).text
 
         try:
             async with asyncio.TaskGroup() as group:
@@ -969,7 +971,7 @@ def test_a_resume_never_starts_a_cancelled_task_and_gives_the_recorded_reason(tm
 
 
 def test_what_the_end_of_a_run_stops_is_no_cancel_and_a_resume_runs_it_again(tmp_path):
-    """An interrupt leaves the queue; the run's end closes the flow calls, and the cancellable
+    """An interrupt leaves the queue; the run's end closes the flow calls, and the cancel_unawaited
     task no flow call waits for any more is not cancelled: the run records nothing."""
     breaks = [True]
 
@@ -981,7 +983,7 @@ def test_what_the_end_of_a_run_stops_is_no_cancel_and_a_resume_runs_it_again(tmp
 
     async def flow():
         gated = boom("x")
-        return (await probe.options(cancellable=True, after=[gated])("q")).text
+        return (await probe.options(cancel_unawaited=True, after=[gated])("q")).text
 
     agent = StubAgent({"probe": answered})
     with pytest.raises(KeyboardInterrupt):

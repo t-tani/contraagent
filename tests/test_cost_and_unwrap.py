@@ -35,9 +35,13 @@ def launches(report) -> list[dict]:
     return [json.loads(line) for line in (report.run_dir / "launches.jsonl").read_text().splitlines()]
 
 
-def run(tmp_path, agent, flow, config=None, log=None):
+def run(tmp_path, agent, flow, config=None, progress=None):
     return Pipeline(
-        PipelineConfig(config or {}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log or (lambda line: None)
+        PipelineConfig(config or {}),
+        runs_dir=tmp_path / "runs",
+        backends=agent.backends(),
+        cwd=tmp_path,
+        progress=progress or (lambda line: None),
     ).run(flow)
 
 
@@ -126,7 +130,7 @@ def test_unwrap_takes_the_document_out_of_the_message_in_one_round(tmp_path):
     task = classify(unwrap=True)
     handle = {}
     lines: list[str] = []
-    report = run(tmp_path, StubAgent({"classify": WRAPPED}), lambda: handle.setdefault("a", task("a")), log=lines.append)
+    report = run(tmp_path, StubAgent({"classify": WRAPPED}), lambda: handle.setdefault("a", task("a")), progress=lines.append)
     assert report.ok, report.failed
     assert handle["a"].output == Verdict(approved=True, note="fine")
     path = handle["a"].path
@@ -142,7 +146,7 @@ def test_without_unwrap_the_wrapped_message_goes_back_and_the_end_line_says_why(
     task = classify()
     lines: list[str] = []
     stub = StubAgent({"classify": [WRAPPED, '{"approved": true, "note": "fine"}']})
-    report = run(tmp_path, stub, lambda: task("a"), log=lines.append)
+    report = run(tmp_path, stub, lambda: task("a"), progress=lines.append)
     assert report.ok, report.failed
     [row] = journal(report)
     assert row["rounds"] == 2
@@ -182,6 +186,6 @@ def test_the_end_line_names_the_cause_whatever_the_run_directory_s_path(tmp_path
     task = classify()
     lines: list[str] = []
     stub = StubAgent({"classify": [WRAPPED, '{"approved": true, "note": "fine"}']})
-    run(deep, stub, lambda: task("a"), log=lines.append)
+    run(deep, stub, lambda: task("a"), progress=lines.append)
     [end] = [line for line in lines if line.startswith("[end]")]
     assert "round 1: out/classify/" in end and "not valid JSON" in end and str(deep) not in end

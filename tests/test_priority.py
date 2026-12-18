@@ -19,7 +19,9 @@ def written(launch):
 
 def run(tmp_path, flow, agent=None, **options):
     agent = agent or StubAgent()
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **options).run(flow)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options).run(
+        flow
+    )
 
 
 def lines(report, name: str) -> list[dict]:

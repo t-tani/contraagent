@@ -9,7 +9,7 @@ claim `git`, so one runs at a time.
 
 `fastest` reads the results of the attempts through `contraagent.arrivals`, in the order the
 attempts end, and takes the first that is ok. Leaving `async with` cancels the other attempt,
-called with `.options(cancellable=True)`, as nothing waits for it any more. `review` then
+called with `.options(cancel_unawaited=True)`, as nothing waits for it any more. `review` then
 reviews the fix it took. The run records the order in which the results came: a resume that
 skips the attempt that won takes it again, whatever order the attempts end in on the resume,
 and skips the review too, whose params are the same. The worktrees stay for a person to look
@@ -91,7 +91,7 @@ async def fastest(problem: str) -> tuple[Patch, Review] | None:
     failed."""
     for way in WAYS:
         await worktree(way)
-    attempts = [attempt.options(cwd=tree_of(way), cancellable=True)(way, Fix(problem=problem, way=text)) for way, text in WAYS.items()]
+    attempts = [attempt.options(cwd=tree_of(way), cancel_unawaited=True)(way, Fix(problem=problem, way=text)) for way, text in WAYS.items()]
     won: tuple[str, Patch] | None = None
     async with contraagent.arrivals(*attempts) as arrived:
         async for _, done in arrived:

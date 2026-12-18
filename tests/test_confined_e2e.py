@@ -122,7 +122,7 @@ def _pipeline(tmp_path: Path, command: list[str]) -> Pipeline:
         (project / rel).write_text(text)
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": command, "grace_s": 10, "kill_grace_s": 11, "start_timeout_s": 120}},
+            "workers": {"box": {"command": command, "timeout_grace_s": 10, "kill_grace_s": 11, "start_timeout_s": 120}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {
                 "fix": {
@@ -136,7 +136,7 @@ def _pipeline(tmp_path: Path, command: list[str]) -> Pipeline:
     )
     backends = StubAgent().backends()
     return Pipeline(
-        config, runs_dir=tmp_path / "runs", backends=backends, cwd=project, env={"ATTEMPT_HIDDEN": HIDDEN}, log=lambda line: None
+        config, runs_dir=tmp_path / "runs", backends=backends, cwd=project, env={"ATTEMPT_HIDDEN": HIDDEN}, progress=lambda line: None
     )
 
 

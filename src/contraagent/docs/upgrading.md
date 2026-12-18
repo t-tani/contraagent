@@ -24,8 +24,8 @@ Do these steps in this order for a pipeline that runs in production.
    declare the billing of each credential that a coding agent can take for the wrong
    kind, and decide each cap of money again for the
    [routes under a cap of money](#routes-under-a-cap-of-money).
-3. Give each [worker](#workers) a `kill_grace_s` of 10.5 seconds or more, and install
-   0.15 on each worker's host.
+3. Give each [worker](#workers) a `kill_grace_s` of 10.5 seconds or more, rename its
+   `grace_s` to `timeout_grace_s`, and install 0.15 on each worker's host.
 4. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
    of [the monitor's API](#the-monitor).
 5. [Render again](#plugins-render-them-again) each plugin with hooks.
@@ -122,8 +122,10 @@ route that reports its cost, or remove its caps of money and bound it by
 A `[workers.<name>]` table refuses a `kill_grace_s` below 10.5 seconds, and
 `contraagent check` reports it. After a lost connection the run waits the lease and
 `kill_grace_s`, and a worker takes up to 10 seconds to kill a launch it was asked to
-stop. A [worker's host](workers.md#start-a-worker) runs the same version of contraagent as
-the run, so install 0.15 there too.
+stop. A worker's `grace_s`, how long past a launch's `timeout_s` the run waits for the
+worker's end, is now `timeout_grace_s`; a run refuses a table that still names `grace_s`
+as it starts. A [worker's host](workers.md#start-a-worker) runs the same version of
+contraagent as the run, so install 0.15 there too.
 
 ## A launch ends with its processes
 
@@ -147,7 +149,7 @@ asks flow code to restart it, and a Python task restarts it with
 a cancelled one included, as it does for one whose output does not pass its checks.
 Read `.output` only of a task that ended ok, or catch the error.
 
-The cancel of a task called with `.options(cancellable=True)` that no flow call waits
+The cancel of a task called with `.options(cancel_unawaited=True)` that no flow call waits
 for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. When flow
 code chose it (the cause `flow`), a resume does not run such a task again: it gives flow
 code the same cancel. On 0.14 a resume ran it. When a result that a resume redoes led
@@ -210,6 +212,21 @@ The tools `emit` and `ask` and contraagent's own MCP server are given to each la
 not written into a plugin. Only a [role](plugins.md#roles) that names its tools (`tools:`)
 names `mcp__contraagent__emit` or `mcp__contraagent__ask` when its kind emits rows or
 asks questions.
+
+## Renamed names
+
+Each of these names had a second meaning in 0.14, and 0.15 gives each meaning a name of
+its own. Rename them in a flow's code, in its program and in its config. A type checker
+finds a renamed argument, and a run refuses a renamed key of the config (`ConfigError`)
+as it starts.
+
+| 0.14 | 0.15 |
+|---|---|
+| `Pipeline(log=)` and `Pipeline.log`, the function given each progress line | `Pipeline(progress=)` and `Pipeline.progress`; `contraagent.log(name, row)` keeps its name |
+| `contraagent.engine.Run(log=)` | `Run(progress=)` |
+| `.options(cancellable=True)` | `.options(cancel_unawaited=True)`: the run cancels the task once no flow call waits for it; any task can be cancelled with `pending.cancel(reason)` |
+| `Task.cancellable` | `Task.cancel_unawaited` |
+| `[workers.<name>] grace_s` and `WorkerSpec.grace_s`, how long past a launch's `timeout_s` the run waits for the worker's end | `timeout_grace_s`; the `grace_s` of a deadline and of a time box keeps its name |
 
 ## New in 0.15, and optional
 

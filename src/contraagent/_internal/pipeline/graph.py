@@ -253,7 +253,7 @@ class Pending[Out]:
         one read; it queues the task as an await does. Read it in the flow call that made it.
 
         `async with pending.emitted() as rows:` stops reading where the block ends: a task called
-        with `.options(cancellable=True)` is then cancelled when no flow call waits for it any
+        with `.options(cancel_unawaited=True)` is then cancelled when no flow call waits for it any
         more. On a resume, a task that is skipped gives the rows its recorded run emitted, in
         their order, before its result; a task that runs again emits its rows anew.
 
@@ -368,10 +368,10 @@ class Pending[Out]:
         nothing, and one in a later invocation is recorded anew. False when
         it changes nothing: the task's result came first, as it does on a resume for a task the
         resume skips because it finished, or the run is stopping (an interrupt, or the end of the run), which records no
-        cancel, so a resume runs the task again. The task need not be cancellable
-        (`.options(cancellable=True)` is the cancel the run makes by itself, for the reason
+        cancel, so a resume runs the task again. The task need not be called with
+        `.options(cancel_unawaited=True)`, which is the cancel the run makes by itself, for the reason
         `unawaited`, of a task no flow call waits for any more, of cause `redone` when a result
-        that a resume redoes led to it, as a deferral or a failure).
+        that a resume redoes led to it, as a deferral or a failure.
 
         TypeError for a reason that is not a string or is empty; OSError when the cancel could not
         be recorded (a full disk): nothing was cancelled, the task goes on, and flow code may
@@ -419,8 +419,8 @@ class Node:
     priority: float = 0.0
     #: Its call options' `credential`; empty: its kind's. Not part of its fingerprint.
     credential: str = ""
-    #: Its call options' `cancellable` (`Task.cancellable`). Not part of its fingerprint.
-    cancellable: bool = False
+    #: Its call options' `cancel_unawaited` (`Task.cancel_unawaited`). Not part of its fingerprint.
+    cancel_unawaited: bool = False
     #: An agent task's working directory, absolute, when its call options name one; None: the
     #: run's (`Graph.cwd`). Not part of its fingerprint.
     cwd: Path | None = None
@@ -615,7 +615,7 @@ class Graph:
         params: dict[str, Any] | BaseModel,
         priority: float = 0.0,
         credential: str = "",
-        cancellable: bool = False,
+        cancel_unawaited: bool = False,
         cwd: str | None = None,
         once: bool = False,
     ) -> Pending[Any]:
@@ -630,7 +630,7 @@ class Graph:
                 params=params,
                 priority=priority,
                 credential=credential,
-                cancellable=cancellable,
+                cancel_unawaited=cancel_unawaited,
                 cwd=cwd,
                 once=once,
             )
@@ -646,7 +646,7 @@ class Graph:
         params: dict[str, Any] | BaseModel,
         priority: float,
         credential: str,
-        cancellable: bool,
+        cancel_unawaited: bool,
         cwd: str | None,
         once: bool,
     ) -> Pending[Any]:
@@ -658,7 +658,7 @@ class Graph:
             base = key or (f"{PYTHON_KEY_PREFIX}{stem}" if spec.executor == "python" else stem)
             if once and (found := self._by_key.get(base)) is not None:
                 return self._again(
-                    found, spec, unit, after, params, priority=priority, credential=credential, cancellable=cancellable, cwd=cwd
+                    found, spec, unit, after, params, priority=priority, credential=credential, cancel_unawaited=cancel_unawaited, cwd=cwd
                 )
             owner, n = self._bases.get(base, (call_id, 0))
             if owner != call_id:
@@ -737,7 +737,7 @@ class Graph:
                 claims=claims,
                 priority=priority,
                 credential=credential,
-                cancellable=cancellable,
+                cancel_unawaited=cancel_unawaited,
                 cwd=own,
                 fingerprinted=fingerprinted,
                 input_files=files,
@@ -766,7 +766,7 @@ class Graph:
         *,
         priority: float,
         credential: str,
-        cancellable: bool,
+        cancel_unawaited: bool,
         cwd: str | None,
     ) -> Pending[Any]:
         """A call with `once=True` of the key of `found`, a task the flow created already: its
@@ -783,7 +783,7 @@ class Graph:
             ("after", found.call_after == keys),
             ("priority", found.priority == priority),
             ("credential", found.credential == credential),
-            ("cancellable", found.cancellable == cancellable),
+            ("cancel_unawaited", found.cancel_unawaited == cancel_unawaited),
             ("cwd", found.cwd == own),
         )
         if differs := [name for name, equal in same if not equal]:
@@ -1171,7 +1171,7 @@ class Graph:
             claims=node.claims,
             priority=node.priority,
             credential=self._credential_of(node),
-            cancellable=node.cancellable,
+            cancel_unawaited=node.cancel_unawaited,
             cwd=node.cwd,
             rerun_on_resume=getattr(node.spec, "rerun_on_resume", False),
             base_kind=getattr(node.spec, "base_kind", ""),

@@ -158,7 +158,7 @@ def run_all(ws):
         cwd=ws,
         max_concurrent=4,
         backends={name: cls() for name, cls in BACKENDS.items()},
-        log=print,
+        progress=print,
     )
     report = pipeline.run(live)
     mon = Monitor(ws / "runs")
@@ -545,7 +545,7 @@ def flow_runs(ws):
             max_passes=4,
             overdue_s=5,  # overdue tasks first, and the starvation guard, on a real run
             backends={name: cls() for name, cls in BACKENDS.items()},
-            log=print,
+            progress=print,
         )
         run_id = f"review-{agent}"
         run_dir = ws / "runs" / run_id

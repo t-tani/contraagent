@@ -170,7 +170,7 @@ class Task:
     `credential`: the credential its call options name (a `[credentials.<name>]`), which
     every route of its kind runs it as; empty: its kind's own. Routing, not work: no part
     of the fingerprint.
-    `cancellable`: its task call's options gave `cancellable=True`: once the flow call that
+    `cancel_unawaited`: its task call's options gave `cancel_unawaited=True`: once the flow call that
     created it and every flow call that waited for it were closed, and no flow call waits for
     it, the flow driver cancels it (`WorkQueue.cancel`). False: it runs to its end whatever
     happens to its flow calls.
@@ -205,7 +205,7 @@ class Task:
     outside: str = ""
     credential: str = ""
     fingerprint_parts: dict[str, str] = field(default_factory=dict)
-    cancellable: bool = False
+    cancel_unawaited: bool = False
     cwd: Path | None = None
 
     def __post_init__(self) -> None:
@@ -249,7 +249,7 @@ STOP_DUPLICATE_KEY = "duplicate_key"
 # A Python task that returned a `Partial`: ok, its output a placeholder; a resume runs it again.
 STOP_PARTIAL = "partial"
 # A task the run cancelled (`WorkQueue.cancel`): flow code cancelled it (`Pending.cancel`), or it was
-# called with `cancellable=True` and no flow call waits for it any longer; not launched, or its launch
+# called with `cancel_unawaited=True` and no flow call waits for it any longer; not launched, or its launch
 # stopped; not ok, not retried. A pipeline records the cancel (`runs.cancels`), and a resume does
 # not start the task again, but when a result that a resume redoes led to the cancel (cause `redone`).
 STOP_CANCELLED = "cancelled"

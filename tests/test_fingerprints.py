@@ -21,7 +21,7 @@ class Given(BaseModel):
 
 
 def pipeline(tmp_path, agent):
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def tasks(instructions: str = "Write."):

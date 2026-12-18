@@ -62,7 +62,7 @@ class Workers:
                 spec.name,
                 spec.command,
                 self.run,
-                grace_s=spec.grace_s,
+                timeout_grace_s=spec.timeout_grace_s,
                 kill_grace_s=spec.kill_grace_s,
                 start_timeout_s=spec.start_timeout_s,
                 note=self.note,

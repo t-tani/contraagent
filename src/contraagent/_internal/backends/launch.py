@@ -47,7 +47,7 @@ class Stop(str, enum.Enum):
     holds one of these too, or one of a task's own: `partial` (ok: a Python task's
     placeholder output, or what an agent task wrote before its launch was stopped,
     `agent_task(partial_on=)`), `skipped` (a resume skipped it), `deferred` (not launched),
-    `cancelled` (called with `.options(cancellable=True)` and waited for by no flow call
+    `cancelled` (called with `.options(cancel_unawaited=True)` and waited for by no flow call
     any longer: not launched, or its launch stopped) or `duplicate_key` (not queued: a task
     with the same key was in flight).
 

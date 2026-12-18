@@ -91,13 +91,13 @@ def _run(
         table |= {"credential": "key", "confinement": {"write": ["src"]}}
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": command, "grace_s": 5, "kill_grace_s": 11}},
+            "workers": {"box": {"command": command, "timeout_grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:FAKE_KEY"}},
             "defaults": defaults or {},
             "tasks": {kind: table},
         }
     )
-    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, env=env, log=lambda line: None).run(flow)
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, env=env, progress=lambda line: None).run(flow)
     return report, report.run_dir
 
 

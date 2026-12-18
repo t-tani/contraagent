@@ -29,7 +29,7 @@ TEXTS = {"alpha": "one two three", "beta": "four five"}
 
 def run_tally(tmp_path: Path) -> Path:
     runs = tmp_path / "runs"
-    Pipeline(None, runs_dir=runs, cwd=tmp_path, log=lambda line: None).run(tally, TEXTS)
+    Pipeline(None, runs_dir=runs, cwd=tmp_path, progress=lambda line: None).run(tally, TEXTS)
     return runs
 
 
@@ -151,11 +151,11 @@ def test_a_flow_and_its_python_tasks_read_their_pipeline_table(tmp_path):
         text = await heading(unit=contraagent.pipeline_table("report")["title"].lower())
         contraagent.save("heading", text)
 
-    Pipeline(config, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None).run(flow)
+    Pipeline(config, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None).run(flow)
     assert json.loads((tmp_path / "runs/flow/pipeline/heading.json").read_text()) == "Weekly: weekly"
 
     seen: list[dict] = []
-    Pipeline(None, runs_dir=tmp_path / "runs2", cwd=tmp_path, log=lambda line: None).run(
+    Pipeline(None, runs_dir=tmp_path / "runs2", cwd=tmp_path, progress=lambda line: None).run(
         lambda: seen.append(contraagent.pipeline_table("report"))
     )
     assert seen == [{}]  # a run with no config file
@@ -185,7 +185,7 @@ def test_a_cli_run_reads_the_pipeline_table_of_its_config(tmp_path, monkeypatch)
 def test_a_flow_reads_its_pipeline_table_in_a_check_as_in_a_run(tmp_path):
     config = tmp_path / "pipeline.toml"
     config.write_text('[pipeline.tally]\nskip = ["beta"]\n')
-    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None)
 
     check = pipeline.check(tally, TEXTS)
     assert check.ok and check.kinds == {"count": 1}  # beta skipped while the check builds the flow

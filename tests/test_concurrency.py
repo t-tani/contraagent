@@ -41,7 +41,7 @@ class Peak:
 
 
 def pipeline(tmp_path, agent: StubAgent, **options) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **options)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options)
 
 
 def test_many_long_python_tasks_under_a_claim_leave_the_agent_tasks_their_slots(tmp_path):
@@ -133,7 +133,7 @@ def test_the_concurrency_example_runs_its_measurements_beside_the_summaries(tmp_
     from contraagent.docs.examples.concurrency import flow as example
 
     agent = StubAgent({"summarize": {"text": "A summary."}})
-    report = example.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(
+    report = example.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
         example.reports, ["alpha", "beta", "gamma"]
     )
     assert report.ok, report.failed

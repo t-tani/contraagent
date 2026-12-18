@@ -64,7 +64,7 @@ def declare(plugin_dir, **kw):
 
 
 def pipeline(tmp_path, agent, **kw):
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def test_a_flow_runs_in_dependency_order_with_typed_outputs(tmp_path, plugin_dir):
@@ -272,7 +272,7 @@ def test_declared_budgets_are_defaults_and_the_config_outranks_them(tmp_path, pl
     cfg = tmp_path / "p.toml"
     cfg.write_text("[tasks.summarize]\nmax_turns = 9\n")
     agent = stub()
-    Pipeline(PipelineConfig.load(cfg), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(
+    Pipeline(PipelineConfig.load(cfg), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
         lambda: summarize("u", Doc(path="x"))
     )
     launch = agent.launches[0].launch

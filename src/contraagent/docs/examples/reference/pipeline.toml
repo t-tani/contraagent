@@ -232,7 +232,7 @@ isolate = true
 # The worker runs as the user SSH logs in as, which is not root: a worker that runs as root does not confine.
 command = ["ssh", "-a", "-x", "-o", "ServerAliveInterval=15", "worker@gpu1", "contraagent", "worker"]
 exclude = [".git", "node_modules", ".venv"]  # the paths of a task's working directory its copies leave out
-grace_s = 30                        # how long past a launch's timeout_s the run waits for the worker's end
+timeout_grace_s = 30                # how long past a launch's timeout_s the run waits for the worker's end
 kill_grace_s = 30                   # how long the run waits for the worker to stop a launch it ended, before it cuts the connection
 start_timeout_s = 120               # how long the worker may take to answer once its command starts
 

@@ -89,7 +89,7 @@ theorem Reachable.rowKeys_once {replay : List (Key × Nat)} {s : FlowDriverState
   | start => exact List.nodup_nil
   | createTop _ ih => exact same ih (create_frame _ none).toSameRows
   | create up _ _ ih => exact same ih (create_frame _ _).toSameRows
-  | add call key cancellable _ ih => exact same ih (add_frame _ call key cancellable).toSameRows
+  | add call key cancelUnawaited _ ih => exact same ih (add_frame _ call key cancelUnawaited).toSameRows
   | wait call key _ ih => exact same ih (wait_frame _ call key).toSameRows
   | @followUp s result _ ih => rw [(followUp_frame replay s result).2.2.1]; exact ih
   | @give s _ ih =>

@@ -492,7 +492,7 @@ class Run:
         fresh: bool = False,
         row_extras: Callable[[TaskResult], dict[str, Any]] | None = None,
         unit_of: Callable[[Task], str] | None = None,
-        log: Callable[[str], None] | None = None,
+        progress: Callable[[str], None] | None = None,
         cwd: str | Path | None = None,
         config: PipelineConfig | None = None,
         resumed_from: Mapping[str, str] | None = None,
@@ -501,7 +501,7 @@ class Run:
         """`run_group` is a label grouping runs (default: the run id).
         `row_extras(result)` adds a domain's own columns to a journal row;
         `unit_of(task)` names the row's `unit` (default `task.unit`).
-        `log` receives the run's progress lines (duplicates, retries, failed
+        `progress` receives the run's progress lines (duplicates, retries, failed
         `follow_up()`); without it they go to this module's logger, so a library
         caller decides through `logging` whether and where they appear.
         `cwd` is the run's working directory, where its agents run (default: this
@@ -538,7 +538,7 @@ class Run:
             self._refuse_existing(self.journal.read())
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / layout.STREAMS).mkdir(exist_ok=True)
-        self._log_to = log
+        self._progress_to = progress
         self._lock_fd: int | None = None
         self._estimates: JournalEstimates | None = None
         self._torn_down = False
@@ -1720,14 +1720,14 @@ class Run:
 
     def progress(self, line: str, *, warning: bool = False) -> None:
         """A progress line of the run's (a recording's file kept by hash, its summary): to
-        the caller's `log`, else to this module's logger, at WARNING with `warning`."""
+        the caller's `progress`, else to this module's logger, at WARNING with `warning`."""
         self._log(logging.WARNING if warning else logging.INFO, line)
 
     def _log(self, level: int, line: str) -> None:
-        """A progress line to the caller's `log`, else to this module's logger at `level`:
+        """A progress line to the caller's `progress`, else to this module's logger at `level`:
         a refused duplicate or a flow callback that raised is a warning, a retry is routine."""
-        if self._log_to is not None:
-            self._log_to(line)
+        if self._progress_to is not None:
+            self._progress_to(line)
         else:
             _logger.log(level, "%s", line)
 

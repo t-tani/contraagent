@@ -47,7 +47,7 @@ carried = agent_task("carried", instructions="Survey.", output=Note, emits=Row, 
 
 
 def pipeline(root: Path, agent: ProcessAgent) -> Pipeline:
-    return Pipeline(None, runs_dir=root / "runs", backends=agent.backends(), cwd=root, log=lambda line: None)
+    return Pipeline(None, runs_dir=root / "runs", backends=agent.backends(), cwd=root, progress=lambda line: None)
 
 
 def rows(path: Path) -> list[dict[str, Any]]:

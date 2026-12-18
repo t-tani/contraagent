@@ -20,7 +20,7 @@ class Count(BaseModel):
 
 
 def pipeline(tmp_path, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None, **kw)
+    return Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def rows(report) -> list[dict]:

@@ -2,7 +2,7 @@
 (`cancels.jsonl`).
 
 Flow code cancels a task through what its task call returned (`Pending.cancel(reason)`), and
-the flow driver cancels a task called with `.options(cancellable=True)` that no flow call waits
+the flow driver cancels a task called with `.options(cancel_unawaited=True)` that no flow call waits
 for any more, with the reason `unawaited` (`UNAWAITED`). The run appends the cancel's row, on
 disk, before it tells the queue. The row names the cause of the cancel (`CAUSES`):
 
@@ -49,7 +49,7 @@ from contraagent._internal.runs import layout, times
 from contraagent._internal.runs.files import append_or_none, read_lines
 
 #: The reason of a cancel that flow code did not ask for: the flow driver cancelled a task called
-#: with `.options(cancellable=True)` that no flow call waits for any more.
+#: with `.options(cancel_unawaited=True)` that no flow call waits for any more.
 UNAWAITED = "unawaited"
 
 #: The cause of a cancel, as a row of the cancels log names it.

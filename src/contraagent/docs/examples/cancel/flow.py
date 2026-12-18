@@ -2,7 +2,7 @@
 
 `review` runs one probe per concern about a change, each in a flow call of its own.
 The flow call whose probe finds a blocking problem cancels the others, which closes them.
-Their probes are called with `.options(cancellable=True)`, so a probe still queued is
+Their probes are called with `.options(cancel_unawaited=True)`, so a probe still queued is
 not launched and a running one has its launch stopped: no flow call waits for their
 findings any longer. A probe called without the option would run to its end, and its
 finding would be in the run.
@@ -49,7 +49,7 @@ CONCERNS = {
 
 
 async def run_probe(change: str, name: str, concern: str, probes: list[asyncio.Task[Finding]]) -> Finding:
-    finding = await probe.options(key=f"probe-{change}-{name}", cancellable=True)(change, ProbeParams(concern=concern))
+    finding = await probe.options(key=f"probe-{change}-{name}", cancel_unawaited=True)(change, ProbeParams(concern=concern))
     if finding.blocking:  # the review is settled: the other probes' findings are not needed
         for other in probes:
             if other is not asyncio.current_task():

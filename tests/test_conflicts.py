@@ -61,7 +61,7 @@ def run(tmp_path, changes, units=("a", "b", "c"), cwd_of=None, together: int = 1
         await asyncio.gather(*(one(u) for u in units))
 
     stub = StubAgent({"work": peak.reply})
-    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, log=lambda line: None).run(flow)
+    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, progress=lambda line: None).run(flow)
     assert report.ok, [r.reason for r in report.failed]
     return peak.most
 
@@ -91,7 +91,7 @@ def test_a_directory_above_another_s_files_is_a_conflict(tmp_path):
         await asyncio.gather(whole("all"), part("a"), part("b"))
 
     stub = StubAgent({"whole": reply, "part": reply})
-    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, log=lambda line: None).run(flow)
+    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, progress=lambda line: None).run(flow)
     assert report.ok
     assert not any("whole-all" in now and len(now) > 1 for now in seen)  # `whole` ran alone
     assert {"part-a", "part-b"} in seen  # the two parts ran together

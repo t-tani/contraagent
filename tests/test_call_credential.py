@@ -68,7 +68,9 @@ def written(launch):
 
 
 def pipeline(tmp_path, agent, **options) -> Pipeline:
-    return Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **options)
+    return Pipeline(
+        config(tmp_path), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options
+    )
 
 
 def lines(report, name: str) -> list[dict]:
@@ -276,7 +278,7 @@ def test_the_check_s_routes_and_the_run_s_progress_name_the_call_s_credential(tm
     assert "by their task calls" not in overridden.routes["note"]  # the override outranks them
 
     progress: list[str] = []
-    p = Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=progress.append)
+    p = Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=progress.append)
     assert p.run(flow).ok
     assert {"[start] note-a", "[start] note-b credential=company", "[start] note-c credential=company"} <= set(progress)
 

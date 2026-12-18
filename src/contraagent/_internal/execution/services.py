@@ -196,18 +196,18 @@ class _State:
 
 class Services:
     """The services of one run, by the claim name or pattern each stands for. `run_dir`:
-    where `services.jsonl` is written; `log`: a progress line, and whether it is a warning;
+    where `services.jsonl` is written; `progress`: given a progress line, and whether it is a warning;
     `plays(task)`: whether the run plays `task` (a stub run, a replay), so that it holds
     no service; `cooloff_s`: the seconds after a failed start before a task that claims
     the name tries the start again (None: never in this run); `on_record_failed`: told of
-    an event that could not be written to `services.jsonl` (None: `log` is)."""
+    an event that could not be written to `services.jsonl` (None: `progress` is)."""
 
     def __init__(
         self,
         services: Mapping[str, Service],
         run_dir: Path,
         *,
-        log: Callable[[str, bool], None] | None = None,
+        progress: Callable[[str, bool], None] | None = None,
         plays: Callable[[Task], bool] | None = None,
         cooloff_s: float | None = None,
         on_record_failed: failures.RecordFailed | None = None,
@@ -216,9 +216,9 @@ class Services:
         self._cooloff_s = cooloff_s
         self._plays = plays or (lambda task: False)
         self._file = run_dir / layout.SERVICES
-        self._log = log or (lambda line, warning: None)
+        self._progress = progress or (lambda line, warning: None)
         self._record_failed: failures.RecordFailed = on_record_failed or (
-            lambda name, error, about, path: self._log(f"[service] {name}: {error}", True)
+            lambda name, error, about, path: self._progress(f"[service] {name}: {error}", True)
         )
         self._states: dict[str, _State] = {}
         self._lock = threading.Lock()
@@ -335,14 +335,14 @@ class Services:
             state.failed = f"service {name!r} did not start: {error}"[:300]
             state.failed_at = time.monotonic()
             self._record(ServiceEvent(ts=now_iso(), event="start", name=name, key=key, error=error, wall_s=_since(t0)))
-            self._log(f"[service] {state.failed}", True)
+            self._progress(f"[service] {state.failed}", True)
             raise ServiceFailed(state.failed) from exc
         state.context, state.address = context, address
         with self._lock:
             self._starts += 1
             state.started = self._starts
         self._record(ServiceEvent(ts=now_iso(), event="start", name=name, key=key, address=address, wall_s=_since(t0)))
-        self._log(f"[service] {name} started for {key}" + (f" at {address}" if address else ""), False)
+        self._progress(f"[service] {name} started for {key}" + (f" at {address}" if address else ""), False)
 
     def _release(self, name: str) -> None:
         state = self._state(name)
@@ -364,9 +364,9 @@ class Services:
             _stopping.reset(told)
         self._record(ServiceEvent(ts=now_iso(), event="stop", name=name, cause=cause, error=error, wall_s=_since(t0)))
         if error is not None:
-            self._log(f"[service] {name}: its stop raised {error}"[:300], True)
+            self._progress(f"[service] {name}: its stop raised {error}"[:300], True)
         else:
-            self._log(f"[service] {name} stopped ({cause.replace('_', ' ')})", False)
+            self._progress(f"[service] {name} stopped ({cause.replace('_', ' ')})", False)
 
     def _record(self, event: ServiceEvent) -> None:
         try:

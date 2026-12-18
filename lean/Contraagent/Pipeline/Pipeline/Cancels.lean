@@ -5,7 +5,7 @@ import Contraagent.Pipeline.Pipeline.Cancel
 # A cancel is a recorded fact
 
 Flow code cancels a task through what its task call returned (`Pending.cancel(reason)`), and the flow
-driver cancels a `Task.cancellable` task that no flow call waits for any more, for the reason
+driver cancels a `Task.cancelUnawaited` task that no flow call waits for any more, for the reason
 `unawaited`; the run does both alike (`cancelTask`). What holds of it:
 
 - Recorded first. The run tells the queue to cancel a task only in a state whose cancels log holds a
@@ -553,7 +553,7 @@ theorem cancelEach_stopped (cfg : PipelineConfig) (env : PipelineEnv) :
 
 /-- After the run's stop, a call of the driver appends no cancel row and the run stays stopping: the
 cancel of the flow calls (`cancelRest`), their close (`closeRest`) and the end of each of them (`ended`),
-whose cancels of the `Task.cancellable` tasks no flow call waits for any more record nothing. -/
+whose cancels of the `Task.cancelUnawaited` tasks no flow call waits for any more record nothing. -/
 theorem drive_stopped (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState)
     (made : List Task) (stopping : s.stopping = true) :
     (s.drive cfg env driver made).cancels = s.cancels ∧ (s.drive cfg env driver made).stopping = true := by

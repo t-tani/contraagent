@@ -32,7 +32,7 @@ review = agent_task("review", params=ReviewParams, output=Review, instructions="
 
 def pipeline(tmp_path: Path, agent: StubAgent | None = None) -> Pipeline:
     agent = agent or StubAgent({"review": {"approved": True}})
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def sha256(text: str) -> str:

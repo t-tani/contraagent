@@ -254,11 +254,11 @@ def test_a_run_opens_with_what_its_earlier_invocations_spent_a_cut_launch_at_its
     log = tmp_path / "runs" / "r" / "spend.jsonl"
     write_rows(log, {"key": "a", "charged": 1.0}, {"key": "b", "reserved": 2.5})
     lines: list[str] = []
-    with Run("r", tmp_path / "runs", log=lines.append) as run:
+    with Run("r", tmp_path / "runs", progress=lines.append) as run:
         assert run._spend.spent == pytest.approx(3.5) and run._spend.cap is None
     assert [{k: v for k, v in r.items() if k != "at"} for r in rows_of(log)][-1] == {"key": "b", "charged": 2.5, "unknown": True}
     log.write_text(log.read_text() + "{broken\n")
-    with Run("r", tmp_path / "runs", log=lines.append) as run:
+    with Run("r", tmp_path / "runs", progress=lines.append) as run:
         assert run._spend.spent == pytest.approx(3.5)
     assert any("spend.jsonl line 4 does not read" in line for line in lines)
 

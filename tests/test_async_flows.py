@@ -95,7 +95,7 @@ def stub(passes: dict[str, int] | None = None, **script) -> StubAgent:
 
 
 def pipeline(tmp_path, agent, **kw):
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def plan_rows(report):
@@ -433,7 +433,7 @@ def test_the_run_deadline_comes_from_the_config_and_the_command_line(tmp_path, c
     config = PipelineConfig({"defaults": {"deadline_s": 600, "deadline_from": "first_start"}})
 
     def configured(**kw):
-        return Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+        return Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
     late = configured().run(flow, "b", run_id="r", resume=True)
     assert late.results["summarize-b"].stop == "deferred" and late.results["summarize-b"].cause.cause == "deadline"
@@ -711,7 +711,7 @@ def test_a_kind_declared_while_the_flow_runs_is_routed_when_created(tmp_path):
     assert f'{__file__}", line' in "".join(__import__("traceback").format_exception(call.error))  # the author's call line
     agent = stub(late=summary_of)
     config = PipelineConfig({"tasks": {"late": {"max_turns": 3, "timeout_s": 30, "model": "m-late"}}})
-    rep = Pipeline(config, runs_dir=tmp_path / "runs2", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow)
+    rep = Pipeline(config, runs_dir=tmp_path / "runs2", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(flow)
     assert rep.ok and agent.launches_of("late-u")[0].model == "m-late"
 
 
@@ -953,7 +953,7 @@ def test_a_coroutine_never_awaited_is_a_warning_line(tmp_path):
 
     lines: list[str] = []
     agent = stub()
-    rep = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lines.append).run(flow)
+    rep = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lines.append).run(flow)
     assert rep.ok and sorted(rep.results) == ["summarize-b"]
     [line] = [line for line in lines if "never awaited" in line]
     assert "sub" in line and "await sub(...)" in line and __file__ in line

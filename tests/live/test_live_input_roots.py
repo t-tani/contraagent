@@ -55,7 +55,7 @@ def test_an_agent_reads_a_file_of_an_input_root_outside_its_working_directory(tm
         cwd=repo,
         input_roots={"data": corpus},
         backends={"claude": ClaudeBackend(), "opencode": OpencodeBackend()},
-        log=print,
+        progress=print,
     ).run(lambda: find("a", Note(note=InputFile("2026/note.txt", root="data"))))
     rows = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     print(f"  {agent}: {[(r['stop'], r['rounds'], r['reason'][:200]) for r in rows]}")

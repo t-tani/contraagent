@@ -319,8 +319,9 @@ Each option is checked where `options` is given; one that is wrong raises
   on every route of its kind, in place of the kind's own; how it ranks, fails over
   and rests is in [Routing](routing.md#a-task-calls-credential). A Python task runs
   no coding agent, so it has no credential, and its `options` does not take one.
-- `cancellable=True` lets the task be cancelled when no flow call waits for it any
-  longer (see below).
+- `cancel_unawaited=True` cancels the task once no flow call waits for it any longer (see
+  below). Any task can be cancelled with `pending.cancel(reason)`, with this option or
+  without it.
 - `cwd` (an agent task's) is the task's working directory in place of the run's
   (`Pipeline(cwd=)`): a path relative to the run's working directory, or an absolute
   one. See [A working directory of its own](#a-working-directory-of-its-own-git-worktrees).
@@ -337,7 +338,7 @@ By default a task runs to its end whatever happens to the flow call that created
 it, as a task nothing awaits does: its result is in the run and in the journal, and a
 resume uses its output. A flow call is closed when a sibling in its
 `asyncio.TaskGroup` fails, when it waits for what can never come, when flow code cancels its asyncio Task, or when
-the run ends before it returns. A task called with `.options(cancellable=True)` is cancelled once the flow call that
+the run ends before it returns. A task called with `.options(cancel_unawaited=True)` is cancelled once the flow call that
 created it and every flow call that waited for it were closed and no flow call
 waits for it, for the reason `unawaited`, as a [cancel of flow code](#cancelling-a-task)
 is. A queued one is not launched. One that waits for an answer ends its attempt
@@ -613,7 +614,7 @@ A program gives the run id and the resume to `Pipeline.run`, as
 `contraagent run` takes the flow's arguments, the config, an agent or model override,
 the run id, the resume (`--resume`, `--resume-from`), the preflight and the stub, record and replay options. A
 `Pipeline` argument that is a function or an object (`row_extras`, `quota_rule`,
-`scopes`, `enrichers`, `backends`, `log`), and `env`, `max_concurrent`, `cwd`, a
+`scopes`, `enrichers`, `backends`, `progress`), and `env`, `max_concurrent`, `cwd`, a
 credential override and the queue's options, need a program like this one; its
 docstring lists them.
 
@@ -733,7 +734,7 @@ on, and the report joins the units that got through (see
   every order.
 - Cancelling a flow call does not cancel the tasks it created: they run to
   their end, and their results are in the run, unless their call options give
-  `cancellable=True` ([Call options](#call-options)). A flow call is cancelled when a
+  `cancel_unawaited=True` ([Call options](#call-options)). A flow call is cancelled when a
   sibling in its `asyncio.TaskGroup` fails, when it waits for what can never come (see
   below), or when the run ends before it returns; `flow_calls.jsonl` records it `closed`.
 - A task's output file is its kind's `output_name` under the run's `out/`: a
@@ -854,7 +855,7 @@ start. With `once=True`, a call whose key names a task the flow created already 
 invocation, in any flow call, gives that task's `Pending` and creates no task. The call
 must be the same: the same declaration and unit, the same params, compared as the JSON
 the fingerprint holds, so a Python task's default given or left out is the same, the same
-keys in `after`, and the same `priority`, `credential`, `cancellable` and `cwd`. Another
+keys in `after`, and the same `priority`, `credential`, `cancel_unawaited` and `cwd`. Another
 call with that key raises `ValueError`, which names what differs. With no task under the
 key, the call creates it under the key itself.
 
@@ -1082,7 +1083,7 @@ runs to its end. Flow code that awaits the task gets the cancel once the task en
 the task's own result: an attempt that ended ok as the cancel came is in the journal as it ended,
 and its output never reaches flow code. The journal row of an attempt that ended `cancelled`
 holds the cancel's reason. Any task can be cancelled so, with or without
-`.options(cancellable=True)`. The monitor shows a cancelled task with its reason.
+`.options(cancel_unawaited=True)`. The monitor shows a cancelled task with its reason.
 
 ::code{file="examples/cancel/flow.py" from="async def review_security_first("}
 
@@ -1111,7 +1112,7 @@ or runs flow code, and the next resume records them.
 
 Each row of the cancels log names the cause of the cancel (`cause`). A cancel that flow code
 chose is of cause `flow`: every `pending.cancel(reason)`, and the cancel of a task called with
-`.options(cancellable=True)` that flow code stopped waiting for, by closing the flow calls that
+`.options(cancel_unawaited=True)` that flow code stopped waiting for, by closing the flow calls that
 waited for it or by leaving an `Arrivals` or `pending.emitted()`. Such a cancel holds in every
 later invocation.
 
@@ -1120,8 +1121,8 @@ only. A resume redoes a result when it runs the task again: a deferred result, a
 partial one, the result of a task declared `rerun_on_resume`, and a cancel of cause `redone`. A
 task that a time box or the run's deadline defers gives `TaskDeferred` to the flow code that awaits
 it, and a task that fails gives `TaskFailed`. When that flow code lets the exception pass in an
-`asyncio.TaskGroup`, the group closes its other flow calls, and the run cancels the cancellable
-tasks that only they waited for. Running out of time, or a failure, in one invocation is no choice
+`asyncio.TaskGroup`, the group closes its other flow calls, and the run cancels the
+`cancel_unawaited` tasks that only they waited for. Running out of time, or a failure, in one invocation is no choice
 to drop that work: a resume runs the deferred or failed task again, and it may end otherwise. So a
 resume, and a run that resumes from another, does not cancel the task again and runs it as any
 other task: a later invocation whose time box has time, or whose failed task now ends ok, gives
@@ -1773,7 +1774,7 @@ warning line and a count in `RunReport.summary["record_failures"]`, and the queu
 again at its next pass.
 
 `async with pending.emitted() as rows:` stops reading where the block ends. A task called
-with `.options(cancellable=True)` is then cancelled once no flow call waits for it any more:
+with `.options(cancel_unawaited=True)` is then cancelled once no flow call waits for it any more:
 no `await` of it goes on and no other `EmittedRows` of it is open. A later `await` of it
 raises `TaskFailed`. An `EmittedRows` that a `break` leaves open closes as its flow call
 ends, which cancels nothing by itself: the task runs to its end. Here the flow verifies the
@@ -1911,7 +1912,7 @@ findings, a verify task of each finding joins the same `Arrivals`, and the flow 
 
 `async with` closes the `Arrivals` where the block ends, and `await arrived.aclose()` closes it
 at once. Closing it before its end closes each `EmittedRows` it reads, and cancels the task of
-each source it still waited on, when that task was called with `.options(cancellable=True)`
+each source it still waited on, when that task was called with `.options(cancel_unawaited=True)`
 and no flow call waits for it any more, as leaving an `EmittedRows` does. An `Arrivals` that a
 `break` leaves open, outside `async with`, closes as its flow call ends, and cancels nothing by
 itself.
@@ -2152,7 +2153,7 @@ it raises `NoCurrentRun`.
 A Python task that turns each notice into a row (`contraagent.emit`) is how input from
 outside the run reaches a flow, while the run goes on. A person sends
 `contraagent notice send RUN_DIR python:<kind> TEXT` (the key of a Python task with no unit),
-and the flow reads the rows with `async with task.options(cancellable=True)().emitted() as
+and the flow reads the rows with `async with task.options(cancel_unawaited=True)().emitted() as
 rows:`, leaving the block once it has what it needs. That cancels the task: its iteration of
 notices ends, its function returns, and the task keeps its result. Here a person approves or
 rejects the release note of each unit:
@@ -2325,7 +2326,7 @@ question equal to one that its life asked before is that question, so the task t
 again finds the answer. A task that waits for an answer and then waits again for the next
 question gives up its place each time.
 
-A cancel of a task that waits for an answer, `cancellable=True` and no flow call waiting for it
+A cancel of a task that waits for an answer, `cancel_unawaited=True` and no flow call waiting for it
 any longer, ends its attempt at once. No round of it launches, and its session is discarded. Its
 result has the stop `cancelled`, and its journal row holds the launches that ran before the
 question. The files it created under its `changes` patterns are removed, as those of any failed
@@ -2429,7 +2430,7 @@ task's placeholder output, or what an agent task wrote before its launch was
 stopped, its reason the launch's stop; a resume runs it again), `invalid_output` (still off-contract
 after every correction round), `invalid_input` (nothing launched), a budget
 (`timeout`, `max_turns`, `budget`), `rate_limited` with no hop left,
-`cancelled` (cancelled by flow code, or called with `.options(cancellable=True)` and
+`cancelled` (cancelled by flow code, or called with `.options(cancel_unawaited=True)` and
 waited for by no flow call any longer; see [Cancelling a task](#cancelling-a-task)), and the rest of
 `contraagent.backends.Stop`, each with its meaning in its docstring.
 

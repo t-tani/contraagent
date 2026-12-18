@@ -169,7 +169,7 @@ class RunReport:
     A deferred task (stop `deferred`: its last attempt launched nothing and spent nothing; an
     attempt before it that failed and was retried may have) is not a failure: it is
     in `deferred`, never in `failed`; nor is a cancelled one (stop `cancelled`: flow code cancelled
-    it, `Pending.cancel`, or it was called with `.options(cancellable=True)` and waited for by no
+    it, `Pending.cancel`, or it was called with `.options(cancel_unawaited=True)` and waited for by no
     flow call any longer), in `cancelled`: a cancel is the flow's own decision, and never succeeded.
     `ok` is True when no task failed and there is no flow
     error: no top flow call raised, and no flow call raised an exception of its own. A
@@ -214,7 +214,7 @@ class RunReport:
     @property
     def cancelled(self) -> list[TaskResult]:
         """The cancelled tasks' results (stop `cancelled`, the cancel's reason as `reason`): flow code
-        cancelled them (`Pending.cancel`), or they were called with `.options(cancellable=True)` and
+        cancelled them (`Pending.cancel`), or they were called with `.options(cancel_unawaited=True)` and
         waited for by no flow call any longer (`unawaited`); not launched, or their launch stopped."""
         return [r for r in self.results.values() if r.stop == STOP_CANCELLED]
 
@@ -334,7 +334,7 @@ class _Wiring:
       held for it.
 
     * A cancel (`cancel`, `Pipeline.lean`'s `cancelTask`), flow code's (`Pending.cancel`) or the
-      driver's of a cancellable task no flow call waits for any more (`runs.cancels.UNAWAITED`),
+      driver's of a `cancel_unawaited` task no flow call waits for any more (`runs.cancels.UNAWAITED`),
       of a cause (`runs.cancels.CAUSES`): late, and nothing, once the driver was given the task's
       result; else the run appends its row to the cancels log (`runs.cancels`), on disk, before
       the driver tells the queue, and none for a key whose cancel is in force: one the log
@@ -1057,7 +1057,7 @@ class Pipeline:
         preflight: PreflightPolicy | None = None,
         keep_transcripts: bool = True,
         env: Mapping[str, str] | None = None,
-        log: Callable[[str], None] | None = None,
+        progress: Callable[[str], None] | None = None,
         max_passes: int | None = None,
         max_run_spend_usd: float | None = None,
         quota_rule: QuotaRule | None = None,
@@ -1110,7 +1110,7 @@ class Pipeline:
         `keep_transcripts`: write each launch's stream file (`streams/<key>.stream.jsonl`).
         `env`: extra variables for every launch (a tool's own API key: a chosen
         credential removes every other secret-looking variable from the child).
-        `log`: a function given each progress line instead of the `logging` module.
+        `progress`: a function given each progress line instead of the `logging` module.
         `max_passes`: how many passes a `while` loop of flow code may make: a task call, or
         the creation of a child flow call, in a later pass raises `TooManyPasses`; default
         `[defaults] max_passes`, else 10. An `async def` function's `@max_passes(n)` bounds
@@ -1284,7 +1284,7 @@ class Pipeline:
             preflight if preflight is not None else config.defaults([]).get("preflight", "off"), "Pipeline: preflight"
         )
         self.keep_transcripts = keep_transcripts
-        self.log = log
+        self.progress = progress
         self.env: dict[str, str] = dict(env or {})
         # A malformed [defaults] is reported with every other routing problem, by the routing plan.
         self.max_passes: int = max_passes if max_passes is not None else int(config.defaults([]).get("max_passes", MAX_PASSES))
@@ -1510,7 +1510,7 @@ class Pipeline:
                 run_id,
                 self.runs_dir,
                 fresh=not resume,
-                log=self.log,
+                progress=self.progress,
                 cwd=self.cwd,
                 row_extras=self.row_extras,
                 config=self.config,
@@ -1535,7 +1535,7 @@ class Pipeline:
             services = Services(
                 self.services,
                 run.dir,
-                log=lambda line, warning: run.progress(line, warning=warning),
+                progress=lambda line, warning: run.progress(line, warning=warning),
                 plays=self._plays,
                 cooloff_s=self.service_cooloff_s,
                 on_record_failed=run._record_failed,
@@ -1572,7 +1572,7 @@ class Pipeline:
                     run_dir=run_dir,
                     run_id=run.run_id,
                     max_file_mb=self.record_max_file_mb,
-                    log=lambda line: run.progress(line, warning=True),
+                    progress=lambda line: run.progress(line, warning=True),
                     patterns=adapter.changes,
                     exclude=self.record_exclude,
                 )

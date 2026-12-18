@@ -352,7 +352,7 @@ theorem Reachable.dueHolds {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | start => exact ⟨rfl, List.nodup_nil, nofun, nofun⟩
   | createTop _ ih => exact ih.quiet (create_quiet _ none)
   | create up _ _ ih => exact ih.quiet (create_quiet _ _)
-  | add call key cancellable _ ih => exact ih.quiet (add_quiet _ call key cancellable)
+  | add call key cancelUnawaited _ ih => exact ih.quiet (add_quiet _ call key cancelUnawaited)
   | wait call key _ ih => exact ih.quiet (wait_quiet _ call key)
   | @followUp s result _ ih =>
     obtain ⟨t, quiet, eq⟩ := followUp_kept replay s result

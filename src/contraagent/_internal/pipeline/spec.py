@@ -8,7 +8,7 @@ Both are called inside a flow run by `Pipeline.run`: an agent task with its unit
 instance of its params model (`summarize(unit, SummarizeParams(...))`), a Python task as
 its function. A call queues a task and returns a `Pending` reference to its future
 output, which an async flow awaits for the output. A task's call options (`key`,
-`after`, `priority`, an agent task's `credential` and `cwd`, `cancellable`) are not
+`after`, `priority`, an agent task's `credential` and `cwd`, `cancel_unawaited`) are not
 arguments of the call: `task.options(...)` returns the same task with them, and calling
 that is the task call.
 """
@@ -118,7 +118,7 @@ class _CallOptions:
     priority: float = 0.0
     #: An agent task's credential; empty: its kind's.
     credential: str = ""
-    cancellable: bool = False
+    cancel_unawaited: bool = False
     #: An agent task's working directory, as given (relative to the run's or absolute); None: the run's.
     cwd: str | None = None
     #: A call with the key of a task the flow created gives that task, when it is the same call.
@@ -132,14 +132,14 @@ class _CallOptions:
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP],
         priority: float | Literal[_Keep.KEEP],
         credential: str | None | Literal[_Keep.KEEP],
-        cancellable: bool | Literal[_Keep.KEEP],
+        cancel_unawaited: bool | Literal[_Keep.KEEP],
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> _CallOptions:
         """These options with each one given (not `_Keep.KEEP`) replaced, checked; `where` names
         the call in an error."""
-        if cancellable is not _Keep.KEEP and not isinstance(cancellable, bool):
-            raise TypeError(f"{where}(...): cancellable must be True or False, not {cancellable!r}")
+        if cancel_unawaited is not _Keep.KEEP and not isinstance(cancel_unawaited, bool):
+            raise TypeError(f"{where}(...): cancel_unawaited must be True or False, not {cancel_unawaited!r}")
         if once is not _Keep.KEEP and not isinstance(once, bool):
             raise TypeError(f"{where}(...): once must be True or False, not {once!r}")
         return _CallOptions(
@@ -147,7 +147,7 @@ class _CallOptions:
             after=self.after if after is _Keep.KEEP else _checked_after(where, after),
             priority=self.priority if priority is _Keep.KEEP else _checked_priority(where, priority),
             credential=self.credential if credential is _Keep.KEEP else _checked_credential(where, credential),
-            cancellable=self.cancellable if cancellable is _Keep.KEEP else cancellable,
+            cancel_unawaited=self.cancel_unawaited if cancel_unawaited is _Keep.KEEP else cancel_unawaited,
             cwd=self.cwd if cwd is _Keep.KEEP else _checked_cwd(where, cwd),
             once=self.once if once is _Keep.KEEP else once,
         )
@@ -351,7 +351,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             after=o.after,
             priority=o.priority,
             credential=o.credential,
-            cancellable=o.cancellable,
+            cancel_unawaited=o.cancel_unawaited,
             cwd=o.cwd,
             once=o.once,
         )
@@ -410,7 +410,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
         credential: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
-        cancellable: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
+        cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self:
@@ -429,7 +429,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         the kind's `[tasks.<kind>]` table and its declaration; a run-wide override
         (`Overrides(credential=)`) outranks it; None clears it, so the kind's credential is
         used. A credential that does not exist or does not carry the traits the task
-        `requires` is refused before the task launches. `cancellable`: True cancels the task (stop `cancelled`) once the flow call that
+        `requires` is refused before the task launches. `cancel_unawaited`: True cancels the task (stop `cancelled`) once the flow call that
         created it and every flow call that waited for it were closed and no flow call waits
         for it: a queued one is not launched, a running one's launch is stopped; a resume runs it
         again when a result that a resume redoes led to the cancel, such as a deferral or a failure
@@ -452,7 +452,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             after=after,
             priority=priority,
             credential=credential,
-            cancellable=cancellable,
+            cancel_unawaited=cancel_unawaited,
             cwd=cwd,
             once=once,
         )
@@ -1389,7 +1389,7 @@ class PythonTask[**P, Out]:
             key=o.key,
             after=o.after,
             priority=o.priority,
-            cancellable=o.cancellable,
+            cancel_unawaited=o.cancel_unawaited,
             once=o.once,
         )
 
@@ -1399,11 +1399,11 @@ class PythonTask[**P, Out]:
         key: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
-        cancellable: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
+        cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
         once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self:
         """This task with call options, as `AgentTask.options`: `key`, `after`, `priority`,
-        `cancellable` and `once`. A Python task runs no coding agent, so it has no credential; it
+        `cancel_unawaited` and `once`. A Python task runs no coding agent, so it has no credential; it
         runs in this process, whose current directory every task shares, so it has no `cwd`:
         a function that works in a directory takes it as a parameter. A
         cancelled Python task that is running runs to its end, as a thread cannot be stopped;
@@ -1414,7 +1414,7 @@ class PythonTask[**P, Out]:
             after=after,
             priority=priority,
             credential=_Keep.KEEP,
-            cancellable=cancellable,
+            cancel_unawaited=cancel_unawaited,
             once=once,
         )
         return _with_options(self, made)
@@ -1830,7 +1830,7 @@ def _type_name(t: type) -> str:
 #: The keywords a task call takes itself, so never a parameter of the task.
 #: The call options (`options`): a task call given one of them as a keyword that is no
 #: parameter of its task raises TypeError.
-CALL_OPTIONS = ("key", "after", "priority", "credential", "cancellable", "cwd", "once")
+CALL_OPTIONS = ("key", "after", "priority", "credential", "cancel_unawaited", "cwd", "once")
 
 
 def declaration_of[T: AgentTask[Any, Any] | PythonTask[..., Any]](task: T) -> T:

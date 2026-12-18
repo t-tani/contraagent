@@ -130,7 +130,7 @@ class TaskCounts(Closed):
     live run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a
     run that is no longer live (it will not run); `cancelled`: cancelled by flow code
     (`Pending.cancel`), or once no flow call waited for it (called with
-    `.options(cancellable=True)`)."""
+    `.options(cancel_unawaited=True)`)."""
 
     total: int
     done: int
@@ -408,7 +408,7 @@ class JournalPage(Closed):
 #: placeholder a resume makes again). `blocked`: did not start (refused for a missing or
 #: off-contract input, or waiting behind a failed or blocked task). `cancelled`: the run
 #: cancelled it for flow code's choice (`cancels.jsonl`, cause `flow`: flow code's
-#: `Pending.cancel`, or called with `.options(cancellable=True)` and waited for by no flow call
+#: `Pending.cancel`, or called with `.options(cancel_unawaited=True)` and waited for by no flow call
 #: any longer), whatever its last attempt ended with, or its last result was `cancelled`, as a
 #: cancel that a result a resume redoes led to ends it (cause `redone`). `asked`: in a live run, queued
 #: and waiting for the answer to a question it asked (its run stopped `asked`): a question of
@@ -518,7 +518,7 @@ class PlanNode(PlanRow):
     cancelled: str = Field(
         "",
         description="why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` "
-        "(called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not",
+        "(called with `.options(cancel_unawaited=True)`, and no flow call waited for it any longer); empty when it was not",
     )
     cancelled_cause: CancelCause | None = Field(
         None,

@@ -34,6 +34,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib
+import inspect
 import json
 import os
 import subprocess
@@ -176,7 +177,9 @@ def _repository(work: Path) -> None:
 def _pipeline(flow: Flow, work: Path) -> Pipeline:
     """The pipeline the example's tests build: its `pipeline()` factory when it has one."""
     module = _module(flow)
-    options: dict[str, Any] = {"runs_dir": work / "runs", "cwd": work, "log": lambda line: None}
+    # The function given each progress line is `progress` from 0.15, `log` before.
+    quiet = "progress" if "progress" in inspect.signature(Pipeline).parameters else "log"
+    options: dict[str, Any] = {"runs_dir": work / "runs", "cwd": work, quiet: lambda line: None}
     if flow.config:
         options["config"] = Path(module.__file__).parent / "pipeline.toml"
     if flow.scenario == "stub":
