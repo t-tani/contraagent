@@ -954,6 +954,13 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
     ∀ {pre post : List Contraagent.RunStep} {key : Contraagent.Key} {attempt : Nat},
       run.current = pre ++ Contraagent.RunStep.started key attempt :: post →
         ∃ call kind unit after, Contraagent.RunStep.call call (some key) kind unit after none ∈ pre
+@Contraagent.ObservedRun.finished_before_give : ∀ {cfg : Contraagent.PipelineConfig}
+  (run : Contraagent.ObservedRun cfg),
+  run.Apart →
+    ∀ {pre post : List Contraagent.RunStep} {key : Contraagent.Key} {r : Contraagent.FlowResult},
+      run.current = pre ++ Contraagent.RunStep.give key none none (some r) :: post →
+        r.stop ≠ Contraagent.Stop.skipped →
+          r.stop ≠ Contraagent.Stop.deferred → ∃ attempt ok, Contraagent.RunStep.finished key attempt r.stop ok ∈ pre
 Contraagent.PipelineState.ObservedStep : Contraagent.PipelineConfig →
   List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState) →
     Contraagent.PipelineState →

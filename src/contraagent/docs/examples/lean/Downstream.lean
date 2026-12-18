@@ -30,6 +30,16 @@ theorem cancelled_task_stays_stopped {cfg : PipelineConfig} {run earlier : Obser
     (held : earlier.cancelled key reason .flow) : ¬ run.started key :=
   (run.cancel_final apart (run.cancel_flow_kept next held)).2.1
 
+/-- A result flow code was given in the current invocation, other than a skip or a deferral, came from
+an attempt that finished in that invocation with the same stop: the `finished` run step of an attempt
+of its key comes before the `give`. -/
+theorem given_after_finish {cfg : PipelineConfig} (run : ObservedRun cfg) (apart : run.Apart) {key : Key}
+    {r : FlowResult} (given : RunStep.give key none none (some r) ∈ run.current)
+    (notSkipped : r.stop ≠ Stop.skipped) (notDeferred : r.stop ≠ Stop.deferred) : run.ended key r.stop :=
+  let ⟨_, _, split⟩ := List.append_of_mem given
+  let ⟨attempt, ok, first⟩ := run.finished_before_give apart split notSkipped notDeferred
+  ⟨attempt, ok, split ▸ List.mem_append_left _ first⟩
+
 /-- info: 'recorded_cancel_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms recorded_cancel_stops
@@ -41,3 +51,7 @@ theorem cancelled_task_stays_stopped {cfg : PipelineConfig} {run earlier : Obser
 /-- info: 'cancelled_task_stays_stopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms cancelled_task_stays_stopped
+
+/-- info: 'given_after_finish' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms given_after_finish

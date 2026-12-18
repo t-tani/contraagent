@@ -371,6 +371,7 @@ Contraagent.ObservedRun.result_once
 Contraagent.ObservedRun.run_deadline_step
 Contraagent.ObservedRun.started_logged
 Contraagent.ObservedRun.called_before_started
+Contraagent.ObservedRun.finished_before_give
 Contraagent.PipelineState.ObservedStep
 Contraagent.PipelineState.ObservedFrom
 Contraagent.PipelineState.Observed

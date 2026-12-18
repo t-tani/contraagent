@@ -56,7 +56,8 @@ task starts (`cancel_final`), a cancel of flow code's holds in the next invocati
 (`cancel_flow_kept`) and at every later point (`cancel_flow_held`), the run's deadline is the time of
 the deadline flow code makes with no seconds (`run_deadline_step`), every `started` step comes after
 the `call` of its task (`called_before_started`), and within one invocation, once flow code got a
-result of a key, it gets no other (`result_once`).
+result of a key, it gets no other (`result_once`). `Order.lean` adds the order of the `finished` of
+the attempt whose result flow code gets and the `give` of that result (`finished_before_give`).
 
 A run step holds what the description decides. `RunStep` of `contraagent.testing` holds more: the run
 it is of (`run_id`); of `start` and `resume`, the run's first start, its chain's and its config file;

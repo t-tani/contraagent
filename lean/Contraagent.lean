@@ -1,12 +1,12 @@
-import Contraagent.Pipeline.Pipeline.Steps
+import Contraagent.Pipeline.Pipeline.Order
 
 /-!
 # What flow code may rely on, for another Lake project
 
 The module a Lake project imports to state its own theorems on what a run of contraagent promises
-flow code (`import Contraagent`). It imports `Contraagent/Pipeline/Pipeline/Steps.lean`, and with it
-`Contraagent/Pipeline/Pipeline/Promises.lean` and every definition their theorems name. It adds
-nothing of its own.
+flow code (`import Contraagent`). It imports `Contraagent/Pipeline/Pipeline/Order.lean`, and with it
+`Contraagent/Pipeline/Pipeline/Steps.lean`, `Contraagent/Pipeline/Pipeline/Promises.lean` and every
+definition their theorems name. It adds nothing of its own.
 
 What flow code observes of a run is in the namespace `Contraagent` (`Steps.lean`), and a theorem of
 another project speaks of a run in these words alone:
@@ -23,8 +23,9 @@ another project speaks of a run in these words alone:
   `ObservedRun.cancelled`, `ObservedRun.cancelledAtStart`), a resume after an end other than the flow's
   (`ObservedRun.crashed`), a resume (`ObservedRun.resumed`), and the invocation after another
   (`ObservedRun.follows`).
-- The promises in these words, each a theorem of `ObservedRun` (`Steps.lean` lists them), and the
-  assumption that the ids of each invocation do not collide (`ObservedRun.Apart`).
+- The promises in these words, each a theorem of `ObservedRun` (`Steps.lean` lists them, and
+  `Order.lean` adds the order of a task's `finished` and the `give` of its result), and the assumption
+  that the ids of each invocation do not collide (`ObservedRun.Apart`).
 
 The description of a run itself, which those words are defined by, is in the same namespace:
 
