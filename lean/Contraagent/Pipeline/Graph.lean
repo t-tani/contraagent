@@ -3,14 +3,14 @@ import Contraagent.Dispatch.Task
 /-!
 # The task graph: keys, files and order
 
-What `Graph.add` of `src/contraagent/_internal/pipeline/graph.py` decides of a task call:
-its key, its output file, and the tasks it waits for, or why the call is refused; of a call
-with `once=True`, whether it gives the task the flow created under its key (`addOnce`,
-`Graph._again`). And the task the graph gives the queue for a task it holds (`task_of`), of
-what the queue and a resume read of it.
+What `Graph.add` of `src/contraagent/_internal/pipeline/graph.py` decides of a task call
+(`addCall`): its key, its output file, and the tasks it waits for, or why the call is refused;
+of a call whose options give a key, whether it gives the task the flow created under that key
+(`addKeyed`, `Graph._again`). And the task the graph gives the queue for a task it holds
+(`task_of`), of what the queue and a resume read of it.
 
 Left out: what a task is given (its params, its claims, its priority, its credential and
-working directory), but as one value that a call with `once` compares (`GraphNode.params`),
+working directory), but as one value that a call with a key compares (`GraphNode.params`),
 its fingerprint and its origin, the passes of the loops around the call, and two
 declarations of one kind. A path is a POSIX path relative to `out/`.
 -/
@@ -32,7 +32,8 @@ structure Declaration where
 `fills`: the file is another task's, which it fills in (`output_of`). `calledAfter`: the keys its
 call named in `after`, each once (`Node.call_after`); `params`: what its call gave that the
 description leaves out, its params, as the JSON its fingerprint holds, and its call options but
-`key` and `after`, as one value, equal for two calls the code finds the same (`Graph._again`). -/
+`key` and `after`, as one value, equal for two calls the code finds the same (`Graph._again`). `keyed`: its
+call's options gave its key (`Node.keyed`). -/
 structure GraphNode where
   key : Key
   kind : Kind
@@ -43,6 +44,7 @@ structure GraphNode where
   flowCall : FlowCallId := "0"
   calledAfter : List Key := []
   params : String := ""
+  keyed : Bool := false
   deriving Repr
 
 /-- Why a task call is refused (`ValueError`). -/
@@ -59,7 +61,7 @@ inductive GraphRefusal where
   | oneWriter (writer : Key)
   /-- A task created before it already fills its output file in. -/
   | filledBefore (filler : Key)
-  /-- A call with `once` names the key of a task the flow created with another call. -/
+  /-- A call names, in its options, the key of a task the flow created with another call. -/
   | calledOtherwise (key : Key)
   deriving DecidableEq, Repr
 
@@ -136,6 +138,12 @@ def baseKey (decl : Declaration) (unit : String) (asked : Option Key) : String :
   match asked with
   | some key => if key.isEmpty then own else key
   | none => own
+
+/-- Whether a call's options give a key (`.options(key=)`): an empty one gives none. -/
+def keyGiven (asked : Option Key) : Bool :=
+  match asked with
+  | some key => !key.isEmpty
+  | none => false
 
 /-- How many tasks the flow call has created under this key, this one counted, or why the
 call is refused: another flow call creates tasks under it. -/
@@ -223,25 +231,33 @@ def addTask (s : GraphState) (decl : Declaration) (unit : String) (asked : Optio
           let node : GraphNode :=
             { key := key, kind := decl.kind, unit := unit, after := deps.eraseDups, outputPath := path,
               fills := decl.outputOf.isSome && path.isSome, flowCall := call, calledAfter := after.eraseDups,
-              params := params }
+              params := params, keyed := keyGiven asked }
           (insertNode s node base n, .ok node)
 
-/-- Whether the call is the one that created `node`: the same kind, unit, keys in `after` and what
-the description leaves out (`Graph._again`). -/
-def GraphNode.sameCall (node : GraphNode) (decl : Declaration) (unit : String) (after : List Key) (params : String) :
-    Bool :=
-  node.kind == decl.kind && node.unit == unit && node.calledAfter == after.eraseDups && node.params == params
+/-- Whether the call is the one that created `node`: a key in its options as `node`'s call had, the
+same kind, unit, keys in `after` and what the description leaves out (`Graph._again`). -/
+def GraphNode.sameCall (node : GraphNode) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+    (params : String) : Bool :=
+  node.keyed == keyGiven asked && node.kind == decl.kind && node.unit == unit && node.calledAfter == after.eraseDups
+    && node.params == params
 
-/-- A task call with `once=True` (`add`, `Graph._again`): when the graph holds a task under the
-call's key as given, the graph as it was, and that task for the same call or why the call is refused
-for another; else what a task call does (`addTask`), which creates the task under the key itself, for
-the flow created none under it. -/
-def addOnce (s : GraphState) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+/-- A task call by its key (`add`, `Graph._again`): when the graph holds a task under the call's key
+as given, the graph as it was, and that task for the same call or why the call is refused for
+another; else what a task call does (`addTask`), which creates the task under the key itself, for the
+flow created none under it. -/
+def addKeyed (s : GraphState) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
     (call : FlowCallId) (params : String) : GraphState × Except GraphRefusal GraphNode :=
   let base := baseKey decl unit asked
   match s.nodes.find? (·.key == base) with
-  | some node => if node.sameCall decl unit after params then (s, .ok node) else (s, .error (.calledOtherwise base))
+  | some node => if node.sameCall decl unit asked after params then (s, .ok node) else (s, .error (.calledOtherwise base))
   | none => addTask s decl unit asked after call params
+
+/-- A task call of flow code (`add`): a call whose options give a key names one task in an
+invocation, which the call gives when the graph holds it (`addKeyed`); any other call creates its
+task (`addTask`), the n-th of a flow call under one key `<key>~n`. -/
+def addCall (s : GraphState) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+    (call : FlowCallId) (params : String) : GraphState × Except GraphRefusal GraphNode :=
+  if keyGiven asked then addKeyed s decl unit asked after call params else addTask s decl unit asked after call params
 
 /-- The task the graph gives the queue for the task it holds as `node` (`task_of`), of what
 the queue and a resume read of it: its kind, its unit (its key, for a call with no unit),

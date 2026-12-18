@@ -24,16 +24,15 @@ structure ScenarioKind where
   outputOf : Option Nat
   deriving FromJson
 
-/-- `after`: the places of earlier calls, whose tasks this one names in `after`. `once`: the call
-gives `once=True`; `params`: what the call gives that the description leaves out (`GraphNode.params`),
-as the scenario names it, a Python task's parameter. -/
+/-- `after`: the places of earlier calls, whose tasks this one names in `after`. `params`: what the
+call gives that the description leaves out (`GraphNode.params`), as the scenario names it, a Python
+task's parameter. -/
 structure ScenarioCall where
   kind : Nat
   unit : String
   key : Option String
   after : List Nat
   flowCall : String
-  once : Option Bool := none
   params : Option String := none
   deriving FromJson
 
@@ -74,8 +73,7 @@ def runScenario (text : String) : Json :=
         | some decl =>
           let after := call.after.filterMap fun place => (keys[place]?).join
           let params := call.params.getD ""
-          let added := if call.once.getD false then addOnce state decl call.unit call.key after call.flowCall params
-            else addTask state decl call.unit call.key after call.flowCall params
+          let added := addCall state decl call.unit call.key after call.flowCall params
           match added with
           | (state, .ok node) =>
             (state, keys.push (some node.key),

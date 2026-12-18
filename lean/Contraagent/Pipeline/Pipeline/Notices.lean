@@ -420,12 +420,12 @@ theorem Holds.drive {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop}
 
 theorem Holds.taskCall {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState} (h : Holds cfg Q s)
     (ended : s.LogsEnded) (keeps : NoticesKeep Q) (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration)
-    (unit : String) (asked : Option Key) (after : List Key) :
-    Holds cfg Q (s.taskCall cfg env call decl unit asked after) := by
+    (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    Holds cfg Q (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h
-  · exact Holds.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) h (ended.same rfl rfl)
+  · exact Holds.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) h (ended.same rfl rfl)
       keeps env _ _
 
 theorem Holds.wakeAnswered {cfg : PipelineConfig} {Q : Key → List NoticeRow → Prop} {s : PipelineState}
@@ -497,10 +497,10 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     (start : Holds cfg Q began) : Holds cfg Q s := by
   induction h with
   | start => exact start
-  | called env call decl unit asked after _ reached _ _ ih =>
-    exact (ih start).taskCall reached.logsEnded keeps env call decl unit asked after
-  | refused env call decl unit asked after _ reached _ ih =>
-    exact (ih start).taskCall reached.logsEnded keeps env call decl unit asked after
+  | called env call decl unit asked after params _ reached _ _ ih =>
+    exact (ih start).taskCall reached.logsEnded keeps env call decl unit asked after params
+  | refused env call decl unit asked after params _ reached _ ih =>
+    exact (ih start).taskCall reached.logsEnded keeps env call decl unit asked after params
   | createTop env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | create env _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | wait env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _

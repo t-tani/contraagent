@@ -114,10 +114,10 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
     fun reached held frame => keeps reached held frame.runSpend frame.spend
   induction h with
   | start => exact begins
-  | called env call decl unit asked after _ reached _ _ ih =>
-    exact framed reached ih (taskCall_frame cfg env _ call decl unit asked after)
-  | refused env call decl unit asked after _ reached _ ih =>
-    exact framed reached ih (taskCall_frame cfg env _ call decl unit asked after)
+  | called env call decl unit asked after params _ reached _ _ ih =>
+    exact framed reached ih (taskCall_frame cfg env _ call decl unit asked after params)
+  | refused env call decl unit asked after params _ reached _ ih =>
+    exact framed reached ih (taskCall_frame cfg env _ call decl unit asked after params)
   | createTop env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | create env _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | wait env _ _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)

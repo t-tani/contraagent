@@ -36,7 +36,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Execution/Services.lean` | `execution/services.py` | the services of a run: when the service a claim name stands for starts, which tasks a start that raised fails and for how long, what a restart that a Python task asks for does, and what the run's end stops, in which order |
 | `Contraagent/Execution/Journal.lean` | `execution/journal.py` | the journal a resume reads: the rows of its log, each key's last row, each key's place in the journal, how an in-flight marker is read, and the tasks an attempt of which the run's end cut |
 | `Contraagent/Execution/Run.lean` | `execution/run.py` | what a resume skips, given each key's last journal row and the count of the rows its task emitted, and why it runs a finished task again, as it does a task whose life got an answer; whether a task that starts carries the current life of its emitted rows into the life it begins (`carries`), and the rows the run appends as it begins it; the journal row the run records for an attempt, with its id, from the task's notices as they are then and the life of its emitted rows that began in the invocation, and the result a resume gives the flow driver for a task it skips, with the count of its rows and of its questions; and when a resume starts a task whose in-flight marker holds a launch on a worker that an earlier invocation lost (`resumeStart`) |
-| `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; of a call with `once`, whether it gives the task the flow created under its key; and the task it gives the queue for a task it holds |
+| `Contraagent/Pipeline/Graph.lean` | `pipeline/graph.py` | what the graph decides of a task call: its key, its output file and the tasks it waits for, or why the call is refused; of a call whose options give a key, whether it gives the task the flow created under that key; and the task it gives the queue for a task it holds |
 | `Contraagent/Pipeline/Pipeline.lean` | `pipeline/pipeline.py` | a run of `Pipeline.run_async`, which joins the queue, the flow driver, the graph, the notices, the emitted rows, the run spend cap, the cancels log and the journal: a cancel of a task, its row before the queue is told, and the cancel the driver gets in place of the task's result; the reservations and settles of the launches of running tasks under the run spend cap, the rows they append to the spend log, and the deferral with cause `run_spend` once the run spent its cap; what a task call of flow code gives the graph, the driver and the queue, what the run does with each event the queue reports, what it gives the queue of each call of the driver, the poll of a running task's rows and questions, the answer it sends at once to a question nothing reads, the answers of flow code, which it sends to the notices log of the life that asked or records as refused, the wake of the task that waits for an answer as the answer is appended, and the answers with no value it sends to the questions the waiting tasks wait for once the flow is quiescent and only answers may let a task start; which life of a task's emitted rows it begins, as a carry of the cut life or not, ends, counts and names in a journal row, what it carried of each key and how it marks a carried row for an `Arrivals`, and a task whose life could not begin, which does not start; the caps of the notices flow code sends a task, its kind's, and the new life a notice of flow code begins before its task is queued; the logs of the run, the journal, each task's notices and emitted rows, and the arrivals log, to which it appends the rows of each change, whole, but for a journal row whose append a full disk cuts short; the item of each `Arrivals` that the driver records, which it appends before the item reaches the flow code, or loses when a full disk refuses the append, with every later row of that `Arrivals` in the invocation, and the record it gives each new `Arrivals`; the in-flight marker each attempt writes, which a deferral leaves for a key whose attempt an earlier end cut, and the end and the deferral of a task leave when a journal row of the task could not be written; and what a resume reads of them after an end that may have cut the last append of each log, once it ends every log's line with no end, the charges of the reservations it finds unsettled in the spend log, and the rows it writes of the attempts of cancelled tasks that the end cut; and the first invocation of a run that resumes from another (`resume_from`), which takes over its records as that resume reads them |
 | `Contraagent/Pipeline/Pipeline/Promises.lean` | `pipeline/pipeline.py` | what flow code may rely on: each promise a run makes to flow code as one theorem, proved from the theorems of the other files, and what the promises assume of the outside |
 | `Contraagent/Hub/Segments.lean` | `hub/segments.py` | the hub's copies of a log: which lines it holds and which are durable, when an open segment is sealed, the order of a seal's steps, what a start recovers from the files, the objects and the index, and what `sweep` and `drop` delete |
@@ -888,16 +888,18 @@ run one after the other. `Contraagent/Pipeline/Graph/Nodes.lean` proves that a t
 graph takes adds the task it holds for the call to its tasks, and one it refuses adds none
 (`addTask_nodes`).
 
-`Contraagent/Pipeline/Graph/Once.lean` proves what a call with `once` does (`addOnce`). A call
-whose key names a task the graph holds gives that task for the same call and leaves the graph as
-it was (`addOnce_found`), and is refused for another call (`addOnce_other`). In a graph a flow
-builds, each key the graph counts tasks under has its first task under the key itself
-(`Built.basesOk`), so a call with `once` that finds no task of its key creates it under the key
-itself; and a second call with `once` of the same call, from any flow call, gives the task the
-first one gave and leaves the graph as it was (`Built.addOnce_again`): two such calls make one
-task, which the queue is given once. The run's description takes only the task calls without
-`once`: a call with `once` that gives a task or is refused changes nothing, and one that creates
-its task is a task call.
+`Contraagent/Pipeline/Graph/Keyed.lean` proves what a call whose options give a key does
+(`addCall`, `addKeyed`). A call whose key names a task the graph holds gives that task for the
+same call and leaves the graph as it was (`addKeyed_found`), and is refused for another call
+(`addKeyed_other`). In a graph a flow builds, each key the graph counts tasks under has its first
+task under the key itself (`Built.basesOk`), so a call by its key that finds no task of its key
+creates it under the key itself; and a second call by the key of the same call, from any flow
+call, gives the task the first one gave and leaves the graph as it was (`Built.addKeyed_again`,
+`addCall_again`): two such calls make one task, which the queue is given once. A task call the
+graph takes creates a task of a key it did not hold, or gives a task it holds and leaves the graph
+as it was (`addCall_ok`). The run's description takes every task call (`taskCall`): one that
+creates its task adds it to the driver and the queue, and one that gives a task the graph holds
+changes nothing (`taskCall_found`).
 
 `Contraagent/Pipeline/Pipeline/Components.lean` proves that every state a run reaches
 (`PipelineState.Reachable`) is made of states its parts reach: a queue that the queue's
@@ -1020,7 +1022,7 @@ returns is the one the log holds after it (`checkpoint_value_found`). So after a
 value, every later call with the same name and fingerprint, after any calls between them, returns it
 unchanged from the record and does not call `fn` (`checkpoint_returns_recorded`). A call whose `fn`
 raised records nothing of its own (`checkpoint_raised`), nor one whose row could not be appended
-(`checkpoint_unwritten`), neither gives a value from the record (`checkpoint_raised_unreused`), and
+(`checkpoint_unwritten`), neither gives a value from the record (`checkpoint_raised_not_from_record`), and
 the next call with the same name and fingerprint calls `fn` again (`checkpoint_after_nothing`).
 
 `Contraagent/Pipeline/Pipeline/Carry.lean` proves what a run does when a task first starts in an
@@ -1806,8 +1808,6 @@ these promises (`import Contraagent`), as
   as cancelled (`cancel_redone_lifted`).
 - While the run stops, the cancels log stays as the stop found it: the teardown records no cancel
   (`stopped_no_cancel`).
-- Two task calls with `once` of one key and the same call, from any flow calls, give one task
-  (`once_one_task`).
 - An `Arrivals` gives its items, of every kind, in the order the arrivals log records, and while it
   follows the record of a resume it gives the record's items in that order (`arrivals_recorded`).
 - An `Arrivals` that follows its record can always take the record's next item, or waits for its
@@ -1971,9 +1971,13 @@ These promises are stated in those words, each from the promise of `Promises.lea
   the run's time box from each invocation's start.
 - Every `started` step of an invocation comes after a `call` of its key that the graph took, in the
   same invocation (`called_before_started`).
+- A key of a task call's options names one task in an invocation: once the graph holds the task a
+  call with the key created, a later call with the same key and the same declaration, unit, `after`
+  and params, from any flow call, gives that task, changes nothing and makes one `call` step
+  (`key_one_task`).
 - Once a `checkpoint` step gave a value, every later `checkpoint` step of the same task, name and
   fingerprint gives that value from the record, in a fresh attempt, a resume and a run that resumes
-  from the run too (`checkpoint_reused`); a `checkpoint` step that raised gave no value from the record
+  from the run too (`checkpoint_from_record`); a `checkpoint` step that raised gave no value from the record
   and recorded nothing (`checkpoint_raised`). These two come from `Runs/Checkpoints/Found.lean`, not
   from `Promises.lean`.
 - The `finished` of the attempt whose result flow code gets comes before the `give` of that result, in

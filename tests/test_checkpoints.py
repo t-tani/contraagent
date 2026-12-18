@@ -80,7 +80,7 @@ def recorded(root: Path, run_id: str) -> list[dict[str, object]]:
 
 def made(noted: RunSteps) -> list[tuple[str | None, int | None, object, bool | None]]:
     """Each `checkpoint` step: its name, its attempt, its value and whether it came from the record."""
-    return [(s.checkpoint, s.attempt, s.value, s.reused) for s in noted.steps if s.step == "checkpoint"]
+    return [(s.checkpoint, s.attempt, s.value, s.from_record) for s in noted.steps if s.step == "checkpoint"]
 
 
 def test_a_fresh_attempt_gets_the_value_its_first_attempt_recorded(tmp_path):
@@ -162,7 +162,7 @@ def test_a_value_that_is_not_json_is_refused_and_nothing_recorded(tmp_path):
         assert pipeline(tmp_path).run(run, run_id="r").value == "checked"
     assert not list((tmp_path / "runs" / "r").glob("checkpoints/*.jsonl"))
     refused = [s for s in noted.steps if s.step == "checkpoint"]
-    assert len(refused) == 4 and all(s.error and s.error.startswith("TypeError") and s.reused is False for s in refused)
+    assert len(refused) == 4 and all(s.error and s.error.startswith("TypeError") and s.from_record is False for s in refused)
 
 
 def test_the_checkpoint_example_creates_one_draft_across_a_fresh_attempt_and_a_resume(tmp_path, monkeypatch):
@@ -223,7 +223,7 @@ def test_each_attempt_makes_its_checkpoints_under_its_own_number(tmp_path):
     with RunSteps() as noted:
         report = pipeline(tmp_path).run(run, run_id="r")
     assert report.value == 2
-    steps = [(s.checkpoint, s.attempt, s.emitted, s.value, s.reused) for s in noted.steps if s.step == "checkpoint"]
+    steps = [(s.checkpoint, s.attempt, s.emitted, s.value, s.from_record) for s in noted.steps if s.step == "checkpoint"]
     assert steps == [
         ("began", 0, 0, {"unit": "u"}, False),
         ("emitted", 0, 1, {"rows": 1}, False),
@@ -322,7 +322,7 @@ def test_a_run_killed_outright_and_resumed_gets_its_checkpoints_back(tmp_path):
     attempts = {(s.step, s.key, s.attempt) for s in killed if s.step in ("started", "finished")}
     assert attempts == {("started", "think-q", 0), ("started", "python:build-b", 0)}  # both cut: neither finished
     [token] = [s for s in killed if s.step == "checkpoint"]
-    assert (token.checkpoint, token.attempt, token.emitted, token.reused) == ("token", 0, 0, False)
+    assert (token.checkpoint, token.attempt, token.emitted, token.from_record) == ("token", 0, 0, False)
 
     (tmp_path / "gate").touch()
     with RunSteps(path=steps):
@@ -331,7 +331,7 @@ def test_a_run_killed_outright_and_resumed_gets_its_checkpoints_back(tmp_path):
     assert (tmp_path / "gate.drawn").read_text(encoding="utf-8") == "drawn\n"  # one draw, before the kill
     after = noted_in(steps)[len(killed) :]
     assert after[0].step == "resume" and after[0].unfinished == ("python:build-b", "think-q")
-    assert [(s.checkpoint, s.attempt, s.emitted, s.value, s.reused) for s in after if s.step == "checkpoint"] == [
+    assert [(s.checkpoint, s.attempt, s.emitted, s.value, s.from_record) for s in after if s.step == "checkpoint"] == [
         ("token", 0, 1, token.value, True),  # its new life began with the row it carried
         ("built", 0, 1, {"rows": 1}, False),
     ]

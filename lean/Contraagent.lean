@@ -30,7 +30,7 @@ another project speaks of a run in these words alone:
   that the ids of each invocation do not collide (`ObservedRun.Apart`).
 - The checkpoints of a Python task, each a `checkpoint` step: once one gave a value, every later
   `checkpoint` step of the same task, name and fingerprint gives it from the record
-  (`ObservedRun.checkpoint_reused`), and one that raised recorded nothing (`ObservedRun.checkpoint_raised`).
+  (`ObservedRun.checkpoint_from_record`), and one that raised recorded nothing (`ObservedRun.checkpoint_raised`).
 
 The description of a run itself, which those words are defined by, is in the same namespace:
 

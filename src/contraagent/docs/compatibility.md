@@ -310,7 +310,6 @@ Contraagent.PipelineState.Promises.cancel_cause
 Contraagent.PipelineState.Promises.cancel_flow_kept
 Contraagent.PipelineState.Promises.cancel_redone_lifted
 Contraagent.PipelineState.Promises.stopped_no_cancel
-Contraagent.PipelineState.Promises.once_one_task
 Contraagent.PipelineState.Promises.arrivals_recorded
 Contraagent.PipelineState.Promises.resume_takes_record
 Contraagent.PipelineState.Promises.resume_same_attempt
@@ -374,12 +373,13 @@ Contraagent.ObservedRun.cancel_final
 Contraagent.ObservedRun.cancel_flow_kept
 Contraagent.ObservedRun.cancel_flow_held
 Contraagent.ObservedRun.result_once
-Contraagent.ObservedRun.checkpoint_reused
+Contraagent.ObservedRun.checkpoint_from_record
 Contraagent.ObservedRun.checkpoint_raised
 Contraagent.ObservedRun.run_deadline_step
 Contraagent.ObservedRun.deadline_counts_from
 Contraagent.ObservedRun.started_logged
 Contraagent.ObservedRun.called_before_started
+Contraagent.ObservedRun.key_one_task
 Contraagent.ObservedRun.finished_before_give
 Contraagent.PipelineState.ObservedStep
 Contraagent.PipelineState.ObservedFrom

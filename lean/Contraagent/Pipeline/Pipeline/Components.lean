@@ -481,12 +481,12 @@ theorem LogsEnded.drive {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineCon
   exact LogsEnded.cancelEach cfg env _ _ ((h.same (t := (s.withDriver cfg env driver)) rfl rfl).withQueue cfg env _)
 
 theorem LogsEnded.taskCall {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    (s.taskCall cfg env call decl unit asked after).LogsEnded := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    (s.taskCall cfg env call decl unit asked after params).LogsEnded := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl).drive
       cfg env _ _
 
 theorem LogsEnded.poll {s : PipelineState} (h : s.LogsEnded) (cfg : PipelineConfig) (key : Key) :
@@ -1003,15 +1003,15 @@ theorem Components.drive {cfg : PipelineConfig} {s : PipelineState} (h : Compone
 /-- A task call: the graph takes the call, and the driver and the queue what the graph holds
 for it. -/
 theorem Components.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Components cfg s) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    Components cfg (s.taskCall cfg env call decl unit asked after) := by
-  have graphed : Components cfg { s with graph := (s.graphCall call decl unit asked after).1 } :=
-    ⟨h.queue, h.driver, .called _ _ _ _ _ _ h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    Components cfg (s.taskCall cfg env call decl unit asked after params) := by
+  have graphed : Components cfg { s with graph := (s.graphCall call decl unit asked after params).1 } :=
+    ⟨h.queue, h.driver, .called _ _ _ _ _ _ _ h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩
   unfold PipelineState.taskCall
   split
   · exact graphed
-  · exact (show Components cfg { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } from
-      ⟨h.queue, h.driver, .called _ _ _ _ _ _ h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩).drive env
+  · exact (show Components cfg { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } from
+      ⟨h.queue, h.driver, .called _ _ _ _ _ _ _ h.graph, h.notices, h.emitted, h.noticesLogs, h.emittedLogs⟩).drive env
       (h.driver.add _ _ _) _
 
 /-- The emit of a row under the cap of the key's kind is one the emitted rows reach under that
@@ -1368,8 +1368,8 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | start =>
     exact ⟨.start, .start, .empty, fun _ => .empty, fun _ => .now, fun _ => ⟨rfl, [], .start⟩,
       fun _ => ⟨rfl, [], .start⟩⟩
-  | called env call decl unit asked after _ _ _ _ ih => exact ih.taskCall env call decl unit asked after
-  | refused env call decl unit asked after _ _ _ ih => exact ih.taskCall env call decl unit asked after
+  | called env call decl unit asked after params _ _ _ _ ih => exact ih.taskCall env call decl unit asked after params
+  | refused env call decl unit asked after params _ _ _ ih => exact ih.taskCall env call decl unit asked after params
   | createTop env _ ih => exact ih.drive env ih.driver.createTop _
   | create env up _ held ih => exact ih.drive env (ih.driver.create up held) _
   | wait env call key _ _ ih => exact ih.drive env (ih.driver.wait call key) _

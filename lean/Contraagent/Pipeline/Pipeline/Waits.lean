@@ -870,15 +870,15 @@ theorem Awaits.drive {cfg : PipelineConfig} {s : PipelineState} (h : Awaits cfg 
 
 theorem Awaits.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Awaits cfg s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) {fin : List QueueEvent}
-    (final : (s.taskCall cfg env call decl unit asked after).queue.log <:+ fin) (keyed : Keyed fin)
-    (once : ∀ key, queuedOf key fin ≤ 1) : Awaits cfg (s.taskCall cfg env call decl unit asked after) := by
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) {fin : List QueueEvent}
+    (final : (s.taskCall cfg env call decl unit asked after params).queue.log <:+ fin) (keyed : Keyed fin)
+    (once : ∀ key, queuedOf key fin ≤ 1) : Awaits cfg (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall at final ⊢
   revert final
   split
   · intro _; exact h.same rfl rfl rfl rfl
   · intro final
-    exact Awaits.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl rfl rfl rfl)
+    exact Awaits.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) (h.same rfl rfl rfl rfl)
       reached (ended.same rfl rfl) env _ _ final keyed once
 
 theorem QueueEntry.answer_cancelled (key : Key) (question : Nat) (e : QueueEntry) :
@@ -1322,15 +1322,15 @@ theorem Reachable.awaitsApart {cfg : PipelineConfig} {began : PipelineState} {id
     (h : Reachable cfg began ids s) : (ids.map (·.id)).Nodup → LogApart s → Awaits cfg s := by
   induction h with
   | start => intro _ _; exact ⟨fun e mem => by simp [initial] at mem, fun e mem => by simp [initial] at mem⟩
-  | @called _ ids _ env call decl unit asked after node reached made decided ih =>
+  | @called _ ids _ env call decl unit asked after params node reached made decided ih =>
     intro apart post
     have apart' : (ids.map (·.id)).Nodup := (List.nodup_cons.mp (by simpa using apart)).2
     exact (ih apart' (reached.logApart apart')).taskCall reached.components.queue reached.logsEnded env call decl unit
-      asked after (List.suffix_refl _) post.1 post.2
-  | refused env call decl unit asked after why reached refused ih =>
+      asked after params (List.suffix_refl _) post.1 post.2
+  | refused env call decl unit asked after params why reached refused ih =>
     intro apart post
     exact (ih apart (reached.logApart apart)).taskCall reached.components.queue reached.logsEnded env call decl unit
-      asked after (List.suffix_refl _) post.1 post.2
+      asked after params (List.suffix_refl _) post.1 post.2
   | pass env reached ih =>
     intro apart post
     exact (ih apart (reached.logApart apart)).pass reached.logsEnded env reached.components.queue (List.suffix_refl _)

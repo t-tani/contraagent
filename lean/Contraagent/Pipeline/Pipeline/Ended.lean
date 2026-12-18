@@ -255,17 +255,17 @@ theorem EndedClosed.drive {cfg : PipelineConfig} {s : PipelineState} (h : EndedC
 
 theorem EndedClosed.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : EndedClosed cfg s)
     (ended : s.LogsEnded) (env : PipelineEnv) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
-    (first : QueuedFirst (s.taskCall cfg env call decl unit asked after).queue.log)
-    (once : ∀ key, queuedOf key (s.taskCall cfg env call decl unit asked after).queue.log ≤ 1) :
-    EndedClosed cfg (s.taskCall cfg env call decl unit asked after) := by
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String)
+    (first : QueuedFirst (s.taskCall cfg env call decl unit asked after params).queue.log)
+    (once : ∀ key, queuedOf key (s.taskCall cfg env call decl unit asked after params).queue.log ≤ 1) :
+    EndedClosed cfg (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall at first once ⊢
   dsimp only at first once ⊢
   revert first once
   split
   · intro _ _; exact h
   · intro first once
-    exact EndedClosed.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) h
+    exact EndedClosed.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) h
       (ended.same rfl rfl) env _ _ first once
 
 /-- An answer and a change of the driver about the questions keep closed the notices log of every
@@ -283,16 +283,16 @@ theorem Reachable.ended_closed {cfg : PipelineConfig} {began : PipelineState} {i
   revert apart
   induction h with
   | start => intro _ key told; simp [PipelineState.endedKey, initial] at told
-  | @called _ ids s env call decl unit asked after node reached made decided ih =>
+  | @called _ ids s env call decl unit asked after params node reached made decided ih =>
     intro apart
     have old := ih (List.nodup_cons.mp (by simpa using apart) |>.2)
-    have next := Reachable.called env call decl unit asked after node reached made decided
-    exact old.taskCall reached.logsEnded env call decl unit asked after next.components.queue.queued_first
+    have next := Reachable.called env call decl unit asked after params node reached made decided
+    exact old.taskCall reached.logsEnded env call decl unit asked after params next.components.queue.queued_first
       (next.queued_once apart)
-  | @refused _ _ s env call decl unit asked after why reached refused ih =>
+  | @refused _ _ s env call decl unit asked after params why reached refused ih =>
     intro apart
-    have next := Reachable.refused env call decl unit asked after why reached refused
-    exact (ih apart).taskCall reached.logsEnded env call decl unit asked after next.components.queue.queued_first
+    have next := Reachable.refused env call decl unit asked after params why reached refused
+    exact (ih apart).taskCall reached.logsEnded env call decl unit asked after params next.components.queue.queued_first
       (next.queued_once apart)
   | createTop env reached ih =>
     intro apart

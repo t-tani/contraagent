@@ -681,12 +681,12 @@ theorem CarriedKept.drive {cfg : PipelineConfig} {s : PipelineState} (h : Carrie
     ((h.same (t := s.withDriver cfg env driver) rfl rfl rfl rfl).withQueue env _)
 
 theorem CarriedKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : CarriedKept cfg s) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    CarriedKept cfg (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    CarriedKept cfg (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl rfl rfl).drive
       env _ _
 
 theorem readNotices_fields (s : PipelineState) (cfg : PipelineConfig) (key : Key) :
@@ -745,8 +745,8 @@ theorem Reachable.carriedKept {cfg : PipelineConfig} {began : PipelineState} {id
     {s : PipelineState} (h : Reachable cfg began ids s) : CarriedKept cfg s := by
   induction h with
   | start => exact ⟨fun _ _ _ found => (by cases found), Reachable.start.emittedReach, Reachable.start.logsEnded⟩
-  | called env call decl unit asked after _ _ _ _ ih => exact ih.taskCall env call decl unit asked after
-  | refused env call decl unit asked after _ _ _ ih => exact ih.taskCall env call decl unit asked after
+  | called env call decl unit asked after params _ _ _ _ ih => exact ih.taskCall env call decl unit asked after params
+  | refused env call decl unit asked after params _ _ _ ih => exact ih.taskCall env call decl unit asked after params
   | createTop env _ ih => exact ih.drive env _ _
   | create env _ _ _ ih => exact ih.drive env _ _
   | wait env _ _ _ _ ih => exact ih.drive env _ _

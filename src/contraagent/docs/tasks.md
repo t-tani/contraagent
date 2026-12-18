@@ -201,9 +201,8 @@ reference to the task's future output:
   all the same, for its output file and its changes: it is an unawaited task, which
   the end of its top flow call lists (`flow_calls.jsonl` `unawaited`). That is
   information, not an error.
-- A task's key, an order without data, a priority, a credential, cancellation and
-  whether a call creates the task of its key once are its call options, given by
-  `task.options(...)` (see below).
+- A task's key, an order without data, a priority, a credential and cancellation
+  are its call options, given by `task.options(...)` (see below).
 - A call that the run could not make raises `TypeError` at the call, and
   `contraagent check` reports it at the flow's line: for a Python task a keyword
   its function has no parameter for, or a required parameter left out; for an agent
@@ -329,8 +328,6 @@ Each option is checked where `options` is given; one that is wrong raises
 - `cwd` (an agent task's) is the task's working directory in place of the run's
   (`Pipeline(cwd=)`): a path relative to the run's working directory, or an absolute
   one. See [A working directory of its own](#a-working-directory-of-its-own-git-worktrees).
-- `once=True` creates the task of the call's key once: see
-  [A task created once by its key](#a-task-created-once-by-its-key).
 
 A params field or a Python task's parameter may have the name of an option
 (`key`, `priority`): it is a param like any other. A call option given as a keyword
@@ -755,11 +752,11 @@ on, and the report joins the units that got through (see
   two tasks given one file (a template without `{unit}` or `{key}`) raise at the
   second task call. A task that fills in another kind's file names it with
   `output_of` (see [Contracts](contracts.md)).
-- The same task created again in one flow call is numbered: `review-beta`,
-  `review-beta~2`, ..., with its output file (`out/review/beta~2.json`). One key
-  created by two flow calls raises `ValueError` at the second:
-  `.options(key=...)` tells them apart. A call with `.options(once=True)` gives the
-  task of its key instead, as [A task created once by its key](#a-task-created-once-by-its-key) says.
+- The same task called again in one flow call with no key in its call options is
+  numbered: `review-beta`, `review-beta~2`, ..., with its output file
+  (`out/review/beta~2.json`). Such a key created by two flow calls raises `ValueError`
+  at the second: `.options(key=...)` tells them apart. A key given in the call options
+  names one task, as [One key, one task](#one-key-one-task) says.
 - A `while` loop of flow code is bounded by `max_passes`, or by its function's
   `@max_passes(n)` (see below).
 - Every kind the flow's code reaches (see [Checking and testing](testing.md)) is
@@ -849,19 +846,22 @@ not wait is flow call `0`, and its tasks have no `created_from`.
 `contraagent check` runs an async flow to its first wait and checks the kinds
 its code reaches (see [Checking and testing](testing.md)).
 
-### A task created once by its key
+### One key, one task
 
-A task call creates a new task each time: a second call under one key in a flow call
-creates the task `<key>~2`, which a loop of passes needs. A flow that decides which work to
-start from what it reads, such as the orders of a leading agent's emitted rows, may name
-the same work twice: the agent repeats an order, or a resume recomputes what is left to
-start. With `once=True`, a call whose key names a task the flow created already in the
-invocation, in any flow call, gives that task's `Pending` and creates no task. The call
-must be the same: the same declaration and unit, the same params, compared as the JSON
-the fingerprint holds, so a Python task's default given or left out is the same, the same
-keys in `after`, and the same `priority`, `credential`, `cancel_unawaited` and `cwd`. Another
-call with that key raises `ValueError`, which names what differs. With no task under the
-key, the call creates it under the key itself.
+A key given in the call options (`.options(key=...)`) names one task in an invocation. The
+first call with the key creates the task under the key itself. A later call with the key,
+in any flow call, gives that task's `Pending` and creates no task. The call must be the
+same: the same declaration and unit, the same params, compared as the JSON the fingerprint
+holds, so a Python task's default given or left out is the same, the same keys in `after`,
+and the same `priority`, `credential`, `cancel_unawaited` and `cwd`. Another call with that
+key raises `ValueError`, which names what differs; so does a call whose key is that of a
+task a call without a key created. A flow that decides which work to start from what it
+reads, such as the orders of a leading agent's emitted rows, may name the same work twice:
+the agent repeats an order, or a resume recomputes what is left to start. A key made of
+the work's own name makes the two calls one task.
+
+A call with no key creates a new task each time: a second call of one kind and unit in a
+flow call creates the task `<kind>-<unit>~2`, which a loop of passes needs.
 
 ::code{file="examples/orders/flow.py" from="async def run_orders("}
 
@@ -1316,8 +1316,8 @@ declaration. One task at a time holds a name, whatever its kind and wherever
 the flow created it; a task that claims nothing runs beside any other.
 
 A claim is a template, filled in when the task is created: `{unit}`, `{kind}`,
-`{key}` (the task's key, `~n` included: the second task a flow call creates under
-one key claims `<key>~2`), and `{params.<name>}`, a parameter of the task call. A parameter that holds a list gives one name per element, so a task
+`{key}` (the task's key, `~n` included: the second task a flow call creates of one
+kind and unit, with no key in its call options, claims `<kind>-<unit>~2`), and `{params.<name>}`, a parameter of the task call. A parameter that holds a list gives one name per element, so a task
 over several topics claims each of them.
 
 ::code{file="examples/claims/flow.py" from="style = agent_task(" to="lookup = agent_task("}

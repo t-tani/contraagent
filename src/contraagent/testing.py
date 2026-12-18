@@ -176,8 +176,8 @@ The steps (`RunStep.step`), named as the Lean description of a run names them
 * `arrival`: an `Arrivals` gave flow code its next item (`arrivals`, `place`, and `item` as
   `arrivals.jsonl` writes it);
 * `checkpoint`: a Python task's function called `contraagent.checkpoint`: `key`, `attempt`,
-  `fingerprint`, the task's, `checkpoint`, the name, `value`, the value it got as JSON, `reused`,
-  whether that value came from the record rather than from its `fn`, and `emitted`, of a kind that
+  `fingerprint`, the task's, `checkpoint`, the name, `value`, the value it got as JSON,
+  `from_record`, whether that value came from the record rather than from its `fn`, and `emitted`, of a kind that
   emits rows, how many rows the task's life held then, so that the rows numbered below it came
   before it, whenever the run gave them to flow code; a call whose `fn` raised, or whose value could
   not be recorded, has `error` and no value. Each attempt makes its own: a retry and a resume that

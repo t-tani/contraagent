@@ -573,14 +573,14 @@ theorem NotesStep.drive {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipeline
     ((NotesStep.withQueue env moved _).trans (NotesStep.cancelEach env _ _ (moved.withQueue cfg env _)))
 
 theorem NotesStep.taskCall {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (ended : s.LogsEnded)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    NotesStep cfg s (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    NotesStep cfg s (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact NotesStep.same rfl rfl
   · rename_i node _
-    exact (NotesStep.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).trans
-      (NotesStep.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env (ended.same rfl rfl)
+    exact (NotesStep.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl).trans
+      (NotesStep.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) env (ended.same rfl rfl)
         (s.driver.add call node.key env.task.cancelUnawaited) [env.task])
 
 /-- Every change of the notices appends to the log: the rows of a log before are the first rows
@@ -660,10 +660,10 @@ theorem Reachable.ticketsSent {cfg : PipelineConfig} {began : PipelineState} {id
     {s : PipelineState} (h : Reachable cfg began ids s) : TicketsSent cfg s := by
   induction h with
   | start => intro i note n held; simp [initial] at held
-  | called env call decl unit asked after _ reached _ _ ih =>
-    exact (NotesStep.taskCall env reached.logsEnded call decl unit asked after).2 ih
-  | refused env call decl unit asked after _ reached _ ih =>
-    exact (NotesStep.taskCall env reached.logsEnded call decl unit asked after).2 ih
+  | called env call decl unit asked after params _ reached _ _ ih =>
+    exact (NotesStep.taskCall env reached.logsEnded call decl unit asked after params).2 ih
+  | refused env call decl unit asked after params _ reached _ ih =>
+    exact (NotesStep.taskCall env reached.logsEnded call decl unit asked after params).2 ih
   | createTop env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | create env _ reached _ ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | wait env _ _ reached _ ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
@@ -735,7 +735,7 @@ code. -/
 theorem Reachable.steps_kept {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) :
     (∀ (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key)
-        (after : List Key), NotesKept cfg s (s.taskCall cfg env call decl unit asked after))
+        (after : List Key) (params : String), NotesKept cfg s (s.taskCall cfg env call decl unit asked after params))
       ∧ (∀ (env : PipelineEnv) (driver : FlowDriverState) (made : List Task), NotesKept cfg s (s.drive cfg env driver made))
       ∧ (∀ (env : PipelineEnv) (q : QueueState), NotesKept cfg s (s.withQueue cfg env q))
       ∧ (∀ (key : Key) (change : List NoticeRow → List NoticeRow), (∀ log, log <+: change log) →
@@ -749,7 +749,7 @@ theorem Reachable.steps_kept {cfg : PipelineConfig} {began : PipelineState} {ids
       ∧ (∀ (key : Key) (need : Option Cost), NotesKept cfg s (s.reserve cfg key need))
       ∧ (∀ (key : Key) (cost : Option Cost), NotesKept cfg s (s.settle cfg key cost))
       ∧ ∀ (key : Key) (id : Option String) (text : String), NotesKept cfg s (s.notify cfg key id text) :=
-  ⟨fun env call decl unit asked after => (NotesStep.taskCall env h.logsEnded call decl unit asked after).1,
+  ⟨fun env call decl unit asked after params => (NotesStep.taskCall env h.logsEnded call decl unit asked after params).1,
     fun env driver made => (NotesStep.drive env h.logsEnded driver made).1,
     fun env q => (NotesStep.withQueue env h.logsEnded q).1,
     fun key change grows => (NotesStep.withNotices h.logsEnded key change grows).1,
@@ -1088,12 +1088,12 @@ theorem Unplaced.drive {s : PipelineState} (h : Unplaced s) (ended : s.LogsEnded
 
 theorem Unplaced.taskCall {s : PipelineState} (h : Unplaced s) (ended : s.LogsEnded) (cfg : PipelineConfig)
     (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key)
-    (after : List Key) : Unplaced (s.taskCall cfg env call decl unit asked after) := by
+    (after : List Key) (params : String) : Unplaced (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl
   · rename_i node _
-    exact Unplaced.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl rfl)
+    exact Unplaced.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) (h.same rfl rfl)
       (ended.same rfl rfl) cfg env (s.driver.add call node.key env.task.cancelUnawaited) [env.task]
 
 theorem Unplaced.poll {s : PipelineState} (h : Unplaced s) (cfg : PipelineConfig) (key : Key) :
@@ -1147,8 +1147,8 @@ theorem Reachable.unplaced {cfg : PipelineConfig} {began : PipelineState} {ids :
     {s : PipelineState} (h : Reachable cfg began ids s) : Unplaced s := by
   induction h with
   | start => intro i note held; simp [initial] at held
-  | called env call decl unit asked after _ reached _ _ ih => exact ih.taskCall reached.logsEnded cfg env call decl unit asked after
-  | refused env call decl unit asked after _ reached _ ih => exact ih.taskCall reached.logsEnded cfg env call decl unit asked after
+  | called env call decl unit asked after params _ reached _ _ ih => exact ih.taskCall reached.logsEnded cfg env call decl unit asked after params
+  | refused env call decl unit asked after params _ reached _ ih => exact ih.taskCall reached.logsEnded cfg env call decl unit asked after params
   | createTop env _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | create env _ _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | wait env _ _ _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
@@ -1303,13 +1303,13 @@ theorem InOrder.drive {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig)
   exact InOrder.cancelEach cfg env _ _ ((h.same (t := s.withDriver cfg env driver) rfl).withQueue cfg env _)
 
 theorem InOrder.taskCall {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    InOrder (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    InOrder (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl
   · rename_i node _
-    exact InOrder.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl) cfg env
+    exact InOrder.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) (h.same rfl) cfg env
       (s.driver.add call node.key env.task.cancelUnawaited) [env.task]
 
 theorem InOrder.poll {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (key : Key) :
@@ -1356,8 +1356,8 @@ theorem Reachable.inOrder {cfg : PipelineConfig} {began : PipelineState} {ids : 
     {s : PipelineState} (h : Reachable cfg began ids s) : InOrder s := by
   induction h with
   | start => intro i j first later _ atI; simp [initial] at atI
-  | called env call decl unit asked after _ _ _ _ ih => exact ih.taskCall cfg env call decl unit asked after
-  | refused env call decl unit asked after _ _ _ ih => exact ih.taskCall cfg env call decl unit asked after
+  | called env call decl unit asked after params _ _ _ _ ih => exact ih.taskCall cfg env call decl unit asked after params
+  | refused env call decl unit asked after params _ _ _ ih => exact ih.taskCall cfg env call decl unit asked after params
   | createTop env _ ih => exact ih.drive cfg env _ _
   | create env _ _ _ ih => exact ih.drive cfg env _ _
   | wait env _ _ _ _ ih => exact ih.drive cfg env _ _

@@ -850,7 +850,29 @@ _GRAPH_REFUSALS = {
     "not a path inside out/": "outside",
     "would both write": "one_writer",
     "already fills in": "filled_before",
+    "is called again with other": "called_otherwise",
 }
+
+#: What a call by the key of a task the flow created may give otherwise that the description leaves out
+#: (`GraphNode.params`), by the word `Graph._again` names it with.
+_LEFT_OUT = frozenset({"declaration", "params", "priority", "credential", "cancel_unawaited", "cwd"})
+
+
+def _call_parts(node: Any) -> str:
+    """What the task call that created `node` gave that the description leaves out (`GraphNode.params`),
+    as one value: its params as its fingerprint holds them, and its call options but `key` and `after`,
+    which a later call by its key gives again to get its task (`Graph._again`)."""
+    return json.dumps([node.fingerprinted, node.priority, node.credential, node.cancel_unawaited, str(node.cwd)])
+
+
+def _called_otherwise(graph: Any, key: str, message: str) -> str:
+    """The value of `_call_parts` of a call by `key` that `Graph._again` refused, as `message` says what
+    differs: that of the task of the key when only what the description holds differs (the kind, the unit,
+    `after`, whether a key was given), another one when what it leaves out differs too."""
+    found = graph._by_key.get(key)
+    parts = _call_parts(found) if found is not None else ""
+    differs = set(message.split(" is called again with other ", 1)[-1].split(" than the call", 1)[0].split(", "))
+    return parts + " (other)" if differs & _LEFT_OUT else parts
 
 
 def _refusal(message: str) -> str | None:
@@ -1463,14 +1485,17 @@ def install(rec: Recorder) -> None:
                 refusal = _refusal(str(exc))
                 if refusal is None:
                     step.dropped = True
+                elif refusal == "called_otherwise":
+                    step.fields["params"] = _called_otherwise(self, key, str(exc))
                 step.answer = {"refused": refusal}
                 raise
             except BaseException:
                 step.dropped = True
                 raise
             pending = note.answer
-            if len(self.nodes) == made:  # a call with once=True gave the task of its key: it changed nothing, no step
-                step.dropped = True
+            step.fields["params"] = _call_parts(pending._node)
+            if len(self.nodes) == made:  # the call gave the task of its key: it made no task and changed nothing
+                step.answer = {"key": pending.key, "after": list(self.task_of(pending._node).after)}
                 return
             trace.holding.know(pending.key)
             if len(trace.holding.keys) > LARGEST:  # no longer noted: the run is not played

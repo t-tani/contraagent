@@ -137,15 +137,15 @@ def initial (cfg : PipelineConfig) : PipelineState := { runSpend := { cap := cfg
 inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → PipelineState → Prop
   | start : Reachable cfg (initial cfg) [] (initial cfg)
   | called {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
-      (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+      (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String)
       (node : GraphNode) : Reachable cfg began ids s →
-      (s.graphCall call decl unit asked after).2 = .ok node → env.task.graphPart = node.task env.task.id →
-      Reachable cfg began (env.task :: ids) (s.taskCall cfg env call decl unit asked after)
+      s.Creates call decl unit asked after params node → env.task.graphPart = node.task env.task.id →
+      Reachable cfg began (env.task :: ids) (s.taskCall cfg env call decl unit asked after params)
   | refused {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)
-      (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+      (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String)
       (why : GraphRefusal) : Reachable cfg began ids s →
-      (s.graphCall call decl unit asked after).2 = .error why →
-      Reachable cfg began ids (s.taskCall cfg env call decl unit asked after)
+      (s.graphCall call decl unit asked after params).2 = .error why →
+      Reachable cfg began ids (s.taskCall cfg env call decl unit asked after params)
   | createTop {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
       Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.create none).1)
   | create {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv)

@@ -368,16 +368,16 @@ theorem FlowsHeld.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Fl
 
 theorem FlowsHeld.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h : FlowsHeld cfg began s)
     (reached : Contraagent.Reachable cfg.queue s.queue) (ended : s.LogsEnded) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
-    (once : ∀ key, queuedOf key (s.taskCall cfg env call decl unit asked after).queue.log ≤ 1) :
-    FlowsHeld cfg began (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String)
+    (once : ∀ key, queuedOf key (s.taskCall cfg env call decl unit asked after params).queue.log ≤ 1) :
+    FlowsHeld cfg began (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall at once ⊢
   dsimp only at once ⊢
   revert once
   split
   · intro _; exact h
   · intro once
-    exact FlowsHeld.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) h reached
+    exact FlowsHeld.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) h reached
       (ended.same rfl rfl) env _ _ once
 
 /-- An answer and a change of the driver about the questions keep what `FlowHeld` says. -/
@@ -394,15 +394,15 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
   revert apart
   induction h with
   | start => intro _ key; exact FlowHeld.start _ _
-  | @called _ ids s env call decl unit asked after node reached made decided ih =>
+  | @called _ ids s env call decl unit asked after params node reached made decided ih =>
     intro apart
     have old := ih (List.nodup_cons.mp (by simpa using apart) |>.2)
-    exact old.taskCall reached.components.queue reached.logsEnded env call decl unit asked after
-      ((Reachable.called env call decl unit asked after node reached made decided).queued_once apart)
-  | @refused _ _ s env call decl unit asked after why reached refused ih =>
+    exact old.taskCall reached.components.queue reached.logsEnded env call decl unit asked after params
+      ((Reachable.called env call decl unit asked after params node reached made decided).queued_once apart)
+  | @refused _ _ s env call decl unit asked after params why reached refused ih =>
     intro apart
-    exact (ih apart).taskCall reached.components.queue reached.logsEnded env call decl unit asked after
-      ((Reachable.refused env call decl unit asked after why reached refused).queued_once apart)
+    exact (ih apart).taskCall reached.components.queue reached.logsEnded env call decl unit asked after params
+      ((Reachable.refused env call decl unit asked after params why reached refused).queued_once apart)
   | createTop env reached ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.createTop env reached).queued_once apart)

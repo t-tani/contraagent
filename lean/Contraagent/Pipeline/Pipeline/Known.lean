@@ -486,18 +486,16 @@ theorem OutcomeWaits.readNotices_quiet {cfg : PipelineConfig} {s t : PipelineSta
 
 /-- A task call's graph keeps every task the graph held. -/
 theorem graphCall_keeps (s : PipelineState) (call : Option FlowCallPath) (decl : Declaration) (unit : String)
-    (asked : Option Key) (after : List Key) :
-    ∀ key ∈ s.graph.nodes.map (·.key), key ∈ (s.graphCall call decl unit asked after).1.nodes.map (·.key) := by
+    (asked : Option Key) (after : List Key) (params : String) :
+    ∀ key ∈ s.graph.nodes.map (·.key), key ∈ (s.graphCall call decl unit asked after params).1.nodes.map (·.key) := by
   intro key held
-  unfold graphCall
-  rw [addTask_nodes, List.map_append]
-  exact List.mem_append_left _ held
+  exact ((addCall_keeps s.graph decl unit asked after (callIdOf call) params).map (·.key)).subset held
 
 theorem OutcomeWaits.graphed {cfg : PipelineConfig} {s : PipelineState} (h : OutcomeWaits cfg s)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String)
     (made : List Task := s.made) :
-    OutcomeWaits cfg { s with graph := (s.graphCall call decl unit asked after).1, made := made } :=
-  h.quiet (fun _ => List.prefix_refl _) (List.prefix_refl _) rfl (.refl _) (graphCall_keeps s call decl unit asked after)
+    OutcomeWaits cfg { s with graph := (s.graphCall call decl unit asked after params).1, made := made } :=
+  h.quiet (fun _ => List.prefix_refl _) (List.prefix_refl _) rfl (.refl _) (graphCall_keeps s call decl unit asked after params)
 
 /-- A wait for an outcome that flow code begins: the driver marks it only when the run does not know
 the outcome, of a notice flow code sent, of a key the graph holds. -/
@@ -524,14 +522,14 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
     fun read waits => ⟨fun key => by simp [readOf, read], fun waiter mem => by rw [waits] at mem; cases mem⟩
   induction h with
   | start => exact fresh rfl rfl
-  | @called _ _ s env call decl unit asked after node reached made _ ih =>
+  | @called _ _ s env call decl unit asked after params node reached made _ ih =>
     rw [taskCall_called made]
-    have graphed := ih.graphed call decl unit asked after (env.task :: s.made)
+    have graphed := ih.graphed call decl unit asked after params (env.task :: s.made)
     exact (Moves.driveQuiet env graphed.within (reached.logsEnded.same rfl rfl)
       (FlowDriverState.add_unawaited _ _ _ _) _).waits graphed
-  | @refused _ _ s env call decl unit asked after why reached refused ih =>
+  | @refused _ _ s env call decl unit asked after params why reached refused ih =>
     rw [taskCall_refused refused]
-    exact ih.graphed call decl unit asked after
+    exact ih.graphed call decl unit asked after params
   | @createTop _ _ s env reached ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (.of_eq (t := (s.driver.create none).1) rfl) _).waits ih
   | @create _ _ s env up reached _ ih =>
@@ -934,13 +932,13 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
   revert apart
   induction h with
   | start => intro _ key told; simp [endedKey, initial] at told
-  | @called _ ids s env call decl unit asked after node reached made _ ih =>
+  | @called _ ids s env call decl unit asked after params node reached made _ ih =>
     intro apart
     have apart' : (ids.map (·.id)).Nodup := (List.nodup_cons.mp (by simpa using apart)).2
     rw [taskCall_called made]
-    exact EndsDecided.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env (ih apart')
+    exact EndsDecided.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) env (ih apart')
       reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | @refused _ _ s env call decl unit asked after why reached refused ih =>
+  | @refused _ _ s env call decl unit asked after params why reached refused ih =>
     intro apart
     rw [taskCall_refused refused]
     exact ih apart

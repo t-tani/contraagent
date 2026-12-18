@@ -361,15 +361,15 @@ theorem AnswerFrame.drive {cfg : PipelineConfig} {s : PipelineState} (ended : s.
   exact queued.trans (AnswerFrame.cancelEach env _ _ queued.ended)
 
 theorem AnswerFrame.taskCall {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    AnswerFrame cfg s (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    AnswerFrame cfg s (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
-  have graphed : AnswerFrame cfg s { s with graph := (s.graphCall call decl unit asked after).1 } :=
+  have graphed : AnswerFrame cfg s { s with graph := (s.graphCall call decl unit asked after params).1 } :=
     AnswerFrame.same ended rfl rfl fun _ => rfl
   split
   · exact graphed
   · have made : AnswerFrame cfg s
-        { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } :=
+        { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } :=
       AnswerFrame.same ended rfl rfl fun _ => rfl
     exact made.trans (AnswerFrame.drive made.ended env _ _)
 
@@ -582,10 +582,10 @@ theorem Reachable.answersOk {cfg : PipelineConfig} {began : PipelineState} {ids 
       cases mem⟩
   induction h with
   | start => exact fresh _
-  | called env call decl unit asked after _ reached _ _ ih =>
-    exact ih.frame (AnswerFrame.taskCall reached.logsEnded env call decl unit asked after)
-  | refused env call decl unit asked after _ reached _ ih =>
-    exact ih.frame (AnswerFrame.taskCall reached.logsEnded env call decl unit asked after)
+  | called env call decl unit asked after params _ reached _ _ ih =>
+    exact ih.frame (AnswerFrame.taskCall reached.logsEnded env call decl unit asked after params)
+  | refused env call decl unit asked after params _ reached _ ih =>
+    exact ih.frame (AnswerFrame.taskCall reached.logsEnded env call decl unit asked after params)
   | createTop env reached ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | create env _ reached _ ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
   | wait env _ _ reached _ ih => exact ih.frame (AnswerFrame.drive reached.logsEnded env _ _)
@@ -1221,8 +1221,8 @@ theorem drive_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
   exact same
 
 theorem taskCall_answered (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    (s.taskCall cfg env call decl unit asked after).driver.answered = s.driver.answered := by
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    (s.taskCall cfg env call decl unit asked after params).driver.answered = s.driver.answered := by
   unfold taskCall
   dsimp only
   split
@@ -1247,12 +1247,12 @@ theorem Reachable.answersDriven {cfg : PipelineConfig} {began : PipelineState} {
     cases mem
   induction h with
   | start => exact fresh _
-  | called env call decl unit asked after _ reached _ _ ih =>
-    exact ih.frame reached.answersOk (AnswerFrame.taskCall reached.logsEnded env call decl unit asked after)
-      (taskCall_answered cfg env _ call decl unit asked after)
-  | refused env call decl unit asked after _ reached _ ih =>
-    exact ih.frame reached.answersOk (AnswerFrame.taskCall reached.logsEnded env call decl unit asked after)
-      (taskCall_answered cfg env _ call decl unit asked after)
+  | called env call decl unit asked after params _ reached _ _ ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.taskCall reached.logsEnded env call decl unit asked after params)
+      (taskCall_answered cfg env _ call decl unit asked after params)
+  | refused env call decl unit asked after params _ reached _ ih =>
+    exact ih.frame reached.answersOk (AnswerFrame.taskCall reached.logsEnded env call decl unit asked after params)
+      (taskCall_answered cfg env _ call decl unit asked after params)
   | createTop env reached ih =>
     exact ih.frame reached.answersOk (AnswerFrame.drive reached.logsEnded env _ _)
       (drive_answered cfg env _ _ _ (FlowDriverState.create_sameAsks _ _).answered)

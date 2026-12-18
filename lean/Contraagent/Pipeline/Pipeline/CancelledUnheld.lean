@@ -137,11 +137,11 @@ theorem Reachable.cancelled_unheld {cfg : PipelineConfig} {began : PipelineState
     (h : Reachable cfg began ids s) : CancelledUnheld s.queue := by
   induction h with
   | start => intro _ _ mem; cases mem
-  | @called _ _ s env call decl unit asked after node reached made _ ih =>
+  | @called _ _ s env call decl unit asked after params node reached made _ ih =>
     rw [taskCall_called made]
-    exact CancelledUnheld.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih
+    exact CancelledUnheld.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) ih
       reached.components.queue env _ _
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]
     exact ih
   | createTop env reached ih => exact ih.drive reached.components.queue env _ _

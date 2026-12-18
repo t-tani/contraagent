@@ -69,12 +69,12 @@ theorem pinned_drive {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineSta
   exact pinned_cancelEach env _ _ (pinned_withQueue env _ (h.holds (QueueState.Holds.extend _ _ _)))
 
 theorem pinned_taskCall {cfg : PipelineConfig} (env : PipelineEnv) {s : PipelineState} (h : s.queue.Pinned)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    (s.taskCall cfg env call decl unit asked after).queue.Pinned := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    (s.taskCall cfg env call decl unit asked after params).queue.Pinned := by
   unfold taskCall
   split
   · exact h
-  · exact pinned_drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env h _ _
+  · exact pinned_drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) env h _ _
 
 /-- In every state a run reaches, of every queued or running task that started an attempt, every
 start the queue's log tells of with its id carries its fingerprint. -/
@@ -82,8 +82,8 @@ theorem Reachable.pinned {cfg : PipelineConfig} {began : PipelineState} {ids : L
     {s : PipelineState} (h : Reachable cfg began ids s) : s.queue.Pinned := by
   induction h with
   | start => exact QueueState.pinned_empty
-  | called env call decl unit asked after _ _ _ _ ih => exact pinned_taskCall env ih call decl unit asked after
-  | refused env call decl unit asked after _ _ _ ih => exact pinned_taskCall env ih call decl unit asked after
+  | called env call decl unit asked after params _ _ _ _ ih => exact pinned_taskCall env ih call decl unit asked after params
+  | refused env call decl unit asked after params _ _ _ ih => exact pinned_taskCall env ih call decl unit asked after params
   | @pass _ _ s env reached ih =>
     exact pinned_withQueue env s (ih.pass (queueEnv_accepted s env) reached.starts
       reached.components.queue.idsOnce cfg.queue env.now)
@@ -305,12 +305,12 @@ theorem BegunKept.drive {cfg : PipelineConfig} {s : PipelineState} (h : BegunKep
     ((h.same (t := s.withDriver cfg env driver) rfl rfl rfl rfl rfl).withQueue env (extend_suffix _ _ _))
 
 theorem BegunKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    BegunKept cfg (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    BegunKept cfg (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl rfl rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl rfl rfl rfl).drive
       env _ _
 
 /-- In every state a run reaches, of each key whose life of emitted rows began in the current
@@ -322,10 +322,10 @@ theorem Reachable.begunOk {cfg : PipelineConfig} {began : PipelineState} {ids : 
     fun reached ok => ⟨ok, reached.carriedKept⟩
   induction h with
   | start => intro key noted; simp [initial] at noted
-  | called env call decl unit asked after _ reached _ _ ih =>
-    exact ((kept reached ih).taskCall env call decl unit asked after).1
-  | refused env call decl unit asked after _ reached _ ih =>
-    exact ((kept reached ih).taskCall env call decl unit asked after).1
+  | called env call decl unit asked after params _ reached _ _ ih =>
+    exact ((kept reached ih).taskCall env call decl unit asked after params).1
+  | refused env call decl unit asked after params _ reached _ ih =>
+    exact ((kept reached ih).taskCall env call decl unit asked after params).1
   | @pass _ _ s env reached ih =>
     exact ((kept reached ih).withQueue env (pass_suffix _ _ _ _)).1
   | @done _ _ s env id outcome waitS reached _ _ _ _ _ _ ih =>
@@ -654,17 +654,17 @@ theorem Reachable.journalLives {cfg : PipelineConfig} {began : PipelineState} {i
     all h
   induction h with
   | start => intro _ _ start; exact start
-  | @called _ ids s env call decl unit asked after _ reached made _ ih =>
+  | @called _ ids s env call decl unit asked after params _ reached made _ ih =>
     intro whole here start
     have tail : (ids.map (·.id)).Nodup := by
       simp only [List.map_cons, List.nodup_cons] at here
       exact here.2
     have fitting := reached.fitting tail
     rw [taskCall_called made] at whole ⊢
-    exact ((ih reached tail start).same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).drive
+    exact ((ih reached tail start).same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl).drive
       ⟨fitting.queue, fitting.pinned, fitting.starts, fitting.begun.same rfl rfl rfl rfl rfl, fitting.final,
         fitting.keyed⟩ env _ _ (whole.logOk here).keyed
-  | refused env call decl unit asked after _ reached refused ih =>
+  | refused env call decl unit asked after params _ reached refused ih =>
     intro _ here start
     rw [taskCall_refused refused]
     exact (ih reached here start).same rfl rfl

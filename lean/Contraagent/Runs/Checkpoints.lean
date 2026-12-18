@@ -16,7 +16,7 @@ its own. The log is never rewritten: a resume reads it as the runs before it lef
 resumes from another begins with a copy of it.
 
 A call of `checkpoint` finds the value recorded first of its name and its fingerprint (`find`) and
-returns it from the record (`reused`), and `fn` is not called. With none found, it calls `fn`. When
+returns it from the record (`fromRecord`), and `fn` is not called. With none found, it calls `fn`. When
 `fn` raises, nothing is recorded and the exception reaches the task's function: a later run calls
 `fn` again. When `fn` returns a value, `checkpoint` keeps it under the lock of the run's checkpoints
 (`keep`), where a value of the name that another thread of the task recorded while `fn` ran comes
@@ -63,13 +63,13 @@ structure CheckpointCall where
   deriving DecidableEq, Repr
 
 /-- What a call of `checkpoint` leaves: the log's rows, what the task's function gets, whether `fn`
-was called, and whether the value came from the record (`reused`): a row the call found, not one it
+was called, and whether the value came from the record (`fromRecord`): a row the call found, not one it
 appended. -/
 structure CheckpointDone where
   rows : List CheckpointRow
   answer : CheckpointAnswer
   called : Bool
-  reused : Bool
+  fromRecord : Bool
   deriving DecidableEq, Repr
 
 namespace Checkpoints
@@ -98,14 +98,14 @@ def keep (rows : List CheckpointRow) (name fingerprint value : String) (attempt 
 /-- A call of `checkpoint` on a log that holds `rows` (`checkpoint`). -/
 def checkpoint (rows : List CheckpointRow) (c : CheckpointCall) : CheckpointDone :=
   match find rows c.name c.fingerprint with
-  | some value => { rows := rows, answer := .value value, called := false, reused := true }
+  | some value => { rows := rows, answer := .value value, called := false, fromRecord := true }
   | none =>
     match c.called with
-    | .raised => { rows := rows ++ c.between, answer := .raised, called := true, reused := false }
+    | .raised => { rows := rows ++ c.between, answer := .raised, called := true, fromRecord := false }
     | .value value =>
       let (after, answer) := keep (rows ++ c.between) c.name c.fingerprint value c.attempt c.written
       { rows := after, answer := answer, called := true,
-        reused := (find (rows ++ c.between) c.name c.fingerprint).isSome }
+        fromRecord := (find (rows ++ c.between) c.name c.fingerprint).isSome }
 
 /-- The rows after the calls `calls`, one after another, on a log that held `rows`: what every later
 run of the task, in this invocation, a resume or a run that resumes from the run, leaves. -/

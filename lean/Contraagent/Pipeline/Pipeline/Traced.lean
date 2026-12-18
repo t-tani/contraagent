@@ -143,12 +143,12 @@ theorem TracedKept.drive {cfg : PipelineConfig} {s : PipelineState} (h : TracedK
     ((h.same (t := s.withDriver cfg env driver) rfl rfl rfl rfl).withQueue env _)
 
 theorem TracedKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : TracedKept cfg s) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    TracedKept cfg (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    TracedKept cfg (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl rfl rfl).drive
       env _ _
 
 theorem TracedKept.notify {cfg : PipelineConfig} {s : PipelineState} (h : TracedKept cfg s) (key : Key)
@@ -198,8 +198,8 @@ theorem Reachable.tracedKept {cfg : PipelineConfig} {began : PipelineState} {ids
     have empty : (PipelineState.initial cfg).emittedOf cfg key = [] := rfl
     rw [empty] at mem
     cases mem
-  | called env call decl unit asked after _ _ _ _ ih => exact ih.taskCall env call decl unit asked after
-  | refused env call decl unit asked after _ _ _ ih => exact ih.taskCall env call decl unit asked after
+  | called env call decl unit asked after params _ _ _ _ ih => exact ih.taskCall env call decl unit asked after params
+  | refused env call decl unit asked after params _ _ _ ih => exact ih.taskCall env call decl unit asked after params
   | createTop env _ ih => exact ih.drive env _ _
   | create env _ _ _ ih => exact ih.drive env _ _
   | wait env _ _ _ _ ih => exact ih.drive env _ _

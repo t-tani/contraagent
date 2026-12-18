@@ -3,7 +3,7 @@ import Contraagent.Dispatch.Queue.Given
 import Contraagent.Dispatch.Queue.Ids
 import Contraagent.Dispatch.Queue.After
 import Contraagent.Dispatch.Flow.Results
-import Contraagent.Pipeline.Graph.Nodes
+import Contraagent.Pipeline.Graph.Keyed
 
 /-!
 # Each key's result reaches the driver once in an invocation
@@ -50,41 +50,98 @@ variable {cause : CancelCause}
 namespace PipelineState
 
 theorem graphCall_ok {s : PipelineState} {call : Option FlowCallPath} {decl : Declaration} {unit : String}
-    {asked : Option Key} {after : List Key} {node : GraphNode} (made : (s.graphCall call decl unit asked after).2 = .ok node) :
-    (s.graphCall call decl unit asked after).1.nodes = s.graph.nodes ++ [node] := by
-  have nodes := addTask_nodes s.graph decl unit asked after (callIdOf call)
-  unfold graphCall at made ⊢
-  rw [made] at nodes
-  exact nodes
+    {asked : Option Key} {after : List Key} {params : String} {node : GraphNode}
+    (made : s.Creates call decl unit asked after params node) :
+    (s.graphCall call decl unit asked after params).1.nodes = s.graph.nodes ++ [node] := by
+  rcases addCall_ok made.1 with ⟨_, held⟩ | ⟨_, nodes⟩
+  · exact absurd (List.mem_map_of_mem (f := (·.key)) held) made.2
+  · exact nodes
 
 theorem graphCall_error {s : PipelineState} {call : Option FlowCallPath} {decl : Declaration} {unit : String}
-    {asked : Option Key} {after : List Key} {why : GraphRefusal}
-    (refused : (s.graphCall call decl unit asked after).2 = .error why) :
-    (s.graphCall call decl unit asked after).1.nodes = s.graph.nodes := by
-  have nodes := addTask_nodes s.graph decl unit asked after (callIdOf call)
-  unfold graphCall at refused ⊢
-  rw [refused, List.append_nil] at nodes
-  exact nodes
+    {asked : Option Key} {after : List Key} {params : String} {why : GraphRefusal}
+    (refused : (s.graphCall call decl unit asked after params).2 = .error why) :
+    (s.graphCall call decl unit asked after params).1.nodes = s.graph.nodes :=
+  addCall_error refused
 
-/-- What a task call does, when the graph takes it. -/
+/-- A task call creates the task `node` exactly when the graph takes it with a task it did not hold. -/
+theorem createdBy_eq {s : PipelineState} {call : Option FlowCallPath} {decl : Declaration} {unit : String}
+    {asked : Option Key} {after : List Key} {params : String} {node : GraphNode} :
+    s.createdBy call decl unit asked after params = some node ↔ s.Creates call decl unit asked after params node := by
+  unfold createdBy Creates
+  constructor
+  · intro made
+    split at made
+    · rename_i found answer
+      split at made
+      · cases made
+      · rename_i fresh
+        cases made
+        refine ⟨answer, fun mem => fresh ?_⟩
+        obtain ⟨old, oldMem, eq⟩ := List.mem_map.mp mem
+        exact List.any_eq_true.mpr ⟨old, oldMem, by simp [eq]⟩
+    · cases made
+  · intro ⟨answer, fresh⟩
+    rw [answer]
+    have notHeld : s.graph.nodes.any (·.key == node.key) = false := by
+      cases h : s.graph.nodes.any (·.key == node.key) with
+      | false => rfl
+      | true =>
+        obtain ⟨old, mem, eq⟩ := List.any_eq_true.mp h
+        exact absurd (List.mem_map.mpr ⟨old, mem, by simpa using eq⟩) fresh
+    simp only [notHeld, Bool.false_eq_true, ↓reduceIte]
+
+/-- A task call creates no task when the graph refuses it. -/
+theorem createdBy_error {s : PipelineState} {call : Option FlowCallPath} {decl : Declaration} {unit : String}
+    {asked : Option Key} {after : List Key} {params : String} {why : GraphRefusal}
+    (refused : (s.graphCall call decl unit asked after params).2 = .error why) :
+    s.createdBy call decl unit asked after params = none := by
+  unfold createdBy
+  rw [refused]
+
+/-- A task call creates no task when the graph gives a task it holds. -/
+theorem createdBy_found {s : PipelineState} {call : Option FlowCallPath} {decl : Declaration} {unit : String}
+    {asked : Option Key} {after : List Key} {params : String} {node : GraphNode}
+    (found : (s.graphCall call decl unit asked after params).2 = .ok node) (held : node.key ∈ s.graph.nodes.map (·.key)) :
+    s.createdBy call decl unit asked after params = none := by
+  have holds : s.graph.nodes.any (·.key == node.key) = true := by
+    obtain ⟨old, mem, eq⟩ := List.mem_map.mp held
+    exact List.any_eq_true.mpr ⟨old, mem, by simp [eq]⟩
+  unfold createdBy
+  rw [found]
+  simp only [holds, ↓reduceIte]
+
+/-- What a task call does, when the graph takes it with a task it creates. -/
 theorem taskCall_called {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {call : Option FlowCallPath}
-    {decl : Declaration} {unit : String} {asked : Option Key} {after : List Key}
-    {node : GraphNode} (made : (s.graphCall call decl unit asked after).2 = .ok node) :
-    s.taskCall cfg env call decl unit asked after
+    {decl : Declaration} {unit : String} {asked : Option Key} {after : List Key} {params : String}
+    {node : GraphNode} (made : s.Creates call decl unit asked after params node) :
+    s.taskCall cfg env call decl unit asked after params
       = PipelineState.drive cfg env
-          { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }
+          { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }
           (s.driver.add call node.key env.task.cancelUnawaited) [env.task] := by
   unfold taskCall
-  rw [made]
+  rw [createdBy_eq.mpr made]
 
 /-- What a task call does, when the graph refuses it. -/
 theorem taskCall_refused {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {call : Option FlowCallPath}
-    {decl : Declaration} {unit : String} {asked : Option Key} {after : List Key}
-    {why : GraphRefusal} (refused : (s.graphCall call decl unit asked after).2 = .error why) :
-    s.taskCall cfg env call decl unit asked after
-      = { s with graph := (s.graphCall call decl unit asked after).1 } := by
+    {decl : Declaration} {unit : String} {asked : Option Key} {after : List Key} {params : String}
+    {why : GraphRefusal} (refused : (s.graphCall call decl unit asked after params).2 = .error why) :
+    s.taskCall cfg env call decl unit asked after params
+      = { s with graph := (s.graphCall call decl unit asked after params).1 } := by
   unfold taskCall
-  rw [refused]
+  rw [createdBy_error refused]
+
+/-- A task call that gives a task the graph holds changes nothing: the call names the key of that
+task in its options, and flow code gets its `Pending` again (`addCall_found`). -/
+theorem taskCall_found {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {call : Option FlowCallPath}
+    {decl : Declaration} {unit : String} {asked : Option Key} {after : List Key} {params : String}
+    {node : GraphNode} (found : (s.graphCall call decl unit asked after params).2 = .ok node)
+    (held : node.key ∈ s.graph.nodes.map (·.key)) :
+    s.taskCall cfg env call decl unit asked after params = s := by
+  have same : (s.graphCall call decl unit asked after params).1 = s.graph := addCall_found found held
+  unfold taskCall
+  rw [createdBy_found found held]
+  dsimp only
+  rw [same]
 
 /-! ## What leaves the graph as it was -/
 
@@ -211,17 +268,17 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     (PipelineState.drawn ids).map (·.2) = (s.graph.nodes.map (·.key)).reverse := by
   induction h with
   | start => rfl
-  | @called _ _ s env call decl unit asked after node _ made decided ih =>
+  | @called _ _ s env call decl unit asked after params node _ made decided ih =>
     rw [taskCall_called made, drive_graph]
     show (PipelineState.drawn (env.task :: _)).map (·.2)
-      = ((s.graphCall call decl unit asked after).1.nodes.map (·.key)).reverse
+      = ((s.graphCall call decl unit asked after params).1.nodes.map (·.key)).reverse
     rw [graphCall_ok made]
     have key : env.task.key = node.key := congrArg Task.key decided
     simp only [PipelineState.drawn, List.map_map] at ih ⊢
     simp [← ih, key]
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]
-    show _ = ((s.graphCall call decl unit asked after).1.nodes.map (·.key)).reverse
+    show _ = ((s.graphCall call decl unit asked after params).1.nodes.map (·.key)).reverse
     rw [graphCall_error refused, ih]
   | createTop _ _ ih => rw [drive_graph]; exact ih
   | create _ _ _ _ ih => rw [drive_graph]; exact ih
@@ -811,10 +868,10 @@ queue knows no task of its id, as `uuid4` made it, and holds none of its key, wh
 once; before the attach the driver holds it for the queue. -/
 theorem Wired.taskCall {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (parts : Components cfg s) (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration)
-    (unit : String) (asked : Option Key) (after : List Key) {node : GraphNode}
-    (made : (s.graphCall call decl unit asked after).2 = .ok node) (decided : env.task.graphPart = node.task env.task.id)
+    (unit : String) (asked : Option Key) (after : List Key) (params : String) {node : GraphNode}
+    (made : s.Creates call decl unit asked after params node) (decided : env.task.graphPart = node.task env.task.id)
     (apart : ((env.task :: ids).map (·.id)).Nodup) :
-    Wired (env.task :: ids) (s.taskCall cfg env call decl unit asked after) := by
+    Wired (env.task :: ids) (s.taskCall cfg env call decl unit asked after params) := by
   rw [taskCall_called made]
   have nodes := graphCall_ok made
   have key : env.task.key = node.key := by
@@ -827,7 +884,7 @@ theorem Wired.taskCall {cfg : PipelineConfig} {ids : List Task} {s : PipelineSta
   have loose := FlowDriverState.add_unattached s.driver call node.key env.task.cancelUnawaited
   have sends := FlowDriverState.add_sent s.driver call node.key env.task.cancelUnawaited
   have once := (reached.add call node.key env.task.cancelUnawaited).sent_once
-  generalize (s.graphCall call decl unit asked after).1 = graph at nodes ⊢
+  generalize (s.graphCall call decl unit asked after params).1 = graph at nodes ⊢
   generalize s.driver.add call node.key env.task.cancelUnawaited = driver at frame grows queuedAdd loose sends once ⊢
   have drawn : ∀ entry ∈ ids, entry ∈ env.task :: ids := fun _ mem => List.mem_cons_of_mem _ mem
   have more : ∀ old ∈ s.graph.nodes, old ∈ graph.nodes := fun old mem => by
@@ -1079,9 +1136,9 @@ theorem Wired.attach {cfg : PipelineConfig} {ids : List Task} {s : PipelineState
 /-- A task call the graph refuses changes the graph's record only. -/
 theorem Wired.refused {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} (h : Wired ids s)
     (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key)
-    (after : List Key) {why : GraphRefusal}
-    (refused : (s.graphCall call decl unit asked after).2 = .error why) :
-    Wired ids (s.taskCall cfg env call decl unit asked after) := by
+    (after : List Key) (params : String) {why : GraphRefusal}
+    (refused : (s.graphCall call decl unit asked after params).2 = .error why) :
+    Wired ids (s.taskCall cfg env call decl unit asked after params) := by
   rw [taskCall_refused refused]
   have nodes := graphCall_error refused
   refine ⟨h.unattached, ?_, h.queued, h.results, h.own, ?_, ?_, h.made, ?_, h.started⟩
@@ -1091,11 +1148,11 @@ theorem Wired.refused {cfg : PipelineConfig} {ids : List Task} {s : PipelineStat
     rw [nodes] at mem
     exact h.held node mem
   · intro key mem
-    show key ∈ (s.graphCall call decl unit asked after).1.nodes.map (·.key)
+    show key ∈ (s.graphCall call decl unit asked after params).1.nodes.map (·.key)
     rw [nodes]
     exact h.known key mem
   · intro task mem
-    show ∃ node ∈ (s.graphCall call decl unit asked after).1.nodes, _
+    show ∃ node ∈ (s.graphCall call decl unit asked after params).1.nodes, _
     rw [nodes]
     exact h.graphed task mem
 
@@ -1153,13 +1210,13 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   revert apart
   induction h with
   | start => intro _; exact wired_fresh _ rfl rfl rfl rfl rfl
-  | @called _ ids s env call decl unit asked after node reached made decided ih =>
+  | @called _ ids s env call decl unit asked after params node reached made decided ih =>
     intro apart
     have old := ih (List.nodup_cons.mp (by simpa using apart) |>.2)
-    exact old.taskCall reached.components env call decl unit asked after made decided apart
-  | refused env call decl unit asked after why _ refused ih =>
+    exact old.taskCall reached.components env call decl unit asked after params made decided apart
+  | refused env call decl unit asked after params why _ refused ih =>
     intro apart
-    exact (ih apart).refused env call decl unit asked after refused
+    exact (ih apart).refused env call decl unit asked after params refused
   | @createTop _ _ s env _ ih =>
     intro apart
     exact (ih apart).driveSame env (FlowDriverState.create_sent _ _) (FlowDriverState.create_queuedKeys _ _) (FlowDriverState.create_grows _ _)

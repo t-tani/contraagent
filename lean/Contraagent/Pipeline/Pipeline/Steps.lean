@@ -60,10 +60,12 @@ task starts (`cancel_final`), a cancel of flow code's holds in the next invocati
 the deadline flow code makes with no seconds (`run_deadline_step`), it counts from the start that
 `deadline_from` chooses, as the `start` and the `resume` steps name them (`deadline_counts_from`),
 every `started` step comes after
-the `call` of its task (`called_before_started`), within one invocation, once flow code got a
+the `call` of its task (`called_before_started`), a key of a task call's options names one task: a
+later call with the key and the same params finds the task and changes nothing (`key_one_task`),
+within one invocation, once flow code got a
 result of a key, it gets no other (`result_once`), and once a `checkpoint` step gave a value, every
 later `checkpoint` step of the same task, name and fingerprint gives it from the record
-(`checkpoint_reused`), and one that raised recorded nothing (`checkpoint_raised`); these two come from
+(`checkpoint_from_record`), and one that raised recorded nothing (`checkpoint_raised`); these two come from
 `Runs/Checkpoints/Found.lean`, through every step being answered as the checkpoints decide
 (`Observed.answered`). `Order.lean` adds the order of the `finished` of
 the attempt whose result flow code gets and the `give` of that result (`finished_before_give`).
@@ -94,9 +96,10 @@ and of a Python task's checkpoints (`RunStep` of `contraagent.testing`, by its `
   keys whose attempt the end of the invocation before cut, which it runs again (`unfinished`); the
   starts it writes, which keep the run's first start and its chain's, or, of a run that resumes from
   another, take that run's chain start (`starts`).
-- `call`: a task call of flow code in the flow call `flowCall` (`"0"` outside one): the task's key, or
-  the key its call options give when the graph refused it, its kind, its unit and the keys of the
-  tasks it comes after; `error`, why the graph refused it.
+- `call`: a task call of flow code in the flow call `flowCall` (`"0"` outside one): the task's key, of
+  the task it created or of the task of its key it gave, or the key its call options give when the
+  graph refused it, its kind, its unit and the keys of the tasks it comes after; `error`, why the graph
+  refused it.
 - `notify`: a notice of flow code to the task of `key`, its text and its id; or an answer of flow code
   to the task's question `question`, its text the answer.
 - `cancel`: a cancel of flow code of the task of `key` for `reason`, and whether it holds: the run
@@ -107,7 +110,7 @@ and of a Python task's checkpoints (`RunStep` of `contraagent.testing`, by its `
   the run wrote its in-flight marker.
 - `checkpoint`: a Python task's function, in the attempt `attempt` of the task of `key` with the
   fingerprint `fingerprint`, calls `contraagent.checkpoint` with the name `name`: what it got, a value
-  or an error (`answer`), whether the value came from the record (`reused`), and, of a kind that emits
+  or an error (`answer`), whether the value came from the record (`fromRecord`), and, of a kind that emits
   rows, how many rows the task's life held then (`emitted`).
 - `finished`: an attempt of the task of `key` finished with `stop`, `ok` or not: the run appended
   its journal row, written whole or not.
@@ -126,7 +129,7 @@ inductive RunStep where
   | deadline (flowCall : FlowCallId) (seconds : Option Duration) (time : Option Time)
   | started (key : Key) (attempt : Nat)
   | checkpoint (key : Key) (attempt : Nat) (name : String) (fingerprint : String) (answer : CheckpointAnswer)
-      (reused : Bool) (emitted : Option Nat)
+      (fromRecord : Bool) (emitted : Option Nat)
   | finished (key : Key) (attempt : Nat) (stop : Stop) (ok : Bool)
   | give (key : Key) (row : Option Nat) (question : Option Nat) (result : Option FlowResult)
   | arrival (flowCall : FlowCallId) (item : ArrivalItem)
@@ -188,10 +191,10 @@ theorem RunStep.checkpointRows_append (key : Key) (steps more : List RunStep) :
 attempt gives on the rows of the values the `checkpoint` steps of its task among `pre` gave
 (`checkpointRows`), whatever `fn` answers and whatever rows no step shows; every other run step is. -/
 def RunStep.Answered (pre : List RunStep) : RunStep → Prop
-  | .checkpoint key attempt name fingerprint answer reused _ =>
+  | .checkpoint key attempt name fingerprint answer fromRecord _ =>
     ∃ c : CheckpointCall, c.name = name ∧ c.fingerprint = fingerprint ∧ c.attempt = attempt
       ∧ (Checkpoints.checkpoint (RunStep.checkpointRows key pre) c).answer = answer
-      ∧ (Checkpoints.checkpoint (RunStep.checkpointRows key pre) c).reused = reused
+      ∧ (Checkpoints.checkpoint (RunStep.checkpointRows key pre) c).fromRecord = fromRecord
   | _ => True
 
 /-- Every run step among `steps` is answered after those before it (`Answered`). -/
@@ -241,9 +244,9 @@ theorem RunStep.AllAnswered.single {steps : List RunStep} {step : RunStep} (h : 
 /-- The value a `checkpoint` step gave is the one the values of the steps up to it, its own included,
 record first of its name and fingerprint. -/
 theorem RunStep.Answered.found {pre : List RunStep} {key : Key} {attempt : Nat} {name fingerprint value : String}
-    {reused : Bool} {emitted : Option Nat}
-    (h : (RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted).Answered pre) :
-    Checkpoints.find (RunStep.checkpointRows key (pre ++ [.checkpoint key attempt name fingerprint (.value value) reused emitted]))
+    {fromRecord : Bool} {emitted : Option Nat}
+    (h : (RunStep.checkpoint key attempt name fingerprint (.value value) fromRecord emitted).Answered pre) :
+    Checkpoints.find (RunStep.checkpointRows key (pre ++ [.checkpoint key attempt name fingerprint (.value value) fromRecord emitted]))
       name fingerprint = some value := by
   obtain ⟨c, rfl, rfl, rfl, answer, _⟩ := h
   rw [RunStep.checkpointRows_append]
@@ -259,13 +262,13 @@ theorem RunStep.Answered.found {pre : List RunStep} {key : Key} {attempt : Nat} 
 /-- Of steps that are all answered, the value a `checkpoint` step among them gave is the one their
 values record first of its task, name and fingerprint. -/
 theorem RunStep.AllAnswered.found {steps : List RunStep} (h : RunStep.AllAnswered steps) {key : Key} {attempt : Nat}
-    {name fingerprint value : String} {reused : Bool} {emitted : Option Nat}
-    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted ∈ steps) :
+    {name fingerprint value : String} {fromRecord : Bool} {emitted : Option Nat}
+    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) fromRecord emitted ∈ steps) :
     Checkpoints.find (RunStep.checkpointRows key steps) name fingerprint = some value := by
   obtain ⟨pre, post, is⟩ := List.append_of_mem gave
   have answered := h pre _ post is
-  rw [is, show pre ++ RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted :: post
-      = (pre ++ [.checkpoint key attempt name fingerprint (.value value) reused emitted]) ++ post by simp,
+  rw [is, show pre ++ RunStep.checkpoint key attempt name fingerprint (.value value) fromRecord emitted :: post
+      = (pre ++ [.checkpoint key attempt name fingerprint (.value value) fromRecord emitted]) ++ post by simp,
     RunStep.checkpointRows_append]
   exact Checkpoints.find_append_some answered.found _
 
@@ -455,11 +458,11 @@ def driveSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (d
 
 /-- The run steps the run makes as flow code calls a task (`taskCall`). -/
 def taskCallSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) : List RunStep :=
-  match (s.graphCall call decl unit asked after).2 with
-  | .error _ => []
-  | .ok node =>
-    ({ s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } : PipelineState).driveSteps
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) : List RunStep :=
+  match s.createdBy call decl unit asked after params with
+  | none => []
+  | some node =>
+    ({ s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } : PipelineState).driveSteps
       cfg env (s.driver.add call node.key env.task.cancelUnawaited) [env.task]
 
 /-- The run steps the run makes as flow code makes a deadline (`deadline`). -/
@@ -554,8 +557,8 @@ theorem driveSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : Pip
   · exact cancelEachSteps_ofQueue _ _ _ _ step later
 
 theorem taskCallSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    ∀ step ∈ s.taskCallSteps cfg env call decl unit asked after, step.ofQueue := by
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    ∀ step ∈ s.taskCallSteps cfg env call decl unit asked after params, step.ofQueue := by
   intro step mem
   unfold taskCallSteps at mem
   split at mem
@@ -662,14 +665,14 @@ theorem driveSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : Pip
   · exact cancelEachSteps_started cfg env _ _ later
 
 theorem taskCallSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) {k : Key} {attempt : Nat}
-    (mem : RunStep.started k attempt ∈ s.taskCallSteps cfg env call decl unit asked after) :
-    StartLogged (s.taskCall cfg env call decl unit asked after).queue.log k attempt := by
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) {k : Key} {attempt : Nat}
+    (mem : RunStep.started k attempt ∈ s.taskCallSteps cfg env call decl unit asked after params) :
+    StartLogged (s.taskCall cfg env call decl unit asked after params).queue.log k attempt := by
   unfold taskCallSteps at mem
   split at mem
   · exact absurd mem (by simp)
   · rename_i node made
-    rw [taskCall_called made]
+    rw [taskCall_called (createdBy_eq.mp made)]
     exact driveSteps_started _ _ _ _ _ mem
 
 theorem deadlineSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
@@ -698,9 +701,10 @@ theorem deadlineSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : 
 
 /-- One step of a run, from a point (the invocations before the current one, the state the current
 one began with and the tasks its task calls made, the state, and the run steps made) to the next:
-each step of `Reachable` of its name, with the run steps it makes appended, and the checkpoint a
-Python task makes as an attempt of it runs, which changes no state: the description of the
-checkpoints answers it (`Checkpoints.checkpoint`), on the rows of the values the `checkpoint` steps
+each step of `Reachable` of its name, with the run steps it makes appended; a task call that gives a
+task the graph holds, by the key of its options, which changes no state and makes its `call` step
+(`found`, `taskCall_found`); and the checkpoint a Python task makes as an attempt of it runs, which
+changes no state: the description of the checkpoints answers it (`Checkpoints.checkpoint`), on the rows of the values the `checkpoint` steps
 before it gave (`RunStep.checkpointRows`) and the rows no step shows, which the call finds as rows
 other threads appended (`between`): a row whose step a kill cut. Within a step, the run steps
 flow code's own step makes come first, and then those the run noted as it handled the queue's events
@@ -711,10 +715,12 @@ inductive ObservedStep (cfg : PipelineConfig) :
     List (PipelineState × List Task × PipelineState) → PipelineState → List Task → PipelineState → List RunStep →
       List (PipelineState × List Task × PipelineState) → PipelineState → List Task → PipelineState → List RunStep →
         Prop
-  | called {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (node : GraphNode) :
-      (s.graphCall call decl unit asked after).2 = .ok node → env.task.graphPart = node.task env.task.id → ObservedStep cfg done began ids s steps done began (env.task :: ids) (s.taskCall cfg env call decl unit asked after) (steps ++ [.call (callIdOf call) (some node.key) decl.kind unit after none] ++ (s.taskCallSteps cfg env call decl unit asked after))
-  | refused {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (why : GraphRefusal) :
-      (s.graphCall call decl unit asked after).2 = .error why → ObservedStep cfg done began ids s steps done began ids (s.taskCall cfg env call decl unit asked after) (steps ++ [.call (callIdOf call) asked decl.kind unit after (some why)] ++ (s.taskCallSteps cfg env call decl unit asked after))
+  | called {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) (node : GraphNode) :
+      s.Creates call decl unit asked after params node → env.task.graphPart = node.task env.task.id → ObservedStep cfg done began ids s steps done began (env.task :: ids) (s.taskCall cfg env call decl unit asked after params) (steps ++ [.call (callIdOf call) (some node.key) decl.kind unit after none] ++ (s.taskCallSteps cfg env call decl unit asked after params))
+  | refused {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) (why : GraphRefusal) :
+      (s.graphCall call decl unit asked after params).2 = .error why → ObservedStep cfg done began ids s steps done began ids (s.taskCall cfg env call decl unit asked after params) (steps ++ [.call (callIdOf call) asked decl.kind unit after (some why)] ++ (s.taskCallSteps cfg env call decl unit asked after params))
+  | found {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) (node : GraphNode) :
+      (s.graphCall call decl unit asked after params).2 = .ok node → node.key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids s (steps ++ [.call (callIdOf call) (some node.key) decl.kind unit after none])
   | createTop {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
       ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.create none).1) (steps ++ (s.driveSteps cfg env (s.driver.create none).1))
   | create {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (up : FlowCallPath) :
@@ -813,7 +819,7 @@ inductive ObservedStep (cfg : PipelineConfig) :
       (∃ e ∈ s.queue.running, e.task.key = key ∧ e.attempt = c.attempt) → s.unbegun cfg key = false →
       ObservedStep cfg done began ids s steps done began ids s (steps ++ [.checkpoint key c.attempt c.name c.fingerprint
         (Checkpoints.checkpoint (RunStep.checkpointRows key steps) c).answer
-        (Checkpoints.checkpoint (RunStep.checkpointRows key steps) c).reused (s.emittedHeld cfg key)])
+        (Checkpoints.checkpoint (RunStep.checkpointRows key steps) c).fromRecord (s.emittedHeld cfg key)])
 
 /-- The points a run reaches from a point, step by step (`ObservedStep`). -/
 inductive ObservedFrom (cfg : PipelineConfig) (done₀ : List (PipelineState × List Task × PipelineState))
@@ -858,8 +864,9 @@ theorem ObservedFrom.trans {done₁ : List (PipelineState × List Task × Pipeli
 theorem ObservedStep.reachable (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
     (h : Reachable cfg began ids s) : Reachable cfg began' ids' s' := by
   cases step with
-  | called env call decl unit asked after node p1 p2 => exact .called env call decl unit asked after node h p1 p2
-  | refused env call decl unit asked after why p1 => exact .refused env call decl unit asked after why h p1
+  | called env call decl unit asked after params node p1 p2 => exact .called env call decl unit asked after params node h p1 p2
+  | refused env call decl unit asked after params why p1 => exact .refused env call decl unit asked after params why h p1
+  | found => exact h
   | createTop env  => exact .createTop env h 
   | create env up p1 => exact .create env up h p1
   | wait env call key p1 => exact .wait env call key h p1
@@ -924,12 +931,12 @@ the way. -/
 theorem Reachable.observed (h : Reachable cfg began ids s) : ∃ done steps, Observed cfg done began ids s steps := by
   induction h with
   | start => exact ⟨_, _, 0, .refl⟩
-  | called env call decl unit asked after node _ p1 p2 ih =>
+  | called env call decl unit asked after params node _ p1 p2 ih =>
     obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.called env call decl unit asked after node p1 p2)⟩
-  | refused env call decl unit asked after why _ p1 ih =>
+    exact ⟨_, _, now, o.step (.called env call decl unit asked after params node p1 p2)⟩
+  | refused env call decl unit asked after params why _ p1 ih =>
     obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.refused env call decl unit asked after why p1)⟩
+    exact ⟨_, _, now, o.step (.refused env call decl unit asked after params why p1)⟩
   | createTop env _  ih =>
     obtain ⟨_, _, now, o⟩ := ih
     exact ⟨_, _, now, o.step (.createTop env )⟩
@@ -1266,8 +1273,8 @@ theorem ObservedStep.within_steps (step : ObservedStep cfg done began ids s step
   | attach => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | give => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (givenSteps_plain _) (fun _ _ m => givenSteps_result m) (fun _ _ m => by unfold FlowDriverState.givenSteps at m; repeat (first | (split at m) | simp at m)) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | nextArrival => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (arrivalSteps_plain _ _) (fun _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (fun _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | called env call decl unit asked after node made _ => exact ⟨by rw [taskCall_called made]; exact drive_log cfg env { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ m⟩
-  | refused env call decl unit asked after why refused => exact ⟨by rw [taskCall_refused refused]; exact List.suffix_refl _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ m⟩
+  | called env call decl unit asked after params node made _ => exact ⟨by rw [taskCall_called made]; exact drive_log cfg env { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ _ m⟩
+  | refused env call decl unit asked after params why refused => exact ⟨by rw [taskCall_refused refused]; exact List.suffix_refl _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ _ m⟩
   | pass => exact ⟨by rw [withQueue_log]; exact pass_suffix _ _ _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
   | done => exact ⟨by rw [withQueue_log]; exact done_suffix _ _ _ _ _ _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
   | giveUp => exact ⟨by rw [withQueue_log]; exact giveUp_suffix _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
@@ -1288,6 +1295,7 @@ theorem ObservedStep.within_steps (step : ObservedStep cfg done began ids s step
   | pollAsk key written _ _ => exact ⟨by rw [(pollAsk_step cfg s key written).shape]; exact List.suffix_refl _, _, rfl, appendedQ (questionsGiven_ofQueue _ _) fun _ _ m => by obtain ⟨_, _, no⟩ := questionsGiven_give _ _ _ m; cases no⟩
   | cancelTask env key reason _ => exact ⟨cancelTask_suffix cfg env s key reason, _, List.append_assoc _ _ _, appendedFirst (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (cancelTaskSteps_ofQueue _ _ _ _ _ _) fun _ _ m => cancelTaskSteps_started _ _ _ _ _ _ m⟩
   | deadline env call seconds => exact ⟨by rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact List.suffix_refl _ | exact drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp only [List.mem_singleton, RunStep.deadline.injEq] at m; obtain ⟨_, rfl, made⟩ := m; exact deadlineMade_none s cfg env call made.symm) (deadlineSteps_ofQueue _ _ _ _ _) fun _ _ m => deadlineSteps_started _ _ _ _ _ m⟩
+  | found => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
   | checkpoint => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
   | resume => exact absurd same (by simp)
 
@@ -1358,11 +1366,11 @@ theorem Observed.given_held (h : Observed cfg done began ids s steps) :
 theorem ObservedStep.cancels_grow (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
     (same : done' = done) (h : Reachable cfg began ids s) : s.cancelsOf cfg <+: s'.cancelsOf cfg := by
   cases step with
-  | called env call decl unit asked after node made _ =>
+  | called env call decl unit asked after params node made _ =>
     rw [taskCall_called made]
-    exact drive_grows (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env
+    exact drive_grows (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) env
       (h.cancelsOk.same rfl) _ _
-  | refused env call decl unit asked after why refused => rw [taskCall_refused refused]; exact grown_same (List.prefix_refl _) rfl
+  | refused env call decl unit asked after params why refused => rw [taskCall_refused refused]; exact grown_same (List.prefix_refl _) rfl
   | pass => exact grown_same (List.prefix_refl _) (withQueue_cancels cfg _ _ _)
   | done => exact grown_same (List.prefix_refl _) (withQueue_cancels cfg _ _ _)
   | giveUp => exact grown_same (List.prefix_refl _) (withQueue_cancels cfg _ _ _)
@@ -1387,6 +1395,7 @@ theorem ObservedStep.cancels_grow (step : ObservedStep cfg done began ids s step
     rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact List.prefix_refl _
     · exact drive_grows _ h.cancelsOk _ _
+  | found => exact List.prefix_refl _
   | checkpoint => exact List.prefix_refl _
   | resume => exact absurd same (by simp)
   | _ => exact drive_grows _ h.cancelsOk _ _
@@ -1451,12 +1460,13 @@ theorem ObservedStep.graph_kept (step : ObservedStep cfg done began ids s steps 
       ∨ ∃ c kind unit after node more, steps' = steps ++ RunStep.call c (some node.key) kind unit after none :: more
         ∧ s'.graph.nodes = s.graph.nodes ++ [node] := by
   cases step with
-  | called env call decl unit asked after node made _ =>
+  | called env call decl unit asked after params node made _ =>
     refine .inr ⟨_, _, _, _, node, _, List.append_assoc _ _ _, ?_⟩
     rw [taskCall_called made, drive_graph]
     exact graphCall_ok made
-  | refused env call decl unit asked after why refused =>
+  | refused env call decl unit asked after params why refused =>
     exact .inl (by rw [taskCall_refused refused]; exact graphCall_error refused)
+  | found => exact .inl rfl
   | pass => exact .inl (by rw [withQueue_graph])
   | done => exact .inl (by rw [withQueue_graph])
   | giveUp => exact .inl (by rw [withQueue_graph])
@@ -1621,8 +1631,9 @@ theorem ObservedStep.keeps_result (step : ObservedStep cfg done began ids s step
     (same : done' = done) (h : Reachable cfg began ids s) (apart : IdsApart ids) {key : Key} {r : FlowResult}
     (held : r ∈ s.driver.resultsOf key) : r ∈ s'.driver.resultsOf key := by
   cases step with
-  | called env call decl unit asked after node made _ => rw [taskCall_called made]; exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.add_frame _ call node.key env.task.cancelUnawaited).toSameRows held)
-  | refused env call decl unit asked after why refused => rw [taskCall_refused refused]; exact held
+  | called env call decl unit asked after params node made _ => rw [taskCall_called made]; exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.add_frame _ call node.key env.task.cancelUnawaited).toSameRows held)
+  | refused env call decl unit asked after params why refused => rw [taskCall_refused refused]; exact held
+  | found => exact held
   | createTop env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.create_frame _ none).toSameRows held)
   | create env up _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.create_frame _ _).toSameRows held)
   | wait env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.wait_frame _ call key).toSameRows held)
@@ -1765,8 +1776,9 @@ theorem ObservedStep.answered (step : ObservedStep cfg done began ids s steps do
       rw [List.append_nil]
       exact ⟨c, rfl, rfl, rfl, rfl, rfl⟩
     | cons first rest => simp at is
-  | called => exact (h.single fun _ => by exact True.intro).queued (taskCallSteps_ofQueue _ _ _ _ _ _ _ _)
-  | refused => exact (h.single fun _ => by exact True.intro).queued (taskCallSteps_ofQueue _ _ _ _ _ _ _ _)
+  | called => exact (h.single fun _ => by exact True.intro).queued (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _)
+  | refused => exact (h.single fun _ => by exact True.intro).queued (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _)
+  | found => exact h.single fun _ => True.intro
   | give => exact (h.plain (givenSteps_answered _)).queued (driveSteps_ofQueue _ _ _ _ _)
   | nextArrival => exact (h.plain (arrivalSteps_answered _ _)).queued (driveSteps_ofQueue _ _ _ _ _)
   | pass => exact h.queued (queueSteps_ofQueue _ _ _ _)
@@ -2043,17 +2055,48 @@ theorem result_once {run later : ObservedRun cfg} (within : run.Within later) (a
   later.reached.result_one apart.1 gets (PipelineState.ObservedFrom.keeps_result within.1 run.reached within.2 apart got)
 
 
+/-- A key names one task within an invocation (`addKeyed`, `Built.addKeyed_again`). Once the graph holds
+the task `node` that a task call created with the key `key` in its call options, a later call with the
+same key and the same declaration, unit, `after` and params (`GraphNode.sameCall`), from any flow call,
+finds it: the graph gives that task, the call creates none and changes nothing (`taskCall_found`), and
+the run steps on to a point of the same invocation with the same state and the same tasks made, and one
+more run step, a `call` of the key. So two such calls give one task, and one `call` step created it: a
+step adds a task to the graph only with its `call` (`ObservedStep.graph_kept`). -/
+theorem key_one_task (run : ObservedRun cfg) (env : PipelineEnv) {call : Option FlowCallPath} {decl : Declaration}
+    {unit key : String} {after : List Key} {params : String} {node : GraphNode} (keyed : key ≠ "")
+    (held : node ∈ run.now.graph.nodes) (named : node.key = key) (same : node.sameCall decl unit (some key) after params = true) :
+    run.now.graphCall call decl unit (some key) after params = (run.now.graph, .ok node)
+      ∧ run.now.taskCall cfg env call decl unit (some key) after params = run.now
+      ∧ ∃ again : ObservedRun cfg, run.Within again ∧ again.now = run.now ∧ again.ids = run.ids
+          ∧ again.steps = run.steps ++ [.call (callIdOf call) (some key) decl.kind unit after none] := by
+  have isKeyed : keyGiven (some key) = true := by simp [keyGiven, keyed]
+  have gives : run.now.graphCall call decl unit (some key) after params = (run.now.graph, .ok node) :=
+    addCall_again isKeyed held named run.reached.components.graph.keys_distinct same (callIdOf call)
+  have answer : (run.now.graphCall call decl unit (some key) after params).2 = .ok node := by rw [gives]
+  have holds : node.key ∈ run.now.graph.nodes.map (·.key) := List.mem_map_of_mem held
+  have step : PipelineState.ObservedStep cfg run.done run.began run.ids run.now run.steps run.done run.began run.ids run.now
+      (run.steps ++ [.call (callIdOf call) (some key) decl.kind unit after none]) := by
+    rw [← named]
+    exact .found call decl unit (some key) after params node answer holds
+  obtain ⟨now, o⟩ := run.observed
+  refine ⟨gives, PipelineState.taskCall_found answer holds, ⟨run.done, run.began, run.ids, run.now, _, now, o.step step⟩, ?_, rfl, rfl, rfl⟩
+  exact ⟨.step .refl step, rfl⟩
+
+/-- info: 'Contraagent.ObservedRun.key_one_task' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.key_one_task
+
 /-- A checkpoint's value is recorded once (`Checkpoints.checkpoint_returns_recorded`): once a `checkpoint`
 step of the task of `key` gave the value `value` of the name `name` for the fingerprint `fingerprint`,
 every later `checkpoint` step of the same key, name and fingerprint gives that value, from the record
-(`reused`), so its call did not do the work of `fn` again: in the same attempt, a fresh attempt, a
+(`fromRecord`), so its call did not do the work of `fn` again: in the same attempt, a fresh attempt, a
 resume that runs the task again, or a run that resumes from the run. -/
-theorem checkpoint_reused (run : ObservedRun cfg) {pre post : List RunStep} {key : Key} {attempt later : Nat}
-    {name fingerprint value : String} {reused : Bool} {emitted : Option Nat} {answer : CheckpointAnswer} {reused' : Bool}
+theorem checkpoint_from_record (run : ObservedRun cfg) {pre post : List RunStep} {key : Key} {attempt later : Nat}
+    {name fingerprint value : String} {fromRecord : Bool} {emitted : Option Nat} {answer : CheckpointAnswer} {fromRecord' : Bool}
     {emitted' : Option Nat}
-    (split_ : run.steps = pre ++ RunStep.checkpoint key later name fingerprint answer reused' emitted' :: post)
-    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted ∈ pre) :
-    answer = .value value ∧ reused' = true := by
+    (split_ : run.steps = pre ++ RunStep.checkpoint key later name fingerprint answer fromRecord' emitted' :: post)
+    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) fromRecord emitted ∈ pre) :
+    answer = .value value ∧ fromRecord' = true := by
   have all : RunStep.AllAnswered (pre ++ _ :: post) := split_ ▸ run.observed.answered
   have found := (RunStep.AllAnswered.prefix all).found gave
   obtain ⟨c, rfl, rfl, _, got, from_⟩ := all pre _ post rfl
@@ -2064,14 +2107,14 @@ theorem checkpoint_reused (run : ObservedRun cfg) {pre post : List RunStep} {key
 records nothing: its `checkpoint` step gave no value from the record, and the values the steps give
 to later calls are those of the other steps (`RunStep.checkpointRows`). -/
 theorem checkpoint_raised (run : ObservedRun cfg) {pre post : List RunStep} {key : Key} {attempt : Nat}
-    {name fingerprint : String} {reused : Bool} {emitted : Option Nat}
-    (split_ : run.steps = pre ++ RunStep.checkpoint key attempt name fingerprint .raised reused emitted :: post) :
-    reused = false ∧ RunStep.checkpointRows key run.steps = RunStep.checkpointRows key pre ++ RunStep.checkpointRows key post := by
+    {name fingerprint : String} {fromRecord : Bool} {emitted : Option Nat}
+    (split_ : run.steps = pre ++ RunStep.checkpoint key attempt name fingerprint .raised fromRecord emitted :: post) :
+    fromRecord = false ∧ RunStep.checkpointRows key run.steps = RunStep.checkpointRows key pre ++ RunStep.checkpointRows key post := by
   have all : RunStep.AllAnswered (pre ++ _ :: post) := split_ ▸ run.observed.answered
   obtain ⟨c, _, _, _, got, from_⟩ := all pre _ post rfl
-  refine ⟨from_ ▸ (Checkpoints.checkpoint_raised_unreused got), ?_⟩
-  rw [split_, show pre ++ RunStep.checkpoint key attempt name fingerprint .raised reused emitted :: post
-      = pre ++ ([.checkpoint key attempt name fingerprint .raised reused emitted] ++ post) by simp,
+  refine ⟨from_ ▸ (Checkpoints.checkpoint_raised_not_from_record got), ?_⟩
+  rw [split_, show pre ++ RunStep.checkpoint key attempt name fingerprint .raised fromRecord emitted :: post
+      = pre ++ ([.checkpoint key attempt name fingerprint .raised fromRecord emitted] ++ post) by simp,
     RunStep.checkpointRows_append, RunStep.checkpointRows_append]
   simp [RunStep.checkpointRows]
 
@@ -2121,9 +2164,9 @@ end ObservedRun
 #guard_msgs in
 #print axioms ObservedRun.result_once
 
-/-- info: 'Contraagent.ObservedRun.checkpoint_reused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.ObservedRun.checkpoint_from_record' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms ObservedRun.checkpoint_reused
+#print axioms ObservedRun.checkpoint_from_record
 
 /-- info: 'Contraagent.ObservedRun.checkpoint_raised' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

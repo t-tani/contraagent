@@ -124,8 +124,6 @@ class _CallOptions:
     cancel_unawaited: bool = False
     #: An agent task's working directory, as given (relative to the run's or absolute); None: the run's.
     cwd: str | None = None
-    #: A call with the key of a task the flow created gives that task, when it is the same call.
-    once: bool = False
 
     def given(
         self,
@@ -137,14 +135,11 @@ class _CallOptions:
         credential: str | None | Literal[_Keep.KEEP],
         cancel_unawaited: bool | Literal[_Keep.KEEP],
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
-        once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> _CallOptions:
         """These options with each one given (not `_Keep.KEEP`) replaced, checked; `where` names
         the call in an error."""
         if cancel_unawaited is not _Keep.KEEP and not isinstance(cancel_unawaited, bool):
             raise TypeError(f"{where}(...): cancel_unawaited must be True or False, not {cancel_unawaited!r}")
-        if once is not _Keep.KEEP and not isinstance(once, bool):
-            raise TypeError(f"{where}(...): once must be True or False, not {once!r}")
         return _CallOptions(
             key=self.key if key is _Keep.KEEP else _checked_key(where, key),
             after=self.after if after is _Keep.KEEP else _checked_after(where, after),
@@ -152,7 +147,6 @@ class _CallOptions:
             credential=self.credential if credential is _Keep.KEEP else _checked_credential(where, credential),
             cancel_unawaited=self.cancel_unawaited if cancel_unawaited is _Keep.KEEP else cancel_unawaited,
             cwd=self.cwd if cwd is _Keep.KEEP else _checked_cwd(where, cwd),
-            once=self.once if once is _Keep.KEEP else once,
         )
 
 
@@ -358,7 +352,6 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             credential=o.credential,
             cancel_unawaited=o.cancel_unawaited,
             cwd=o.cwd,
-            once=o.once,
         )
 
     def _called(self, args: tuple[Any, ...], keywords: dict[str, Any]) -> tuple[str, BaseModel | None]:
@@ -417,7 +410,6 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         credential: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
-        once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self:
         """This task with call options: calling what it returns is a task call of this task,
         its declaration the same (one kind, one digest), so `summarize.options(key="k")(unit)`
@@ -425,8 +417,12 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         (none at first); the task itself is not changed.
 
         `key`: the task's key in place of `<kind>-<unit>`; it names its output file in place of
-        the unit too (`{unit}` of `output_name`), so two keys on one unit write two files.
-        None clears it: the key is `<kind>-<unit>` again.
+        the unit too (`{unit}` of `output_name`), so two keys on one unit write two files. A key
+        names one task in an invocation: the first call with it creates the task under the key
+        itself, and a later call with it, from any flow call, gives that task's `Pending` when
+        it is the same call (the same declaration, unit, params and call options) and creates
+        no task, else raises `ValueError`, which names what differs. None clears it: the key is
+        `<kind>-<unit>` again, and the n-th task a flow call creates under it is `<kind>-<unit>~n`.
         `after`: tasks this one starts after, each a task call's `Pending` or a task's key,
         for an order with no output passed on. `priority`: breaks ties in the queue, higher
         first (`WorkQueue`). `credential` names a `[credentials.<name>]` this task runs as on
@@ -444,13 +440,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         absolute: the coding agent runs in it, and its call file's `cwd`, its validators'
         `cwd`, its `changes` patterns and the relative paths of its input files are of it; an
         input file is a file of it or of the run's `out/`. It must be a directory when the
-        task starts, or the task is refused (`invalid_input`); None clears it. `once`: True
-        creates the task of the call's key once: a call whose key names a task the flow
-        created already in this invocation, by any flow call, gives that task's `Pending`
-        when it is the same call (the same declaration, unit, params and call options), and
-        raises `ValueError` otherwise; with no such task, it creates the task under the key
-        itself, never `<key>~n`. False, the default: each call creates a task, the n-th under
-        one key `<key>~n`. None of them is part of the task's fingerprint but `key`."""
+        task starts, or the task is refused (`invalid_input`); None clears it. None of them is
+        part of the task's fingerprint but `key`."""
         made = self._options.given(
             f"{self.kind}.options",
             key=key,
@@ -459,7 +450,6 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             credential=credential,
             cancel_unawaited=cancel_unawaited,
             cwd=cwd,
-            once=once,
         )
         return _with_options(self, made)
 
@@ -1237,7 +1227,6 @@ class PythonTask[**P, Out]:
             after=o.after,
             priority=o.priority,
             cancel_unawaited=o.cancel_unawaited,
-            once=o.once,
         )
 
     def options(
@@ -1247,10 +1236,9 @@ class PythonTask[**P, Out]:
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
         cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
-        once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self:
-        """This task with call options, as `AgentTask.options`: `key`, `after`, `priority`,
-        `cancel_unawaited` and `once`. A Python task runs no coding agent, so it has no credential; it
+        """This task with call options, as `AgentTask.options`: `key`, `after`, `priority` and
+        `cancel_unawaited`. A Python task runs no coding agent, so it has no credential; it
         runs in this process, whose current directory every task shares, so it has no `cwd`:
         a function that works in a directory takes it as a parameter. A
         cancelled Python task that is running runs to its end, as a thread cannot be stopped;
@@ -1262,7 +1250,6 @@ class PythonTask[**P, Out]:
             priority=priority,
             credential=_Keep.KEEP,
             cancel_unawaited=cancel_unawaited,
-            once=once,
         )
         return _with_options(self, made)
 
@@ -1660,7 +1647,7 @@ def _type_name(t: type) -> str:
 #: The keywords a task call takes itself, so never a parameter of the task.
 #: The call options (`options`): a task call given one of them as a keyword that is no
 #: parameter of its task raises TypeError.
-CALL_OPTIONS = ("key", "after", "priority", "credential", "cancel_unawaited", "cwd", "once")
+CALL_OPTIONS = ("key", "after", "priority", "credential", "cancel_unawaited", "cwd")
 
 
 def declaration_of[T: AgentTask[Any, Any] | PythonTask[..., Any]](task: T) -> T:

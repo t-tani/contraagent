@@ -1,8 +1,8 @@
 """Call options (`AgentTask.options`, `PythonTask.options`) and cancellation: by default a task
 runs to its end whatever happens to the flow call that created it; one called with
 `.options(cancel_unawaited=True)` is cancelled (stop `cancelled`) once every flow call that
-created it or waited for it was closed. A call with `.options(once=True)` gives the task the
-flow created under its key for the same call."""
+created it or waited for it was closed. A call whose options give a key gives the task the flow
+created under that key for the same call."""
 
 import asyncio
 import errno
@@ -65,17 +65,18 @@ def test_options_returns_the_same_declaration_with_its_options(tmp_path):
     assert type(keyed) is type(probe) and keyed is not probe
     assert keyed.kind == probe.kind and keyed.digest() == probe.digest() and probe.differences(keyed) == []
     again = keyed.options(priority=5)  # what is not given keeps its value
+    assert again._options.key == "first"
 
     seen: list[tuple] = []
 
     def flow():
-        for task, unit in ((probe, "a"), (keyed, "b"), (again, "c")):
+        for task, unit in ((probe, "a"), (keyed, "b"), (again.options(key="second"), "c")):
             pending = task(unit)
             seen.append((pending.key, pending._node.priority, pending._node.cancel_unawaited, pending._node.spec is probe))
 
     report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow)
     assert report.ok, report.failed
-    assert seen == [("probe-a", 0.0, False, True), ("first", 2.0, True, True), ("first~2", 5.0, True, True)]
+    assert seen == [("probe-a", 0.0, False, True), ("first", 2.0, True, True), ("second", 5.0, True, True)]
 
 
 def test_the_graph_computes_the_digest_of_one_declaration_once(tmp_path, monkeypatch):
@@ -127,7 +128,7 @@ def test_options_of_a_python_task_keep_its_parameter_types_and_take_no_credentia
         ranked.options(credential="team")  # type: ignore[call-arg]
 
 
-@pytest.mark.parametrize("word", ["key", "after", "priority", "credential", "cancel_unawaited", "once"])
+@pytest.mark.parametrize("word", ["key", "after", "priority", "credential", "cancel_unawaited"])
 def test_a_call_option_given_to_the_call_names_options(word):
     with pytest.raises(TypeError, match=rf"{word}= is a call option.*probe\.options\({word}=\.\.\.\)"):
         probe("a", **{word: "x"})
@@ -141,7 +142,6 @@ def test_a_call_option_given_to_the_call_names_options(word):
         ({"after": "other"}, "probe.options(...): after takes a list of tasks"),
         ({"credential": " team"}, "probe.options(...): credential must name a [credentials.<name>]"),
         ({"cancel_unawaited": 1}, "probe.options(...): cancel_unawaited must be True or False"),
-        ({"once": "yes"}, "probe.options(...): once must be True or False"),
     ],
 )
 def test_options_are_checked_where_they_are_given(given, says):
@@ -150,55 +150,65 @@ def test_options_are_checked_where_they_are_given(given, says):
     assert says in str(caught.value)
 
 
-# --- once: the task of a key, created once --------------------------------------------------
+# --- a key names one task ----------------------------------------------------------------------
 
 
-def test_a_call_with_once_gives_the_task_of_its_key_again_for_the_same_call(tmp_path):
+def test_a_call_with_a_key_gives_the_task_of_its_key_again_for_the_same_call(tmp_path):
     """Two calls with one key and the same params, in one flow call and in another, give one
-    task: one `Pending`, one launch and one journal row; without `once` the second is `<key>~2`."""
+    task: one `Pending`, one launch and one journal row. Without a key, the second call of a flow
+    call is `<kind>-<unit>~2`."""
     agent = StubAgent({"probe": answered})
-    once = probe.options(key="order-1", once=True)
+    keyed = probe.options(key="order-1")
     seen: list = []
 
     async def again():
-        return once("q")
+        return keyed("q")
 
     async def flow():
-        first = once("q")
-        second = once("q")
+        first = keyed("q")
+        second = keyed("q")
         third = await asyncio.create_task(again())
-        seen.extend([first is second is third, first.key, probe.options(key="order-1")("q").key])
+        plain = [probe("p"), probe("p")]
+        seen.extend([first is second is third, first.key, [p.key for p in plain]])
         return (await first).text, (await third).text
 
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
-    assert report.value == ("q", "q") and seen == [True, "order-1", "order-1~2"]
+    assert report.value == ("q", "q") and seen == [True, "order-1", ["probe-p", "probe-p~2"]]
     assert [launch.key for launch in agent.launches].count("order-1") == 1
     assert [row["key"] for row in journal(report)].count("order-1") == 1
 
 
-def test_a_call_with_once_raises_when_the_task_of_its_key_was_called_otherwise(tmp_path):
+def test_a_call_with_a_key_raises_when_the_task_of_its_key_was_called_otherwise(tmp_path):
     raised: list[str] = []
 
     async def flow():
-        once = probe.options(key="order-1", once=True)
-        first = once("q")
-        for other in (lambda: once("r"), lambda: once.options(priority=2)("q"), lambda: once.options(after=["x"])("q")):
+        keyed = probe.options(key="order-1")
+        first = keyed("q")
+        plain = probe("p")
+        tries = (
+            lambda: keyed("r"),
+            lambda: keyed.options(priority=2)("q"),
+            lambda: keyed.options(after=["x"])("q"),
+            lambda: probe.options(key="probe-p")("p"),
+        )
+        for other in tries:
             try:
                 other()
             except ValueError as exc:
                 raised.append(str(exc))
-        return (await first).text
+        return (await first).text, (await plain).text
 
     report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow)
-    assert report.value == "q"
+    assert report.value == ("q", "p")
     assert [message.split(" than ")[0] for message in raised] == [
         "task key 'order-1' is called again with other unit",
         "task key 'order-1' is called again with other priority",
         "task key 'order-1' is called again with other after",
+        "task key 'probe-p' is called again with other key option",
     ]
 
 
-def test_calls_with_once_give_one_task_across_a_resume(tmp_path):
+def test_calls_with_a_key_give_one_task_across_a_resume(tmp_path):
     """The resume calls the key twice again: the task is skipped, launched by neither invocation
     again, and its journal holds the one attempt."""
     agent = StubAgent({"probe": answered})
@@ -208,21 +218,21 @@ def test_calls_with_once_give_one_task_across_a_resume(tmp_path):
         return start + n
 
     async def flow():
-        once = probe.options(key="order-1", once=True)
-        counted = tally.options(once=True)
-        values = [(await once("q")).text, (await once("q")).text, await counted(2), await counted(2, start=0)]
+        keyed = probe.options(key="order-1")
+        counted = tally.options(key="tally")
+        values = [(await keyed("q")).text, (await keyed("q")).text, await counted(2), await counted(2, start=0)]
         return values
 
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
     assert report.value == ["q", "q", 2, 2]
     again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
     assert again.value == report.value and [launch.key for launch in agent.launches] == ["order-1"]
-    assert [row["key"] for row in journal(again) if row.get("stop") != "skipped"] == ["order-1", "python:tally"]
+    assert [row["key"] for row in journal(again) if row.get("stop") != "skipped"] == ["order-1", "tally"]
 
 
 def test_the_orders_example_launches_each_order_once_although_the_plan_gives_one_again(tmp_path):
     """The tasks topic's orders: the plan gives `order-1` twice; the flow calls its work each
-    time, and the call with `once=True` gives the task of its key, so it launches once. The
+    time, and the call with the key of an order gives the task of its key, so it launches once. The
     resume gives the plan's rows again and launches nothing."""
     from contraagent.docs.examples.orders import flow
     from contraagent.testing import writes

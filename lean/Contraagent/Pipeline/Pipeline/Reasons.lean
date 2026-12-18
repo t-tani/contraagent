@@ -135,12 +135,12 @@ theorem CancelsOk.drive {cfg : PipelineConfig} {s : PipelineState} (h : CancelsO
   exact CancelsOk.cancelEach env _ _ ((h.same (t := s.withDriver cfg env driver) rfl).same (withQueue_cancels cfg env _ _))
 
 theorem CancelsOk.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : CancelsOk cfg s) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    CancelsOk cfg (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    CancelsOk cfg (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl).drive env _ _
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl).drive env _ _
 
 theorem poll_cancels {cfg : PipelineConfig} (s : PipelineState) (key : Key) : (s.poll cfg key).cancels = s.cancels := by
   unfold PipelineState.poll
@@ -167,8 +167,8 @@ theorem Reachable.cancelsOk {cfg : PipelineConfig} {began : PipelineState} {ids 
     (h : Reachable cfg began ids s) : CancelsOk cfg s := by
   induction h with
   | start => exact ⟨rfl, Nat.zero_le _, by simp [cancelsOf, cancelRows, Cancels.inForce, Cancels.kept, initial, Log.rows, Log.read]⟩
-  | called env call decl unit asked after _ _ _ _ ih => exact ih.taskCall env call decl unit asked after
-  | refused env call decl unit asked after _ _ _ ih => exact ih.taskCall env call decl unit asked after
+  | called env call decl unit asked after params _ _ _ _ ih => exact ih.taskCall env call decl unit asked after params
+  | refused env call decl unit asked after params _ _ _ ih => exact ih.taskCall env call decl unit asked after params
   | pass env _ ih => exact ih.same (withQueue_cancels cfg env _ _)
   | done env id outcome waitS _ _ _ _ _ _ _ ih => exact ih.same (withQueue_cancels cfg env _ _)
   | giveUp env _ ih => exact ih.same (withQueue_cancels cfg env _ _)
@@ -340,12 +340,12 @@ theorem sameRows_sub {s t : FlowDriverState} (same : FlowDriverState.SameRows s 
   rw [same.resultsOf key] at held; exact held
 
 theorem Reasons.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Reasons cfg s) (log : CancelsOk cfg s) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    Reasons cfg (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    Reasons cfg (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).drive (log.same rfl) env
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl).drive (log.same rfl) env
       (sameRows_sub (FlowDriverState.add_frame _ _ _ _).toSameRows) _
 
 theorem Reasons.asksStep {cfg : PipelineConfig} {s t : PipelineState} (h : Reasons cfg s) (step : AsksStep s t) :
@@ -362,11 +362,11 @@ theorem Reachable.reasons {cfg : PipelineConfig} {began : PipelineState} {ids : 
   revert apart
   induction h with
   | start => intro _ key r held; simp [FlowDriverState.resultsOf, initial] at held
-  | @called _ ids s env call decl unit asked after node reached made decided ih =>
+  | @called _ ids s env call decl unit asked after params node reached made decided ih =>
     intro apart
-    exact (ih (List.nodup_cons.mp (by simpa using apart) |>.2)).taskCall reached.cancelsOk env call decl unit asked after
-  | refused env call decl unit asked after _ reached _ ih =>
-    intro apart; exact (ih apart).taskCall reached.cancelsOk env call decl unit asked after
+    exact (ih (List.nodup_cons.mp (by simpa using apart) |>.2)).taskCall reached.cancelsOk env call decl unit asked after params
+  | refused env call decl unit asked after params _ reached _ ih =>
+    intro apart; exact (ih apart).taskCall reached.cancelsOk env call decl unit asked after params
   | createTop env reached ih =>
     intro apart; exact (ih apart).drive reached.cancelsOk env (sameRows_sub (FlowDriverState.create_frame _ _).toSameRows) _
   | create env up reached _ ih =>

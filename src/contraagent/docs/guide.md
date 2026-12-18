@@ -92,7 +92,8 @@ for another port).
   Per-task data belongs in params: the agent reads it from its call file.
   Nothing in a plugin names a run, a unit or a file path.
 - The same kind on the same unit from two flow calls needs `.options(key=...)`; within one
-  flow call the second is numbered (`<key>~2`).
+  flow call the second is numbered (`<kind>-<unit>~2`). A key given with `.options(key=...)`
+  names one task: a second call with it gives the first one's task.
 - A coroutine never awaited never runs: `await sub(u)`, or
   `asyncio.gather(sub(u), ...)` for flow calls of their own, not `sub(u)`.
   `contraagent check` reports a coroutine never awaited as an error, the run logs

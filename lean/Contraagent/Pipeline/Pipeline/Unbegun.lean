@@ -300,11 +300,11 @@ theorem UnrunAll.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Unr
 
 theorem UnrunAll.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
     (ended : s.LogsEnded) (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String)
-    (asked : Option Key) (after : List Key) : UnrunAll cfg began (s.taskCall cfg env call decl unit asked after) := by
+    (asked : Option Key) (after : List Key) (params : String) : UnrunAll cfg began (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl).drive
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl rfl).drive
       (ended.same rfl rfl) env _ _
 
 theorem poll_logs (cfg : PipelineConfig) (s : PipelineState) (key : Key) :
@@ -329,10 +329,10 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
     {s : PipelineState} (h : Reachable cfg began ids s) : UnrunAll cfg began s := by
   induction h with
   | start => exact UnrunAll.fresh cfg _
-  | called env call decl unit asked after _ reached _ _ ih =>
-    exact ih.taskCall reached.logsEnded env call decl unit asked after
-  | refused env call decl unit asked after _ reached _ ih =>
-    exact ih.taskCall reached.logsEnded env call decl unit asked after
+  | called env call decl unit asked after params _ reached _ _ ih =>
+    exact ih.taskCall reached.logsEnded env call decl unit asked after params
+  | refused env call decl unit asked after params _ reached _ ih =>
+    exact ih.taskCall reached.logsEnded env call decl unit asked after params
   | createTop env reached ih => exact ih.drive reached.logsEnded env _ _
   | create env _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | wait env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _

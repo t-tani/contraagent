@@ -481,12 +481,12 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
   induction h with
   | start => exact ⟨rfl, rfl, (fun _ mem => nomatch mem), (fun _ mem => nomatch mem), (fun _ mem => nomatch mem),
       List.nodup_nil, rfl⟩
-  | @called _ _ s env call decl unit asked after node _ made _ ih =>
+  | @called _ _ s env call decl unit asked after params node _ made _ ih =>
     rw [taskCall_called made]
-    exact (ih.frame (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made })
+    exact (ih.frame (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made })
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩).driveKeeps
       env (FlowDriverState.add_quiet s.driver call node.key env.task.cancelUnawaited).toKeeps [env.task]
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]
     exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | createTop env _ ih => exact ih.driveKeeps env (FlowDriverState.create_quiet _ _).toKeeps _
@@ -569,10 +569,10 @@ theorem Reachable.arrivals_began {cfg : PipelineConfig} {began : PipelineState} 
     {s : PipelineState} (h : Reachable cfg began ids s) : s.records = began.records ∧ s.replay = began.replay := by
   induction h with
   | start => exact ⟨rfl, rfl⟩
-  | @called _ _ s env call decl unit asked after node _ made _ ih =>
+  | @called _ _ s env call decl unit asked after params node _ made _ ih =>
     rw [taskCall_called made]
     exact ⟨(drive_arrivals cfg env _ _ _).records.trans ih.1, (drive_arrivals cfg env _ _ _).replay.trans ih.2⟩
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]; exact ih
   | pass env _ ih => exact ⟨(withQueue_arrivals cfg env _ _).records.trans ih.1, (withQueue_arrivals cfg env _ _).replay.trans ih.2⟩
   | done env _ _ _ _ _ _ _ _ _ _ ih =>
@@ -655,11 +655,11 @@ theorem Reachable.started_logged {cfg : PipelineConfig} {began : PipelineState} 
       ∀ key ∈ driver.startedKeys, startedOf s.queue.log key = true := fun ih eq key mem => ih key (eq ▸ mem)
   induction h with
   | start => intro _ mem; cases mem
-  | @called _ _ s env call decl unit asked after node _ made _ ih =>
+  | @called _ _ s env call decl unit asked after params node _ made _ ih =>
     rw [taskCall_called made]
-    exact started_drive env _ (same (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih
+    exact started_drive env _ (same (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) ih
       (FlowDriverState.add_startedKeys _ _ _ _))
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]; exact ih
   | createTop env _ ih => exact started_drive env _ (same ih (FlowDriverState.create_startedKeys _ _))
   | create env _ _ _ ih => exact started_drive env _ (same ih (FlowDriverState.create_startedKeys _ _))
@@ -1603,17 +1603,17 @@ theorem Reachable.outcomes_given {cfg : PipelineConfig} {began : PipelineState} 
     have none : (s.resume cfg env appending taken).notes = [] := rfl
     rw [none] at held
     cases held
-  | @called _ _ s env call decl unit asked after node reached made _ ih =>
+  | @called _ _ s env call decl unit asked after params node reached made _ ih =>
     rw [taskCall_called made]
     have w := reached.outcomeWaits.within
-    have graphed := Gives.quiet (cfg := cfg) (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) w
+    have graphed := Gives.quiet (cfg := cfg) (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) w
       (NotesStep.same rfl rfl).1 rfl rfl (List.prefix_refl _)
     exact (graphed.trans (Gives.driveKeeps env graphed.steps.within (reached.logsEnded.same rfl rfl)
       (FlowDriverState.add_quiet _ _ _ _).toKeeps _)).given (ih w)
-  | @refused _ _ s env call decl unit asked after why reached refused ih =>
+  | @refused _ _ s env call decl unit asked after params why reached refused ih =>
     rw [taskCall_refused refused]
     have w := reached.outcomeWaits.within
-    exact (Gives.quiet (cfg := cfg) (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) w
+    exact (Gives.quiet (cfg := cfg) (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) w
       (NotesStep.same rfl rfl).1 rfl rfl (List.prefix_refl _)).given (ih w)
   | createTop env reached ih =>
     exact (Gives.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.create_quiet _ _).toKeeps
@@ -1916,18 +1916,18 @@ theorem Reachable.outcomesSourced {cfg : PipelineConfig} {began : PipelineState}
   induction h with
   | start => intro a mem; cases mem
   | @resume _ _ s taken env appending _ _ _ _ => intro a mem; cases mem
-  | @called _ _ s env call decl unit asked after node reached made _ ih =>
+  | @called _ _ s env call decl unit asked after params node reached made _ ih =>
     rw [taskCall_called made]
     have w := reached.outcomeWaits.within
     have graphed : OutcomesSourced
-        { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } :=
+        { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } :=
       ih.kept (SourcesFrom.of_cores (fun _ => False) rfl) (fun _ no => no.elim) (NotesKept.refl cfg s)
-        (graphCall_keeps s call decl unit asked after)
+        (graphCall_keeps s call decl unit asked after params)
     exact graphed.driveKeeps env w (reached.logsEnded.same rfl rfl) (FlowDriverState.add_quiet _ _ _ _).toKeeps _
-  | @refused _ _ s env call decl unit asked after why reached refused ih =>
+  | @refused _ _ s env call decl unit asked after params why reached refused ih =>
     rw [taskCall_refused refused]
     exact ih.kept (SourcesFrom.of_cores (fun _ => False) rfl) (fun _ no => no.elim) (NotesKept.refl cfg s)
-      (graphCall_keeps s call decl unit asked after)
+      (graphCall_keeps s call decl unit asked after params)
   | createTop env reached ih =>
     exact ih.driveKeeps env reached.outcomeWaits.within reached.logsEnded (FlowDriverState.create_quiet _ _).toKeeps _
   | create env up reached _ ih =>

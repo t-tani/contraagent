@@ -422,10 +422,10 @@ theorem Reachable.starts {cfg : PipelineConfig} {began : PipelineState} {ids : L
     {s : PipelineState} (h : Reachable cfg began ids s) : s.QueueStarts cfg := by
   induction h with
   | start => exact QueueState.starts_empty ((initial cfg).Accepted cfg)
-  | @called _ _ s env call decl unit asked after node _ made _ ih =>
+  | @called _ _ s env call decl unit asked after params node _ made _ ih =>
     rw [taskCall_called made]
-    exact QueueStarts.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih env _ _
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+    exact QueueStarts.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) ih env _ _
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]
     exact ih
   | createTop env _ ih => exact ih.drive env _ _
@@ -1422,14 +1422,14 @@ theorem Reachable.rows {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
   revert apart
   induction h with
   | start => intro _; exact rowsOk_fresh _ _ rfl rfl ⟨fun _ => rfl, fun _ => rfl⟩
-  | @called _ ids s env call decl unit asked after node reached made decided ih =>
+  | @called _ ids s env call decl unit asked after params node reached made decided ih =>
     intro apart
     have old := ih reached (List.nodup_cons.mp (by simpa using apart) |>.2)
     have logOk := reachedRows.logOk apart
     rw [taskCall_called made] at logOk ⊢
-    exact RowsOk.drive cfg env _ ((old.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made })
+    exact RowsOk.drive cfg env _ ((old.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made })
       rfl rfl rfl rfl rfl).sameRows (FlowDriverState.add_frame _ _ _ _).toSameRows) logOk (List.suffix_refl _)
-  | @refused _ _ s env call decl unit asked after why reached refused ih =>
+  | @refused _ _ s env call decl unit asked after params why reached refused ih =>
     intro apart
     rw [taskCall_refused refused]
     exact (ih reached apart).same rfl rfl rfl rfl rfl

@@ -115,10 +115,10 @@ theorem Reachable.results_kept {cfg : PipelineConfig} {began : PipelineState} {i
     (h : Reachable cfg began ids s) : ResultsKept cfg.queue.retryOn s.queue.log := by
   induction h with
   | start => intro _ _ mem; cases mem
-  | @called _ _ s env call decl unit asked after node _ made _ ih =>
+  | @called _ _ s env call decl unit asked after params node _ made _ ih =>
     rw [taskCall_called made]
-    exact ResultsKept.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih env _ _
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+    exact ResultsKept.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) ih env _ _
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]
     exact ih
   | pass env _ ih => exact ih.arrived env (Arrived.pass _ _ _ _)

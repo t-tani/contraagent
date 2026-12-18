@@ -1,7 +1,7 @@
 import Contraagent.Pipeline.Pipeline.Outcomes
 import Contraagent.Pipeline.Pipeline.Unstarted
 import Contraagent.Pipeline.Pipeline.CancelCauses
-import Contraagent.Pipeline.Graph.Once
+import Contraagent.Pipeline.Graph.Keyed
 import Contraagent.Pipeline.Pipeline.Carry
 import Contraagent.Backends.Launch.Reported
 import Contraagent.Runs.Spend.Total
@@ -56,8 +56,6 @@ The promises:
   cancel of flow code's is in every later invocation, of the run and of each run that resumes from
   it (`cancel_flow_kept`), and one that a result a resume redoes led to in none
   (`cancel_redone_lifted`); and once the run stops, it records no cancel (`stopped_no_cancel`).
-- A task call with `once` creates the task of its key once: a second such call of the same call,
-  from any flow call, gives the task the first gave (`once_one_task`).
 - What an `Arrivals` gives flow code, the rows, the results, the questions, the deadlines and the
   outcomes of notices, is recorded in one order, and a resume that follows the record gives it in
   that order (`arrivals_recorded`): it can always take the record's next item, or waits for the
@@ -644,22 +642,6 @@ theorem stopped_no_cancel {cfg : PipelineConfig} {began : PipelineState} {ids : 
 /-- info: 'Contraagent.PipelineState.Promises.stopped_no_cancel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms stopped_no_cancel
-
-/-! ## A task call with `once` -/
-
-/-- A task call with `once` creates the task of its key once. In every state of an invocation, a call
-with `once` that the graph takes, and a second one of the same call from any flow call, give the same
-task, and the second leaves the graph as the first left it (`Built.addOnce_again`): the two calls make
-one task, which the queue is given once. -/
-theorem once_one_task {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) {decl : Declaration} {unit : String} {asked : Option Key} {after : List Key}
-    {call : FlowCallId} {params : String} {t : GraphState} {node : GraphNode}
-    (first : addOnce s.graph decl unit asked after call params = (t, .ok node)) (again : FlowCallId) :
-    addOnce t decl unit asked after again params = (t, .ok node) :=
-  h.components.graph.addOnce_again first again
-/-- info: 'Contraagent.PipelineState.Promises.once_one_task' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms once_one_task
 
 /-! ## One recorded order -/
 

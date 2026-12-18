@@ -278,11 +278,11 @@ theorem Reachable.cancels_grow {cfg : PipelineConfig} {began : PipelineState} {i
     (h : Reachable cfg began ids s) : began.cancelsOf cfg <+: s.cancelsOf cfg := by
   induction h with
   | start => exact List.prefix_refl _
-  | @called _ _ s env call decl unit asked after node reached made _ ih =>
+  | @called _ _ s env call decl unit asked after params node reached made _ ih =>
     rw [taskCall_called made]
-    exact ih.trans (drive_grows (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env
+    exact ih.trans (drive_grows (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) env
       (reached.cancelsOk.same rfl) _ _)
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]; exact grown_same ih rfl
   | pass env _ ih => exact grown_same ih (withQueue_cancels cfg env _ _)
   | done env _ _ _ _ _ _ _ _ _ _ ih => exact grown_same ih (withQueue_cancels cfg env _ _)
@@ -470,11 +470,11 @@ theorem Reachable.marked_recorded {cfg : PipelineConfig} {began : PipelineState}
     (h : Reachable cfg began ids s) : Marked cfg s := by
   induction h with
   | start => intro e mem; cases mem
-  | @called _ _ s env call decl unit asked after node reached made _ ih =>
+  | @called _ _ s env call decl unit asked after params node reached made _ ih =>
     rw [taskCall_called made]
-    exact Marked.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) ih
+    exact Marked.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) ih
       (reached.cancelsOk.same rfl) reached.components.queue env _ _
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]; exact ih.same rfl rfl
   | @pass _ _ s env reached ih =>
     exact ih.withQueue env (QueueState.Arrived.pass _ _ _ _).toMoved reached.components.queue.unmarked
@@ -584,13 +584,13 @@ theorem drive_stopped (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineSt
 
 /-- A task call after the run's stop appends no cancel row. -/
 theorem taskCall_stopped (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (stopping : s.stopping = true) :
-    (s.taskCall cfg env call decl unit asked after).cancels = s.cancels
-      ∧ (s.taskCall cfg env call decl unit asked after).stopping = true := by
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) (stopping : s.stopping = true) :
+    (s.taskCall cfg env call decl unit asked after params).cancels = s.cancels
+      ∧ (s.taskCall cfg env call decl unit asked after params).stopping = true := by
   unfold taskCall
   split
   · exact ⟨rfl, stopping⟩
-  · exact drive_stopped cfg env { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } _ _ stopping
+  · exact drive_stopped cfg env { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } _ _ stopping
 
 /-- `t` stops when `s` does, and holds the cancels log that the run's stop found as `s` does. -/
 def SameStop (s t : PipelineState) : Prop :=
@@ -646,12 +646,12 @@ theorem drive_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineS
   exact (withQueue_sameStop cfg env (s.withDriver cfg env driver) _).trans (cancelEach_sameStop cfg env _ _)
 
 theorem taskCall_sameStop (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    SameStop s (s.taskCall cfg env call decl unit asked after) := by
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    SameStop s (s.taskCall cfg env call decl unit asked after params) := by
   unfold taskCall
   split
   · exact ⟨rfl, rfl⟩
-  · exact drive_sameStop cfg env { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } _ _
+  · exact drive_sameStop cfg env { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } _ _
 
 /-- A step from `s` to `t` that keeps whether the run stops and the log its stop found, and that
 appends no cancel row while the run stops, keeps the cancels log as the stop found it. -/
@@ -671,12 +671,12 @@ theorem Reachable.stopped_cancels {cfg : PipelineConfig} {began : PipelineState}
   | start => intro stopping; cases stopping
   | stop _ _ => intro _; rfl
   | resume _ _ _ _ _ _ => intro stopping; cases stopping
-  | @called _ _ s env call decl unit asked after node _ _ _ ih =>
-    exact stopped_step ih (taskCall_sameStop cfg env s call decl unit asked after)
-      fun was => (taskCall_stopped cfg env s call decl unit asked after was).1
-  | @refused _ _ s env call decl unit asked after why _ _ ih =>
-    exact stopped_step ih (taskCall_sameStop cfg env s call decl unit asked after)
-      fun was => (taskCall_stopped cfg env s call decl unit asked after was).1
+  | @called _ _ s env call decl unit asked after params node _ _ _ ih =>
+    exact stopped_step ih (taskCall_sameStop cfg env s call decl unit asked after params)
+      fun was => (taskCall_stopped cfg env s call decl unit asked after params was).1
+  | @refused _ _ s env call decl unit asked after params why _ _ ih =>
+    exact stopped_step ih (taskCall_sameStop cfg env s call decl unit asked after params)
+      fun was => (taskCall_stopped cfg env s call decl unit asked after params was).1
   | pass env _ ih => exact stopped_step ih (withQueue_sameStop cfg env _ _) fun _ => withQueue_cancels cfg env _ _
   | done env _ _ _ _ _ _ _ _ _ _ ih =>
     exact stopped_step ih (withQueue_sameStop cfg env _ _) fun _ => withQueue_cancels cfg env _ _
