@@ -320,13 +320,9 @@ structure Arrivals where
 def Arrivals.markAt (a : Arrivals) : Option ArrivalMark :=
   (a.marks[a.taken.length]?).join
 
-/-- How many rows of the task of `key` the `Arrivals` `a` gave. -/
-def Arrivals.rowsOf (a : Arrivals) (key : Key) : Nat :=
-  (a.taken.filter fun item => item.key == key && item.row.isSome).length
-
-/-- How many questions of the task of `key` the `Arrivals` `a` gave. -/
-def Arrivals.asksOf (a : Arrivals) (key : Key) : Nat :=
-  (a.taken.filter fun item => item.key == key && item.ask.isSome).length
+/-- How many rows and questions of the task of `key` the `Arrivals` `a` gave. -/
+def Arrivals.readOf (a : Arrivals) (key : Key) : Nat :=
+  (a.taken.filter (ArrivalItem.ofReader key)).length
 
 /-- What the run answers a read of an `Arrivals`: the mark of what an item is of (`markOf`,
 `FlowRun.mark_of`): of a result, the id of the journal row of its attempt; of a row, the life
@@ -970,21 +966,27 @@ def lost (s : FlowDriverState) (env : ArrivalsEnv) (item : ArrivalItem) (mark : 
   else s.startedKeys.contains item.key || (s.isDone item.key && !s.fromRecord env item mark)
 
 /-- Whether `item` is the next item of a source of `a`: of a shape the driver gives
-(`ArrivalItem.wellFormed`), of a source of `a` (`ArrivalItem.source`); a row, the next row of its
-task by number, of those `a` gave; a question, the next question of its task by number, of those
-`a` gave; a result, an outcome or a deadline, one that `a` did not give. -/
-def offers (_s : FlowDriverState) (a : Arrivals) (item : ArrivalItem) : Bool :=
-  item.wellFormed && a.sources.contains item.source &&
-    match item.row, item.ask with
-    | some n, _ => n == a.rowsOf item.key
-    | none, some n => n == a.asksOf item.key
-    | none, none => !a.taken.contains item
+(`ArrivalItem.wellFormed`), of a source of `a` (`ArrivalItem.source`), and one `a` did not give. Of a
+task: the first of its rows and questions given to the flow code (`itemsOf`) that `a` did not give,
+those `a` gave being the first; or, once `a` gave every one of them, the next row or the next
+question still to be given, or the result. An outcome or a deadline is its source's one item. -/
+def offers (s : FlowDriverState) (a : Arrivals) (item : ArrivalItem) : Bool :=
+  item.wellFormed && a.sources.contains item.source && !a.taken.contains item &&
+    match item.source with
+    | .task key =>
+      match (s.itemsOf key)[a.readOf key]? with
+      | some next => next == item
+      | none =>
+        match item.row, item.ask with
+        | some n, _ => n == s.rowsGiven key
+        | none, some n => n == s.asksGivenOf key
+        | none, none => true
+    | _ => true
 
-/-- Whether a source of `a` gives no more items: a task whose result `a` gave, and each of whose
-rows and questions given to the flow code `a` gave; an outcome or a deadline that `a` gave. -/
-def sourceOver (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Bool
-  | .task key => a.taken.contains { key := key } && decide (s.rowsGiven key ≤ a.rowsOf key)
-      && decide (s.asksGivenOf key ≤ a.asksOf key)
+/-- Whether a source of `a` gives no more items: `a` gave its last item, of a task its result, which
+comes after its rows and questions; of an outcome or a deadline, its one item. -/
+def sourceOver (_s : FlowDriverState) (a : Arrivals) : ArrivalSource → Bool
+  | .task key => a.taken.contains { key := key }
   | .outcome key place => a.taken.contains (outcomeItem key place)
   | .deadline call number => a.taken.contains (deadlineItem call number)
 

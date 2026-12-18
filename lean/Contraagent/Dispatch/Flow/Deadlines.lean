@@ -155,12 +155,9 @@ theorem dueRecorded_named (s : FlowDriverState) :
   obtain ⟨held, its⟩ := List.mem_filter.mp inFilter
   simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at its
   obtain ⟨a, aMem, ⟨⟨⟨⟨opened, follows⟩, at_⟩, marked⟩, offers⟩⟩ := its
-  obtain ⟨_, source, kind⟩ := offers_cases offers
-  rcases kind with ⟨_, row, _⟩ | ⟨_, _, ask, _⟩ | ⟨_, _, untaken⟩
-  · simp [Deadline.item, deadlineItem] at row
-  · simp [Deadline.item, deadlineItem] at ask
-  · refine ⟨held, fresh, a, aMem, opened, follows, at_, marked, ?_, untaken⟩
-    simpa [Deadline.item, deadlineItem, ArrivalItem.source, Deadline.source] using source
+  obtain ⟨_, source, untaken, _⟩ := offers_cases offers
+  refine ⟨held, fresh, a, aMem, opened, follows, at_, marked, ?_, untaken⟩
+  simpa [Deadline.item, deadlineItem, ArrivalItem.source, Deadline.source] using source
 
 /-- The record gives each deadline that an open `Arrivals` that follows its record names at its place
 with its mark, of a source it did not give, and that was not given. -/
@@ -281,9 +278,12 @@ theorem DueHolds.quiet {s t : FlowDriverState} (h : DueHolds s) (quiet : Quiet s
 theorem DueHolds.give {s : FlowDriverState} (h : DueHolds s) : DueHolds s.give.1 := by
   have giveItem : ∀ (t : FlowDriverState) (key : Key) (what : KeptItem), DueHolds t → DueHolds (t.giveItem key what) := by
     intro t key what ht
+    obtain ⟨g, keeps, woken⟩ := wake_kept t key
+    have kept : ∀ b, (g b).oracle = b.oracle ∧ (g b).marks = b.marks := fun b =>
+      ⟨(core_eq (keeps b).1).2.2.2.2.2.1, (core_eq (keeps b).1).2.2.2.2.2.2.2⟩
     cases what
-    · exact ht.step [{ key := key, row := some (t.rowsGiven key) }] rfl (by simp) rfl (giveRow_keeps t key).oraclesKept
-    · exact ht.step [askItem key (t.asksGivenOf key)] rfl (by simp [askItem]) rfl (giveAsk_keeps t key).oraclesKept
+    · exact ht.step [{ key := key, row := some (t.rowsGiven key) }] rfl (by simp) rfl (OraclesKept.map g kept woken)
+    · exact ht.step [askItem key (t.asksGivenOf key)] rfl (by simp [askItem]) rfl (OraclesKept.map g kept woken)
   rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
     <;> rw [eq]
   · exact giveItem _ key what (h.quiet (Quiet.same (s := s) (t := { s with kept := rest }) rfl rfl rfl (fun _ => rfl) rfl rfl

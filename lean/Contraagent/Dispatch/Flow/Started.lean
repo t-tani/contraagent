@@ -342,13 +342,15 @@ def itemOf (s : FlowDriverState) (a : Arrivals) (item : ArrivalItem) : Bool :=
     | none => s.sourceOf a item.key
 
 /-- `t` leaves of the `Arrivals` `a` what a read of it decides by: of each task it has as a source,
-the rows and the questions given, whether its result was given, and whether the run told the driver
-it started; and the items given, with items that are none of its own after them (`itemOf`). -/
+how many rows and questions were given, whether its result was given, and whether the run told the
+driver it started; the items given, with items that are none of its own after them (`itemOf`); and of
+each task it has as a source, its rows and its questions given, in their order (`itemsOf`). -/
 structure Unmoved (s t : FlowDriverState) (a : Arrivals) : Prop where
   given : ∀ key, s.sourceOf a key = true →
     t.rowsGiven key = s.rowsGiven key ∧ t.asksGivenOf key = s.asksGivenOf key ∧ t.isDone key = s.isDone key
       ∧ t.startedKeys.contains key = s.startedKeys.contains key
   gave : ∃ more, t.gave = s.gave ++ more ∧ ∀ item ∈ more, s.itemOf a item = false
+  items : ∀ key, s.sourceOf a key = true → t.itemsOf key = s.itemsOf key
 
 theorem all_eq_of_mem {α : Type} {l : List α} {f g : α → Bool} (same : ∀ x ∈ l, f x = g x) : l.all f = l.all g := by
   induction l with
@@ -361,11 +363,25 @@ theorem sourceOf_core {s t : FlowDriverState} {a b : Arrivals} (same : a.core = 
   obtain ⟨_, _, _, sources, _⟩ := core_eq same
   exact sourceOf_same sources.symm key
 
-/-- So does whether an item is the next of one of its sources. -/
-theorem offers_core {s t : FlowDriverState} {a b : Arrivals} (same : a.core = b.core) (item : ArrivalItem) :
-    t.offers b item = s.offers a item := by
+/-- So does whether an item is the next of one of its sources, in a record that leaves what a read of
+it decides by (`Unmoved`). -/
+theorem offers_core {s t : FlowDriverState} {a b : Arrivals} (same : a.core = b.core) (h : Unmoved s t a)
+    (item : ArrivalItem) : t.offers b item = s.offers a item := by
   obtain ⟨_, _, _, sources, taken, _⟩ := core_eq same
-  simp only [FlowDriverState.offers, Arrivals.rowsOf, Arrivals.asksOf, sources, taken]
+  have readOf : b.readOf = a.readOf := funext fun key => by simp only [Arrivals.readOf, taken]
+  unfold FlowDriverState.offers
+  rw [← sources, ← taken, readOf]
+  cases has : a.sources.contains item.source
+  · simp
+  · cases source : item.source with
+    | task key =>
+      have its : s.sourceOf a key = true := by
+        rw [source] at has
+        simpa [FlowDriverState.sourceOf, List.contains_iff_mem] using has
+      obtain ⟨rows, asks, _⟩ := h.given key its
+      simp only [h.items key its, rows, asks]
+    | outcome _ _ => rfl
+    | deadline _ _ => rfl
 
 theorem offers_sourceOf {s : FlowDriverState} {a : Arrivals} {item : ArrivalItem} (offers : s.offers a item = true)
     (notice : item.notice = none) (deadline : item.deadline = none) : s.sourceOf a item.key = true := by
@@ -409,16 +425,10 @@ theorem Unmoved.contains {s t : FlowDriverState} {a : Arrivals} (h : Unmoved s t
   have notMore : item ∉ more := fun mem => by rw [other item mem] at its; cases its
   simp [notMore]
 
-theorem Unmoved.sourceOver {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s t a) (same : a.core = b.core)
-    {source : ArrivalSource} (mem : source ∈ a.sources) : t.sourceOver b source = s.sourceOver a source := by
+theorem Unmoved.sourceOver {s t : FlowDriverState} {a b : Arrivals} (_h : Unmoved s t a) (same : a.core = b.core)
+    {source : ArrivalSource} (_mem : source ∈ a.sources) : t.sourceOver b source = s.sourceOver a source := by
   obtain ⟨_, _, _, _, taken, _⟩ := core_eq same
-  cases source with
-  | task key =>
-    have source : s.sourceOf a key = true := by simp [FlowDriverState.sourceOf, mem]
-    obtain ⟨rows, asks, _⟩ := h.given key source
-    simp only [FlowDriverState.sourceOver, Arrivals.rowsOf, Arrivals.asksOf, taken, rows, asks]
-  | outcome key place => simp [FlowDriverState.sourceOver, taken]
-  | deadline call number => simp [FlowDriverState.sourceOver, taken]
+  cases source <;> simp [FlowDriverState.sourceOver, taken]
 
 theorem Unmoved.liveGoes {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s t a) (same : a.core = b.core) :
     t.liveGoes b = s.liveGoes a := by
@@ -432,7 +442,7 @@ theorem Unmoved.liveGoes {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s
       cases none
   have offered : t.gave.any (t.offers b) = s.gave.any (s.offers a) := by
     rw [gave, List.any_append]
-    have : t.offers b = s.offers a := funext (offers_core same)
+    have : t.offers b = s.offers a := funext (offers_core same h)
     rw [this, unoffered, Bool.or_false]
   rw [offered, sources]
   congr 1
@@ -448,7 +458,7 @@ theorem Unmoved.waitsFor {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s
   | none => rw [h.liveGoes same]
   | some item =>
     dsimp only
-    rw [offers_core same]
+    rw [offers_core same h]
     cases offers : s.offers a item
     · rfl
     · unfold recordDecided
@@ -469,7 +479,7 @@ theorem Unmoved.waitsFor {s t : FlowDriverState} {a b : Arrivals} (h : Unmoved s
 
 theorem Unmoved.trans {s t u : FlowDriverState} {a b : Arrivals} (first : Unmoved s t a) (same : a.core = b.core)
     (second : Unmoved t u b) : Unmoved s u a := by
-  refine ⟨fun key source => ?_, ?_⟩
+  refine ⟨fun key source => ?_, ?_, fun key source => ?_⟩
   · have source' : t.sourceOf b key = true := by rw [sourceOf_core same]; exact source
     obtain ⟨r₁, q₁, d₁, s₁⟩ := first.given key source
     obtain ⟨r₂, q₂, d₂, s₂⟩ := second.given key source'
@@ -480,6 +490,8 @@ theorem Unmoved.trans {s t u : FlowDriverState} {a b : Arrivals} (first : Unmove
     rcases List.mem_append.mp mem with old | new
     · exact o₁ item old
     · rw [← Unmoved.itemOf same]; exact o₂ item new
+  · have source' : t.sourceOf b key = true := by rw [sourceOf_core same]; exact source
+    exact (second.items key source').trans (first.items key source)
 
 /-- `t` leaves each `Arrivals` that waits in it as it was in `s`, where it waited too, and what a read
 of it decides by (`Unmoved`). -/
@@ -500,7 +512,7 @@ theorem Unmoved.same {s t : FlowDriverState} (a : Arrivals) (gave : t.gave = s.g
     (asked : t.asksGiven = s.asksGiven) : Unmoved s t a :=
   ⟨fun _ _ => by simp [FlowDriverState.rowsGiven, FlowDriverState.asksGivenOf, FlowDriverState.isDone, given, done,
       started, asked],
-    ⟨[], by rw [gave, List.append_nil], nofun⟩⟩
+    ⟨[], by rw [gave, List.append_nil], nofun⟩, fun _ _ => by simp only [FlowDriverState.itemsOf, gave]⟩
 
 /-- A call that leaves each `Arrivals` that waits after it as it was, the items given, the rows and
 the questions given, the results given and the keys started is calm. -/
@@ -561,25 +573,33 @@ the others, nothing a read of them decides by. -/
 theorem Calm.giveRow (s : FlowDriverState) (key : Key) : Calm s (s.giveRow key) := by
   intro b mem waits
   obtain ⟨held, unsourced⟩ := wake_calm s key mem waits
-  refine ⟨b, held, waits, rfl, ⟨fun other source => ?_, ⟨[{ key := key, row := some (s.rowsGiven key) }], rfl, ?_⟩⟩⟩
+  refine ⟨b, held, waits, rfl, ⟨fun other source => ?_, ⟨[{ key := key, row := some (s.rowsGiven key) }], rfl, ?_⟩,
+    fun other source => ?_⟩⟩
   · have differ : other ≠ key := fun same => by rw [same, unsourced] at source; cases source
     exact ⟨by rw [rowsGiven_giveRow, ite_eq_right differ], rfl, rfl, rfl⟩
   · intro item itemMem
     simp only [List.mem_singleton] at itemMem
     rw [itemMem]
     exact unsourced
+  · have differ : other ≠ key := fun same => by rw [same, unsourced] at source; cases source
+    rw [itemsOf_one (s := s) (t := s.giveRow key) (item := { key := key, row := some (s.rowsGiven key) }) rfl rfl other]
+    exact ite_eq_right differ
 
 /-- So does a give of a question. -/
 theorem Calm.giveAsk (s : FlowDriverState) (key : Key) : Calm s (s.giveAsk key) := by
   intro b mem waits
   obtain ⟨held, unsourced⟩ := wake_calm s key mem waits
-  refine ⟨b, held, waits, rfl, ⟨fun other source => ?_, ⟨[askItem key (s.asksGivenOf key)], rfl, ?_⟩⟩⟩
+  refine ⟨b, held, waits, rfl, ⟨fun other source => ?_, ⟨[askItem key (s.asksGivenOf key)], rfl, ?_⟩,
+    fun other source => ?_⟩⟩
   · have differ : other ≠ key := fun same => by rw [same, unsourced] at source; cases source
     exact ⟨rfl, by rw [asksGivenOf_giveAsk, ite_eq_right differ], rfl, rfl⟩
   · intro item itemMem
     simp only [List.mem_singleton] at itemMem
     rw [itemMem]
     exact unsourced
+  · have differ : other ≠ key := fun same => by rw [same, unsourced] at source; cases source
+    rw [itemsOf_one (s := s) (t := s.giveAsk key) (item := askItem key (s.asksGivenOf key)) rfl rfl other]
+    exact ite_eq_right differ
 
 theorem Calm.giveItem (s : FlowDriverState) (key : Key) (what : KeptItem) : Calm s (s.giveItem key what) := by
   cases what
@@ -592,7 +612,9 @@ theorem Calm.got (s : FlowDriverState) (result : FlowResult) : Calm s (s.got res
   · exact Calm.of (fun _ mem _ => mem) rfl rfl rfl rfl rfl
   · intro b mem waits
     obtain ⟨held, unsourced⟩ := wake_calm s result.key mem waits
-    refine ⟨b, held, waits, rfl, ⟨fun other source => ?_, ⟨[{ key := result.key }], rfl, ?_⟩⟩⟩
+    refine ⟨b, held, waits, rfl, ⟨fun other source => ?_, ⟨[{ key := result.key }], rfl, ?_⟩,
+      fun other _ => itemsOf_of_none (more := [{ key := result.key }]) rfl
+        (fun item mem => by simp only [List.mem_singleton] at mem; subst mem; exact ⟨rfl, rfl⟩) other⟩⟩
     · have differ : other ≠ result.key := fun same => by rw [same, unsourced] at source; cases source
       refine ⟨rfl, rfl, ?_, rfl⟩
       show (s.done.filter (·.key != result.key) ++ [result]).any (·.key == other) = s.isDone other
@@ -620,7 +642,8 @@ and changes, of the others, nothing a read of them decides by. -/
 theorem Calm.started (s : FlowDriverState) (key : Key) : Calm s (s.started key) := by
   intro b mem waits
   obtain ⟨held, unsourced⟩ := wake_calm s key mem waits
-  refine ⟨b, held, waits, rfl, ⟨fun other source => ⟨rfl, rfl, rfl, ?_⟩, ⟨[], by simp [FlowDriverState.started], nofun⟩⟩⟩
+  refine ⟨b, held, waits, rfl, ⟨fun other source => ⟨rfl, rfl, rfl, ?_⟩, ⟨[], by simp [FlowDriverState.started], nofun⟩,
+    fun _ _ => rfl⟩⟩
   have differ : other ≠ key := fun same => by rw [same, unsourced] at source; cases source
   show (if s.startedKeys.contains key then s.startedKeys else s.startedKeys ++ [key]).contains other
     = s.startedKeys.contains other
@@ -713,7 +736,8 @@ theorem Calm.decided (s : FlowDriverState) (handles : List Nat) (known : List (K
   by_cases woken : (b₀.waiting && known.any fun o => b₀.sources.contains (.outcome o.1 o.2)) = true
   · rw [ite_eq_left woken] at waits; cases waits
   · rw [ite_eq_right woken] at waits ⊢
-    refine ⟨b₀, held, waits, rfl, ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl⟩, ⟨s.freshOutcomes known, rfl, fun item mem => ?_⟩⟩⟩
+    refine ⟨b₀, held, waits, rfl, ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl⟩, ⟨s.freshOutcomes known, rfl, fun item mem => ?_⟩,
+      fun key _ => itemsOf_of_none rfl (freshOutcomes_none s known) key⟩⟩
     obtain ⟨inMap, _⟩ := List.mem_filter.mp mem
     obtain ⟨o, oMem, rfl⟩ := List.mem_map.mp inMap
     cases has : b₀.sources.contains (.outcome o.1 o.2)
@@ -732,7 +756,8 @@ theorem Calm.due (s : FlowDriverState) (ds : List Deadline) (reading : Option Ti
   by_cases woken : (b₀.waiting && ds.any fun d => b₀.sources.contains d.source) = true
   · rw [ite_eq_left woken] at waits; cases waits
   · rw [ite_eq_right woken] at waits ⊢
-    refine ⟨b₀, held, waits, rfl, ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl⟩, ⟨ds.map (·.item), rfl, fun item mem => ?_⟩⟩⟩
+    refine ⟨b₀, held, waits, rfl, ⟨fun _ _ => ⟨rfl, rfl, rfl, rfl⟩, ⟨ds.map (·.item), rfl, fun item mem => ?_⟩,
+      fun key _ => itemsOf_of_none rfl (deadlines_none ds) key⟩⟩
     obtain ⟨d, dMem, rfl⟩ := List.mem_map.mp mem
     cases has : b₀.sources.contains d.source
     · simpa [FlowDriverState.itemOf, Deadline.item, deadlineItem, Deadline.source] using has

@@ -143,9 +143,9 @@ theorem started_leaves (s : FlowDriverState) (key : Key) (env : ArrivalsEnv) {id
     rw [its, started, Bool.true_or]
 
 /-- In every record the driver reaches, a read of an open `Arrivals` in its flow call ends the
-iteration exactly once every source of it ended: of each task it has as a source, it gave the result
-and every row and every question given; and it gave each outcome and each deadline it has as a
-source. -/
+iteration exactly once every source of it ended: of each task it has as a source, it gave the result,
+which it gives after every row and every question given (`Reachable.result_after_items`); and it gave
+each outcome and each deadline it has as a source. -/
 theorem Reachable.nextArrival_ended_iff {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s)
     (env : ArrivalsEnv) {id : Nat} {a : Arrivals} (found : s.arrivalsOf id = some a) (opened : a.state = .«open») :
     (s.nextArrival env a.call id).2 = .ended ↔ a.sources.all (s.sourceOver a) = true := by
