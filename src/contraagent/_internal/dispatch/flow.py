@@ -1036,7 +1036,7 @@ class FlowDriver:
         """The run answered question `number` of the task of `key` with no value (`no_answer`), as it
         closed the questions the waiting tasks wait for once nothing else could answer them: noted
         answered, as flow code's answer is, when the flow code was given it and it has no answer yet."""
-        if number < self._asks_taken_of(key):
+        if number < self._asks_given_of(key):
             self._answered[(key, number)] = None
 
     def _waits_for_tasks(self) -> bool:
