@@ -499,7 +499,7 @@ theorem notice_outcomes_resumed {cfg : PipelineConfig}
 end, of an id that the life the task's last journal row names does not hold with that text:
 `reused` when that life holds a notice of the id, of another text, and `ended` when it holds none,
 as the log is closed (`Notices.notify`). -/
-theorem skipped_refusal {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+theorem _root_.Contraagent.PipelineState.Reachable.skipped_refusal {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) {r : TaskResult} {a : Nat}
     (ended : QueueEvent.ended r a ∈ s.queue.log) (id : NoticeId) (text : String)
     (unfound : ¬ ∃ l ticket, s.noticeLife cfg r.task.key = some l
@@ -529,7 +529,7 @@ takes effect in the life the task's last journal row names. A notice whose id th
 the text the log records, adds no row to any log and gets that notice's ticket, of which flow code
 reads an outcome; any other notice is refused, `reused` when that life holds the id's notice of
 another text and `ended` otherwise, and no notice is sent (`Reachable.skipped_notify`,
-`skipped_refusal`). -/
+`Reachable.skipped_refusal`). -/
 theorem notice_resent {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) {r : TaskResult} {a : Nat}
     (ended : QueueEvent.ended r a ∈ s.queue.log) (skipped : r.stop = Stop.skipped) (id : NoticeId)
@@ -553,7 +553,7 @@ theorem notice_resent {cfg : PipelineConfig} {began : PipelineState} {ids : List
   obtain ⟨life, found, unfound⟩ := h.skipped_notify here ended skipped id text
   refine ⟨life, found, fun none_ => ?_⟩
   obtain ⟨_, _, same⟩ := unfound none_
-  exact ⟨skipped_refusal h here ended id text none_, same⟩
+  exact ⟨h.skipped_refusal here ended id text none_, same⟩
 /-- info: 'Contraagent.PipelineState.Promises.notice_resent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms notice_resent
