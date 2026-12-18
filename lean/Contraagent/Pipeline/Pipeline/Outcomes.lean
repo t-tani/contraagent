@@ -1910,6 +1910,34 @@ theorem Reachable.skipped_notify {cfg : PipelineConfig} {began : PipelineState} 
       rw [ite_eq_left rfl, kept, isLife] at log
       exact ⟨l, _, isLife, Notices.notify_unchanged log.symm⟩
 
+/-- The refusal of a notice flow code sends to a task a resume skipped, once the queue reported its
+end, of an id that the life the task's last journal row names does not hold with that text:
+`reused` when that life holds a notice of the id, of another text, and `ended` when it holds none,
+as the log is closed (`Notices.notify`). -/
+theorem Reachable.skipped_refusal {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup) {r : TaskResult} {a : Nat}
+    (ended : QueueEvent.ended r a ∈ s.queue.log) (id : NoticeId) (text : String)
+    (unfound : ¬ ∃ l ticket, s.noticeLife cfg r.task.key = some l
+      ∧ Notices.named l id (s.noticesOf cfg r.task.key)
+        = some (Notices.recorded text (cfg.maxLength r.task.key), ticket)) :
+    (s.notify cfg r.task.key id text).notes = s.notes ++ [⟨r.task.key, id, text, some (.error
+      (match (s.noticeLife cfg r.task.key).bind fun l => Notices.named l id (s.noticesOf cfg r.task.key) with
+        | some _ => .reused
+        | none => .ended))⟩] := by
+  have closed := (h.ended_notify here ended id text).1
+  rw [notify_notes cfg s r.task.key id text (holds_of_ended ended)]
+  unfold Notices.notify
+  cases life : s.noticeLife cfg r.task.key with
+  | none => simp [Notices.refusal, closed]
+  | some l =>
+    cases found : Notices.named l id (s.noticesOf cfg r.task.key) with
+    | none => simp [found, Notices.refusal, closed]
+    | some entry =>
+      obtain ⟨record, ticket⟩ := entry
+      have other : record ≠ Notices.recorded text (cfg.maxLength r.task.key) := fun same =>
+        unfound ⟨l, ticket, life, by rw [found, same]⟩
+      simp [found, other]
+
 /-- Across invocations: of a task a resume skipped, the life of its notices log that its last
 journal row names, as the invocation began, is the life of the attempt whose result flow code gets:
 the current life of the log `N` the run recorded the row from, in an earlier invocation

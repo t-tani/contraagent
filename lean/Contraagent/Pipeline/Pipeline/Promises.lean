@@ -495,34 +495,6 @@ theorem notice_outcomes_resumed {cfg : PipelineConfig}
 #guard_msgs in
 #print axioms notice_outcomes_resumed
 
-/-- The refusal of a notice flow code sends to a task a resume skipped, once the queue reported its
-end, of an id that the life the task's last journal row names does not hold with that text:
-`reused` when that life holds a notice of the id, of another text, and `ended` when it holds none,
-as the log is closed (`Notices.notify`). -/
-theorem _root_.Contraagent.PipelineState.Reachable.skipped_refusal {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) {r : TaskResult} {a : Nat}
-    (ended : QueueEvent.ended r a ∈ s.queue.log) (id : NoticeId) (text : String)
-    (unfound : ¬ ∃ l ticket, s.noticeLife cfg r.task.key = some l
-      ∧ Notices.named l id (s.noticesOf cfg r.task.key)
-        = some (Notices.recorded text (cfg.maxLength r.task.key), ticket)) :
-    (s.notify cfg r.task.key id text).notes = s.notes ++ [⟨r.task.key, id, text, some (.error
-      (match (s.noticeLife cfg r.task.key).bind fun l => Notices.named l id (s.noticesOf cfg r.task.key) with
-        | some _ => .reused
-        | none => .ended))⟩] := by
-  have closed := (h.ended_notify here ended id text).1
-  rw [notify_notes cfg s r.task.key id text (holds_of_ended ended)]
-  unfold Notices.notify
-  cases life : s.noticeLife cfg r.task.key with
-  | none => simp [Notices.refusal, closed]
-  | some l =>
-    cases found : Notices.named l id (s.noticesOf cfg r.task.key) with
-    | none => simp [found, Notices.refusal, closed]
-    | some entry =>
-      obtain ⟨record, ticket⟩ := entry
-      have other : record ≠ Notices.recorded text (cfg.maxLength r.task.key) := fun same =>
-        unfound ⟨l, ticket, life, by rw [found, same]⟩
-      simp [found, other]
-
 /-- A notice that flow code sends again on a resume reads what it read before. Of a task a resume
 skipped, once the queue reported its end, the id of a notice of flow code, named or its position,
 takes effect in the life the task's last journal row names. A notice whose id that life names, with
