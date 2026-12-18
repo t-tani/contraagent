@@ -197,8 +197,8 @@ reference to the task's future output:
   `contraagent check` add the same advice to its report.
 - A task called and never awaited, never given in `after=` and never returned runs
   all the same, for its output file and its changes: it is an unawaited task, which
-  the end of its top flow call lists (`flow_calls.jsonl` `unawaited`). That is
-  information, not an error.
+  the end of its top flow call lists, once every flow call it started has ended
+  (`flow_calls.jsonl` `unawaited`). That is information, not an error.
 - A task's key, an order without data, a priority, a credential and cancellation
   are its call options, given by `task.options(...)` (see below).
 - A call that the run could not make raises `TypeError` at the call, and
@@ -228,9 +228,8 @@ on, and the report joins the units that got through (see
   returns `Pending[Out]`, and the `await` gives an `Out`, so a type checker knows
   the output's type.
 - A task call does not wait. It queues the task and returns its `Pending` at once,
-  so a helper function that only creates tasks can be a plain `def`. A task called
-  and never awaited still runs; the flow call does not wait for it, and its top flow
-  call lists it as unawaited once every flow call it started has ended.
+  so a helper function that only creates tasks can be a plain `def`. The flow call does
+  not wait for a task it never awaits, which still runs.
 - `await sub(...)`, for an `async def` function `sub` of flow code, runs `sub` in
   the same flow call, as any function call does. A coroutine that is never awaited
   (`sub(u)` without `await`) never runs: the run logs a warning line for it, and
@@ -243,8 +242,7 @@ on, and the report joins the units that got through (see
   `asyncio.TaskGroup` and `asyncio.create_task` start flow calls in the same way.
 - A received output is a value: the flow passes it on to another task as it passes
   any value, and the task is given a copy, made at the call. The second review is
-  given the revision the flow received. A task call itself is never passed: its
-  `Pending` among the params of another task call raises `TypeError`.
+  given the revision the flow received.
 - A task that did not succeed raises `TaskFailed` at the `await` (`.stop`,
   `.key`, `.result`, and `.item`, the task call); a refused task too
   (`invalid_input`), and an output that no longer passes its checks
@@ -343,31 +341,6 @@ contraagent does for a task call. Flow code does not start another run or event
 loop: `Pipeline.run` and `asyncio.run` raise inside a flow. A random choice or the clock
 belongs in a Python task too, so that a resume creates the same tasks for the same outputs,
 as [What flow code keeps to](#what-flow-code-keeps-to) says.
-
-The queue starts first the ready tasks with the longest work after them. In an
-async flow that work is not queued yet, so it is estimated (a task's tail,
-`contraagent.engine.JournalEstimates`): the median, over
-tasks of the same kind created by the same functions in the same passes of
-their loops (pass 3 and later counted as one), of the longest chain of wall
-times that followed them. The samples come from the 10 most recent runs in the
-same runs directory and from the run itself as its flow calls return, and only
-from chains that ran to their end: a chain cut short by a failure, a deferral or
-a flow error would be too short. A task's own duration is the median of its
-kind's completed attempts, in this run once one has finished, else in the
-recent runs. The order uses the median because a rare long launch does not move
-it. The samples themselves are kept, the 100 most recent of each kind and of each
-tail key, for the order near a deadline
-([How the queue orders near a deadline](#how-the-queue-orders-near-a-deadline)).
-
-A task's `priority` (`summarize.options(priority=2)("alpha", params)`, a number, default 0)
-orders tasks the queue would otherwise start in the order they were queued:
-among ready tasks with equal work after them, the highest priority starts
-first. It is a tie-breaker only. A task with longer work after it still starts
-first, whatever the priorities; so does a task that has waited past
-`overdue_s`, and near a deadline the time box's order (the shortest remaining
-work first) comes before it too. A priority is not part
-of the fingerprint: a resumed run that changes one skips the same tasks.
-`plan.jsonl` records it.
 
 Each task records where the flow created it (`plan.jsonl`: `flow`,
 `created_from`, `flow_call`), and each flow call its start, with the frames of
@@ -534,8 +507,7 @@ Each option is checked where `options` is given; one that is wrong raises
   starts after them, with no output passed on. They are not part of its fingerprint:
   a task that reads what they changed in the working tree declares that state with
   `outside_state=` ([What a resume runs again](#what-a-resume-runs-again)).
-- `priority` breaks ties in the queue, higher first ([Flows that depend on
-  results](#flows-that-depend-on-results)).
+- `priority` breaks ties in the queue, higher first ([Concurrency](#concurrency-how-many-tasks-run-at-once)).
 - `credential` (an agent task's) names the `[credentials.<name>]` that task runs as
   on every route of its kind, in place of the kind's own; how it ranks, fails over
   and rests is in [Routing](routing.md#a-task-calls-credential). A Python task runs
@@ -1119,6 +1091,31 @@ the running tasks; the plan records each task's claims. `Pipeline.check` warns a
 `max_emitted`, `max_notices` and `max_notice_length`: it would bound nothing. The run table
 gives the run's slots and the capacities, in the config file or, from a program, in
 `Pipeline(config={"run": {...}})`.
+
+The queue starts first the ready tasks with the longest work after them. In an
+async flow that work is not queued yet, so it is estimated (a task's tail,
+`contraagent.engine.JournalEstimates`): the median, over
+tasks of the same kind created by the same functions in the same passes of
+their loops (pass 3 and later counted as one), of the longest chain of wall
+times that followed them. The samples come from the 10 most recent runs in the
+same runs directory and from the run itself as its flow calls return, and only
+from chains that ran to their end: a chain cut short by a failure, a deferral or
+a flow error would be too short. A task's own duration is the median of its
+kind's completed attempts, in this run once one has finished, else in the
+recent runs. The order uses the median because a rare long launch does not move
+it. The samples themselves are kept, the 100 most recent of each kind and of each
+tail key, for the order near a deadline
+([How the queue orders near a deadline](#how-the-queue-orders-near-a-deadline)).
+
+A task's `priority` (`summarize.options(priority=2)("alpha", params)`, a number, default 0)
+orders tasks the queue would otherwise start in the order they were queued:
+among ready tasks with equal work after them, the highest priority starts
+first. It is a tie-breaker only. A task with longer work after it still starts
+first, whatever the priorities; so does a task that has waited past
+`overdue_s`, and near a deadline the time box's order (the shortest remaining
+work first) comes before it too. A priority is not part
+of the fingerprint: a resumed run that changes one skips the same tasks.
+`plan.jsonl` records it.
 
 ### A pipeline's own records
 
