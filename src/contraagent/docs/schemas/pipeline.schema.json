@@ -349,14 +349,8 @@
         "max_emitted": {
           "minimum": 1,
           "type": "integer",
-          "description": "the most rows a task of a kind that emits rows (`agent_task(emits=)`) may emit, its hops and attempts together",
+          "description": "the most rows and questions together a task of a kind that emits rows or asks questions (`agent_task(emits=, asks=)`) may send in one life, its hops and attempts together",
           "title": "Max Emitted"
-        },
-        "max_asks": {
-          "minimum": 1,
-          "type": "integer",
-          "description": "the most questions a task of a kind that asks them (`agent_task(asks=)`) may ask, its hops and attempts together",
-          "title": "Max Asks"
         },
         "stall_s": {
           "anyOf": [
@@ -1086,14 +1080,8 @@
         "max_emitted": {
           "minimum": 1,
           "type": "integer",
-          "description": "the most rows a task of a kind that emits rows (`agent_task(emits=)`) may emit, its hops and attempts together",
+          "description": "the most rows and questions together a task of a kind that emits rows or asks questions (`agent_task(emits=, asks=)`) may send in one life, its hops and attempts together",
           "title": "Max Emitted"
-        },
-        "max_asks": {
-          "minimum": 1,
-          "type": "integer",
-          "description": "the most questions a task of a kind that asks them (`agent_task(asks=)`) may ask, its hops and attempts together",
-          "title": "Max Asks"
         },
         "stall_s": {
           "anyOf": [

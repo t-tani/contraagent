@@ -259,7 +259,7 @@ def _current_task(call: str) -> tuple[Path, TaskContext, emitted_log.EmittedLog]
     if current is None or current.task is None or current.emitted is None:
         raise NoCurrentRun(
             f"contraagent.{call} is called outside a Python task of a run: call it in the function of a "
-            "@python_task that a run runs (flow code reads a task's rows with Pending.emitted() and sends it "
+            "@python_task that a run runs (flow code reads a task's rows with async for over its Pending and sends it "
             "notices with Pending.notify())"
         )
     return current.dir, current.task, current.emitted
@@ -270,7 +270,7 @@ def emit(row: BaseModel | Mapping[str, Any]) -> int:
     the model its kind declares (`@python_task(emits=Model)`), or a dict of its fields, checked
     against the model (pydantic's `ValidationError` when it does not pass, and nothing is
     written). The row goes to the task's emitted rows log, on disk when this returns, and the
-    flow receives it while the task runs (`Pending.emitted()`); it is final once emitted. Its
+    flow receives it while the task runs (`async for` over its `Pending`); it is final once emitted. Its
     number in the task's current life, from 0.
 
     `EmitRefused` when the log refuses it (`reason`: `not_begun`, `ended`, `full`, the last

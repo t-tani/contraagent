@@ -57,8 +57,8 @@ class SpecAdapter(TaskAdapter):
     `input_roots`: the run's input roots by name (`Pipeline(input_roots=)`), each directory
     absolute: the call file holds a file of one, or of the run's `out/`, by its absolute path.
     `kind_config`: each task's `KindConfig` as its runner resolves it (`AgentRunner.config`),
-    which the pipeline sets once its runner exists; the call file's `emits.max_emitted` is
-    its `max_emitted`. Until then, the declaration's own."""
+    which the pipeline sets once its runner exists; the call file's `max_emitted` is its
+    `max_emitted`. Until then, the declaration's own."""
 
     def __init__(
         self,
@@ -110,32 +110,36 @@ class SpecAdapter(TaskAdapter):
             cwd=str((task.cwd or self.cwd).resolve()),
             emits=self._emits(task),
             asks=self._asks(task),
+            max_emitted=self._max_emitted(task, spec),
         )
+
+    def _max_emitted(self, task: Task, spec: Any) -> int | None:
+        """The cap the `emit` and `ask` tools share (`max_emitted`) of a kind that emits rows or
+        asks questions; None for any other, and for a kind with no cap."""
+        if spec.emits is None and spec.asks is None:
+            return None
+        return self.kind_config(task).max_emitted if self.kind_config is not None else spec.config.get("max_emitted")
 
     def _emits(self, task: Task) -> CallEmits | None:
         """What the call file says of the rows the task emits (`agent_task(emits=)`): its
-        emitted rows log, the schema of a row and where to import its model, and its kind's
-        `max_emitted`. None for a kind that emits none."""
+        emitted rows log, the schema of a row and where to import its model. None for a kind that
+        emits none."""
         spec = self._node(task).spec
         if spec.emits is None:
             return None
-        cap = self.kind_config(task).max_emitted if self.kind_config is not None else spec.config.get("max_emitted")
         return CallEmits(
             log=str(emitted.path_of(self.calls_dir.parent, task.key).resolve()),
             json_schema=spec.emits.model_json_schema(),
             schema_ref=schema_ref_of(spec.emits),
-            max_emitted=cap,
         )
 
     def _asks(self, task: Task) -> CallAsks | None:
         """What the call file says of the questions the task asks (`agent_task(asks=)`): its
         emitted rows log and its notices log, the schemas of a question and of an answer, where
-        to import the question's model, and its kind's `max_asks`. None for a kind that asks
-        none."""
+        to import the question's model. None for a kind that asks none."""
         spec = self._node(task).spec
         if spec.asks is None or spec.answers is None:
             return None
-        cap = self.kind_config(task).max_asks if self.kind_config is not None else spec.config.get("max_asks")
         run_dir = self.calls_dir.parent
         return CallAsks(
             log=str(emitted.path_of(run_dir, task.key).resolve()),
@@ -143,7 +147,6 @@ class SpecAdapter(TaskAdapter):
             json_schema=spec.asks.model_json_schema(),
             schema_ref=schema_ref_of(spec.asks),
             answers_json_schema=spec.answers.model_json_schema(),
-            max_asks=cap,
         )
 
     # --- TaskAdapter -------------------------------------------------------

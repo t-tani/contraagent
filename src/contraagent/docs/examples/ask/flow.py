@@ -3,10 +3,10 @@
 `review` reads a change and runs no command itself. When it needs to know whether a test
 passes, it asks flow code a question (`asks=RunTests`) and waits for the answer
 (`answers=Outcome`), holding no slot. `review_change` reads the review's questions as they come
-(`pending.asks()`), runs the tests each one names in a Python task, `run_tests`, and sends
-the task's output back as the answer (`ask.answer`). It opens `asks()` in the flow call that
-calls the review, before that flow call awaits anything, so it reads the review's questions
-from the first one.
+(`async for ask in pending`), runs the tests each one names in a Python task, `run_tests`, and
+sends the task's output back as the answer (`ask.answer`). It begins the `async for` in the flow
+call that calls the review, before that flow call awaits anything, so it reads the review's
+questions from the first one.
 
 A resume skips a review that finished, whatever it was answered, and gives `review_change` its
 recorded questions before its result; the `run_tests` tasks of those questions, with the same
@@ -51,7 +51,7 @@ review = agent_task(
     output=Review,
     asks=RunTests,
     answers=Outcome,
-    table={"max_asks": 5, "max_turns": 100, "timeout_s": 1800},
+    table={"max_emitted": 5, "max_turns": 100, "timeout_s": 1800},
 )
 
 #: The command that runs tests, in the directory the pipeline's process runs in.
@@ -68,7 +68,7 @@ def run_tests(unit: str, tests: str) -> Outcome:
 async def review_change(change: str) -> Review:
     """The review of `change`, with the tests it asks for run while it waits."""
     reviewing = review(change)
-    async for ask in reviewing.asks():  # opened before this flow call awaits anything
+    async for ask in reviewing:  # begun before this flow call awaits anything
         ask.answer(await run_tests(f"{change}-{ask.number}", ask.question.tests))
     return await reviewing
 

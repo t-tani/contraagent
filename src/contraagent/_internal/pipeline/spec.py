@@ -650,8 +650,8 @@ def agent_task(
     `asks`, `answers`: pydantic models, those of a question the task asks the flow while it runs
     and of the flow's answer to it, given together. The coding agent asks through the `ask` tool
     of contraagent's own MCP server, which returns at once; when the answer has not come, the
-    agent ends its turn, the task waits for the answer, which flow code sends (`Pending.asks()`,
-    `Ask.answer`), and then its session resumes in an answer round (`contraagent docs tasks`,
+    agent ends its turn, the task waits for the answer, which flow code sends (`async for` over the
+    task's `Pending`, `Ask.answer`), and then its session resumes in an answer round (`contraagent docs tasks`,
     questions); the stub agent asks with `contraagent.testing.asks`. Define the models at the
     top level of an importable module, as an output model. A role that names its tools
     (`tools:`) names `mcp__contraagent__ask` among them, or this raises; a light launch
@@ -836,8 +836,8 @@ def agent_task(
         raise TypeError(f'agent_task({kind!r}): tools=() (a light launch) writes no file: give output_from="message" and an output')
     if checked_tools == () and skills_from:
         raise TypeError(f"agent_task({kind!r}): tools=() loads no skill: drop skills_from, or the tools=()")
-    _check_emits(f"agent_task({kind!r})", emits, checked_tools, settings.get("max_emitted"))
-    _check_asks(f"agent_task({kind!r})", asks, answers, checked_tools, settings.get("max_asks"))
+    _check_emits(f"agent_task({kind!r})", emits, checked_tools, settings.get("max_emitted") if asks is None else None)
+    _check_asks(f"agent_task({kind!r})", asks, answers, checked_tools)
     if not isinstance(keep_failed_changes, bool):
         raise TypeError(f"agent_task({kind!r}): keep_failed_changes must be True or False, not {keep_failed_changes!r}")
     changes = tuple(changes)
@@ -898,10 +898,11 @@ def agent_task(
 def _check_emits(where: str, emits: Any, tools: tuple[str, ...] | None, max_emitted: int | None) -> None:
     """`emits` as the declaration `where` gives it: a pydantic model whose JSON Schema is an
     object (a row is one JSON object: an agent task's, the `emit` tool's arguments), on a launch
-    with tools (a light launch has no MCP server); `max_emitted` only with it."""
+    with tools (a light launch has no MCP server); `max_emitted` only with it, or with questions
+    (the caller passes None for a kind that asks them)."""
     if emits is None:
         if max_emitted is not None:
-            raise TypeError(f"{where}: max_emitted caps the rows a task emits: give emits=, the model of a row, or drop max_emitted")
+            raise TypeError(f"{where}: max_emitted caps the rows and questions a task sends: give emits= or asks=, or drop max_emitted")
         return
     if not (isinstance(emits, type) and issubclass(emits, BaseModel)) or issubclass(emits, RootModel):
         raise TypeError(f"{where}: emits must be a pydantic model with fields (each row is one JSON object), not {emits!r}")
@@ -924,14 +925,11 @@ def _check_on_resume(where: str, on_resume: Any, emits: Any) -> None:
         )
 
 
-def _check_asks(where: str, asks: Any, answers: Any, tools: tuple[str, ...] | None, max_asks: int | None) -> None:
+def _check_asks(where: str, asks: Any, answers: Any, tools: tuple[str, ...] | None) -> None:
     """`asks` and `answers` as the declaration `where` gives them: both or neither, each a
     pydantic model whose JSON Schema is an object (a question and an answer are each one JSON
-    object), on a launch with tools (a light launch has no MCP server);
-    `max_asks` only with them."""
+    object), on a launch with tools (a light launch has no MCP server)."""
     if asks is None and answers is None:
-        if max_asks is not None:
-            raise TypeError(f"{where}: max_asks caps the questions a task asks: give asks= and answers=, or drop max_asks")
         return
     if asks is None or answers is None:
         given, missing = ("asks", "answers") if answers is None else ("answers", "asks")
@@ -1531,7 +1529,7 @@ def python_task(
     itself at its start, so a fresh attempt finds it running.
 
     `emits`: a pydantic model, that of a row the function emits while it runs, before it
-    returns, so the flow has each row as soon as it is emitted (`Pending.emitted()`): the
+    returns, so the flow has each row as soon as it is emitted (`async for` over its `Pending`): the
     function calls `contraagent.emit(row)` for each one, which checks it against the model. A
     row is final once emitted. A task that a run's end cut goes on, on a resume, from the rows
     it emitted before the cut, which `contraagent.emitted()` then gives its function, unless its

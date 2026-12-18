@@ -12,7 +12,7 @@ on a resume has the same id, and its code creates its `Arrivals` in the same ord
 a row a task emitted, by the task's key and the row's number among the rows the task emitted,
 from 0; the outcome of a notice flow code sent the task (`Pending.notify`), by the task's key and
 the notice's place among the notices flow code sent the task in the invocation, from 0 (`notice`),
-which flow code that runs again gives again; a question the task asked (`Pending.asks()`), by the
+which flow code that runs again gives again; a question the task asked (`Ask`), by the
 task's key and the question's number among the questions of its life, from 0 (`ask`); a deadline
 (`contraagent.deadline`), by the id of the flow call that made it and its number among the
 deadlines that flow call made, from 0 (`deadline`), with the empty key, for a deadline is of no

@@ -82,12 +82,12 @@ from contraagent._internal.execution.python_tasks import recording
 from contraagent._internal.execution.recording import MAX_FILE_MB, UNDECLARED, Recorder, Replay, undeclared_warnings
 from contraagent._internal.execution.resume_from import EarlierRun, resumed_from, take_records, untaken
 from contraagent._internal.execution.run import (
+    AsksAfter,
     EmittedCount,
     Run,
-    asks_counts,
+    asks_after,
     emitted_counts,
     named_life,
-    notices_life,
     resume_skip,
     skipped_asks,
     skipped_emitted,
@@ -258,9 +258,11 @@ class _Wiring:
     driver's run (`dispatch.flow.FlowRun`).
 
     * The poll (`poll`, at each pass of the queue's loop, before the driver settles): each new
-      row of the current life of a task that the queue holds as running, or queued with an
-      attempt that goes on once the answer it waits for came (`goesOn`), and whose life began in
-      this invocation (`Run._lives`) goes to the driver (`FlowDriver._emitted`). A task that
+      row and question of the current life of a task that the queue holds as running, or queued
+      with an attempt that goes on once the answer it waits for came (`goesOn`), and whose life
+      began in this invocation (`Run._lives`) goes to the driver, in the order of the log
+      (`_feed`: rows up to each question's `Asked.after`, then the question;
+      `FlowDriver._emitted`, `FlowDriver._asked`). A task that
       waits for its retry is not polled: its rows go to the driver once the retry runs, or with
       its result. Each log is kept by its place (`runs.emitted.EmittedLog`), so a pass reads only
       the rows appended since the one before.
@@ -272,15 +274,16 @@ class _Wiring:
       task that ran, the recorded life of one a resume skipped), as an instance of the model its
       kind emits.
     * The questions (`Pipeline.lean`'s `pollAsk`, `answer`, `closeAsked`): the poll gives the
-      driver each question of the same lives that it was not given (`FlowDriver._asked`), and
-      answers at once, with no value (`runs.notices.NO_READER`), one that no flow call reads. The
-      count of questions a result gives the driver (`asks_of`) is taken as that of its rows. The
+      driver each question of the same lives that it did not take (`FlowDriver._asked`), and
+      answers at once, with no value (`runs.notices.NO_READER`), one that no flow call reads. Where
+      the questions a result counts came among its rows (`asks_of`) is taken of the life its rows
+      are counted of, each question's `Asked.after`. The
       value of a question (`question_value`) is read as a row's is, under the model its kind asks
       with. Flow code's answer (`answer`, `Ask.answer`) is appended to the task's notices log
       (`runs.notices.send_answer`) before the driver notes the question answered: to the life
       that asked, when that life began in this invocation, goes on and holds the question
-      (`live`), refused and recorded otherwise; the answer names the question by the life of the
-      emitted rows it was asked in (`question_life`) and its number. The append of an answer
+      (`live`), refused and recorded otherwise; the answer names the question by the life it was
+      asked in (`question_life`) and its number. The append of an answer
       tells the queue (`WorkQueue.answered`), which wakes the task that waits for it; so does the
       `asked` end of a task whose answer the log already holds (`wake_answered`). After the driver
       settles, when the flow is quiescent and only a task may answer a flow call
@@ -293,13 +296,13 @@ class _Wiring:
       order of the queue (`close_asked`). An answer with
       no value that cannot be written changes nothing: its task still waits, and a later close
       answers it.
-    * A notice of flow code (`notify`, `Pending.notify`), with an id or none, under its kind's
+    * A notice of flow code (`notify`, `Pending.notify`), with its id, a name or its position, under its kind's
       caps (`notice_caps`): the run keeps it, by its handle, its place among the notices flow code
       sent in the invocation, with its ticket (`runs.notices.Ticket`). While the queue reported no
       start and no end of its task in the invocation, or the run still holds a notice of the key
       whose append failed, the run holds it, with no ticket (`holds`); else it writes it
       (`runs.notices.notify`), its id taking effect in the current life of the task's log, or, of
-      a task a resume skipped, in the life of its record (`notice_life`, journal `notices_life`).
+      a task a resume skipped, in the life of its record (`_life_of`, journal `life`).
       A notice whose append fails raises to flow code, and the run keeps nothing of it. The run
       writes the notices it holds for a task in one append, in the order sent (`place`): as the
       queue reports its start (`started`), and as it reports its end or its deferral, after the
@@ -308,7 +311,7 @@ class _Wiring:
       held, and every later notice of the key with them; at an end the run decides each in memory,
       alone, against the log as it is (`runs.notices.decide`). An invocation that ends before it writes
       them loses them, and flow code that runs again sends them again.
-    * The outcome of a notice (`outcome_of`, `SentNotice.outcome`) is that of its ticket in the
+    * The outcome of a notice (`outcome_of`, `await` of a `SentNotice`) is that of its ticket in the
       rows of the task's notices log that the run read (`Pipeline.lean`'s `knownOutcome`): a
       hook of the task hands it in another process, so the run knows a handing once it reads the
       log. The run reads a key's log to its end (`read_notices`) as it writes the notices it holds,
@@ -341,8 +344,8 @@ class _Wiring:
       cancelled as it is queued (`FlowDriver`), so it never starts.
 
     `last`: each key's last journal row as the invocation began, which the resume's skip reads
-    (empty for a run that does not resume); `emitted_count` and `asks_count`: what the resume
-    reads of the emitted rows logs (`emitted_counts`, `asks_counts`); `cancelled`: the reason of
+    (empty for a run that does not resume); `emitted_count` and `asks_after`: what the resume
+    reads of the emitted rows logs (`emitted_counts`, `asks_after`); `cancelled`: the reason of
     each cancel in force as the invocation began, of cause `flow`, by key (`Run._cancel_reasons`)."""
 
     def __init__(
@@ -352,7 +355,7 @@ class _Wiring:
         config: PipelineConfig,
         last: Mapping[str, Mapping[str, Any]],
         emitted_count: EmittedCount,
-        asks_count: EmittedCount,
+        asks_after: AsksAfter,
         cancelled: Mapping[str, str],
         records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
         deadlines: Mapping[tuple[str, int], datetime] | None = None,
@@ -376,12 +379,14 @@ class _Wiring:
         #: On a resume, the skip the queue will apply as it is given each task (`resume_skip`, with
         #: nothing noted of reruns), which `late` asks before the attach; None for a fresh run.
         self.skips: Callable[[Task], bool] | None = None
-        self._last, self._emitted_count, self._asks_count = last, emitted_count, asks_count
+        self._last, self._emitted_count, self._asks_after = last, emitted_count, asks_after
         # The `Arrivals` a row of which could not be written, by flow call id and number.
         self._lost: set[tuple[str, int]] = set()
         self.driver: FlowDriver | None = None
-        # By key whose life began in this invocation: how many of its rows the poll gave the driver.
+        # By key whose life began in this invocation: how many of its rows the poll gave the driver,
+        # and how many rows came before each question it gave (`Asked.after`).
         self._polled: dict[str, int] = {}
+        self._after: dict[str, list[int]] = {}
         # The keys whose result the driver was given, and those a resume skipped (as the queue
         # reported the skip).
         self._finished: set[str] = set()
@@ -455,37 +460,46 @@ class _Wiring:
             if key in self._finished or key not in running:
                 continue
             try:
-                held, asked = len(self._read(key)), len(self._log(key).told_asks())
+                held, asked = len(self._read(key)), self._log(key).told_asks()
             except OSError as exc:
                 if key not in self._unread:  # said once until it reads again
                     self._unread.add(key)
                     self._run._record_failed(layout.EMITTED, exc, key, self._log(key).path, done="read")
                 continue
             self._unread.discard(key)
-            for _ in range(self._polled.get(key, 0), held):
-                self.driver._emitted(key)
-            self._polled[key] = max(held, self._polled.get(key, 0))
-            self._poll_asks(key, asked)
+            self._feed(key, held, [question.after for question in asked])
         for key in self._undecided():
             self.read_notices(key)
 
-    def _poll_asks(self, key: str, asked: int) -> None:
-        """Give the driver each of the `asked` questions of the current life of `key` that it was
-        not given yet (`Pipeline.lean`'s `pollAsk`), one at a time, and answer at once with no
-        value (`runs.notices.NO_READER`) each that no flow call reads."""
+    def _feed(self, key: str, held: int, after: Sequence[int]) -> None:
+        """Give the driver the rows and questions of the current life of `key` it was not given
+        yet, in the order of the log: of its `held` rows and its questions, each of which `after`
+        rows came before (`Asked.after`), question `n` once `after[n]` rows were given, rows up to
+        it before it (`Pipeline.lean`'s `poll`, `pollAsk`). Each question that no flow call reads is
+        answered at once with no value (`runs.notices.NO_READER`)."""
         assert self.driver is not None
-        while self.driver._asks_given_of(key) < asked:
-            if not self.poll_ask(key):  # the driver takes no question of a key it gave the result of
-                return
+        rows = self._polled.get(key, 0)
+        while True:
+            number = self.driver._asks_taken_of(key)
+            if number < len(after) and after[number] <= rows:
+                if not self.poll_ask(key):  # the driver takes no question of a key it gave the result of
+                    break
+                self._after.setdefault(key, []).append(after[number])
+            elif rows < held:
+                self.driver._emitted(key)
+                rows += 1
+            else:
+                break
+        self._polled[key] = rows
 
     def poll_ask(self, key: str) -> bool:
         """Give the driver the next question of `key` (`Pipeline.lean`'s `pollAsk`), answered at
         once with no value when no flow call reads it. Whether the driver took it."""
         assert self.driver is not None
-        number = self.driver._asks_given_of(key)
+        number = self.driver._asks_taken_of(key)
         if self.driver._asked(key):
             self._send_mark(key, number, notices.NO_READER)
-        return self.driver._asks_given_of(key) > number
+        return self.driver._asks_taken_of(key) > number
 
     def rows_of(self, result: TaskResult) -> int:
         """How many rows `result` counts (`Pipeline.lean`'s `resultOf`)."""
@@ -503,22 +517,23 @@ class _Wiring:
         except OSError:  # its rows are those the poll found
             return self._polled.get(key, 0)
 
-    def asks_of(self, result: TaskResult) -> int:
-        """How many questions `result` counts (`Pipeline.lean`'s `resultOf`), as `rows_of` counts
-        its rows; called after `rows_of`, which notes the result."""
+    def asks_of(self, result: TaskResult) -> list[int]:
+        """Where the questions `result` counts came among its rows (`Pipeline.lean`'s
+        `resultOf`): for each, in order, how many rows came before it, of the life `rows_of`
+        counts the rows of; called after `rows_of`, which notes the result."""
         assert self.driver is not None
         key = result.task.key
         if result.stop == STOP_DUPLICATE_KEY:
-            return 0
+            return []
         if result.stop == STOP_SKIPPED:
-            return skipped_asks(self._last, key, self._asks_count)
+            return skipped_asks(self._last, key, self._asks_after)
         life = self._run._lives.get(key)
         if life is None:
-            return 0
+            return []
         try:
-            return len(self._log(key).asks_of(life))
-        except OSError:  # its questions are those the poll gave
-            return self.driver._asks_given_of(key)
+            return [question.after for question in self._log(key).asks_of(life)]
+        except OSError:  # its questions are those the poll gave, where it gave them
+            return list(self._after.get(key, ()))
 
     def question_value(self, key: str, number: int) -> Any:
         """The question of `number` of the task of `key`, as an instance of its kind's `asks`
@@ -542,8 +557,8 @@ class _Wiring:
 
     def live(self, key: str, number: int) -> bool:
         """Whether question `number` of the task of `key` is one an answer reaches (`Pipeline.lean`'s
-        `questionLive`): of the life of its emitted rows that began in this invocation, which goes
-        on and holds the question. An answer to any other is refused and recorded, as of a life that
+        `questionLive`): of the task's life that began in its emitted rows log in this invocation,
+        which goes on and holds the question. An answer to any other is refused and recorded, as of a life that
         ended: of a task a resume skipped, or of a task that ended. OSError when the log cannot be
         read."""
         life = self._run._lives.get(key)
@@ -553,9 +568,9 @@ class _Wiring:
         return not log.complete(life) and number < len(log.asks_of(life))
 
     def question_life(self, key: str) -> int:
-        """The life of the emitted rows of `key` whose questions the driver gives (`Pipeline.lean`'s
-        `questionLife`): the one that began in this invocation; else, of a task a resume skipped,
-        the one its last journal row names; else 0."""
+        """The life of `key` whose questions the driver gives (`Pipeline.lean`'s `questionLife`):
+        the one that began in its emitted rows log in this invocation; else, of a task a resume
+        skipped, the one its last journal row names (`life`); else 0."""
         life = self._run._lives.get(key)
         if life is None:
             life = named_life(self._last.get(key) or {})
@@ -626,7 +641,7 @@ class _Wiring:
                 rows, asked = len(self._log(key).told()), len(self._log(key).told_asks())
             except OSError:
                 return False
-            if rows != self._polled.get(key, 0) or asked > self.driver._asks_given_of(key):
+            if rows != self._polled.get(key, 0) or asked > self.driver._asks_taken_of(key):
                 return False
         return True
 
@@ -760,7 +775,7 @@ class _Wiring:
         be written: the log is as it was, and flow code gets the error and no deadline."""
         arrivals.append_deadline(arrivals.deadlines_path_of(self._run.dir), DeadlineRow(call, number, time))
 
-    def notify(self, task: Task, text: str, id: str | None) -> int:
+    def notify(self, task: Task, text: str, id: notices.NoticeId) -> int:
         """Send `task` the notice of flow code `text` with the id `id` (`Pipeline.lean`'s `notify`):
         held while the run `holds` its key, else written (`runs.notices.notify`); its handle. Then
         the run reads the key's log (`read_notices`), so flow code knows at once an outcome the
@@ -771,7 +786,7 @@ class _Wiring:
             note.answer = self._notify(task, text, id)
             return note.answer
 
-    def _notify(self, task: Task, text: str, id: str | None) -> int:
+    def _notify(self, task: Task, text: str, id: notices.NoticeId) -> int:
         """`notify`, within its step."""
         key = task.key
         if self.holds(key):
@@ -874,12 +889,12 @@ class _Wiring:
     def _life_of(self, key: str) -> notices.LifeOf:
         """The life of the notices log of `key` in which the id of a notice of flow code takes
         effect (`Pipeline.lean`'s `noticeLife`): of a task a resume skipped whose log is closed,
-        the life its last journal row as the invocation began names (`notices_life`), whose
-        result flow code gets, None for a row that names none; else the current life."""
+        the life its last journal row as the invocation began names (`life`), whose result flow
+        code gets, None for a row that names none; else the current life."""
         if key not in self._skipped:
             return notices.current_life
         row = self._last.get(key)
-        recorded = notices_life(row) if row is not None else None
+        recorded = named_life(row) if row is not None else None
         return lambda log: recorded if log.closed else log.life
 
     def _caps(self, task: Task) -> dict[str, int | None]:
@@ -1007,7 +1022,7 @@ class _Note:
     number in the key's notices log or its refusal; None while the run holds it."""
 
     key: str
-    id: str | None
+    id: notices.NoticeId
     text: str
     ticket: notices.Ticket | None = None
 
@@ -1537,7 +1552,7 @@ class Pipeline:
                 self.config,
                 last,
                 counts,
-                asks_counts(run.dir),
+                asks_after(run.dir),
                 run._cancel_reasons(),
                 records=run._arrival_records() if resumes else None,
                 deadlines=run._deadline_times() if resumes else None,
@@ -1558,7 +1573,7 @@ class Pipeline:
             run._cancel_of = wiring.cancel_of  # the journal row of a cancelled attempt holds its reason
             if resume or earlier is not None:  # what the queue will skip, which a cancel before the attach asks
                 wiring.unfinished = earlier.unfinished if earlier is not None else run._unfinished
-                peek = resume_skip(last, None, graph.output_reads, unfinished=wiring.unfinished, emitted_count=counts)
+                peek = resume_skip(last, None, graph.output_reads, unfinished=wiring.unfinished, emitted_count=counts, emits=graph.emits)
                 wiring.skips = lambda task: wiring.replays(task) or peek(task)
             run._on_asked = wiring.wake_answered
             wiring.driver = driver
@@ -1683,6 +1698,7 @@ class Pipeline:
                                 warn=lambda line: run.progress(line, warning=True),
                                 unfinished=wiring.unfinished,
                                 emitted_count=counts,
+                                emits=graph.emits,
                             ),
                         )
                         if resume or earlier is not None

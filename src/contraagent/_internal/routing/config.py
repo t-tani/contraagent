@@ -129,10 +129,14 @@ RENAMED_KEYS: dict[str, dict[str, str]] = {
         "partial_on": "moved to the declaration, agent_task(partial_on=)",
         "keep_failed_changes": "moved to the declaration, agent_task(keep_failed_changes=)",
         "carry_emitted": 'moved to the declaration, agent_task(on_resume="start_over")',
+        "max_asks": "merged into max_emitted, which counts rows and questions together",
     },
     "defaults": {
-        key: "moved to the run table, [run]"
-        for key in ("max_passes", "max_run_spend_usd", "deadline_s", "deadline_from", "preflight", "claim_capacity")
+        **{
+            key: "moved to the run table, [run]"
+            for key in ("max_passes", "max_run_spend_usd", "deadline_s", "deadline_from", "preflight", "claim_capacity")
+        },
+        "max_asks": "merged into max_emitted, which counts rows and questions together",
     },
     "workers": {"grace_s": "renamed to timeout_grace_s"},
 }
@@ -182,10 +186,9 @@ class TaskTable(TypedDict, total=False):
     `max_turns_growth`: 1 to 10 (default 1): what each fresh attempt multiplies `max_turns` by
     (the n-th has `max_turns * max_turns_growth ** n`, rounded up). At 1 a task whose attempt
     ended on `max_turns` gets no fresh attempt, as the same budget would stop it again.
-    `max_emitted`: the most rows a task of a kind with `emits` may emit, its hops and attempts in
-    one invocation of the run together; past it the `emit` tool refuses a row (none: no cap).
-    `max_asks`: the most questions a task of a kind with `asks` may ask, counted as
-    `max_emitted` counts rows (none: no cap). `max_notices`: the most notices one life of a task
+    `max_emitted`: the most rows and questions together a task of a kind with `emits` or `asks`
+    may send in one life, its hops and attempts in one invocation of the run together; past it
+    the `emit` and `ask` tools refuse (none: no cap). `max_notices`: the most notices one life of a task
     may hold, a person's and flow code's together, past which flow code's are refused
     (`Pending.notify`); `max_notice_length`: the most characters of one notice of flow code.
     Without them, `[defaults]`'s, else 100 and 4000.
@@ -206,7 +209,6 @@ class TaskTable(TypedDict, total=False):
     max_budget_usd: float
     max_spend_usd: float
     max_emitted: int
-    max_asks: int
     stall_s: float
     context_budget: int
     context_warn_pct: int
@@ -434,7 +436,7 @@ EMITTED_RANGE = "is not a whole number of 1 or more (contraagent docs routing, B
 
 
 def _is_emitted_cap(value: object) -> bool:
-    """A `max_emitted` or a `max_asks`: an int of 1 or more."""
+    """A `max_emitted`: an int of 1 or more."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 1
 
 
@@ -765,8 +767,6 @@ class PipelineConfig:
             _problem(errors, f"{self.source}: [{path}].max_spend_usd = {table.pop('max_spend_usd')!r} {SPEND_RANGE}")
         if "max_emitted" in table and not _is_emitted_cap(table["max_emitted"]):
             _problem(errors, f"{self.source}: [{path}].max_emitted = {table.pop('max_emitted')!r} {EMITTED_RANGE}")
-        if "max_asks" in table and not _is_emitted_cap(table["max_asks"]):
-            _problem(errors, f"{self.source}: [{path}].max_asks = {table.pop('max_asks')!r} {EMITTED_RANGE}")
         if "max_corrections" in table and not _is_corrections(table["max_corrections"]):
             _problem(errors, f"{self.source}: [{path}].max_corrections = {table.pop('max_corrections')!r} {CORRECTIONS_RANGE}")
         if "max_continuations" in table and not _is_continuations(table["max_continuations"]):

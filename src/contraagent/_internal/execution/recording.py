@@ -892,7 +892,7 @@ class Replay:
             return
         if call.emits is not None:
             session = launch.env.get(envvars.SESSION, "")
-            _emit_again(Path(call.emits.log), rows, max_emitted=call.emits.max_emitted, attempt=task.attempt, session=session)
+            _emit_again(Path(call.emits.log), rows, max_emitted=call.max_emitted, attempt=task.attempt, session=session)
 
     @staticmethod
     def _ask_played(launch: Launch, task: Task, attempt: dict[str, Any]) -> bool:
@@ -916,7 +916,7 @@ class Replay:
         session = launch.env.get(envvars.SESSION, "")
         log = emitted.EmittedLog(call.asks.log)  # each question reads only what the one before appended
         for question in questions:
-            number = log.ask(question, max_asks=call.asks.max_asks, attempt=task.attempt, session=session)
+            number = log.ask(question, max_emitted=call.max_emitted, attempt=task.attempt, session=session)
             life = log.current_life()
             if not isinstance(number, int) or life is None:
                 return True  # refused: the recorded agent went on without an answer, and asked no more

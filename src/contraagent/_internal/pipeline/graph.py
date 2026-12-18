@@ -90,7 +90,7 @@ import math
 import os
 import re
 import string
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -104,7 +104,7 @@ from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
 from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
 from contraagent._internal.dispatch import steps
-from contraagent._internal.dispatch.flow import Asks, EmittedRows, SentNotice, TaskFailed, result_or_raise
+from contraagent._internal.dispatch.flow import SentNotice, TaskFailed, result_or_raise
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.python_task import PythonTaskPayload
 from contraagent._internal.dispatch.records import Frame
@@ -155,9 +155,9 @@ class Pending[Out]:
     `.options(after=[...])` for an order with no output passed on, or read `.output` after
     the run. A task is never given a `Pending` among its params: that raises TypeError.
 
-    While the task runs, an async flow reads the rows it emits (`emitted`, for a kind that
-    declares `emits=`), reads and answers the questions its coding agent asks (`asks`, for a
-    kind that declares `asks=`), sends it notices (`notify`) and cancels it (`cancel`)."""
+    While the task runs, an async flow reads the rows it emits and the questions it asks with
+    `async for item in pending` (for a kind that declares `emits=` or `asks=`), answers each
+    question (`Ask.answer`), sends it notices (`notify`) and cancels it (`cancel`)."""
 
     _node: Node
     _graph: Graph
@@ -240,95 +240,71 @@ class Pending[Out]:
             self._value = value
         return self._value
 
-    def emitted(self) -> EmittedRows[Any]:
-        """The rows the task emits while it runs, for flow code to read as they come: `async for
-        row in pending.emitted()` gives each row once, an instance of the model its kind
-        declares (`agent_task(emits=)`, `@python_task(emits=)`), in the order the task emitted
+    def __aiter__(self) -> AsyncIterator[Any]:
+        """The rows the task emits and the questions it asks while it runs, for flow code to read
+        as they come: `async for item in pending` gives each once, in the order the task sent
         them, from the first, and ends once the task's result is given, whatever the task ended
-        with; `await pending` then gives its output, or raises `TaskFailed` / `TaskDeferred`.
+        with; `await pending` then gives its output, or raises `TaskFailed` / `TaskDeferred`. A
+        row is an instance of the model its kind emits (`agent_task(emits=)`,
+        `@python_task(emits=)`); a question is an `Ask`, whose `question` is an instance of the
+        model its kind asks with (`agent_task(asks=)`) and whose `answer(...)` sends the answer.
         The rows a task emitted before it failed stay emitted, and flow code may use them. Each
-        call returns a new `EmittedRows`, which reads every row from the first, whatever another
-        one read; it queues the task as an await does. Read it in the flow call that made it.
+        `async for` is a new reader, which reads every item from the first, whatever another one
+        read; it queues the task, as an await does. Read it in the flow call that began it.
 
-        `async with pending.emitted() as rows:` stops reading where the block ends: a task called
-        with `.options(cancel_unawaited=True)` is then cancelled when no flow call waits for it any
-        more. On a resume, a task that is skipped gives the rows its recorded run emitted, in
-        their order, before its result; a task that runs again emits its rows anew.
+        A reader is open until it ended or its flow call ended; a `break` leaves it open. While
+        one is open, the task's questions wait for an answer, and it is a wait for the task (a task
+        called with `.options(cancel_unawaited=True)` is not cancelled). A question that comes
+        while no reader of its task is open, nor an `Arrivals` with the task as a source, is
+        answered at once with no value. When every flow call waits and every task the flow created
+        that has not given its result yet, queued or running, has a question with no answer, the
+        run answers every question with no answer with no value. To stop early and cancel the
+        task, read it through `async with contraagent.arrivals(pending)`, or call
+        `pending.cancel(reason)`. On a resume, a task that is skipped gives the rows and questions
+        of its recorded run, in their order, before its result; a task that runs again sends them
+        anew. `contraagent docs tasks` says more.
 
-        TypeError for a task whose kind declares no `emits`; RuntimeError outside the code of an
-        async flow that a run drives."""
-        model = getattr(self._node.spec, "emits", None)
-        if model is None:
-            kind = self._node.spec.kind
+        TypeError for a task whose kind declares neither `emits` nor `asks` (await it);
+        RuntimeError outside the code of an async flow that a run drives."""
+        spec = self._node.spec
+        if getattr(spec, "emits", None) is None and getattr(spec, "asks", None) is None:
             raise TypeError(
-                f"{self.key}: its kind {kind!r} emits no rows; declare the model of a row: agent_task({kind!r}, emits=Model, ...) "
-                "or @python_task(emits=Model)"
+                f"{self.key}: its kind {spec.kind!r} emits no rows and asks no questions, so there is nothing to read with "
+                "async for; await it for its output"
             )
         driver = self._graph.driver
         if driver is None:
-            raise RuntimeError(f"{self.key}: emitted rows can be read only in an async flow that Pipeline.run runs")
+            raise RuntimeError(f"{self.key}: rows and questions can be read only in an async flow that Pipeline.run runs")
         return driver.iterate(self)
-
-    def asks(self) -> Asks[Any]:
-        """The questions the task asks while it runs (the stub agent asks with
-        `contraagent.testing.asks`), for flow code to read and answer as they come: `async for
-        ask in pending.asks()` gives each question once, an `Ask` whose `question` is an instance
-        of the model its kind declares (`agent_task(asks=)`), in the order the task asked them,
-        from the first, and ends once the task's result is given; `ask.answer(Answer(...))` sends
-        the answer, an instance of the kind's `answers=` model, which the session that asked is
-        handed. Each call returns a new `Asks`, which reads every question from the first. It
-        waits for no task and queues nothing: `await pending` gives the task's output. Open it in
-        the flow call that calls the task, before that flow call awaits anything, and read it in
-        that flow call: the run answers at once, with no value, a question that comes while no
-        flow call has an open `Asks` of its task. When every flow call waits and every task the
-        flow created that has not given its result yet, queued or running, has a question with
-        no answer, the run answers every question with no answer with no value, so a flow call
-        that awaits the task it must answer does not keep the run waiting. The questions of a
-        task a resume skips come as its skipped result comes, before the result is given.
-        `contraagent docs tasks` (questions) says more of a resume.
-
-        `async with pending.asks() as asks:` stops reading where the block ends; closing it
-        cancels nothing. An `Asks` is a source of an `Arrivals` too (`contraagent.arrivals`),
-        which then reads the questions in their order among the items of its other sources, and
-        counts as a reader of them while it is open. TypeError for a task whose kind declares no
-        `asks`; RuntimeError outside the code of an async flow that a run drives."""
-        if getattr(self._node.spec, "asks", None) is None:
-            kind = self._node.spec.kind
-            raise TypeError(
-                f"{self.key}: its kind {kind!r} asks no questions; declare the models of a question and of its answer: "
-                f"agent_task({kind!r}, asks=Question, answers=Answer, ...)"
-            )
-        driver = self._graph.driver
-        if driver is None:
-            raise RuntimeError(f"{self.key}: questions can be read only in an async flow that Pipeline.run runs")
-        return driver.iterate_asks(self)
 
     def notify(self, text: str, *, id: str | None = None) -> SentNotice:
         """Send the task a notice from flow code: `text`, which each session of its coding agent is
         handed at its next turn (`contraagent docs concepts`, notice), or its Python function when
-        it next asks (`contraagent.notices()`). It returns at once a `SentNotice`, and `await
-        sent.outcome()` gives what became of the notice: `handed` once a session took it,
-        `untaken` once the task's life ended before any session took it, or the refusal it got as
-        it was sent, `ended`, `full`, `long` or `reused` (`SentNotice`). The outcome is decided
-        once, and stays; flow code that awaits it waits for the task, as an await of the task
-        does, and may add the `SentNotice` to an `Arrivals` to read it in the order things arrive.
+        it next asks (`contraagent.notices()`). It returns at once a `SentNotice`, and `await sent`
+        gives what became of the notice: `handed` once a session took it, `untaken` once the
+        task's life ended before any session took it, or the refusal it got as it was sent,
+        `ended`, `full`, `long` or `reused` (`SentNotice`). The outcome is decided once, and stays;
+        flow code that awaits it waits for the task, as an await of the task does, and may add the
+        `SentNotice` to an `Arrivals` to read it in the order things arrive.
 
         A notice sent before the task started in the run's invocation is held, and written as it
         starts, in the order sent; a task that ends before it starts (skipped by a resume,
-        cancelled while queued, deferred) refuses it `ended`. A notice is under its kind's caps:
-        the task's current life holds `max_notices` notices already (of flow code and of a person
-        together), or the text is longer than `max_notice_length` characters (`[defaults]`,
-        the kind's task table; 100 and 4000 when none gives them). The
-        task's notices log records each notice, and a refused one with why and its first
-        `max_notice_length` characters. A refusal raises nothing.
+        cancelled while queued, deferred) refuses it `ended`. A notice is under its kind's caps,
+        the config keys `max_notices` (the notices of one life of the task, of flow code and of a
+        person together; 100 by default) and `max_notice_length` (the characters of one notice;
+        4000 by default), in `[defaults]` or the kind's task table. The task's notices log records
+        each notice, and a refused one with why and its first `max_notice_length` characters. A
+        refusal raises nothing.
 
-        `id` makes a notice take effect once in a life of the task: a second notice of the same
-        id and text adds nothing and gives the first's outcome, and one of the same id with
-        another text is refused `reused`. On a resume, flow code that runs again sends its
-        notices again: to a task the resume skips, a notice whose id its recorded life holds, of
+        Every notice has an id, which takes effect once in a life of the task: by default its
+        position, the flow call that sends it and its number among that flow call's notices to the
+        task; `id` gives it a name in its place. A second notice of the same id and text adds
+        nothing and gives the first's outcome, and one of the same id with another text is refused
+        `reused`. On a resume, flow code that runs again sends its notices again, each with the
+        same position: to a task the resume skips, a notice whose id its recorded life holds, of
         the same text, gives the outcome that life gave it, any other is refused `ended`; to a task
-        that runs again, it is a new notice of the new life. A notice with no id is a new notice
-        each time. A notice of flow code is handed only in the run's invocation that sent it.
+        that runs again, it is a new notice of the new life. A notice of flow code is handed only
+        in the run's invocation that sent it.
 
         TypeError for a text that is not a string or is empty, and for an id that is not a
         non-empty string; OSError when the notice could not be written (a full disk): no notice
@@ -895,8 +871,7 @@ class Graph:
     def emits(self, task: Task) -> bool:
         """Whether `task`'s kind declares emitted rows (`agent_task(emits=)`, `@python_task(emits=)`)
         or questions (`agent_task(asks=)`), which its emitted rows log holds too: a life of them
-        begins as it first starts in an invocation, and its journal row names the life of them
-        its attempt belongs to (journal `emitted_life`)."""
+        begins as it first starts in an invocation, named by the task's life (journal `life`)."""
         return self.emits_model(task.key) is not None or self.asks_model(task.key) is not None
 
     def max_emitted_of(self, task: Task, kind_config: Callable[[Task], Any]) -> int | None:

@@ -59,7 +59,7 @@ build = agent_task(
     claims=["cache"],
     asks=RestartCache,
     answers=CacheRestarted,
-    table={"max_asks": 3, "max_turns": 100, "timeout_s": 1800},
+    table={"max_emitted": 3, "max_turns": 100, "timeout_s": 1800},
 )
 
 
@@ -72,7 +72,7 @@ def restart_cache(unit: str) -> CacheRestarted:
 async def build_unit(unit: str) -> Build:
     """The build of `unit`, with the cache server restarted each time the build asks."""
     building = build(unit)
-    async for ask in building.asks():  # opened before this flow call awaits anything
+    async for ask in building:  # begun before this flow call awaits anything
         ask.answer(await restart_cache(f"{unit}-{ask.number}"))
     return await building
 

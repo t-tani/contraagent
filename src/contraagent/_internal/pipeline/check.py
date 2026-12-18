@@ -264,8 +264,8 @@ def _check_services(services: dict[str, Any], graph: Graph, declarations: list[A
 def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckReport) -> None:
     """The task tables against the run's kinds, created and reachable (a warning each, as a
     run logs them): one naming no kind, one naming a Python task kind, whose
-    `max_concurrent` would bound nothing, one whose `max_emitted` caps a kind that emits no rows,
-    and one whose `max_asks` caps a kind that asks no questions."""
+    `max_concurrent` would bound nothing, and one whose `max_emitted` caps a kind that emits no
+    rows and asks no questions."""
     python = {kind for kind, spec in specs.items() if spec.executor == "python"}
     agents = {kind: spec for kind, spec in specs.items() if spec.executor == "agent"}
     tables = pipeline.config.task_tables([])
@@ -273,18 +273,12 @@ def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckR
         check_task_tables(tables, agents, {kind: spec.base_kind for kind, spec in agents.items()}, python=python)
     report.warnings += ["routing: " + _LOG_TAG.sub("", w) for w in warnings]
     report.warnings += [
-        f"routing: [tasks.{name}] max_emitted caps the rows a task emits, and kind {kind} declares none (agent_task(emits=)); ignored"
+        f"routing: [tasks.{name}] max_emitted caps the rows and questions a task sends, and kind {kind} declares "
+        "neither (agent_task(emits=, asks=)); ignored"
         for kind, spec in agents.items()
-        if spec.emits is None
+        if spec.emits is None and spec.asks is None
         for name in dict.fromkeys((kind, spec.base_kind))
         if name and "max_emitted" in tables.get(name, {})
-    ]
-    report.warnings += [
-        f"routing: [tasks.{name}] max_asks caps the questions a task asks, and kind {kind} declares none (agent_task(asks=)); ignored"
-        for kind, spec in agents.items()
-        if spec.asks is None
-        for name in dict.fromkeys((kind, spec.base_kind))
-        if name and "max_asks" in tables.get(name, {})
     ]
 
 

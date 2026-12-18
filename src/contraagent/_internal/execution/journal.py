@@ -29,11 +29,10 @@ the row of the copy it was taken from: the monitor shows it, and a resume reads 
 
 A row records what it reads of the task's other logs: whether flow code sent the current
 life of the task a notice (`notified`, `runs.notices.notified`), as the log is when the row is
-written, which the monitor shows and no resume reads; the current life of its notices
-(`notices_life`), in which the ids of the notices flow code sends a task a resume skips take
-effect; and for a task whose kind emits rows, the
-life of its emitted rows that began in this invocation of the run (`emitted_life`,
-`Journal.life_of`), none when none could, which a resume reads.
+written, which the monitor shows and no resume reads; and the task's life (`life`), the current
+life of its notices log, in which the ids of the notices flow code sends a task a resume skips
+take effect. For a task whose kind emits rows or asks questions, it is also the life of its
+emitted rows log that began in this invocation of the run, whose end a resume reads.
 `lean/Contraagent/Execution/Run.lean` describes the row (`recordAttempt`), and
 `lean/Contraagent/Execution/Journal.lean` what a resume reads of the journal.
 """
@@ -164,11 +163,6 @@ class Journal:
         #: Whether a task's kind declares emitted rows (`agent_task(emits=)`). Set by whoever
         #: knows the kinds; without it, no task's kind emits rows.
         self.emits: Callable[[Task], bool] | None = None
-        #: The life of a task's emitted rows that began in this invocation of the run, by key, as
-        #: the run holds it (`Run._lives`); None when none began: its row names that life
-        #: (`emitted_life`), never one it reads off the log, which an earlier invocation may have
-        #: begun. Set by the run; without it, no row names a life.
-        self.life_of: Callable[[str], int | None] | None = None
         self._count: int | None = None  # the rows on disk, once counted (`count`)
         # The id of the row this process made of the last result the queue ended, by key (`attempt_of`).
         self._attempts_here: dict[str, str] = {}
@@ -177,9 +171,8 @@ class Journal:
 
     def row(self, result: TaskResult) -> JournalRow:
         """The journal row for one finished attempt (`recordAttempt`), with what the task's
-        notices log holds now and the life of its emitted rows that began in this invocation
-        (`life_of`). `OSError` when the notices log cannot be read: the row would not say what a
-        resume must know."""
+        notices log holds now: whether flow code notified its life, and the life. `OSError` when
+        the notices log cannot be read: the row would not say what a resume must know."""
         o = result.launch_result
         exit_code = o.exit_code if o is not None else None
         task = result.task
@@ -232,8 +225,7 @@ class Journal:
             output_of_after=self.filled_after(task) if self.filled_after is not None else "",
             output_of_file=self.filled_file(task) if self.filled_file is not None else "",
             notified=held.notified,
-            emitted_life=self.life_of(task.key) if self.life_of is not None else None,
-            notices_life=held.life,
+            life=held.life,
             attempt_id=uuid.uuid4().hex,
             flow_call=task.origin.flow_call if task.origin is not None else None,
             replayed=result.replayed,

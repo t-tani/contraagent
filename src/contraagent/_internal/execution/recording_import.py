@@ -28,8 +28,8 @@ rows left out):
   `contraagent.log` and `contraagent.save` is not imported: the run's `pipeline/` holds every
   writer's rows together, not one call's. A replay that needs them runs the kind with
   `--execute`.
-* either kind: the rows the task emitted while it ran, those of the life of its emitted rows
-  that its journal row names (`emitted_life`, `runs.emitted`), every attempt's of that life,
+* either kind: the rows the task emitted while it ran, those of the life that its journal row
+  names (`life`, `runs.emitted`), every attempt's of that life,
   in their order; a replay emits them again as it plays the attempt.
 
 What it does not import, and why (`RecordingImport.unfinished`, `RecordingImport.not_imported`): a task
@@ -326,10 +326,10 @@ def import_recording(
 
 
 def _emitted(run_dir: Path, key: str, row: Mapping[str, Any], run_format: int) -> list[Any]:
-    """The JSON of the rows the task `key` emitted in the life of its emitted rows that its
-    journal row `row` names (`emitted_life`), in their order; none for a row that names no
-    life. The run is of run format `run_format`. `OSError` when the log cannot be read."""
-    life = row.get("emitted_life")
+    """The JSON of the rows the task `key` emitted in the life that its journal row `row` names
+    (`life`), in their order; none for a row that names no life, and for a task that emitted no
+    rows. The run is of run format `run_format`. `OSError` when the log cannot be read."""
+    life = row.get("life")
     if not isinstance(life, int) or isinstance(life, bool) or life < 0:
         return []
     return [r.row for r in emitted.rows_of(emitted.path_of(run_dir, key, run_format), life)]

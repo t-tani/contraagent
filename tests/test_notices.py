@@ -187,11 +187,28 @@ def test_a_batch_of_notices_whose_write_fails_part_of_the_way_leaves_no_row(tmp_
 
     monkeypatch.setattr(files, "write_all", full_after_the_first_line)
     with pytest.raises(OSError):
-        notices.notify(log, [(None, "Look at the tests."), (None, "Look at the docs.")])
+        notices.notify(log, [(notices.Position("0", 0), "Look at the tests."), (notices.Position("0", 1), "Look at the docs.")])
     monkeypatch.undo()
     assert log.read_bytes() == before
     assert [n.text for n in notices.read(log).notices] == ["Use base 10."]
-    assert notices.notify(log, [(None, "Look at the tests.")]) == [1]
+    assert notices.notify(log, [(notices.Position("0", 0), "Look at the tests.")]) == [1]
+
+
+def test_a_notice_of_flow_code_holds_its_id_a_name_as_a_string_and_a_position_as_an_object(tmp_path):
+    """Every notice of flow code has an id; a position names the flow call and the notice's number
+    among that call's notices to the task. A send of the same id and text gives the first's ticket;
+    the log's current life is what the run begins the emitted rows log by."""
+    log = tmp_path / "notices" / "t.jsonl"
+    assert notices.life_of(log) == 0
+    first = notices.Position("0.1", 0)
+    assert notices.notify(log, [(first, "Look."), ("f-3", "Stop."), (first, "Look.")], max_notices=None) == [0, 1, 0]
+    assert notices.notify(log, [(first, "Look again.")]) == ["reused"]
+    rows = files.read_rows(log)
+    assert [row.get("id") for row in rows] == [{"call": "0.1", "number": 0}, "f-3", {"call": "0.1", "number": 0}]
+    assert [n.id for n in notices.read(log).notices] == [first, "f-3"] and notices.read(log).refused[0].id == first
+    notices.close(log)
+    notices.reopen(log)
+    assert notices.life_of(log) == 1
 
 
 def test_a_notice_that_names_no_sender_is_a_person_s(tmp_path):

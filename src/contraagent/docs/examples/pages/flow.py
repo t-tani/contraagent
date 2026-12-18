@@ -82,7 +82,7 @@ async def triage(project: str) -> list[str]:
     """A summary of each page of the issues of `project`, each one started as its page comes."""
     fetching = fetch_pages(project)
     summaries: list[Pending[Summary]] = []
-    async for page in fetching.emitted():
+    async for page in fetching:
         summaries.append(summarize(f"{project}-{page.number}", SummarizeParams(page=page)))
     await fetching  # the fetch's failure, past its retries, ends this flow call here
     return [summary.text for summary in await asyncio.gather(*summaries)]

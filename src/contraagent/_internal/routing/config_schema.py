@@ -225,11 +225,9 @@ class TaskTable(_TaskRouting):
         None, description="the most a task's launches may cost together, every round of every hop of every attempt, in USD"
     )
     max_emitted: Annotated[StrictInt, Field(ge=1)] | None = Field(
-        None, description="the most rows a task of a kind that emits rows (`agent_task(emits=)`) may emit, its hops and attempts together"
-    )
-    max_asks: Annotated[StrictInt, Field(ge=1)] | None = Field(
         None,
-        description="the most questions a task of a kind that asks them (`agent_task(asks=)`) may ask, its hops and attempts together",
+        description="the most rows and questions together a task of a kind that emits rows or asks questions "
+        "(`agent_task(emits=, asks=)`) may send in one life, its hops and attempts together",
     )
     stall_s: StrictInt | StrictFloat | None = None
     context_budget: StrictInt | None = None

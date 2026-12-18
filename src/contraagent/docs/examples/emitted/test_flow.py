@@ -33,7 +33,7 @@ def test_audit_stops_the_survey_once_it_has_enough_findings(tmp_path):
     assert [verdict.real for verdict in report.value] == [True, True]
     (launch,) = agent.launches_of("survey-alpha")
     # The run recorded the cancel before it stopped the launch: the log held it as SIGTERM came.
-    assert launch.signals[0].name == "SIGTERM" and launch.signals[0].cancel == "unawaited"
+    assert launch.signals[0].name == "SIGTERM" and launch.signals[0].cancel == "2 findings are enough"
     assert agent.alive() == []  # no process of any launch is left
 
 

@@ -55,6 +55,6 @@ work = agent_task(
 async def run_orders(request: str) -> dict[str, str]:
     """The summary of the work of each order `plan` gave for `request`, by the order's id."""
     started: list[tuple[str, Pending[Done]]] = []
-    async for order in plan(request).emitted():
+    async for order in plan(request):
         started.append((order.id, work.options(key=f"work-{order.id}")(order.part, WorkParams(order=order))))
     return {order_id: (await pending).summary for order_id, pending in started}

@@ -93,12 +93,10 @@ class KindConfig:
     max_spend_usd: float | None = None
     #: The `[workers.<name>]` this kind's launches run on; "" for this host.
     worker: str = ""
-    #: The most rows a task of the kind may emit in one life (`agent_task(emits=)`,
-    #: `runs.emitted.emit`): every hop and attempt of it in one invocation of the run. None: no cap.
+    #: The most rows and questions together a task of the kind may send in one life
+    #: (`agent_task(emits=, asks=)`, `runs.emitted.emit`, `runs.emitted.ask`): every hop and attempt
+    #: of it in one invocation of the run. None: no cap.
     max_emitted: int | None = None
-    #: The most questions a task of the kind may ask in one life (`agent_task(asks=)`,
-    #: `runs.emitted.ask`): every hop and attempt of it in one invocation of the run. None: no cap.
-    max_asks: int | None = None
     #: What the kind's coding agent may read, write and connect to (`agent_task(table=)`,
     #: `[tasks.<kind>.confinement]`): a worker confines each of its launches to it. None: not confined.
     confinement: Confinement | None = None
@@ -163,7 +161,6 @@ TASK_TABLE_KEYS: dict[str, type | tuple[type, ...]] = {
     "max_budget_usd": (int, float),
     "max_spend_usd": (int, float),
     "max_emitted": int,
-    "max_asks": int,
     "stall_s": (int, float),
     "context_budget": int,
     "context_warn_pct": int,

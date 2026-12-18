@@ -96,15 +96,6 @@ class Ask[Question]
     @property number: int
     @property question: Question
 
-class Asks[Question]
-    def __init__(self) -> None
-    async def aclose(self) -> None
-    @property id: int
-    @property key: str
-    @property numbers: tuple[int, ...]
-    @property state: EmittedState
-    @property taken: int
-
 class Changes(RecordModel)
     created: tuple[str, ...] = ()
     deleted: tuple[str, ...] = ()
@@ -197,15 +188,6 @@ class EmitRefused(ContraagentError)
     key: str
     reason: Refusal
 
-class EmittedRows[Row]
-    def __init__(self) -> None
-    async def aclose(self) -> None
-    @property id: int
-    @property key: str
-    @property numbers: tuple[int, ...]
-    @property state: EmittedState
-    @property taken: int
-
 class Frame(RecordModel)
     file: str = Field(description="relative to the run's working directory when under it, else as recorded")
     function: str = Field(description='`module.qualname`')
@@ -297,9 +279,7 @@ class Partial[Out]
 
 class Pending[Out]
     def __init__(self) -> None
-    def asks(self) -> Asks[Any]
     def cancel(self, reason: str) -> bool
-    def emitted(self) -> EmittedRows[Any]
     def input_file(self) -> InputFile
     @property key: str
     def notify(self, text: str, *, id: str | None = None) -> SentNotice
@@ -530,7 +510,6 @@ class SentNotice
     def __init__(self) -> None
     @property id: str | None
     @property key: str
-    def outcome(self) -> Coroutine[Any, Any, Outcome]
     @property text: str
 
 class Service(Protocol)
@@ -1019,7 +998,6 @@ class KindConfig
         max_spend_usd: float | None = None,
         worker: str = '',
         max_emitted: int | None = None,
-        max_asks: int | None = None,
         confinement: Confinement | None = None,
     ) -> None
     agent: str = 'claude'
@@ -1035,7 +1013,6 @@ class KindConfig
     keep_failed_changes: bool = False
     light: bool = False
     def limits(self) -> Limits
-    max_asks: int | None = None
     max_budget_usd: float | None = None
     max_concurrent: int | None = None
     max_continuations: int = 0
@@ -1203,7 +1180,6 @@ class TaskTable(TypedDict)
     disallowed_tools: Sequence[str]
     effort: str
     fallbacks: Sequence[Mapping[str, Any]]
-    max_asks: int
     max_budget_usd: float
     max_concurrent: int
     max_continuations: int
@@ -1387,7 +1363,6 @@ class CallAsks(RecordModel)
     answers_json_schema: dict[str, Any] = Field(default_factory=dict)
     json_schema: dict[str, Any] = Field(default_factory=dict)
     log: str
-    max_asks: int | None = None
     model_config: ConfigDict = ConfigDict(extra='ignore')
     notices: str
     schema_ref: SchemaRef | None = None
@@ -1395,7 +1370,6 @@ class CallAsks(RecordModel)
 class CallEmits(RecordModel)
     json_schema: dict[str, Any] = Field(default_factory=dict)
     log: str
-    max_emitted: int | None = None
     model_config: ConfigDict = ConfigDict(extra='ignore')
     schema_ref: SchemaRef | None = None
 
@@ -1405,6 +1379,7 @@ class CallFile(RecordModel)
     emits: CallEmits | None = None
     key: str
     kind: str
+    max_emitted: int | None = None
     model_config: ConfigDict = ConfigDict(extra='ignore')
     output: CallOutput | None = None
     params: dict[str, Any] = Field(default_factory=dict)
@@ -2336,8 +2311,7 @@ class FlowDriver
     def finish_here(self) -> None
     def flow_errors(self) -> list[FlowCall]
     def follow_up(self, result: TaskResult) -> list[Task]
-    def iterate(self, item: Any) -> EmittedRows[Any]
-    def iterate_asks(self, item: Any) -> Asks[Any]
+    def iterate(self, item: Any) -> AsyncIterator[Any]
     def notify(self, task: Task, text: str, id: str | None = None) -> SentNotice
     def received(self, call: FlowCall | None) -> frozenset[str]
     def run(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]
@@ -3546,7 +3520,6 @@ class JournalRow(RecordModel)
     cost_unknown: int = 0
     cost_usd: float | None = None
     credential: str = ''
-    emitted_life: int | None = None
     executor: Executor = 'agent'
     exit_code: int | None = None
     fingerprint: str = ''
@@ -3556,11 +3529,11 @@ class JournalRow(RecordModel)
     hops: list[Hop] = Field(default_factory=list)
     key: str
     kind: str
+    life: int | None = None
     list_price_usd: float | None = None
     max_corrections: int | None = None
     model: str = ''
     model_config: ConfigDict = ConfigDict(extra='allow')
-    notices_life: int | None = None
     notified: bool = False
     ok: bool
     output_of_after: str = ''
