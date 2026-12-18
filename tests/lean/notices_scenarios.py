@@ -7,7 +7,7 @@ flow code and under caps or none, the notices a session takes at a point, a roun
 Python task's iteration over its notices, the end of the task's current life, the beginning
 of a new one, the question whether flow code sent the current life a notice, an answer to a
 question, the tool `ask` of a session asking for the answer to a question, what a new session
-is told of the answers, a notice of flow code with an id or none (`notify`), or what became of a
+is told of the answers, a notice of flow code with its id, a name or a position (`notify`), or what became of a
 notice (`outcome`); `lean/Conformance/Notices.lean` has its fields. `play` returns what each step
 answers (a notice's number, or None when it was refused; of `notify`, its ticket, its number or
 its refusal; of `outcome`, the outcome or None; the numbers a take
@@ -40,10 +40,11 @@ SESSIONS = ("0.a", "0.b", "1.c")
 def _row(row: dict[str, Any]) -> list[Any]:
     """A row of the log as the specification writes it: a person's notice names no sender, a
     refused one its length only when the row holds its first characters only, and a row of a
-    notice with an id ends with `{"id": id}`. A row of another shape stays as it is, so that it
-    differs from every row of the specification."""
+    notice with an id ends with `{"id": id}`, a name as a string and a position as
+    `{"call": call, "number": number}`. A row of another shape stays as it is, so that it differs
+    from every row of the specification."""
     bare = _bare(row)
-    if ("sent" in row or "refused" in row) and isinstance(row.get("id"), str):
+    if ("sent" in row or "refused" in row) and "id" in row:
         return [*bare, {"id": row["id"]}]
     return bare
 
@@ -104,7 +105,8 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
             elif op == "notify":
                 life = step.get("life")
                 caps = {"max_notices": step.get("maxNotices"), "max_length": step.get("maxLength")}
-                note = (step.get("id"), step["text"])
+                id = step["id"]
+                note = (id if isinstance(id, str) else notices.Position(id["call"], id["number"]), step["text"])
                 answers.append(notices.notify(log, [note], life=lambda now, life=life: now.life if life is None else life, **caps)[0])
             elif op == "outcome":
                 answers.append(notices.read(log).outcome(step.get("number", 0)))
@@ -138,13 +140,13 @@ def _send(rng: random.Random, i: int) -> dict[str, Any]:
 
 
 def _notify(rng: random.Random, i: int) -> dict[str, Any]:
-    """A notice of flow code with one of two ids or none, with one of a few texts, so that a
-    second send of an id often repeats the text of the first and sometimes does not, a long one
+    """A notice of flow code with one of two names or two positions as its id, with one of a few
+    texts, so that a second send of an id often repeats the text of the first and sometimes does
+    not, a long one
     among them, under caps or none; now and then with the life its id takes effect in named, as
     of a task a resume skipped."""
     step: dict[str, Any] = {"op": "notify", "text": rng.choice(("look", "look", "stop now", f"{i} 日本語 🙂"))}
-    if rng.random() < 0.8:
-        step["id"] = rng.choice(("a", "b"))
+    step["id"] = rng.choice(("a", "b", {"call": "0.1", "number": 0}, {"call": "0.1", "number": 1}))
     if rng.random() < 0.4:
         step["maxNotices"] = rng.randint(0, 3)
     if rng.random() < 0.4:
