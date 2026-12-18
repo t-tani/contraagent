@@ -14,6 +14,7 @@ import Contraagent.Backends.Launch.Charged
 import Contraagent.Routing.Plan.Money
 import Contraagent.Pipeline.Pipeline.Deadlines
 import Contraagent.Dispatch.Queue.Grace
+import Contraagent.Dispatch.Queue.Caught
 import Contraagent.Execution.Run.Starts
 
 /-!
@@ -42,9 +43,12 @@ The promises:
   write failed once its task ended gets the outcome the
   write would have given (`notice_failed_decided`), and a resume keeps them
   (`notice_outcomes_resumed`, `notice_resent`).
-- The run's deadline keeps no task of a finishing kind from launching until a grace window after the
-  later of the deadline and the invocation's start, and from then on lets no task launch
-  (`finishing_launch_after_deadline`). It counts from the start of each invocation, the run's own
+- A task created in a shield box launches exactly before the end of the run's grace window, a
+  grace window after the later of the deadline and the invocation's start, and before the deadlines
+  of its own box and the boxes inside it, whatever the deadlines of the boxes outside it; from the
+  end of the grace window on no task launches (`shield_launch`). A time box catches the deferral
+  of a task that its own deadline deferred, and every other deferral passes it
+  (`box_catches_own`). The run's deadline counts from the start of each invocation, the run's own
   first start or the first start of its chain of runs, as `deadline_from` chooses, and a time box of
   flow code takes the deadline it got on an earlier invocation only when `deadline_from` is `run` or
   `chain` (`deadline_counts_from`).
@@ -1174,26 +1178,58 @@ theorem no_wait_left {cfg : PipelineConfig} {began : PipelineState} {ids : List 
 #guard_msgs in
 #print axioms no_wait_left
 
-/-- The tasks that do a flow's clean-up launch after the run's deadline. The queue makes the run's time
-box from the start the deadline counts from and the clock's reading as the invocation begins
-(`runBox`). Until `grace_s` after the later of the two, the deadline and that reading, the run's
-deadline keeps no task of one of its finishing kinds from launching, so an invocation that begins past
-the deadline still launches them, for a whole grace window; from then on it lets no task launch, which
-bounds what each invocation launches. -/
-theorem finishing_launch_after_deadline {cfg : PipelineConfig} {countsFrom began : Time}
-    {deadlineS graceS slackS : Duration} {kinds : List Kind}
-    (made : cfg.queue.timeBox = some (runBox countsFrom began deadlineS graceS slackS kinds)) :
-    (∀ (task : Task) (now : Time), task.timeBoxes = [] → kinds.contains task.kind = true →
-        now < max (countsFrom + deadlineS) began + graceS → closed cfg.queue now task = none)
+/-- The tasks of a shield box do a flow's clean-up past the deadlines of the boxes outside it, the
+run's included, within the run's grace window. The queue makes the run's time box from the start the
+deadline counts from (`runBox`), and the end of its grace window `grace_s` after the later of the
+deadline and the clock's reading as the invocation begins (`hardStop`). A task created in a shield
+box, its innermost shield box first of the boxes from it on (`fromShield_shield`), launches exactly
+before the end of the grace window and before the deadline of each box from its innermost shield box
+on; so an invocation that begins past the deadline still launches it, for a whole grace window. From
+the end of the grace window on, no task launches, which bounds every clean-up of an invocation. -/
+theorem shield_launch {cfg : PipelineConfig} {countsFrom began : Time} {deadlineS graceS slackS : Duration}
+    (made : cfg.queue.timeBox = some (runBox countsFrom deadlineS slackS))
+    (graced : cfg.queue.hardStopAt = some (hardStop countsFrom began deadlineS graceS)) (nonneg : 0 ≤ graceS) :
+    (∀ (task : Task) (now : Time), shielded task = true →
+        (closed cfg.queue now task = none ↔ now < max (countsFrom + deadlineS) began + graceS
+          ∧ ∀ box ∈ fromShield task.timeBoxes, now < box.deadlineAt))
       ∧ ∀ (task : Task) (now : Time), max (countsFrom + deadlineS) began + graceS ≤ now →
-        (closed cfg.queue now task).isSome = true :=
-  ⟨fun _ _ alone finishing within => closed_finishing_open made alone finishing within,
-    fun task _ past => closed_bound made task past⟩
-/-- info: 'Contraagent.PipelineState.Promises.finishing_launch_after_deadline' depends on axioms: [propext,
- Classical.choice,
- Quot.sound] -/
+        (closed cfg.queue now task).isSome = true := by
+  have after : (runBox countsFrom deadlineS slackS).deadlineAt ≤ hardStop countsFrom began deadlineS graceS := by
+    have := (hardStop_after countsFrom began deadlineS graceS slackS).1
+    simp only [runBox, hardStop, Time, Duration] at *
+    omega
+  exact ⟨fun _ now shield => shield_open_iff graced shield now,
+    fun task _ past => closed_bound made graced after task past⟩
+/-- info: 'Contraagent.PipelineState.Promises.shield_launch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms finishing_launch_after_deadline
+#print axioms shield_launch
+
+/-- A time box catches the deferral of a task that its own deadline deferred, which ends the box's
+block with no exception, and every other deferral passes it (`TimeBox.catches`). The
+queue defers a task past a deadline in the name of the outermost box, of those it holds the task to,
+whose deadline passed: that box catches the deferral, and a box named otherwise passes it. A
+deferral that names no box passes every box: by the run's deadline or its
+grace window, by the run spend cap (`runSpendCause`), or by the runner, for a resting credential,
+whose cause names no box. -/
+theorem box_catches_own {cfg : QueueConfig} :
+    (∀ (now : Time) (task : Task) (why : Deferral), closed cfg now task = some why →
+        (why.cause.timeBox = none ∧ ∀ box : TimeBox, box.catches why.cause = false)
+          ∨ ∃ outer box inner, boxes cfg task = outer ++ box :: inner ∧ (∀ b ∈ outer, now < b.deadlineAt)
+              ∧ box.deadlineAt ≤ now ∧ box.catches why.cause = box.name.isSome
+              ∧ ∀ other : TimeBox, other.catches why.cause = true → other.name = box.name)
+      ∧ (∀ (box : TimeBox) (cause : DeferralCause), cause.timeBox = none → box.catches cause = false)
+      ∧ ∀ box : TimeBox, box.catches runSpendCause = false := by
+  refine ⟨fun now task why closes => ?_, fun box _ unnamed => catches_unnamed box unnamed,
+    fun box => catches_unnamed box rfl⟩
+  rcases closed_caught closes with unnamed | ⟨outer, box, inner, split_, before, at_, names, only⟩
+  · exact Or.inl unnamed
+  · refine Or.inr ⟨outer, box, inner, split_, before, at_, ?_, only⟩
+    cases named : box.name with
+    | none => exact catches_unnamed box (names.trans named)
+    | some name => simp [catches_own named (names.trans named)]
+/-- info: 'Contraagent.PipelineState.Promises.box_catches_own' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms box_catches_own
 
 /-- How the deadlines are fixed, as `deadline_from` chooses, for the run's box and for every time box of
 flow code. The run's deadline: fixed on the chain's first invocation (`chain`), every run of a chain of

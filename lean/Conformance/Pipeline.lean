@@ -436,20 +436,20 @@ def cancelFormat : RowFormat CancelRow := formatOf CancelRow
 structure BoxSpec where
   deadlineAt : Int
   deadlineS : Int
-  graceS : Int
   slackS : Int
-  finishingKinds : List String
+  shield : Bool
   name : Option String
   deriving FromJson
 
 def BoxSpec.box (b : BoxSpec) : TimeBox :=
-  { deadlineAt := b.deadlineAt, deadlineS := b.deadlineS, graceS := b.graceS, slackS := b.slackS,
-    finishingKinds := b.finishingKinds, name := b.name }
+  { deadlineAt := b.deadlineAt, deadlineS := b.deadlineS, slackS := b.slackS, shield := b.shield,
+    name := b.name }
 
 /-- The queue's configuration (`QueueConfig`). -/
 structure QueueSpec where
   maxConcurrent : Nat
   timeBox : Option BoxSpec
+  hardStopAt : Option Int
   retryOn : List String
   throttleOn : List String
   throttleS : Int
@@ -475,7 +475,7 @@ structure ConfigSpec where
 def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   queue :=
     { maxConcurrent := max 1 c.queue.maxConcurrent, timeBox := c.queue.timeBox.map BoxSpec.box,
-      retryOn := c.queue.retryOn, throttleOn := c.queue.throttleOn, throttleS := c.queue.throttleS,
+      hardStopAt := c.queue.hardStopAt, retryOn := c.queue.retryOn, throttleOn := c.queue.throttleOn, throttleS := c.queue.throttleS,
       overdueS := c.queue.overdueS }
   format := journalFormat
   noticeFormat := noticeFormat

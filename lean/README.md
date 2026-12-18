@@ -29,7 +29,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
 | `Contraagent/Routing/Pool.lean` | `routing/pool.py` | a credential pool: the member the next launch uses, in order or in a round robin, and how long a member rests after a 429 |
-| `Contraagent/Routing/Quota.lean` | `routing/quota.py` | the credential rests: which reading of a credential counts, when a cap or the quota rule rests it and until when, the grace window of the finishing kinds, when a pool rests, and a credential refused for the rest of the run |
+| `Contraagent/Routing/Quota.lean` | `routing/quota.py` | the credential rests: which reading of a credential counts, when a cap or the quota rule rests it and until when, when a pool rests, and a credential refused for the rest of the run |
 | `Contraagent/Routing/Plan.lean` | `routing/plan.py` | the caps of money that refuse a route before anything launches: on which credential of the route, its own or a pool's member, and why, given the kind's `max_spend_usd` and `max_budget_usd`, the run spend cap, and what the route's backend says of each credential |
 | `Contraagent/Execution/Runner.lean` | `execution/runner.py` | one attempt of an agent task on its kind's failover chain: the hops it launches on, the hops it passes over because their credential rests, when it is deferred, which launch's result is its own, when the task's spend cap ends it, and when the run spend cap ends it or defers it before its first launch, as a round begins or at its reservation; when it ends with the stop `asked`; when a cancel of the task or the stop of the run ends it; and whether a fresh attempt follows, or the attempt goes on once its answer came |
 | `Contraagent/Execution/Changes.lean` | `execution/changes.py` | whether two tasks' `changes` patterns may cover one file: how the code reads a pattern and folds it, the test of two folded segments and of two folded patterns, and of two working directories one under the other |
@@ -167,12 +167,21 @@ event, the `finished` event of its result. The queue reports a result as a task 
 cancel takes it out of the queue, before it finishes the result; a result it finishes with no
 `result` event is a skip, a deferral or a refused duplicate, and the latter two report no end.
 
-`Contraagent/Dispatch/Queue/Grace.lean` proves when the run's own time box, as the queue makes it
-from the start the deadline counts from and the clock's reading as the invocation begins
-(`runBox`), lets a task launch: its grace window ends a grace after the later of the deadline and
-that reading (`runBox_graceEnd`); until then it keeps no task of one of its finishing kinds from
-launching (`closed_finishing_open`), so an invocation that begins past the deadline still launches
-them; from then on it lets no task launch, whatever time boxes the task is in (`closed_bound`).
+`Contraagent/Dispatch/Queue/Grace.lean` proves when the time boxes let a task launch. The queue
+makes the run's own box from the start the deadline counts from (`runBox`), and the end of the run's
+grace window a grace after the later of the deadline and the clock's reading as the invocation
+begins (`hardStop`, `hardStop_after`). A task launches exactly before the deadline of every box it is
+held to (`closedBy_none_iff`, `unshielded_open_iff`). A task of a shield box is held to its innermost
+shield box and the boxes inside it (`fromShield_shield`) and to the end of the grace window, not to
+the deadlines of the boxes outside it nor to the run's (`shield_open_iff`), so an invocation that
+begins past the deadline still launches it; from the end of the grace window on no task launches,
+whatever time boxes it is in (`closed_bound`).
+
+`Contraagent/Dispatch/Queue/Caught.lean` proves which box a deferral names and which box catches it:
+the queue defers a task past a deadline in the name of the outermost box, of those it is held to,
+whose deadline passed (`closedBy_names`); that box catches the deferral, a box named otherwise
+passes it (`closedBy_caught`), and a deferral that names no box, by the run's grace window among
+others, passes every box (`catches_unnamed`, `closed_caught`).
 
 `Contraagent/Dispatch/Queue/Told.lean` proves the converse for every result but a refused
 duplicate's (`Reachable.finished_told`): the log that tells of a result finished tells of its end
@@ -1760,9 +1769,12 @@ runs, each of which resumes from the one before or is a resume of it. Another La
 these promises (`import Contraagent`), as
 [Compatibility](../src/contraagent/docs/compatibility.md#the-lean-specification) says.
 
-- The run's deadline keeps no task of a finishing kind from launching until a grace window after the
-  later of the deadline and the start of the invocation, and lets no task launch from then on
-  (`finishing_launch_after_deadline`). It counts from the start of each invocation, the run's own
+- A task created in a shield box launches exactly before the end of the run's grace window, a grace
+  window after the later of the deadline and the start of the invocation, and before the deadlines
+  of its own box and the boxes inside it, whatever the deadlines of the boxes outside it; no task
+  launches from the end of the grace window on (`shield_launch`). A time box catches the deferral
+  of a task that its own deadline deferred, and every other deferral passes it
+  (`box_catches_own`). The run's deadline counts from the start of each invocation, the run's own
   first start, or the first start of its chain of runs, as `deadline_from` chooses; a resume reads
   the deadlines the time boxes of flow code got before only when `deadline_from` is `run` or `chain`,
   and a box entered again takes the one it got, no later than the box it is in
@@ -2553,9 +2565,9 @@ the Python package:
   strategy and its cool-down, and a list of picks and 429s, each at a time the
   scenario gives (`Conformance/Pool.lean`, `tests/lean/pool_scenarios.py`, 100
   scenarios in `tests/lean/pool_scenarios.jsonl`). A scenario of the rests is some
-  credentials with their caps, a pool and the grace window, and a list of readings,
-  refused launches and questions, each at a time of day and a reading of the clock
-  that only moves forward, with what the quota rule and the accounts answer then;
+  credentials with their caps and a pool, and a list of readings, refused launches
+  and questions, each at a time of day, with what the quota rule and the accounts
+  answer then;
   the answers and what `on_change` is told are compared (`Conformance/Quota.lean`,
   `tests/lean/rests_scenarios.py`, 40 scenarios in
   `tests/lean/rests_scenarios.jsonl`). A scenario of the services is
