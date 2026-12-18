@@ -362,7 +362,7 @@ export class CaWaterfall extends LitElement {
   private waitNote(t: WaterfallTask): { text: string; tone: '' } | null {
     const { task } = t;
     if (!this.live) {
-      const why = deferredText(task.deferredCause, task.deferred, task.deferredIn);
+      const why = deferredText(task.deferredCause, task.deferred, task.deferredIn, task.deferredBox);
       return why ? { text: why, tone: '' } : null;
     }
     if (task.waits_for.length) {

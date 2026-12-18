@@ -13,6 +13,7 @@ const task = (key: string, kind: string, last_stop = 'completed', outcome: Outco
   cause: null,
   deferred: '',
   deferredIn: '',
+  deferredBox: 0,
   cancelled: '',
   cancelledCause: null,
   deferredCause: null,

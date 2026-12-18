@@ -64,7 +64,7 @@ export interface Marks {
   /** A function node's flow calls, and those that raised or were closed. */
   calls?: number;
   errors?: number;
-  /** A function node's first own flow call with a deadline of its own (`time_box`), else null. */
+  /** The first time box of a function node's first own flow call that entered one (`time_box`), else null. */
   timeBox?: TimeBoxRecord | null;
 }
 
@@ -127,9 +127,8 @@ export function flowMarks(ts: readonly FlowTask[], d: number, name: string, call
       flow: name,
       counts: taskCounts(tasks),
     };
-    const box = last?.own ? calls?.get(last.id)?.time_box : null;
-    const deadlineAt = box ? deadlineOf(box) : '';
-    const withBox = deadlineAt ? { ...mark, deadlineAt } : mark;
+    const timeBoxes = last?.own ? (calls?.get(last.id)?.time_boxes ?? []) : [];
+    const withBox = timeBoxes.length ? { ...mark, timeBoxes } : mark;
     return failed ? { ...withBox, error: failed.error ?? '' } : withBox;
   };
   const byUnit = new Map<string, Instance[]>();
@@ -140,14 +139,8 @@ export function flowMarks(ts: readonly FlowTask[], d: number, name: string, call
     else single.push(markOf([x], ''));
   }
   const errors = calls ? xs.filter((x) => x.own && callFailed(calls.get(x.id))).length : 0;
-  const timeBox = xs.map((x) => (x.own ? calls?.get(x.id)?.time_box : null)).find((b) => b) ?? null;
+  const timeBox = xs.map((x) => (x.own ? calls?.get(x.id)?.time_boxes?.[0] : null)).find((b) => b) ?? null;
   return { byUnit: new Map([...byUnit].map(([u, ys]) => [u, markOf(ys, u)])), single, calls: xs.length, errors, timeBox };
-}
-
-/** When a flow call's own deadline falls: its start plus `deadline_s` (UTC ISO 8601); '' when its start is not known. */
-export function deadlineOf(box: TimeBoxRecord): string {
-  const t = Date.parse(box.started_at);
-  return Number.isNaN(t) ? '' : new Date(t + box.deadline_s * 1000).toISOString();
 }
 
 /** Tasks by state. */

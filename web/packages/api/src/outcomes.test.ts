@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  boxOf,
+  deferredBox,
+  deferredIn,
   isFinished,
   latestTask,
   loopPass,
@@ -302,5 +305,39 @@ describe('taskOutcomes causes', () => {
       const out = taskOutcomes([], plan);
       for (const t of out.values()) if (t.outcome === 'not_started') expect(t.cause, `seed ${s}, ${t.key}`).toBe(walk(plan, out, t.key));
     }
+  });
+});
+
+describe('the time box that deferred a task', () => {
+  const call = (id: string, function_: string, boxes: number) => ({
+    id,
+    parent: null,
+    function: function_,
+    flow: [],
+    state: 'returned' as const,
+    time_boxes: Array.from({ length: boxes }, (_, number) => ({
+      number,
+      deadline: '2026-10-14T01:10:00.000000+00:00',
+      deadline_s: 600,
+      grace_s: 0,
+      slack_s: 150,
+      finishing_kinds: [],
+    })),
+  });
+  const plan = { flow_calls: [call('0.1', 'flows.one', 1), call('0.2', 'flows.two', 2)] };
+
+  it('reads a box name as its flow call and its number', () => {
+    expect(boxOf('0.2#1')).toEqual({ call: '0.2', number: 1 });
+    expect(boxOf('0#0')).toEqual({ call: '0', number: 0 });
+    expect(boxOf('0.2')).toBeNull();
+    expect(boxOf(null)).toBeNull();
+  });
+  it('names the function of the flow call that entered the box, and its number only among several', () => {
+    expect(deferredIn(plan, { cause: 'deadline', time_box: '0.1#0' })).toBe('flows.one');
+    expect(deferredBox(plan, { cause: 'deadline', time_box: '0.1#0' })).toBe(0);
+    expect(deferredIn(plan, { cause: 'deadline', time_box: '0.2#1' })).toBe('flows.two');
+    expect(deferredBox(plan, { cause: 'deadline', time_box: '0.2#1' })).toBe(2);
+    expect(deferredIn(plan, { cause: 'deadline' })).toBe('');
+    expect(deferredBox(plan, { cause: 'deadline' })).toBe(0);
   });
 });
