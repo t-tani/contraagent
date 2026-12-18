@@ -150,9 +150,8 @@ describe('layerGraph: a generator flow', () => {
       number,
       deadline,
       deadline_s: 600,
-      grace_s: 60,
-      slack_s: 150,
-      finishing_kinds: ['report'],
+      shield: false,
+      expired: number === 0,
     });
     const boxes = [box(0, '2026-10-14T01:10:00.000000+00:00'), box(1, '2026-10-14T01:20:00.000000+00:00')];
     const boxed = (plan.flow_calls ?? []).map((c) => (c.id === '0.2' ? { ...c, time_boxes: boxes } : c));

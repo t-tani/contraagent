@@ -319,9 +319,8 @@ describe('the time box that deferred a task', () => {
       number,
       deadline: '2026-10-14T01:10:00.000000+00:00',
       deadline_s: 600,
-      grace_s: 0,
-      slack_s: 150,
-      finishing_kinds: [],
+      shield: false,
+      expired: false,
     })),
   });
   const plan = { flow_calls: [call('0.1', 'flows.one', 1), call('0.2', 'flows.two', 2)] };
