@@ -24,8 +24,8 @@ must leave behind (`output`: a model, or `str` for a text document) and the extr
 checks its output must pass. Its implementation is a
 role of a plugin, with the skills of any skill plugins it names
 ([plugins](plugins.md)). Where and how it runs, its budgets among them, is its kind's
-task table: the config file's `[tasks.<kind>]`, over the defaults its declaration may give
-as `table={...}`. The config file may change where and how it runs, never what it is.
+[task table](#task-tables-and-the-run-table), which the config file gives: the config file
+may change where and how it runs, never what it is.
 
 ::code{file="examples/demo/tasks.py" from="summarize = agent_task(" to="@python_task"}
 
@@ -66,10 +66,11 @@ them all):
 | `preserve`, `output_of` | filling in another task's file, and the parts to keep | [Contracts](contracts.md) |
 | `plugin`, `role`, `instructions`, `skills_from`, `implementations` | its implementation | [Plugins](plugins.md) |
 | `output_name` | where its output file is | "Flows that depend on results", below |
-| `on_resume` | what a resume does with its tasks: skip a finished one and let a cut one go on from its rows (`"keep"`, the default), start a cut one over (`"start_over"`), or run it again (`"run_again"`) | "The flow" and "A task that starts again goes on from its rows", below |
+| `on_resume` | what a resume does with its tasks: skip a finished one and let a cut one go on from its rows (`"keep"`, the default), start a cut one over (`"start_over"`), or run it again (`"run_again"`) | "What a resume does", below |
+| `outside_state` | the state outside its params that it reads, which its fingerprint covers | "What a resume runs again", below |
 | `claims` | one task at a time on a name, and the service a name stands for | "Claims" and "Services", below |
 | `changes`, `keep_failed_changes` | the files it changes beside its output, and whether the files of a failed attempt stay | "Files a task changes", below |
-| `emits` | the rows it emits while it runs | "Rows a task emits while it runs", below |
+| `emits`, `asks`, `answers` | the rows it emits while it runs, and the questions it asks flow code with their answers | "Rows, questions, notices and answers", below |
 | `requires` | what its data may be sent under | [Routing](routing.md#credentials) |
 | `table` | its kind's defaults for where it runs, its budgets and caps (`TaskTable`, the keys of `[tasks.<kind>]`), which the config outranks key by key; one task's credential, which its call options give (`.options(credential=)`), outranks the config | [Routing](routing.md), [Routing, Budgets](routing.md#budgets) |
 
@@ -259,21 +260,17 @@ on, and the report joins the units that got through (see
   failed is its exception. Inspect the items by position, as `analyse_bundle`
   does in [Flow calls, loops and layers](#flow-calls-loops-and-layers).
 - Flow code depends on the order in which tasks finish only through
-  `contraagent.arrivals`. A resume gives the flow the results of the tasks it skips in
-  the order the first run recorded them, but a task that runs again finishes in its own
-  time. A branch on `asyncio.as_completed`, on
+  `contraagent.arrivals`, which records that order for a resume ([Choosing by arrival
+  order](#choosing-by-arrival-order)). A task that a resume runs again finishes in its own
+  time, so a branch on `asyncio.as_completed`, on
   `asyncio.wait(..., return_when=FIRST_COMPLETED)` or on which exception `gather` raises
   first can then create other tasks, and a task given other params is a
-  [divergence](#the-flow). A flow that decides by which task finished first reads them
-  through `contraagent.arrivals`, which records that order: [Choosing by arrival
-  order](#choosing-by-arrival-order) says what a resume does with it.
-  `gather(..., return_exceptions=True)`, inspected by position, gives the same answer in
-  every order.
-- Cancelling a flow call does not cancel the tasks it created: they run to
-  their end, and their results are in the run, unless their call options give
-  `cancel_unawaited=True` ([Call options](#call-options)). A flow call is cancelled when a
-  sibling in its `asyncio.TaskGroup` fails, when it waits for what can never come (see
-  below), or when the run ends before it returns; `flow_calls.jsonl` records it `closed`.
+  [divergence](#what-a-resume-runs-again). `gather(..., return_exceptions=True)`,
+  inspected by position, gives the same answer in every order.
+- Cancelling a flow call does not cancel the tasks it created: they run to their end, and
+  their results are in the run, unless their call options give `cancel_unawaited=True`
+  ([Cancelling a task](#cancelling-a-task) says when a flow call is cancelled so).
+  `flow_calls.jsonl` records such a flow call `closed`.
 - A task's output file is its kind's `output_name` under the run's `out/`: a
   path template with `{kind}`, `{unit}` and `{key}`, `{unit}` being the key for a
   task whose call options give one, so tasks of one kind and one unit with different keys
@@ -329,9 +326,8 @@ output, and a resume skips it. A deadline over part of a flow is a time box (see
 A flow waits for task calls and for flow calls, with `await`, `asyncio.gather` and
 `asyncio.TaskGroup`. It does not use `asyncio.wait`, `asyncio.as_completed`,
 `asyncio.shield`, `asyncio.Queue` or `asyncio.Event`. They run, but a branch on what
-finished first can take another path on a resume that runs a task again, and an `Event` that no flow code sets
-waits forever. A branch on what finished first goes through `contraagent.arrivals`, which records
-the order. A branch that tolerates failures uses `gather(...,
+finished first can take another path on a resume, as the list above says, and an `Event`
+that no flow code sets waits forever. A branch that tolerates failures uses `gather(...,
 return_exceptions=True)`, or a child flow call for each item. When a flow call still
 waits while no task is queued or running and every other flow call waits too, what it
 waits for can never come. The run then closes it at once: `flow_calls.jsonl` records it
@@ -344,10 +340,9 @@ that the task goes on to its result.
 A step of flow code between two `await`s that takes more than a second is logged:
 heavy work belongs in a Python task. The second counts flow code only, not what
 contraagent does for a task call. Flow code does not start another run or event
-loop: `Pipeline.run` and `asyncio.run` raise inside a flow. A resumed run runs the flow again from the
-start and answers each skipped task with its output, so the flow must create the
-same tasks for the same outputs: a random choice or the clock belongs in a Python
-task too, as [What flow code keeps to](#what-flow-code-keeps-to) says.
+loop: `Pipeline.run` and `asyncio.run` raise inside a flow. A random choice or the clock
+belongs in a Python task too, so that a resume creates the same tasks for the same outputs,
+as [What flow code keeps to](#what-flow-code-keeps-to) says.
 
 The queue starts first the ready tasks with the longest work after them. In an
 async flow that work is not queued yet, so it is estimated (a task's tail,
@@ -361,7 +356,8 @@ a flow error would be too short. A task's own duration is the median of its
 kind's completed attempts, in this run once one has finished, else in the
 recent runs. The order uses the median because a rare long launch does not move
 it. The samples themselves are kept, the 100 most recent of each kind and of each
-tail key, for the deadline below.
+tail key, for the order near a deadline
+([How the queue orders near a deadline](#how-the-queue-orders-near-a-deadline)).
 
 A task's `priority` (`summarize.options(priority=2)("alpha", params)`, a number, default 0)
 orders tasks the queue would otherwise start in the order they were queued:
@@ -532,19 +528,20 @@ Each option is checked where `options` is given; one that is wrong raises
 `TypeError` there.
 
 - `key` names the task in place of `<kind>-<unit>`, and its output file in place of
-  the unit (see below). Two tasks of one kind on one unit with different keys are
+  the unit ([Flows that depend on results](#flows-that-depend-on-results)). Two tasks of one kind on one unit with different keys are
   two tasks with two files.
 - `after` is a list of tasks, each a task call's `Pending` or a task's key: the task
   starts after them, with no output passed on. They are not part of its fingerprint:
   a task that reads what they changed in the working tree declares that state with
-  `outside_state=` (see below).
-- `priority` breaks ties in the queue, higher first (see below).
+  `outside_state=` ([What a resume runs again](#what-a-resume-runs-again)).
+- `priority` breaks ties in the queue, higher first ([Flows that depend on
+  results](#flows-that-depend-on-results)).
 - `credential` (an agent task's) names the `[credentials.<name>]` that task runs as
   on every route of its kind, in place of the kind's own; how it ranks, fails over
   and rests is in [Routing](routing.md#a-task-calls-credential). A Python task runs
   no coding agent, so it has no credential, and its `options` does not take one.
-- `cancel_unawaited=True` cancels the task once no flow call waits for it any longer (see
-  below). Any task can be cancelled with `pending.cancel(reason)`, with this option or
+- `cancel_unawaited=True` cancels the task once no flow call waits for it any longer
+  ([Cancelling a task](#cancelling-a-task)). Any task can be cancelled with `pending.cancel(reason)`, with this option or
   without it.
 - `cwd` (an agent task's) is the task's working directory in place of the run's
   (`Pipeline(cwd=)`): a path relative to the run's working directory, or an absolute
@@ -556,41 +553,6 @@ of an agent task's call, or of a Python task's call to a function without such a
 parameter, raises `TypeError` that names `options`. Only `key` is part of the
 fingerprint.
 
-By default a task runs to its end whatever happens to the flow call that created
-it, as a task nothing awaits does: its result is in the run and in the journal, and a
-resume uses its output. A flow call is closed when a sibling in its
-`asyncio.TaskGroup` fails, when it waits for what can never come, when flow code cancels its asyncio Task, or when
-the run ends before it returns. A task called with `.options(cancel_unawaited=True)` is cancelled once the flow call that
-created it returned or was closed and no flow call waits for it, for the reason
-`unawaited`, as a [cancel of flow code](#cancelling-a-task) is. A flow call that raised
-cancels nothing it created: its error may be a bug of the flow code, and a resume after the
-fix then uses those tasks' results. A queued one is not launched. One that waits for an answer ends its attempt
-without a launch, as [Waiting for an answer](#waiting-for-an-answer) says. A running agent task has its launch
-stopped within a second, and no other hop, correction round or attempt of it
-launches; a backend that does not run its process through contraagent's
-`run_process` cannot be stopped, and its result is kept when it returns. A running
-Python task runs to its end and keeps its result: its function runs on a thread,
-which cannot be stopped. A cancelled task ends with stop `cancelled`: not ok, not
-retried, and not a failure (`RunReport.cancelled`, never `RunReport.failed`). The
-report counts it on its own, never as done or ok (`summary["cancelled"]`), and a cancel
-does not make the run fail: a run whose flow cancelled the losers of a race is ok.
-Flow code that awaits a cancelled task gets `TaskFailed`, and a top flow call that lets
-it pass ends with a flow error, which does make the run fail. The files a cancelled
-task created under its `changes` patterns are removed as those of a failed attempt
-are. A resume does not start it again, unless the flow call that made the cancel had
-received a result that a resume redoes, as [What a resume runs again](#what-a-resume-runs-again)
-says. What the end of a run stops is no cancel: a task that no flow call waits for as the
-run ends is not cancelled, and a resume runs it.
-
-Cancellation is for work whose output is no longer needed when nobody waits for
-it: several probes of one change, of which the first blocking finding settles the
-review. Only a flow call that waits counts. One that holds the task's call and
-waits for it later does not: when the flow call that created the task returns or is
-closed before that wait begins, the task is cancelled, and the wait raises `TaskFailed`.
-So a task call that a flow call returns to its caller unawaited takes no
-`cancel_unawaited=True`.
-
-::code{file="examples/cancel/flow.py" from="async def run_probe("}
 
 #### One key, one task
 
@@ -633,30 +595,6 @@ failure: `ok` holds when no task failed and there is no flow error (see
 [Failures](#failures-the-run-keeps-going)). A `TaskDeferred` the
 flow does not catch ends the flow without its value, so it is a flow error and `ok`
 is False.
-
-A flow that creates tasks from results, such as a task for each row another task emits,
-creates as many tasks as the results hold, so a task's spend cap (`max_spend_usd`) does not
-bound what the run costs. `max_run_spend_usd` in the run table, `[run]`,
-does: it caps what every launch of the run costs together, across its resumes, the
-[run spend cap](routing.md#budgets). Each launch waits for the money it may need while other
-launches hold it. Once the run has spent its cap, every task not yet run is deferred, Python tasks too, with
-the cause `run_spend`, and the flow receives `TaskDeferred` at its `await`, as for a
-deadline. A resume counts what the earlier invocations spent, and runs the deferred tasks
-when it is given a larger cap or none. Under a run spend cap, every kind that runs on a
-metered credential needs a `max_spend_usd` or a `max_budget_usd`. A launch round on one whose
-coding agent reported no cost has an [unknown cost](concepts.md), not a cost of 0: both caps
-charge it the most it could cost, its cost cap and its reservation.
-
-The cost a run's records hold is money: what the credential is charged. On a metered
-credential (an API key, a gateway, a cloud account) it is what the coding agent reported; on a
-flat-rate login (a subscription) it is 0, and the caps of money do not hold there
-([Budgets](routing.md#budgets)). A launch's cost holds its subagents', and is unknown when any
-part is. A total over rounds, hops, attempts, tasks or the run (`LaunchResult.cost_usd`,
-`Hop.cost_usd`, a journal row's `cost_usd`, `RunReport.summary`) holds the costs reported, and
-`cost_unknown` counts the launch rounds that reported none: with any, the total is a lower
-bound of what the run cost. What Claude Code, omp and pi report on a login at their list prices
-is the launch's list-price estimate, summed apart in `list_price_usd` beside each of those
-costs: what the work would have cost on a key, never money the run spent.
 
 A run id is a file name on every operating system, so that a pipeline written on
 Linux also runs on Windows. It holds no `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*`
@@ -743,10 +681,8 @@ a resume cannot give again, such as the clock ([What flow code keeps to](#what-f
 
 #### What a resume compares: the fingerprint
 
-A run id that already holds a run is refused (`RunExists`) unless it is resumed
-(`resume=True`, `--resume`): the flow runs again, and every task whose key's last
-journal row is ok with the same fingerprint is skipped, its output read from the
-run directory. Another run id starts a new run. A run whose journal, `run.json` or spend log
+A resume skips a task when its key's last journal row is ok with the same fingerprint,
+and reads its output from the run directory. A run whose journal, `run.json` or spend log
 [cannot be read](#when-a-record-cannot-be-read-or-written), or whose spend log cannot take the
 charges of the launches the end of an earlier invocation cut, is not resumed and not
 started again. A run directory a newer
@@ -810,17 +746,15 @@ does not read still names its task, which then runs again. The marker stays unti
 attempt of the task finishes: a resume that defers the task, or that does not reach
 it, leaves the task to the next resume to run again.
 
-A resume runs again the work an invocation left unfinished: a task that failed, that
-was deferred or whose result was partial, an attempt the end of the invocation cut,
-and each task declared `on_resume="run_again"`. A cancel follows the same rule, whether
-flow code made it (`pending.cancel(reason)`) or the run did (`cancel_unawaited=True`). A
-cancel that a flow call made after it had received the result of such work holds in that
-invocation only, and a resume runs the cancelled task again; a task whose cancel a resume
-runs again counts as such work too. Every other cancel holds in every later invocation,
-and a resume gives flow code the same cancel. A flow call has received the results it
-awaited, those its parent had received when it created it, and those that had reached
-the flow calls whose end it awaited; a flow call that an `asyncio.TaskGroup` closes has
-received what made the group close. The flow call that makes a cancel of flow code is
+A task declared `on_resume="run_again"` runs again on every resume. A cancel follows the
+rule of [What a resume does](#what-a-resume-does), whether flow code made it
+(`pending.cancel(reason)`) or the run did (`cancel_unawaited=True`). A cancel that a flow
+call made after it had received a result that a resume does again (a failure, a deferral, a
+partial result) holds in that invocation only, and a resume runs the cancelled task again; a
+task whose cancel a resume runs again counts as such a result too. Every other cancel holds in every later invocation,
+and a resume gives flow code the same cancel. A flow call has received the results that
+reached it, as [What a resume compares](#what-a-resume-compares-the-fingerprint) defines
+them; a flow call that an `asyncio.TaskGroup` closes has received what made the group close. The flow call that makes a cancel of flow code is
 the one whose code calls `cancel`; those that make a `cancel_unawaited=True` cancel created
 the task or waited for it. So a time box that deferred a task, or a task that failed,
 makes every later cancel of the flow calls it reached one that a resume runs again: the
@@ -900,11 +834,10 @@ result.
 
 #### What flow code keeps to
 
-A resume runs the flow again from its start, and each task it skips gives the flow the
-output the run recorded. The flow takes the path the run took only when it decides by what
-the run gives it: the outputs of its task calls and flow calls, the rows and questions of
-its tasks, the order of an `Arrivals`, a deadline, and the flow's own arguments. A value
-that flow code reads from anywhere else may differ on a resume. The flow may then create
+A resumed flow takes the path the run took only when it decides by what the resume gives it
+again: the outputs of its task calls and flow calls, the rows and questions of its tasks, the
+outcomes of its notices, the order of an `Arrivals`, the arrival of a box's deadline, and the
+flow's own arguments. A value that flow code reads from anywhere else may differ on a resume. The flow may then create
 other tasks, which run again, or wait for what never comes.
 
 `contraagent check` reports each call in flow code that reads such a value, with its file and
@@ -1071,7 +1004,7 @@ system that has no flush gets none.
 
 A journal row that cannot be written does not stop the tasks: the run goes on to its
 end, then raises, and a resume runs that task again. A task whose marker cannot be
-written does not start, nor does one whose [life](#hops-and-attempts-of-one-life)
+written does not start, nor does one whose [life](#lives-across-attempts-and-resumes)
 cannot begin in its emitted rows log. It ends with stop `launch_failed`, which the queue retries once by default,
 and a resume runs it. A launch round whose reservation of the [run spend
 cap](routing.md#budgets) cannot be written to the spend log does not launch either: the
@@ -1086,7 +1019,7 @@ definitions, and the removal of a marker as its task ends. Each failed write is 
 warning line and a count in `RunReport.summary["record_failures"]`, and so is an emitted
 rows log that the run cannot read as it looks for new rows. So is a row of the arrivals log
 that cannot be written: the item is given all the same, and a later resume chooses anew from
-that place, as [What a resume does with the order](#what-a-resume-does-with-the-order) says. A transcript that
+that place, as [The record of an arrival order](#the-record-of-an-arrival-order) says. A transcript that
 fails ends for that launch, and its coding agent works on to its end.
 
 ### Task tables and the run table
@@ -1104,6 +1037,32 @@ once, the bound of a `while` loop's passes, the run's deadline and the run spend
 them ([The run table](routing.md#the-run-table)). A program gives it as
 `Pipeline(config={"run": {...}})`, and `contraagent run` reads it from `--config`.
 
+#### The run spend cap and what a run costs
+
+A flow that creates tasks from results, such as a task for each row another task emits,
+creates as many tasks as the results hold, so a task's spend cap (`max_spend_usd`) does not
+bound what the run costs. `max_run_spend_usd` in the run table, `[run]`,
+does: it caps what every launch of the run costs together, across its resumes, the
+[run spend cap](routing.md#budgets). Each launch waits for the money it may need while other
+launches hold it. Once the run has spent its cap, every task not yet run is deferred, Python tasks too, with
+the cause `run_spend`, and the flow receives `TaskDeferred` at its `await`, as for a
+deadline. A resume counts what the earlier invocations spent, and runs the deferred tasks
+when it is given a larger cap or none. Under a run spend cap, every kind that runs on a
+metered credential needs a `max_spend_usd` or a `max_budget_usd`. A launch round on one whose
+coding agent reported no cost has an [unknown cost](concepts.md), not a cost of 0: both caps
+charge it the most it could cost, its cost cap and its reservation.
+
+The cost a run's records hold is money: what the credential is charged. On a metered
+credential (an API key, a gateway, a cloud account) it is what the coding agent reported; on a
+flat-rate login (a subscription) it is 0, and the caps of money do not hold there
+([Budgets](routing.md#budgets)). A launch's cost holds its subagents', and is unknown when any
+part is. A total over rounds, hops, attempts, tasks or the run (`LaunchResult.cost_usd`,
+`Hop.cost_usd`, a journal row's `cost_usd`, `RunReport.summary`) holds the costs reported, and
+`cost_unknown` counts the launch rounds that reported none: with any, the total is a lower
+bound of what the run cost. What Claude Code, omp and pi report on a login at their list prices
+is the launch's list-price estimate, summed apart in `list_price_usd` beside each of those
+costs: what the work would have cost on a key, never money the run spent.
+
 #### Concurrency: how many tasks run at once
 
 Every task of a run runs in a thread of the run's process. An agent task's thread
@@ -1120,7 +1079,7 @@ order:
   once. A Python task kind has no such limit: its task table gives its caps of rows and
   notices only.
 - Its claims: each name it claims has room under its claim capacity ("Claims",
-  above). Claims hold for agent tasks and Python tasks alike.
+  [Claims](#claims-one-task-at-a-time-on-a-name)). Claims hold for agent tasks and Python tasks alike.
 
 A task that cannot start does not hold back the tasks after it: while a long
 computation waits for room on its claim, an agent task later in the order takes a
@@ -1313,7 +1272,7 @@ it has enough:
 
 The verify tasks it created run to their end, as any task does that the flow called. A
 running agent task that is cancelled has its launch stopped, and a running Python task runs
-to its end, as [Call options](#call-options) says.
+to its end, as [Cancelling a task](#cancelling-a-task) says.
 
 The run's queue looks for new rows and questions at each pass of its loop, once a second at
 least while a task runs, and gives them to the flow before the results that came with them. A
@@ -1545,8 +1504,8 @@ place, as `check` names each notice by its finding, so that the survey is told o
 in its life, whichever flow call sends it. A second notice of the same id and the same text adds
 nothing to the log and gives the outcome of the first. A notice of the same id with another text
 is refused (`reused`) and recorded. A position needs no name for a resume: flow code that runs
-again sends its notices again in the same order, so each has its position again, as [On a
-resume](#on-a-resume) says.
+again sends its notices again in the same order, so each has its position again, as [Lives across attempts and
+resumes](#lives-across-attempts-and-resumes) says.
 
 A notice that flow code sends before the task starts in the run's invocation is held by the
 run. The run writes the held notices as the task starts, in the order sent, so that its first
@@ -1641,12 +1600,13 @@ task first starts in the invocation, and ends it, with the number of its rows, a
 or is deferred, before its result reaches the flow. A task whose life cannot begin there, as
 when the log cannot be written, does not start: it ends with stop `launch_failed`.
 
-A finished task's result is final. A resume skips the task whatever notices and answers it was
-sent, by flow code or by a person: they are part of its record, in its notices log, and the
-fingerprint the resume compares holds what the task was given as it started, not what it was
-sent while it ran. Flow code that runs again on the resume reads the task's recorded rows and
-questions, in the order the task sent them, before its result, and a task created from each
-of them with the same params is skipped in turn, by its fingerprint, as `run_tests` is. A run
+A life ends with its invocation, so a resume begins with every life ended. A finished task's
+result is final: a resume skips the task whatever notices and answers it was sent, by flow code
+or by a person. They are part of its record, in its notices log, and the fingerprint the resume
+compares holds what the task was given as it started, not what it was sent while it ran. The
+resume gives flow code the task's recorded rows and questions, in the order the task sent them,
+before its result, and a task created from each of them with the same params is skipped in
+turn, by its fingerprint, as `run_tests` is. A run
 that resumes from another copies the other run's `emitted/` and `notices/` with its `out/`, so
 it gives the rows and the questions of the tasks it skips there too, and a person's notices
 stay in force for a task it runs again.
@@ -1666,7 +1626,7 @@ A task that a resume runs again begins a new life. Its sessions are handed every
 person sent the task before, in the order sent, and no notice of flow code from an earlier
 life: the flow code that runs again sends its own, and each is a new notice of the new life.
 It asks its questions anew, and flow code answers them anew. It goes on from the rows of its
-last life, as the next part says. A resume runs a task again whose recorded rows have no end,
+last life, as the next paragraph says. A resume runs a task again whose recorded rows have no end,
 as when the run ended before it wrote the end of them: it would not know how many rows to give.
 [Cancelling a task](#cancelling-a-task) says what a resume does with a task that flow code
 cancelled.
@@ -1675,15 +1635,15 @@ A task that a resume runs again goes on from the rows of its last life (`on_resu
 default), as a fresh attempt does in one invocation, however that life ended: cut by the end of
 the run, failed, cancelled or deferred. As the task first starts in the invocation, when its
 fingerprint is the one that life began with, its new life begins with a copy of each of that
-life's rows, in their order, with their numbers, up to `max_emitted` (a carry). Its session is
+life's rows, in their order, with their numbers, up to `max_emitted`. Its session is
 told them, and `contraagent.emitted()` gives them, so the task emits only the rows after them,
 and the fetcher above fetches only the pages after those. The flow is given the copies again
 from the first row, so a task created from each of them with the same params is skipped, and an
 `Arrivals` takes each at the place its record names. In `emitted/<key>.jsonl` a copy names the
-life it came from (`from`), and the monitor marks it as carried. Questions are not carried: a
-session that still needs an answer asks again.
+life it came from (`from`), and the monitor marks it as a carried row. Questions are not copied:
+a session that still needs an answer asks again.
 
-A kind declared `on_resume="start_over"` (`agent_task`, `@python_task`) does not carry. Its task
+A kind declared `on_resume="start_over"` (`agent_task`, `@python_task`) copies no rows. Its task
 starts over in a life with no rows, and the flow gets none of the rows of the life before it.
 Declare it for a kind whose later rows correct or rank the earlier ones, so that a row emitted
 before the cut holds only while the task does not go on. A kind with `changes` starts over in the
@@ -1808,8 +1768,9 @@ before the item reaches the flow code. A resume reads the log once as
 it starts, and gives each `Arrivals` of the same flow call and number its record.
 
 The `Arrivals` follows the record while the recorded items come from tasks the resume skips,
-each of the attempt or the life the record names, or are rows a task that runs again
-[carried](#a-task-that-starts-again-goes-on-from-its-rows) from the life the record names. It gives the recorded item at each place, and waits for
+each of the attempt or the life the record names, or are rows that a task that runs again
+[copied](#lives-across-attempts-and-resumes) from the life the record names. It gives the
+recorded item at each place, and waits for
 it while its task is still to give it, whatever order the tasks end in on the resume. A skipped
 task gives the rows, the questions and the result the run recorded of it, so each item the flow
 code is given while the `Arrivals` follows the record is the item of the same attempt, or of the
@@ -1832,7 +1793,7 @@ cannot be read stops a resume that reads it, as its boxes would pass at another 
 From the first recorded item that cannot come so, the `Arrivals` chooses anew in the order the
 items arrive on the resume, and records each item from that place. An item cannot come from the
 record when its task runs again, since what the task emits is then new, but for a row it
-carried from the life the record names, a copy of the recorded row; when it is a row past
+copied from the life the record names, a copy of the recorded row; when it is a row past
 those the skipped attempt emitted; when the task the resume skips gives another attempt, or
 another life, than the one the record names, as when a later invocation ran it again; or when
 the flow code did not add its source by then. An outcome cannot come from the record once the
@@ -1988,15 +1949,10 @@ the monitor shows them.
 ### Cancelling a task
 
 Flow code cancels a task through what its task call returned: `pending.cancel(reason)`, with a
-line of text that says why. The run writes the cancel to its cancels log (`cancels.jsonl`), on
-disk, before it stops the task, so the cancel is a fact of the run. A queued task leaves the
-queue and never starts. A running agent task has its launch stopped, and a running Python task
-runs to its end. Flow code that awaits the task gets the cancel once the task ended:
-`TaskFailed` with the stop `cancelled`, whose `result.reason` is the reason. The cancel wins over
-the task's own result: an attempt that ended ok as the cancel came is in the journal as it ended,
-and its output never reaches flow code. The journal row of an attempt that ended `cancelled`
-holds the cancel's reason. Any task can be cancelled so, with or without
-`.options(cancel_unawaited=True)`. The monitor shows a cancelled task with its reason.
+line of text that says why. Any task can be cancelled so, with or without
+`.options(cancel_unawaited=True)`. The run writes the cancel to its cancels log
+(`cancels.jsonl`), on disk, before it stops the task, so the cancel is a fact of the run. The
+monitor shows a cancelled task with its reason.
 
 ::code{file="examples/cancel/flow.py" from="async def review_security_first("}
 
@@ -2008,13 +1964,52 @@ the resume skips because it finished returns False: its result came from the ear
 a cancel of a task the resume skips because an earlier invocation cancelled it returns True. A cancel that cannot be
 written, as on a full disk, raises `OSError`: nothing is cancelled, and the task goes on.
 
+A cancel stops the task as follows, whether flow code or the run made it. A queued task leaves
+the queue and is not launched. One that waits for an answer ends its attempt without a launch,
+as [Waiting for an answer](#waiting-for-an-answer) says. A running agent task has its launch
+stopped within a second, and no other hop, correction round or attempt of it launches; a
+backend that does not run its process through contraagent's `run_process` cannot be stopped,
+and its result is kept when it returns. A running Python task runs to its end and keeps its
+result: its function runs on a thread, which cannot be stopped. The cancel wins over the task's
+own result: an attempt that ended ok as the cancel came is in the journal as it ended, and its
+output never reaches flow code. The journal row of an attempt that ended `cancelled` holds the
+cancel's reason. The files a cancelled task created under its `changes` patterns are removed as
+those of a failed attempt are.
+
+A cancelled task ends with stop `cancelled`: not ok, not retried, and not a failure
+(`RunReport.cancelled`, never `RunReport.failed`). The report counts it on its own, never as
+done or ok (`summary["cancelled"]`), and a cancel does not make the run fail: a run whose flow
+cancelled the losers of a race is ok. Flow code that awaits a cancelled task gets the cancel
+once the task ended: `TaskFailed` with the stop `cancelled`, whose `result.reason` is the
+reason. A top flow call that lets it pass ends with a flow error, which does make the run fail.
+
+By default a task runs to its end whatever happens to the flow call that created it, as a task
+nothing awaits does: its result is in the run and in the journal, and a resume uses its output.
+A flow call is closed when a sibling in its `asyncio.TaskGroup` fails, when it waits for what
+can never come, when flow code cancels its asyncio Task, or when the run ends before it returns.
+A task called with `.options(cancel_unawaited=True)` is cancelled once the flow call that
+created it returned or was closed and no flow call waits for it, for the reason `unawaited`. A
+flow call that raised cancels nothing it created: its error may be a bug of the flow code, and
+a resume after the fix then uses those tasks' results.
+
+Cancellation is for work whose output is no longer needed when nobody waits for
+it: several probes of one change, of which the first blocking finding settles the
+review. Only a flow call that waits counts. One that holds the task's call and
+waits for it later does not: when the flow call that created the task returns or is
+closed before that wait begins, the task is cancelled, and the wait raises `TaskFailed`.
+So a task call that a flow call returns to its caller unawaited takes no
+`cancel_unawaited=True`.
+
+::code{file="examples/cancel/flow.py" from="async def run_probe("}
+
 A cancel holds in every later invocation of the run, unless the flow call that made it had
-received a result that a resume redoes, as [What a resume runs again](#what-a-resume-runs-again)
+received a result that a resume does again, as [What a resume runs again](#what-a-resume-runs-again)
 says. A resume does not start again a task whose cancel holds: it gives flow code the rows the
 task emitted before its cancel, in their order, through `async for` or an `Arrivals`, as it
 gives those of a task it skips, and then the same cancel, with the recorded reason. So an
 `Arrivals` follows its record across the cancel. A run that resumes from another copies its
-cancels log, and keeps its cancels too.
+cancels log, and keeps its cancels too. What the end of a run stops is no cancel: a task that
+no flow call waits for as the run ends is not cancelled, and a resume runs it.
 
 The same holds when the run ended while a cancelled task still ran, as a Python task does until
 its end. Before it starts anything, the resume records that attempt in the journal as the cancel,
@@ -2040,7 +2035,7 @@ definition or its outside state gives it another fingerprint, and the next run c
 call calls it again. `fn` returns a JSON value (a dict with string keys, a list, a string,
 a number, a bool or None), and gets it back equal: a tuple or a model raises `TypeError`.
 The values are the task's own. Flow code never reads them, and they are not emitted
-rows: no cap applies to them, and they need no carry. A run that resumes from another
+rows, so no cap of the kind applies to them. A run that resumes from another
 copies them with the rest of its records.
 
 Each call is a run step. `contraagent.testing.RunSteps` notes it with the task's attempt,
@@ -2290,7 +2285,7 @@ call, and reads the file itself.
   when the file has other content, and also when the same content is at another path;
   while all three are the same, it skips the task, wherever the root's directory is. The journal keeps the digest of the input
   files as a part of their own (`input_files` of `fingerprint_parts`), so a file with
-  other content is not a [divergence](#the-flow).
+  other content is not a [divergence](#what-a-resume-runs-again).
 - When the task is about to start, the file must still have the content it had at the
   call. A file that changed or is gone refuses the task (`invalid_input`), and the
   reason names the file. So a task that writes the file finishes before the task call
@@ -2466,7 +2461,7 @@ and a run panel shows the rows in the monitor ([panels](monitor.md#your-own-view
 
 When only a person can provide the item, the run ends with the item open. To have a
 resume (`--resume`) run the task again once the item is there, declare the place the
-task reads it from with `outside_state=` (above): its fingerprint then changes when
+task reads it from with `outside_state=` ([What a resume runs again](#what-a-resume-runs-again)): its fingerprint then changes when
 the item appears.
 
 ### A loop that stops when it stops improving
