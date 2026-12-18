@@ -338,13 +338,13 @@ theorem Numbered.wait {s : FlowDriverState} (h : Numbered s) (call : Option Flow
 theorem Numbered.enqueue {s : FlowDriverState} (h : Numbered s) (key : Key) : Numbered (s.enqueue key) :=
   h.same (enqueue_same s key).2.2.2.1 (enqueue_same s key).2.2.2.2.2 (enqueue_same s key).2.2.2.2.1
 
-theorem Numbered.iterate {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (key : Key) :
-    Numbered (s.iterate call key).1 := by
+theorem Numbered.read {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (key : Key) :
+    Numbered (s.read call key).1 := by
   have made : Numbered
       { s.ownWaited (some call) key with
-        emittedRows := (s.ownWaited (some call) key).emittedRows
-          ++ [{ id := (s.ownWaited (some call) key).emittedIds, key := key, call := call }],
-        emittedIds := (s.ownWaited (some call) key).emittedIds + 1 } :=
+        readers := (s.ownWaited (some call) key).readers
+          ++ [{ id := (s.ownWaited (some call) key).readerIds, key := key, call := call }],
+        readerIds := (s.ownWaited (some call) key).readerIds + 1 } :=
     (h.ownWaited (some call) key).same rfl rfl rfl
   exact made.enqueue key
 
@@ -356,10 +356,10 @@ theorem Numbered.followUp (replay : List (Key × Nat)) {s : FlowDriverState} (h 
   split <;> exact h.same rfl rfl rfl
 
 theorem Numbered.give {s : FlowDriverState} (h : Numbered s) : Numbered s.give.1 := by
-  rcases give_cases s with ⟨_, _, _, eq⟩ | ⟨_, _, eq⟩ | ⟨_, _, _, _, _, eq⟩ | ⟨_, _, _, _, eq⟩ <;> rw [eq]
-  · exact h.same rfl rfl rfl
+  rcases give_cases s with ⟨_, what, _, _, eq⟩ | ⟨_, _, eq⟩ | ⟨_, what, _, _, _, eq⟩ | ⟨_, _, _, _, eq⟩ <;> rw [eq]
+  · cases what <;> exact h.same rfl rfl rfl
   · exact h
-  · exact h.same rfl rfl rfl
+  · cases what <;> exact h.same rfl rfl rfl
   · have taken : Numbered s.takeNext := by
       unfold FlowDriverState.takeNext
       split <;> exact h.same rfl rfl rfl
@@ -404,8 +404,8 @@ theorem endCall_cases (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
       · simp only [closed, ↓reduceIte]
         have same := cancelEach_same
           { (s.setCall call fun c => { c with state := state }) with
-            running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-            arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }
+            running := s.running - 1, readers := closeReadersOf s.readers call,
+            arrivalsMade := closeArrivalsOf s.arrivalsMade call }
           (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b))
         exact ⟨same.1, same.2.1, same.2.2⟩
       · rw [ite_eq_right_of_eq_false _ _ (eq_false closed)]
@@ -551,6 +551,14 @@ theorem Numbered.deadline {s : FlowDriverState} (h : Numbered s) (call : FlowCal
   · exact h
   · exact (h.setCall call (fun c => { c with deadlines := c.deadlines + 1 }) fun _ => ⟨rfl, rfl, rfl⟩).same rfl rfl rfl
 
+theorem Numbered.notify {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (key : Key) :
+    Numbered (s.notify call key).1 := by
+  unfold FlowDriverState.notify
+  split
+  · exact h
+  · exact (h.setCall call (fun c => { c with notices := (key, c.noticesTo key + 1) :: c.notices.filter (·.1 != key) })
+      fun _ => ⟨rfl, rfl, rfl⟩).same rfl rfl rfl
+
 theorem Numbered.letGo {s : FlowDriverState} (h : Numbered s) (key : Key) : Numbered (s.letGo key) := by
   rcases letGo_cases s key with eq | ⟨_, _, eq⟩ <;> rw [eq]
   · exact h
@@ -587,30 +595,26 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | cancelRest _ ih => exact ih.cancelRest
   | closeRest _ ih => exact ih.closeRest.1
   | emitted key _ ih =>
-    unfold FlowDriverState.emitted
+    unfold FlowDriverState.emitted FlowDriverState.keep
     split
     · exact ih
     · exact ih.same rfl rfl rfl
-  | iterate call key _ ih => exact ih.iterate call key
-  | @nextRow s call id _ ih =>
-    rcases nextRow_cases s call id with eq | eq <;> rw [eq]
+  | read call key _ ih => exact ih.read call key
+  | @nextItem s call id _ ih =>
+    rcases nextItem_cases s call id with eq | eq <;> rw [eq]
     · exact ih
     · exact ih.same rfl rfl rfl
-  | @closeRows s id _ ih =>
-    rcases closeRows_cases s id with eq | ⟨_, _, _, _, eq⟩ | ⟨rows, _, _, _, _, _, eq⟩ <;> rw [eq]
-    · exact ih
-    · exact ih.same rfl rfl rfl
-    · rcases cancelTask_cases (s.closedRows id) rows.key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact ih.same rfl rfl rfl
   | arrivals call oracle marks sources _ ih => exact ih.arrivals call oracle marks sources
   | addSource id source _ ih => exact ih.addSource id source
   | nextArrival env call id _ ih => exact ih.advanced (nextArrival_advanced _ env call id)
   | closeArrivals id _ ih => exact ih.closeArrivals id
   | started key _ ih => exact ih.same rfl rfl rfl
-  | asked key _ ih => exact ih.same rfl rfl rfl
-  | iterateAsks call key _ ih => exact ih.same rfl rfl rfl
-  | nextAsk call id _ ih => exact ih.same rfl rfl rfl
-  | closeAsks id _ ih => exact ih.same rfl rfl rfl
+  | @asked s key _ ih =>
+    rw [asked_only s key]
+    unfold FlowDriverState.keep
+    split <;> exact ih.same rfl rfl rfl
   | answer key number _ ih => exact ih.same rfl rfl rfl
+  | notify call key _ ih => exact ih.notify call key
   | awaitOutcome call handle key known _ ih => rw [awaitOutcome_only _ call handle key known]; exact ih.same rfl rfl rfl
   | decided handles known _ ih => exact ih.same rfl rfl rfl
   | deadline call time fresh _ ih => exact ih.deadline call time fresh
@@ -667,7 +671,7 @@ end FlowDriverState
 /-! ## A result closes no flow call -/
 
 /-- The driver gives the flow code every result, a deferred one too, before the run's grace window
-ends or after it: giving a row or a result leaves every flow call as it was, none of them closing,
+ends or after it: giving a row, a question or a result leaves every flow call as it was, none of them closing,
 so the flow call that waits for a deferred task gets the deferral and goes on with its own code. -/
 theorem FlowDriverState.give_calls (s : FlowDriverState) : s.give.1.calls = s.calls := by
   have taken : s.takeNext.calls = s.calls := by
@@ -676,8 +680,8 @@ theorem FlowDriverState.give_calls (s : FlowDriverState) : s.give.1.calls = s.ca
   have got : ∀ result, (s.takeNext.got result).calls = s.takeNext.calls := fun result => by
     unfold FlowDriverState.got
     split <;> rfl
-  rcases FlowDriverState.give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
-    <;> rw [eq] <;> first | rfl | exact (got _).trans taken
+  rcases FlowDriverState.give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩
+    | ⟨result, _, _, _, eq⟩ <;> rw [eq] <;> first | rfl | (cases what <;> rfl) | exact (got _).trans taken
 /-- info: 'Contraagent.FlowDriverState.give_calls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms FlowDriverState.give_calls

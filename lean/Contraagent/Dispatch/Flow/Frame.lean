@@ -5,12 +5,12 @@ import Contraagent.Dispatch.Flow.Order
 # What each call leaves as it was
 
 What each function of the driver leaves as it was of the results and the rows: the results
-given and kept, the keys of the results given, the counts of rows given, the rows kept, and
-the ids of the `EmittedRows` (`Frame`). Every function leaves them as they were but
-`followUp`, `give`, `emitted` and `iterate`; `iterate` changes only the ids
-(`iterate_frame`), and the others say what they change (`followUp_frame`, `emitted_frame`,
-`takeNext_cases`, `got_cases`, `giveRow_frame`, `give_ids`). The theorems about the
-driver's results and rows go through these.
+given and kept, the keys of the results given, the counts of rows given, the rows and the
+questions kept, and the ids of the readers (`Frame`). Every function leaves them as they were but
+`followUp`, `give`, `keep` (`emitted`, `asked`) and `read`; `read` changes only the ids
+(`read_frame`), and the others say what they change (`followUp_frame`, `keep_frame`,
+`takeNext_cases`, `got_cases`, `giveRow_frame`, `giveAsk_frame`, `give_ids`). The theorems about
+the driver's results, rows and questions go through these.
 -/
 
 namespace Contraagent
@@ -20,21 +20,21 @@ namespace FlowDriverState
 /-! ## What a call leaves as it was -/
 
 /-- `t` gives and keeps the results and the rows that `s` does: the same results given and
-kept, the same keys of the results given, the same counts of rows given and the same rows
-kept. -/
+kept, the same keys of the results given, the same counts of rows given and the same rows and
+questions kept. -/
 structure SameRows (s t : FlowDriverState) : Prop where
   done : t.done = s.done
   given : t.given = s.given
   results : t.results = s.results
   replayed : t.replayed = s.replayed
   emittedGiven : t.emittedGiven = s.emittedGiven
-  emittedKept : t.emittedKept = s.emittedKept
+  kept : t.kept = s.kept
 
-/-- `t` gives and keeps the results and the rows that `s` does (`SameRows`), and its
-`EmittedRows` have the ids of those of `s`, in the same order, with the same id next. -/
+/-- `t` gives and keeps the results and the rows that `s` does (`SameRows`), and its readers have
+the ids of those of `s`, in the same order, with the same id next. -/
 structure Frame (s t : FlowDriverState) : Prop extends SameRows s t where
-  ids : t.emittedRows.map (·.id) = s.emittedRows.map (·.id)
-  emittedIds : t.emittedIds = s.emittedIds
+  ids : t.readers.map (·.id) = s.readers.map (·.id)
+  readerIds : t.readerIds = s.readerIds
 
 theorem SameRows.rowsGiven {s t : FlowDriverState} (same : SameRows s t) (key : Key) :
     t.rowsGiven key = s.rowsGiven key := by
@@ -49,10 +49,10 @@ theorem Frame.refl (s : FlowDriverState) : Frame s s :=
 theorem Frame.trans {s t u : FlowDriverState} (first : Frame s t) (second : Frame t u) : Frame s u :=
   ⟨⟨second.done.trans first.done, second.given.trans first.given, second.results.trans first.results,
       second.replayed.trans first.replayed, second.emittedGiven.trans first.emittedGiven,
-      second.emittedKept.trans first.emittedKept⟩,
-    second.ids.trans first.ids, second.emittedIds.trans first.emittedIds⟩
+      second.kept.trans first.kept⟩,
+    second.ids.trans first.ids, second.readerIds.trans first.readerIds⟩
 
-/-- A call about the questions leaves the results and the rows as they were. -/
+/-- An answer leaves the results and the rows as they were. -/
 theorem AsksOnly.frame {s t : FlowDriverState} (only : AsksOnly s t) : Frame s t := by
   rw [only]; exact { Frame.refl s with }
 
@@ -62,28 +62,30 @@ theorem OutcomesOnly.frame {s t : FlowDriverState} (only : OutcomesOnly s t) : F
 theorem DecidedOnly.frame {s t : FlowDriverState} (only : DecidedOnly s t) : Frame s t := by
   rw [only]; exact { Frame.refl s with }
 
-theorem AskedOnly.frame {s t : FlowDriverState} (only : AskedOnly s t) : Frame s t := by
-  rw [only]; exact { Frame.refl s with }
-
-theorem DeadlineOnly.frame {s t : FlowDriverState} (only : DeadlineOnly s t) : Frame s t := by
+theorem CountsOnly.frame {s t : FlowDriverState} (only : CountsOnly s t) : Frame s t := by
   rw [only.1]; exact { Frame.refl s with }
 
-/-- Rows changed in what is not their id keep their ids, in their order. -/
-theorem ids_map (rows : List EmittedRows) (change : EmittedRows → EmittedRows) (keeps : ∀ r, (change r).id = r.id) :
-    (rows.map change).map (·.id) = rows.map (·.id) := by
+/-- Readers changed in what is not their id keep their ids, in their order. -/
+theorem ids_map (readers : List Reader) (change : Reader → Reader) (keeps : ∀ r, (change r).id = r.id) :
+    (readers.map change).map (·.id) = readers.map (·.id) := by
   rw [List.map_map]
   exact List.map_congr_left fun r _ => keeps r
 
-theorem unwaitRows_ids (rows : List EmittedRows) (affected : FlowCallPath → Bool) :
-    (unwaitRows rows affected).map (·.id) = rows.map (·.id) :=
-  ids_map rows _ fun r => by (try dsimp only); split <;> rfl
+theorem unwaitReaders_ids (readers : List Reader) (affected : FlowCallPath → Bool) :
+    (unwaitReaders readers affected).map (·.id) = readers.map (·.id) :=
+  ids_map readers _ fun r => by (try dsimp only); split <;> rfl
 
-theorem closeRowsOf_ids (rows : List EmittedRows) (call : FlowCallPath) :
-    (closeRowsOf rows call).map (·.id) = rows.map (·.id) :=
-  ids_map rows _ fun r => by (try dsimp only); split <;> rfl
+theorem closeReadersOf_ids (readers : List Reader) (call : FlowCallPath) :
+    (closeReadersOf readers call).map (·.id) = readers.map (·.id) :=
+  ids_map readers _ fun r => by (try dsimp only); split <;> rfl
 
-theorem next_id (rows : EmittedRows) (count : Nat) (over : Bool) : (rows.next count over).1.id = rows.id := by
-  unfold EmittedRows.next
+theorem feed_ids (readers : List Reader) (key : Key) (count : Nat) (item : ArrivalItem) :
+    (feed readers key count item).map (·.id) = readers.map (·.id) :=
+  ids_map readers _ fun r => by (try dsimp only); split <;> rfl
+
+theorem next_id (reader : Reader) (items : List ArrivalItem) (over : Bool) :
+    (reader.next items over).1.id = reader.id := by
+  unfold Reader.next
   split
   · rfl
   · split
@@ -126,7 +128,7 @@ theorem wait_frame (s : FlowDriverState) (call : Option FlowCallPath) (key : Key
     exact owned.trans (waits.trans (enqueue_frame _ key))
 
 theorem cancelled_frame (s : FlowDriverState) (call : FlowCallPath) : Frame s (s.cancelled call) :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, unwaitRows_ids s.emittedRows (· == call), rfl⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, unwaitReaders_ids s.readers (· == call), rfl⟩
 
 theorem attach_frame (s : FlowDriverState) : Frame s s.attach :=
   ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
@@ -156,9 +158,9 @@ theorem endCall_frame (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
     · simp only [over, ↓reduceIte]; exact Frame.refl s
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
       have base : Frame s { (s.setCall call fun c => { c with state := state }) with
-          running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-          arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :=
-        ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, closeRowsOf_ids _ _, rfl⟩
+          running := s.running - 1, readers := closeReadersOf s.readers call,
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
+        ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, closeReadersOf_ids _ _, rfl⟩
       by_cases closed : (state == FlowCallState.closed) = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_frame _ _)
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
@@ -175,7 +177,7 @@ theorem closeStuck_frame (s : FlowDriverState) (ready : Bool) : Frame s (s.close
   unfold FlowDriverState.closeStuck
   split
   · exact Frame.refl s
-  · exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, unwaitRows_ids _ _, rfl⟩
+  · exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, unwaitReaders_ids _ _, rfl⟩
 
 theorem closeEach_frame (s : FlowDriverState) (paths : List FlowCallPath) :
     Frame s (paths.foldl (fun s path => s.endCall path .closed) s) := by
@@ -190,29 +192,14 @@ theorem endStuck_frame (s : FlowDriverState) (ready : Bool) : Frame s (s.endStuc
   · exact cleared
   · exact cleared.trans (closeEach_frame _ _)
 
-theorem nextRow_frame (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : Frame s (s.nextRow call id).1 := by
-  rcases nextRow_cases s call id with eq | eq <;> rw [eq]
+theorem nextItem_frame (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : Frame s (s.nextItem call id).1 := by
+  rcases nextItem_cases s call id with eq | eq <;> rw [eq]
   · exact Frame.refl s
   · exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ids_map _ _ fun r => by (try dsimp only); split <;> simp [next_id], rfl⟩
 
-theorem closeRows_frame (s : FlowDriverState) (id : Nat) : Frame s (s.closeRows id) := by
-  have closed : Frame s (s.closedRows id) :=
-    ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ids_map _ _ fun r => by (try dsimp only); split <;> rfl, rfl⟩
-  rcases closeRows_cases s id with eq | ⟨_, _, _, _, eq⟩ | ⟨rows, _, _, _, _, _, eq⟩ <;> rw [eq]
-  · exact Frame.refl s
-  · exact closed
-  · refine closed.trans ?_
-    rcases cancelTask_cases (s.closedRows id) rows.key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq]
-      <;> exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
-
-
-
 theorem Advanced.frame {s t : FlowDriverState} (step : Advanced s t) : Frame s t := by
-  obtain ⟨_, _, f, each, rfl⟩ := step
-  refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ids_map _ _ fun rows => ?_, rfl⟩
-  rcases each rows with same | next
-  · rw [same]
-  · rw [next, next_id]
+  obtain ⟨_, _, rfl⟩ := step
+  exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 
 theorem nextArrival_frame (s : FlowDriverState) (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) :
     Frame s (s.nextArrival env call id).1 :=
@@ -253,44 +240,45 @@ theorem letEach_frame (s : FlowDriverState) (keys : List Key) : Frame s (keys.fo
   | cons key rest ih => exact (letGo_frame s key).trans (ih _)
 
 theorem closedArrivals_frame (s : FlowDriverState) (a : Arrivals) : Frame s (s.closedArrivals a) :=
-  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, ids_map _ _ fun r => by (try dsimp only); split <;> rfl, rfl⟩
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 
 theorem closeArrivals_frame (s : FlowDriverState) (id : Nat) : Frame s (s.closeArrivals id) := by
   rcases closeArrivals_cases s id with eq | ⟨a, _, _, eq⟩ <;> rw [eq]
   · exact Frame.refl s
   · exact (closedArrivals_frame s a).trans (letEach_frame _ _)
-/-- `iterate` gives and keeps the results and the rows as they were, and adds an
-`EmittedRows` of the next id. -/
-theorem iterate_frame (s : FlowDriverState) (call : FlowCallPath) (key : Key) :
-    SameRows s (s.iterate call key).1
-      ∧ (s.iterate call key).1.emittedRows.map (·.id) = s.emittedRows.map (·.id) ++ [s.emittedIds]
-      ∧ (s.iterate call key).1.emittedIds = s.emittedIds + 1 := by
+
+/-- `read` gives and keeps the results and the rows as they were, and adds a reader of the next
+id. -/
+theorem read_frame (s : FlowDriverState) (call : FlowCallPath) (key : Key) :
+    SameRows s (s.read call key).1
+      ∧ (s.read call key).1.readers.map (·.id) = s.readers.map (·.id) ++ [s.readerIds]
+      ∧ (s.read call key).1.readerIds = s.readerIds + 1 := by
   have owned := ownWaited_frame s (some call) key
   have queued := enqueue_frame
     { s.ownWaited (some call) key with
-      emittedRows := (s.ownWaited (some call) key).emittedRows
-        ++ [{ id := (s.ownWaited (some call) key).emittedIds, key := key, call := call }],
-      emittedIds := (s.ownWaited (some call) key).emittedIds + 1 } key
+      readers := (s.ownWaited (some call) key).readers
+        ++ [{ id := (s.ownWaited (some call) key).readerIds, key := key, call := call }],
+      readerIds := (s.ownWaited (some call) key).readerIds + 1 } key
   refine ⟨⟨queued.done.trans owned.done, queued.given.trans owned.given, queued.results.trans owned.results,
     queued.replayed.trans owned.replayed, queued.emittedGiven.trans owned.emittedGiven,
-    queued.emittedKept.trans owned.emittedKept⟩, ?_, ?_⟩
-  · show (FlowDriverState.enqueue _ key).emittedRows.map (·.id) = _
+    queued.kept.trans owned.kept⟩, ?_, ?_⟩
+  · show (FlowDriverState.enqueue _ key).readers.map (·.id) = _
     rw [queued.ids]
     simp only [List.map_append, List.map_cons, List.map_nil]
-    rw [owned.ids, owned.emittedIds]
-  · show (FlowDriverState.enqueue _ key).emittedIds = _
-    rw [queued.emittedIds]
-    show (s.ownWaited (some call) key).emittedIds + 1 = s.emittedIds + 1
-    rw [owned.emittedIds]
+    rw [owned.ids, owned.readerIds]
+  · show (FlowDriverState.enqueue _ key).readerIds = _
+    rw [queued.readerIds]
+    show (s.ownWaited (some call) key).readerIds + 1 = s.readerIds + 1
+    rw [owned.readerIds]
 
 /-- `followUp` keeps the result: it gives and keeps the rows as they were, and keeps the
 results given and the ids. -/
 theorem followUp_frame (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
     (followUp replay s result).done = s.done ∧ (followUp replay s result).given = s.given
       ∧ (followUp replay s result).emittedGiven = s.emittedGiven
-      ∧ (followUp replay s result).emittedKept = s.emittedKept
-      ∧ (followUp replay s result).emittedRows = s.emittedRows
-      ∧ (followUp replay s result).emittedIds = s.emittedIds
+      ∧ (followUp replay s result).kept = s.kept
+      ∧ (followUp replay s result).readers = s.readers
+      ∧ (followUp replay s result).readerIds = s.readerIds
       ∧ ((followUp replay s result).replayed = s.replayed ∧ (followUp replay s result).results = s.results ++ [result]
         ∨ (followUp replay s result).results = s.results
           ∧ ∃ place, (followUp replay s result).replayed = s.replayed ++ [(place, s.arrived, result)]) := by
@@ -300,14 +288,20 @@ theorem followUp_frame (replay : List (Key × Nat)) (s : FlowDriverState) (resul
     exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Or.inr ⟨rfl, place, rfl⟩⟩
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, Or.inl ⟨rfl, rfl⟩⟩
 
-/-- `emitted` keeps the row, or nothing, and leaves the rest of the frame as it was. -/
-theorem emitted_frame (s : FlowDriverState) (key : Key) :
-    ((s.emitted key).emittedKept = s.emittedKept ∨ (s.emitted key).emittedKept = s.emittedKept ++ [key])
-      ∧ Frame s { s.emitted key with emittedKept := s.emittedKept } := by
-  unfold FlowDriverState.emitted
+/-- `keep` keeps the row or the question, or nothing, and leaves the rest of the frame as it was. -/
+theorem keep_frame (s : FlowDriverState) (key : Key) (what : KeptItem) :
+    ((s.keep key what).kept = s.kept ∨ (s.keep key what).kept = s.kept ++ [(key, what)])
+      ∧ Frame s { s.keep key what with kept := s.kept } := by
+  unfold FlowDriverState.keep
   split
   · exact ⟨Or.inl rfl, ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩⟩
   · exact ⟨Or.inr rfl, ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩⟩
+
+/-- `emitted` keeps the row, or nothing, and leaves the rest of the frame as it was. -/
+theorem emitted_frame (s : FlowDriverState) (key : Key) :
+    ((s.emitted key).kept = s.kept ∨ (s.emitted key).kept = s.kept ++ [(key, .row)])
+      ∧ Frame s { s.emitted key with kept := s.kept } :=
+  keep_frame s key .row
 
 /-! ## What `give` takes -/
 
@@ -340,18 +334,18 @@ theorem takeNext_cases (s : FlowDriverState) {result : FlowResult} (next : s.nex
 /-- `takeNext` leaves the rest of the frame as it was. -/
 theorem takeNext_frame (s : FlowDriverState) :
     s.takeNext.done = s.done ∧ s.takeNext.given = s.given ∧ s.takeNext.emittedGiven = s.emittedGiven
-      ∧ s.takeNext.emittedKept = s.emittedKept ∧ s.takeNext.emittedRows = s.emittedRows
-      ∧ s.takeNext.emittedIds = s.emittedIds := by
+      ∧ s.takeNext.kept = s.kept ∧ s.takeNext.readers = s.readers
+      ∧ s.takeNext.readerIds = s.readerIds := by
   unfold FlowDriverState.takeNext
   split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- `got` leaves the results kept, the counts of rows given, the rows kept and the ids as they
-were. -/
+/-- `got` leaves the results kept, the counts of rows given, the rows and the questions kept and the
+ids as they were. -/
 theorem got_frame (s : FlowDriverState) (result : FlowResult) :
     (s.got result).results = s.results ∧ (s.got result).replayed = s.replayed
-      ∧ (s.got result).emittedGiven = s.emittedGiven ∧ (s.got result).emittedKept = s.emittedKept
-      ∧ (s.got result).emittedRows.map (·.id) = s.emittedRows.map (·.id)
-      ∧ (s.got result).emittedIds = s.emittedIds := by
+      ∧ (s.got result).emittedGiven = s.emittedGiven ∧ (s.got result).kept = s.kept
+      ∧ (s.got result).readers.map (·.id) = s.readers.map (·.id)
+      ∧ (s.got result).readerIds = s.readerIds := by
   unfold FlowDriverState.got
   split
   · exact ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
@@ -372,26 +366,36 @@ theorem got_cases (s : FlowDriverState) (result : FlowResult) :
 
 theorem giveRow_frame (s : FlowDriverState) (key : Key) :
     (s.giveRow key).done = s.done ∧ (s.giveRow key).given = s.given ∧ (s.giveRow key).results = s.results
-      ∧ (s.giveRow key).replayed = s.replayed ∧ (s.giveRow key).emittedKept = s.emittedKept
-      ∧ (s.giveRow key).emittedRows.map (·.id) = s.emittedRows.map (·.id)
-      ∧ (s.giveRow key).emittedIds = s.emittedIds :=
-  ⟨rfl, rfl, rfl, rfl, rfl, ids_map _ _ fun r => by (try dsimp only); split <;> rfl, rfl⟩
+      ∧ (s.giveRow key).replayed = s.replayed ∧ (s.giveRow key).kept = s.kept
+      ∧ (s.giveRow key).readers.map (·.id) = s.readers.map (·.id)
+      ∧ (s.giveRow key).readerIds = s.readerIds :=
+  ⟨rfl, rfl, rfl, rfl, rfl, feed_ids _ _ _ _, rfl⟩
 
-/-- `give` leaves the ids of the `EmittedRows` as they were. -/
+/-- A question given leaves the whole frame as it was. -/
+theorem giveAsk_frame (s : FlowDriverState) (key : Key) : Frame s (s.giveAsk key) :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, feed_ids _ _ _ _, rfl⟩
+
+/-- A row or a question given leaves the ids as they were. -/
+theorem giveItem_ids (s : FlowDriverState) (key : Key) (what : KeptItem) :
+    (s.giveItem key what).readers.map (·.id) = s.readers.map (·.id) ∧ (s.giveItem key what).readerIds = s.readerIds := by
+  cases what
+  · exact ⟨(giveRow_frame s key).2.2.2.2.2.1, (giveRow_frame s key).2.2.2.2.2.2⟩
+  · exact ⟨(giveAsk_frame s key).ids, (giveAsk_frame s key).readerIds⟩
+
+/-- `give` leaves the ids of the readers as they were. -/
 theorem give_ids (s : FlowDriverState) :
-    s.give.1.emittedRows.map (·.id) = s.emittedRows.map (·.id) ∧ s.give.1.emittedIds = s.emittedIds := by
-  rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    s.give.1.readers.map (·.id) = s.readers.map (·.id) ∧ s.give.1.readerIds = s.readerIds := by
+  rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
     <;> rw [eq]
-  · exact ⟨(giveRow_frame { s with emittedKept := rest } key).2.2.2.2.2.1,
-      (giveRow_frame { s with emittedKept := rest } key).2.2.2.2.2.2⟩
+  · exact giveItem_ids { s with kept := rest } key what
   · exact ⟨rfl, rfl⟩
-  · exact ⟨(giveRow_frame s result.key).2.2.2.2.2.1, (giveRow_frame s result.key).2.2.2.2.2.2⟩
+  · exact giveItem_ids s result.key what
   · have taken := takeNext_frame s
     have got := got_frame s.takeNext result
     refine ⟨?_, ?_⟩
-    · show (s.takeNext.got result).emittedRows.map (·.id) = _
+    · show (s.takeNext.got result).readers.map (·.id) = _
       rw [got.2.2.2.2.1, taken.2.2.2.2.1]
-    · show (s.takeNext.got result).emittedIds = _
+    · show (s.takeNext.got result).readerIds = _
       rw [got.2.2.2.2.2, taken.2.2.2.2.2]
 
 end FlowDriverState
