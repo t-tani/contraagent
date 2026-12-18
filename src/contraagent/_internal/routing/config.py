@@ -191,7 +191,10 @@ class TaskTable(TypedDict, total=False):
     ended on `max_turns` gets no fresh attempt, as the same budget would stop it again.
     `max_emitted`: the most rows and questions together a task of a kind with `emits` or `asks`
     may send in one life, its hops and attempts in one invocation of the run together; past it
-    the `emit` and `ask` tools refuse (none: no cap). `max_notices`: the most notices one life of a task
+    the `emit` and `ask` tools refuse, telling the agent to send no more, and `contraagent.emit`
+    raises `EmitRefused` (none: no cap); `agent_task` raises TypeError for it in the `table=` of a
+    kind that neither emits nor asks, and `contraagent check` warns of one in such a kind's task
+    table. `max_notices`: the most notices one life of a task
     may hold, a person's and flow code's together, past which flow code's are refused
     (`Pending.notify`); `max_notice_length`: the most characters of one notice of flow code.
     Without them, `[defaults]`'s, else 100 and 4000.
@@ -637,7 +640,10 @@ class PipelineConfig:
         claim each name at once, by the name or an `fnmatch` pattern (`"heavy*" = 2`: each name
         it matches, two tasks at a time), each a non-negative integer or a table of what one
         task needs of the host (`index = { memory_mb = 1500, cores = 1 }`, a `PerTask`); a name
-        no entry gives is claimed by one at a time.
+        no entry gives is claimed by one at a time. A name's own entry outranks a pattern, and
+        the longest matching pattern outranks the others; a pattern gives each name its own
+        capacity, so a limit that many tasks share needs one name they all claim. A capacity of
+        0 starts no task that claims the name.
         `service_cooloff_s` (none): the seconds after a failed start of a service before the
         first task that claims its name tries the start again; none, never in the run.
         `preflight` (`"off"`): before the first task, probe every route once (a launch each, so

@@ -82,7 +82,9 @@ class Service(Protocol):
     ends, on the thread that ends it (`Services.close`): the run's own, or the one that
     handles the signal that stops the run; for a restart, on the thread of the Python task
     that restarts it. Its exit is called with no exception, whatever the cause of the stop;
-    it reads the cause by `service_stop_cause()`."""
+    it reads the cause by `service_stop_cause()`. A stop that raises is recorded with its
+    exception, and the service counts as stopped. The run's end stops every service still
+    running, the last started first; a process killed outright (SIGKILL) runs no stop."""
 
     def __call__(self, name: str, /) -> AbstractContextManager[str | None]: ...
 

@@ -2528,7 +2528,13 @@ class Ask[Question]:
     instance of the model its kind asks with (`agent_task(asks=)`), and `answer(value)`, which
     sends the task the answer, an instance of the model its kind is answered with
     (`agent_task(answers=)`). `key`: the task's; `number`: the question's, from 0 in the order
-    the task asked them."""
+    the task asked them.
+
+    The run itself answers with no value a question that comes while no flow call reads its task
+    (`no_reader` in the task's notices log), and each question that nothing else would answer
+    (`no_answer`; `contraagent docs concepts`, question). An answer with no value that cannot be
+    written (a full disk) changes nothing: the task still waits, and the run answers it again
+    later."""
 
     _driver: FlowDriver
     _key: str
@@ -2619,6 +2625,31 @@ class Arrivals:
     The run records the order it gave the items in, and a resume gives the same order while the
     items come from tasks the resume skips (`contraagent docs tasks`): flow code that is correct
     for any order of arrival takes on a resume the path it took.
+
+    The record is `arrivals.jsonl`, by the id of the flow call and the number of the `Arrivals`
+    among those the flow call created; each line, on disk before its item reaches flow code,
+    holds the item at its place: the task's key with the row's number, the question or the
+    result, and the attempt (`attempt_id`) or the life it is of; a notice's number in its task's
+    notices log or the refusal it got; or a box's number (the run's box, taken as a source, is
+    numbered among the boxes of the flow call that took it; the run writes no row of its
+    deadline, which `deadline_from` fixes). A resume reads the log once as it starts. An
+    `Arrivals` follows its record while each recorded item can come from it: a row,
+    a question or a result of a task the resume skips, of the attempt or the life the record
+    names; a row that a task that runs again copied from that life (`on_resume="keep"`); an
+    outcome the run gave with the number or the refusal the record names; or a box, which
+    arrives at its recorded place whether its deadline passed or not. It gives the recorded item
+    at each place and waits for it while its task is still to give it, whatever order the tasks
+    end in. From the first recorded item that cannot come so (a new row of a task that runs
+    again, another attempt or life than the record names, a source not added by then) it
+    chooses anew in the order the items arrive, and records each item from there; a box past
+    that place arrives once its deadline passed, which `[run] deadline_from` fixes. A line that
+    cannot be written (a full disk) is a warning and a count in
+    `RunReport.summary["record_failures"]`; the item is given all the same, the invocation writes
+    no later line of that `Arrivals`, and the next resume follows the record up to that place.
+    A line that does not read ends the record there; a log that cannot be read is said and
+    counted the same way, and every `Arrivals` then chooses anew. A `deadlines.jsonl` that cannot
+    be read stops a resume that reads it. A run that resumes from another copies its
+    `arrivals.jsonl`, and its `deadlines.jsonl` under `deadline_from = "chain"`.
 
     `async with contraagent.arrivals(...) as arrived:` closes it as the block ends, `await
     arrived.aclose()` at once: closing it before its end cancels the task of each `Pending` whose

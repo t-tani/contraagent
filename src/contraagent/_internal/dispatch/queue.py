@@ -380,6 +380,14 @@ class WorkQueue:
     ordering, concurrency-cap, retry, and throttle rules described in this
     module's docstring. Construct one per run; `add()` tasks, then `run()` (or
     `await run_async()` on an event loop) to drain the queue to completion.
+
+    In short: it holds the claims and their capacities, the kinds' caps, the tasks its
+    runner says conflict (`conflicts`), the retry and the throttle. Its order is a greedy
+    schedule by bottom level (the longest work after a task first), then priority, with a
+    task overdue past `overdue_s` first (the starvation guard); from `deadline_s - slack_s`
+    on, the shortest remaining work first and late tasks last, a late task deferred only when
+    other tasks take every slot. Every queued task finishes once through `follow_up`: run,
+    skipped, refused or deferred.
     """
 
     def __init__(

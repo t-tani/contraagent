@@ -141,7 +141,15 @@ class TimeBox:
     the run's box. `shield`: whether it is a shield box. `expired`: whether it caught a deferral
     it caused. What the queue holds a task to: `deadline_at`, the deadline on
     `time.monotonic()`; and `slack_s`, before the deadline, from which the queue orders the box's
-    tasks for it."""
+    tasks for it.
+
+    The run records the deadline of each box as the block enters it, before the box exists
+    (`deadlines.jsonl`, by `name`); under `deadline_from = "run"` or `"chain"`, a resume gives a
+    box that the same flow call enters again as the same number the recorded deadline, so a box
+    whose time is past defers its tasks at once. `deferred.jsonl` names the box that deferred a
+    task (`cause.time_box`), also when the box caught the deferral, and `flow_calls.jsonl` records
+    each box a flow call entered, again once it expired; the monitor shows both. A flow call that
+    waits only for a box is never closed as one that waits for what can never come."""
 
     deadline: datetime | None
     deadline_s: float | None

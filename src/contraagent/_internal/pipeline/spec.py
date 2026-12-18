@@ -472,9 +472,12 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         working directory in place of the run's (`Pipeline(cwd=)`), relative to the run's or
         absolute: the coding agent runs in it, and its call file's `cwd`, its validators'
         `cwd`, its `changes` patterns and the relative paths of its input files are of it; an
-        input file is a file of it or of the run's `out/`. It must be a directory when the
-        task starts, or the task is refused (`invalid_input`); None clears it. None of them is
-        part of the task's fingerprint but `key`."""
+        input file is a file of it or of the run's `out/`. It need not exist at the task call,
+        and the plan records its absolute path (`plan.jsonl` `cwd`); it must be a directory when
+        the task starts, or the task is refused (`invalid_input`); None clears it. A coding agent
+        that writes only in its working directory may write in the run's `out/` too when that is
+        outside it (Codex, Claude Code and agy through an added directory, opencode through
+        `external_directory`). None of them is part of the task's fingerprint but `key`."""
         made = self._options.given(
             f"{self.kind}.options",
             key=key,
@@ -679,7 +682,10 @@ def agent_task(
     an output model (`contraagent check` says when it is not). A role that names its tools
     (`tools:`) names `mcp__contraagent__emit` among them, or this raises; a light launch
     (`tools=()`) has no MCP server, so it cannot emit rows. The model's schema is part of the
-    kind's digest.
+    kind's digest. A fresh hop or attempt is a new session, told after its prompt the rows its
+    life emitted before it, so that it does not emit them again: the latest rows that fit in
+    16,000 characters, and, when some do not fit, how many the life holds and that the log the
+    call file names (`emits.log`) holds them all.
     `asks`, `answers`: pydantic models, those of a question the task asks the flow while it runs
     and of the flow's answer to it, given together. The coding agent asks through the `ask` tool
     of contraagent's own MCP server, which returns at once; when the answer has not come, the
@@ -688,7 +694,12 @@ def agent_task(
     questions); the stub agent asks with `contraagent.testing.asks`. Define the models at the
     top level of an importable module, as an output model. A role that names its tools
     (`tools:`) names `mcp__contraagent__ask` among them, or this raises; a light launch
-    (`tools=()`) cannot ask. Their schemas are part of the kind's digest.
+    (`tools=()`) cannot ask. Their schemas are part of the kind's digest. A stop hook that checks
+    the output lets the agent end its turn while its life holds a question no session was handed
+    the answer to: the output is checked once a session ends its work. A resumed session reads
+    its whole conversation again, so each answer round costs the input tokens of the
+    conversation so far; an agent that asks every question it has before it ends its turn pays
+    that once.
     `requires`: traits the credential it runs under must carry (`["zdr"]` for a
     task whose data may only go to a zero-data-retention organization). Which
     credential that is, is the config's to say; a route that does not satisfy
@@ -698,7 +709,8 @@ def agent_task(
     allows more. A claim is a template: `{unit}`, `{kind}`, `{key}` (the task's key, `~n`
     included) and `{params.<name>}`, a field of the params model, which raises here when
     the model has no such field (a list gives one name per element; an empty list raises at
-    the call). So
+    the call, and so do `{unit}` on a task with no unit and a parameter the call does not give).
+    Claims are not part of the fingerprint. So
     `["topic:{unit}"]` runs one task at a time on each topic, whatever its kind, and
     `["topic:{params.topics}"]` holds every topic a task names. A task that claims nothing
     runs beside any other.
@@ -707,8 +719,16 @@ def agent_task(
     `{kind}` as in `output_name`; a pattern that matches a directory covers everything
     under it; one that starts with `!` leaves out what it matches and everything under it,
     `["**", "!.git/**"]`). Each attempt's changes under them are recorded in its journal row, and
-    the files a failed attempt created are removed (but with `keep_failed_changes`, below).
-    Tasks that run at once under one pattern cannot be told apart: put `{unit}` in it.
+    the files a failed attempt created are removed (but with `keep_failed_changes`, below), with
+    the directories it created for them (`removed`); a file it modified is not restored. A file
+    is the change of the attempt that ran when it changed, so two tasks whose patterns may cover
+    one file conflict and never run at once (`contraagent docs concepts`, conflict;
+    `contraagent check` warns of the tasks that run one at a time for it): put `{unit}` in the
+    pattern. The scan does not enter a directory a `!` pattern leaves out, so a large one costs
+    nothing; `!` patterns alone cover nothing and raise here. `.gitignore` is not read: the
+    files a task writes are often ones it lists. A file that two patterns reach by two names (a
+    symbolic link inside the working directory) is seen as two: keep the patterns to one name of
+    each directory.
     `instructions`: a text put before the call protocol, for a task with no plugin. Such a
     task runs with the permissions of the plugin template's `settings.json` (Claude Code).
     `output_name`: the output file's path relative to `<run>/out/`, a template:
@@ -782,7 +802,11 @@ def agent_task(
     any other. It takes an output the agent writes to a file.
     `keep_failed_changes`: leave the files a failed attempt created under `changes` in place,
     as the evidence of why it failed, instead of removing them; its journal row lists them
-    as `changes.kept`. The next attempt, and a resume, start from the tree with them in it.
+    as `changes.kept`. The next attempt, and a resume, start from the tree with them in it, so
+    what it writes over them is `modified`. Nothing tells the agent about them: a role that must
+    start from a clean directory removes them itself. It takes `changes` patterns, or this
+    raises; a task table refuses it as a key, since it changes the tree the next attempt starts
+    from.
     `table`: the kind's defaults for its task table (`TaskTable`): its routing, its budgets and
     its caps, under the keys of a `[tasks.<kind>]` table of the config file, which outranks it
     key by key (`{"max_turns": 3, "timeout_s": 300, "max_corrections": 1}`). Without it, or

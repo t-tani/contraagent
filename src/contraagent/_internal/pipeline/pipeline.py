@@ -1130,7 +1130,10 @@ class Pipeline:
         see the task before and its result after (`ResultEnricher`, which may set
         `TaskResult.payload`, `.ok` and `.stop`). Both run once per attempt; one that cares
         about some tasks only tests `task.kind` or `task.executor`.
-        `row_extras(result)` adds a domain's own columns to each journal row (`Run`).
+        `row_extras(result)` adds a domain's own columns to each journal row (`Run`): it is
+        called once per attempt and returns a dict of columns, `{}` for none. A result carries no
+        output, so a column made from a task's output reads the task's file under the run's
+        `out/`. The monitor shows each column under its own name (`RunSummary.row_extras`).
         `mcp_servers(task, params, servers)`: the MCP servers an agent task's coding agent gets,
         built from the task, its params and its plugin's servers (`McpServers`); None keeps
         the plugin's. The user's and the project's MCP servers stay out either way.
@@ -1181,15 +1184,26 @@ class Pipeline:
         once as the name's claim capacity lets (`[run.claim_capacity]`); and it runs until the run ends, a run
         that raises or is interrupted included, in this process, not in a launch. A Python
         task restarts it with `contraagent.restart_service(name)`. A task reaches it by its address: an agent
-        task in its environment (`CONTRAAGENT_SERVICE_<NAME>`), a Python task by
-        `contraagent.service_address(name)`. A start that raises fails each task that
-        claims the name, with stop `launch_failed`, for the rest of the run, or, with the run
-        table's `service_cooloff_s`, until that many seconds have passed since it failed: the
-        first task that claims the name after them tries the start again.
-        `services.jsonl` records each start and
-        stop. A stub run or a replay starts none for a task it plays: only a Python task
-        whose function runs, or an agent task that launches a coding agent, holds its
-        services."""
+        task in its environment (`CONTRAAGENT_SERVICE_<NAME>`, the name in capitals with each
+        character but a letter or a digit turned into `_`: `db:alpha` gives
+        `CONTRAAGENT_SERVICE_DB_ALPHA`; the call file does not name it, so the role or the
+        instructions do, and for a service under a pattern the flow may pass the variable's
+        name in the task's params), a Python task by `contraagent.service_address(name)`. A start that
+        raises fails each task that claims the name, with stop `launch_failed` and the start's
+        exception as the reason, for the rest of the run, or, with the run table's
+        `service_cooloff_s`, until that many seconds have passed since it failed: the first task
+        that claims the name after them tries the start again. Such a task gets its one retry of a
+        `launch_failed` after `retry_wait_s`, so a cool-off shorter than that lets some retries
+        find the service started again. A resume starts a service again for the tasks that run
+        again; a task it skips starts nothing. `services.jsonl` records each start (the task that
+        started it, its address, how long it took, or the exception) and each stop, with its
+        cause (`run_end`, `interrupted` or `restart`); the monitor shows them (`Plan.services`). A
+        stub run or a replay starts none for a task it plays: only a Python task whose function
+        runs, or an agent task that launches a coding agent, holds its services, so a stub's
+        reply finds no `CONTRAAGENT_SERVICE_<NAME>`. `contraagent check` and `contraagent run`
+        know no service: a pipeline with services is checked and run from a program.
+        `Pipeline.check` warns about a service no task of the run claims, and fails a task that
+        claims two services whose names give one variable."""
         if config is None:
             config = PipelineConfig()
         elif isinstance(config, Mapping):
