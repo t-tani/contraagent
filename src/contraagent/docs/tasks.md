@@ -1603,10 +1603,8 @@ or by a person. They are part of its record, in its notices log, and the fingerp
 compares holds what the task was given as it started, not what it was sent while it ran. The
 resume gives flow code the task's recorded rows and questions, in the order the task sent them,
 before its result, and a task created from each of them with the same params is skipped in
-turn, by its fingerprint, as `run_tests` is. A run
-that resumes from another copies the other run's `emitted/` and `notices/` with its `out/`, so
-it gives the rows and the questions of the tasks it skips there too, and a person's notices
-stay in force for a task it runs again.
+turn, by its fingerprint, as `run_tests` is. A run that resumes from another does the same,
+as [Resuming from another run](#resuming-from-another-run) says.
 
 The skipped task's life ended, so flow code's answers to its questions are refused (`ended`) and
 recorded with the number of their question; `ask.answer` raises nothing for a refused answer. An
@@ -1768,11 +1766,9 @@ The `Arrivals` follows the record while the recorded items come from tasks the r
 each of the attempt or the life the record names, or are rows that a task that runs again
 [copied](#lives-across-attempts-and-resumes) from the life the record names. It gives the
 recorded item at each place, and waits for
-it while its task is still to give it, whatever order the tasks end in on the resume. A skipped
-task gives the rows, the questions and the result the run recorded of it, so each item the flow
-code is given while the `Arrivals` follows the record is the item of the same attempt, or of the
-same life, as the one it was given before: the flow code reads what it read before and takes the same path, and the tasks it
-creates from the items have the same params and are skipped in turn. An outcome comes from the
+it while its task is still to give it, whatever order the tasks end in on the resume. Each item the flow code is given while the
+`Arrivals` follows the record is the item of the same attempt, or of the same life, as the one it
+was given before, so the flow code takes the same path. An outcome comes from the
 record once the run gave it and the notice has the number or the refusal the record names: a
 notice that flow code sends again to a task the resume skips, with the id and the text its
 recorded life holds, is the recorded notice, whose outcome does not change, and a refusal is the
