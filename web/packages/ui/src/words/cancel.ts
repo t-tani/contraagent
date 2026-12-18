@@ -4,8 +4,8 @@ import { msg } from '@lit/localize';
 
 /**
  * Why the run cancelled a task: `unawaited` in words, a reason flow code gave (`Pending.cancel`) as it is;
- * after ` | `, a cause that is not flow code's own choice (`redone`: a task that runs again after a resume); '' when the run
- * did not cancel it.
+ * after ` | `, a cancel that a resume runs again (`redone`: its flow call had received a deferred, failed or partial
+ * result before it); '' when the run did not cancel it.
  */
 export function cancelReason(reason: string | null | undefined, cause?: CancelCause | null): string {
   if (!reason) return '';
@@ -17,9 +17,9 @@ export function cancelReason(reason: string | null | undefined, cause?: CancelCa
         })
       : reason;
   if (cause !== 'redone') return why;
-  const caused = msg('Caused by a task that runs again after a resume', {
+  const caused = msg('Runs again on a resume', {
     id: 'cancel-cause-redone',
-    desc: 'The cause of a cancel: another task was not run, failed or was partly done, and a resume runs that task again; it made the flow stop waiting for the cancelled task, so the cancel holds only in the invocation of the run that made it',
+    desc: 'The cause of a cancel: the flow call that cancelled the task had received a result that a resume redoes, a task not run, failed or partly done; so the cancel holds only in the invocation of the run that made it, and a resume runs the cancelled task again',
   });
   return `${why} | ${caused}`;
 }

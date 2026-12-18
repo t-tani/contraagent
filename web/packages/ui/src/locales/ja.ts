@@ -9,7 +9,7 @@
     /* eslint-disable @typescript-eslint/no-explicit-any */
 
     export const templates = {
-      'cancel-cause-redone': `再開後に再実行するタスクが原因`,
+      'cancel-cause-redone': `再開で再実行`,
 'cancel-unawaited': `待つフロー呼び出しなし`,
 'col-runs': `実行`,
 'definition-output': `出力`,
