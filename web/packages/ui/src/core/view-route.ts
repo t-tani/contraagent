@@ -6,8 +6,8 @@ export type BuiltinTab = (typeof BUILTIN_TABS)[number];
 /** A built-in view, or a panel the pipeline registered (`panel:<name>`). */
 export type Tab = BuiltinTab | `panel:${string}`;
 
-/** What the task view shows next to (or instead of) the transcript; `emitted`, only for a task that emits rows; `asks`, only for one that asked a question. */
-export const TASK_VIEWS = ['transcript', 'emitted', 'asks', 'input', 'output', 'definition'] as const;
+/** What the task view shows next to (or instead of) the transcript; `life`, what the task sent and was sent in each of its lives, only for a task that emitted rows, asked a question or was sent a notice. */
+export const TASK_VIEWS = ['transcript', 'life', 'input', 'output', 'definition'] as const;
 export type TaskView = (typeof TASK_VIEWS)[number];
 
 /** A page that is not one run's: `hosts`, the hosts behind a hub's runs; `trends`, the runs of a period. */

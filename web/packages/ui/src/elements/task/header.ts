@@ -64,7 +64,6 @@ import { correctionCount } from '../../adapters/filters.js';
 import { agentLabel, launchWho, whoTags, type Who } from '../../adapters/transcript/who.js';
 import { questionNumber } from '../../words/asks.js';
 import { correctionsOf, hadSession, isPy, notStartedWhy, stateOf, type TaskContext } from './context.js';
-import { noticesSection } from './notices.js';
 
 /** Keys of `TaskDetail` the header shows itself; any other key (a `task_detail` callback's) is shown as JSON. */
 const SHOWN_KEYS = new Set([
@@ -258,7 +257,6 @@ export function taskHeader(
         ${spendLine(spend, tries, quotaTip(c, tries))}
         ${attemptChips(c, tries)}
         ${customLine(tries, d.row_extras ?? [])}
-        ${noticesSection(c)}
         ${searchFold(tries, onSearch)}
         ${changesFold(tries)}
         ${safetyFold(tries)}

@@ -128,9 +128,9 @@ wherever the UI shows a state or a count to the reader.
 | No items (a tree body with no nodes) / No selection (a tree body's code pane with no node selected) | 項目なし/未選択 |
 | custom column (`row_extras`: a journal column the pipeline's code adds; its name is the pipeline's, shown as written) | カスタム列 |
 | emitted rows (what a task emits one by one while it runs, before its output) / The run stopped before this task ended (a life of them the run stopped in) | 逐次出力（「行」「途中結果」と書かない: 出したときに確定し、タスクの出力とは別）/タスクの終了前に実行が停止 |
-| First run / Resumed run (the rows or notices of one start of the run that ran the task; Resumed run also heads the part of an arrival order a resume chose anew) | 初回/再開後 |
+| First run / Resumed run / Resumed run 2 (the rows, questions and notices of one start of the run that ran the task, numbered when the task has several resumed ones; Resumed run also heads the part of an arrival order a resume chose anew) / Start of the run (the choice among them, for a screen reader) | 初回/再開後/2 回目の再開後/実行の回 |
 | carried (an emitted row a resumed run of the task kept from the run of it the run stopped in) / Emitted in First run | 引き継ぎ（「繰り越し」「コピー」と書かない）/初回の逐次出力 |
-| notice (text sent to a task while it is queued or runs) / N notices | 通知/通知 N 件 |
+| notice (text sent to a task while it is queued or runs; also the label before its text) / N notices / N emitted rows | 通知/通知 N 件/逐次出力 N 件 |
 | From a person / From flow code (who sent a notice; never 送信, as one of flow code may not be sent) | 手動/フロー |
 | handed (a session of the task took a notice): with the prompt, with the next round's prompt, after tool calls, as the agent was about to stop, as the task asked / not handed yet / not handed (also a notice of flow code whose life ended first, `untaken`) | 配信（「伝達」「渡した」「受け取り」と書かない: 受け取るのはフロー呼び出し）: 最初のプロンプトで配信、次のラウンドのプロンプトで配信、ツール呼び出し後に配信、停止直前に配信、タスクの読み取りで配信/配信待ち/未配信 |
 | not sent (a notice of flow code refused by a cap, after the task ended, or for an id its run of the task gave another text) \| task ended, notice limit, length limit, id reused | 未送信（「拒否」と書かない）; タスク終了済み、件数の上限、長さの上限、ID の重複 |
@@ -245,7 +245,8 @@ wherever the UI shows a state or a count to the reader.
 | Retries: up to 2 / Retried exceptions (a Python task's `retries`, `retry_on`) | リトライ: 最大 2 回/リトライ対象の例外 |
 | Must stay unchanged (`preserve`: JSON pointers to parts of the output file) | 変更禁止の箇所 |
 | output of draft (`output_of`: another kind's output file this task writes) | draft の出力 |
-| Questions (the task view of the questions a task asked) / Question, Answer, Handed, Asked at (its columns) | 質問/質問、回答、配信、時刻 |
+| Sent and received (the task view of what a task sent while it ran and what it was sent: its emitted rows, its questions and their answers, its notices) / Sent at (its column of times) | 送受信（「やりとり」「メッセージ」と書かない）/時刻 |
+| Question #2, Answer, handed (a question in the task view and its answer, which a session of the task took) / N questions | 質問 #2、回答、配信済み/質問 N 件 |
 | waiting for an answer (a task stopped until flow code answers its question; a question while its task goes on) / N waiting for an answer | 回答待ち/回答待ち N 件 |
 | no reader / no answer (an answer the run sent with no value: no flow call read the task's questions; nothing else would answer it) | 読むフローなし/回答なし（「未回答」は使わない） |
 | Question #2 (a question named in the task's header, numbered from 1) | 質問 #2 |

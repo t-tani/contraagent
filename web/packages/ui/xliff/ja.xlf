@@ -3276,17 +3276,9 @@
   <note from="lit-localize">A task stopped, or never started, because the flow code cancelled it or no part of the pipeline waited for its result any longer</note>
   <target>取り消し</target>
 </trans-unit>
-<trans-unit id="sce84e8bce1066e54">
-  <source>Emitted rows</source>
-  <target>逐次出力</target>
-</trans-unit>
 <trans-unit id="s29e71ac73037ef97">
   <source>No emitted rows</source>
   <target>逐次出力なし</target>
-</trans-unit>
-<trans-unit id="s4b8f83a1c31fb3ec">
-  <source>Emitted at</source>
-  <target>時刻</target>
 </trans-unit>
 <trans-unit id="sbc38a82aee466c97">
   <source>Resumed run</source>
@@ -3352,7 +3344,7 @@
 <trans-unit id="s73d2476ab1774c54">
   <source>First run</source>
   <target>初回</target>
-  <note from="lit-localize">The rows or notices of the first start of the run that ran the task</note>
+  <note from="lit-localize">The rows, questions and notices of the first start of the run that ran the task</note>
 </trans-unit>
 <trans-unit id="sd73bf4998ce1b5fc">
   <source><x id="0" equiv-text="${usd(r.spent_usd)}"/> of the <x id="1" equiv-text="${usd(r.max_run_spend_usd)}"/> run cost limit</source>
@@ -3379,10 +3371,6 @@
   <source>Arrival order</source>
   <target>受け取った順</target>
   <note from="lit-localize">The order in which the rows and results of several tasks reached a flow call</note>
-</trans-unit>
-<trans-unit id="sf8d12def54bfe61f">
-  <source>Rows emitted one by one before the task ended (emits)</source>
-  <target>タスクが終了前に 1 件ずつ出力したデータ（emits）</target>
 </trans-unit>
 <trans-unit id="s928e547a8cbad558">
   <source>From flow code</source>
@@ -3424,14 +3412,6 @@
   <source>Waiting for an answer</source>
   <target>回答待ち</target>
 </trans-unit>
-<trans-unit id="s7b8795d4df1ee990">
-  <source>Questions to the flow code and their answers (asks)</source>
-  <target>フローへの質問と回答（asks）</target>
-</trans-unit>
-<trans-unit id="s893054af84e008f4">
-  <source>Asked at</source>
-  <target>時刻</target>
-</trans-unit>
 <trans-unit id="s0291df21479c8a3e">
   <source>Question #<x id="0" equiv-text="${n}"/></source>
   <target>質問 #<x id="0" equiv-text="${n}"/></target>
@@ -3452,23 +3432,8 @@
 </trans-unit>
 <trans-unit id="sa6a92648588602bf">
   <source>Answer</source>
-  <note from="lit-localize">Column: the answer to a question</note>
+  <note from="lit-localize">The label before the answer to a question</note>
   <target>回答</target>
-</trans-unit>
-<trans-unit id="sb4f593d4c6b311a5">
-  <source>Question</source>
-  <note from="lit-localize">Column: the JSON of a question a task asked</note>
-  <target>質問</target>
-</trans-unit>
-<trans-unit id="s9cac74d0f01dab41">
-  <source>Handed</source>
-  <note from="lit-localize">Column: when an answer was handed to an agent session of the task that asked</note>
-  <target>配信</target>
-</trans-unit>
-<trans-unit id="s305c088da2474ea2">
-  <source>Questions</source>
-  <note from="lit-localize">Tab: the questions a task asked the flow code while it ran</note>
-  <target>質問</target>
 </trans-unit>
 <trans-unit id="outcome-asked">
   <source>waiting for an answer</source>
@@ -3577,8 +3542,8 @@
   <note from="lit-localize">A mark on an emitted row: a resumed run of the task kept it from the run of the task that the run stopped in</note>
 </trans-unit>
 <trans-unit id="sfa69083a04731b5a">
-  <source>Emitted in <x id="0" equiv-text="${lifeHeading(life)}"/> (carried_from)</source>
-  <target><x id="0" equiv-text="${lifeHeading(life)}"/>の逐次出力（carried_from）</target>
+  <source>Emitted in <x id="0" equiv-text="${heading}"/> (carried_from)</source>
+  <target><x id="0" equiv-text="${heading}"/>の逐次出力（carried_from）</target>
   <note from="lit-localize">The tooltip of a carried row: the run of the task in which a session emitted it</note>
 </trans-unit>
 <trans-unit id="sd63bed2b516b99bb">
@@ -3822,6 +3787,56 @@
   <source><x id="0" equiv-text="${dayLabel(from, locale)}"/> to <x id="1" equiv-text="${dayLabel(to, locale)}"/>, <x id="2" equiv-text="${year}"/> (<x id="3" equiv-text="${tz}"/>)</source>
   <target><x id="2" equiv-text="${year}"/> 年 <x id="0" equiv-text="${dayLabel(from, locale)}"/>〜<x id="1" equiv-text="${dayLabel(to, locale)}"/>（<x id="3" equiv-text="${tz}"/>）</target>
   <note from="lit-localize">The days the trends cover, and the time zone they are counted in</note>
+</trans-unit>
+<trans-unit id="s780a0955466203e8">
+  <source>1 question</source>
+  <target>質問 1 件</target>
+</trans-unit>
+<trans-unit id="sbb5072d0fcdab9fc">
+  <source><x id="0" equiv-text="${n}"/> questions</source>
+  <target>質問 <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="s3707cd720b6bc574">
+  <source>1 emitted row</source>
+  <target>逐次出力 1 件</target>
+</trans-unit>
+<trans-unit id="s7969e0699f23e4aa">
+  <source><x id="0" equiv-text="${n}"/> emitted rows</source>
+  <target>逐次出力 <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="se9cb9dc666902f93">
+  <source>Rows the task emitted, its questions with their answers, and the notices sent to it (emits, asks, notices)</source>
+  <target>タスクの逐次出力、質問とその回答、タスクに送られた通知（emits、asks、notices）</target>
+</trans-unit>
+<trans-unit id="sb443a1bd15e24561">
+  <source>handed</source>
+  <target>配信済み</target>
+  <note from="lit-localize">An answer given to an agent session of the task that asked, as its ask tool read it</note>
+</trans-unit>
+<trans-unit id="s9151d07033f8bc10">
+  <source>Sent at</source>
+  <target>時刻</target>
+  <note from="lit-localize">Column: when a row was emitted, a question asked, or a notice sent</note>
+</trans-unit>
+<trans-unit id="view-life">
+  <source>Sent and received</source>
+  <target>送受信</target>
+  <note from="lit-localize">Tab: what a task sent while it ran (emitted rows, questions) and what it was sent (notices, answers)</note>
+</trans-unit>
+<trans-unit id="s6dc01858193f04ee">
+  <source>Start of the run</source>
+  <target>実行の回</target>
+  <note from="lit-localize">The buttons that choose the start of the run (the first, or a resumed one) whose rows, questions and notices are shown</note>
+</trans-unit>
+<trans-unit id="s9117fb5195e75151">
+  <source>Notice</source>
+  <target>通知</target>
+  <note from="lit-localize">The label before the text of a notice sent to a task</note>
+</trans-unit>
+<trans-unit id="s07fcbcb5751b9d51">
+  <source>Resumed run <x id="0" equiv-text="${life}"/></source>
+  <target><x id="0" equiv-text="${life}"/> 回目の再開後</target>
+  <note from="lit-localize">The rows, questions and notices of a task in the start of the run after its Nth resume</note>
 </trans-unit>
 </body>
 </file>

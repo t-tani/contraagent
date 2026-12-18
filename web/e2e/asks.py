@@ -7,7 +7,7 @@ tasks`, Questions a task asks flow code) on the stub agent. The review of `cache
 two tests to be run, and the flow code reads its questions and answers each with what a
 Python task found; the review of `docs` asks too, but no flow call reads its questions, so
 the run answers at once with no value (`no_reader`); the flow call of the review of `api`
-opens its questions but awaits the review first, so once nothing else runs the run answers
+opens a reader of its questions but awaits the review first, so once nothing else runs the run answers
 with no value (`no_answer`). `hold(path)` keeps the answer to the second question of `cache`
 back until `path` exists, so that the run shows a task that waits for an answer.
 """
@@ -56,14 +56,14 @@ async def review_all() -> dict[str, bool]:
 
     async def answered(change: str) -> Review:
         reviewing = review(change)
-        async for ask in reviewing.asks():
+        async for ask in reviewing:
             ask.answer(await check_tests(f"{change}-{ask.number}", ask.question.tests))
         return await reviewing
 
     async def awaited_first(change: str) -> Review:
         reviewing = review(change)
-        async with reviewing.asks():  # open, so the question waits; the flow call awaits the review first
-            return await reviewing
+        aiter(reviewing)  # a reader, open until the flow call ends: the question waits, and the flow call awaits the review first
+        return await reviewing
 
     cache, docs, api = await asyncio.gather(answered("cache"), review("docs"), awaited_first("api"))
     return {"cache": cache.approve, "docs": docs.approve, "api": api.approve}
