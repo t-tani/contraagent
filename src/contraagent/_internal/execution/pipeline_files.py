@@ -324,7 +324,7 @@ def checkpoint[T](name: str, fn: Callable[[], T]) -> T:
 
     Each call is a run step, `checkpoint`, which `contraagent.testing.RunSteps` notes with the
     task's key, attempt and fingerprint, the name, the value, whether the value came from the
-    record (`reused`) and, of a kind that emits rows, how many rows the task's current life held
+    record (`from_record`) and, of a kind that emits rows, how many rows the task's current life held
     then: a test aligns a model of the task's work with what the run did by them. What `fn` raises
     reaches the caller and nothing is recorded: the step holds the error, and the next call calls
     `fn` again. When another thread of the task recorded a value of the name while `fn` ran, the
@@ -345,9 +345,9 @@ def checkpoint[T](name: str, fn: Callable[[], T]) -> T:
         except OSError:  # the rows it emitted cannot be read: its place among them is not known
             return None
 
-    def tell(value: Any, reused: bool, /) -> None:
-        told.append(reused)
-        with steps.noted("checkpoint", run_dir=run_dir, task=task, name=name, value=value, reused=reused, emitted=held()):
+    def tell(value: Any, from_record: bool, /) -> None:
+        told.append(from_record)
+        with steps.noted("checkpoint", run_dir=run_dir, task=task, name=name, value=value, from_record=from_record, emitted=held()):
             pass
 
     log = checkpoints_log.path_of(run_dir, task.key)
@@ -356,7 +356,7 @@ def checkpoint[T](name: str, fn: Callable[[], T]) -> T:
     except Exception:
         if told:  # the step was made, and a watcher of it raised
             raise
-        with steps.noted("checkpoint", run_dir=run_dir, task=task, name=name, value=None, reused=False, emitted=held()):
+        with steps.noted("checkpoint", run_dir=run_dir, task=task, name=name, value=None, from_record=False, emitted=held()):
             raise
 
 

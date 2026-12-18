@@ -944,24 +944,24 @@ Contraagent.RunStep.runStart : List Contraagent.RunStep → Option Contraagent.T
 @Contraagent.ObservedRun.result_once : ∀ {cfg : Contraagent.PipelineConfig} {run later : Contraagent.ObservedRun cfg},
   run.Within later →
     later.Apart → ∀ {key : Contraagent.Key} {r r' : Contraagent.FlowResult}, run.gets key r → later.gets key r' → r' = r
-@Contraagent.ObservedRun.checkpoint_reused : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
-  {pre post : List Contraagent.RunStep} {key : Contraagent.Key} {attempt later : Nat} {name fingerprint value : String}
-  {reused : Bool} {emitted : Option Nat} {answer : Contraagent.CheckpointAnswer} {reused' : Bool}
-  {emitted' : Option Nat},
-  run.steps = pre ++ Contraagent.RunStep.checkpoint key later name fingerprint answer reused' emitted' :: post →
-    Contraagent.RunStep.checkpoint key attempt name fingerprint (Contraagent.CheckpointAnswer.value value) reused
+@Contraagent.ObservedRun.checkpoint_from_record : ∀ {cfg : Contraagent.PipelineConfig}
+  (run : Contraagent.ObservedRun cfg) {pre post : List Contraagent.RunStep} {key : Contraagent.Key}
+  {attempt later : Nat} {name fingerprint value : String} {fromRecord : Bool} {emitted : Option Nat}
+  {answer : Contraagent.CheckpointAnswer} {fromRecord' : Bool} {emitted' : Option Nat},
+  run.steps = pre ++ Contraagent.RunStep.checkpoint key later name fingerprint answer fromRecord' emitted' :: post →
+    Contraagent.RunStep.checkpoint key attempt name fingerprint (Contraagent.CheckpointAnswer.value value) fromRecord
           emitted ∈
         pre →
-      answer = Contraagent.CheckpointAnswer.value value ∧ reused' = true
+      answer = Contraagent.CheckpointAnswer.value value ∧ fromRecord' = true
 @Contraagent.ObservedRun.checkpoint_raised : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {pre post : List Contraagent.RunStep} {key : Contraagent.Key} {attempt : Nat} {name fingerprint : String}
-  {reused : Bool} {emitted : Option Nat},
+  {fromRecord : Bool} {emitted : Option Nat},
   run.steps =
       pre ++
-        Contraagent.RunStep.checkpoint key attempt name fingerprint Contraagent.CheckpointAnswer.raised reused
+        Contraagent.RunStep.checkpoint key attempt name fingerprint Contraagent.CheckpointAnswer.raised fromRecord
             emitted ::
           post →
-    reused = false ∧
+    fromRecord = false ∧
       Contraagent.RunStep.checkpointRows key run.steps =
         Contraagent.RunStep.checkpointRows key pre ++ Contraagent.RunStep.checkpointRows key post
 @Contraagent.ObservedRun.run_deadline_step : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)

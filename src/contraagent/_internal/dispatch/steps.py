@@ -41,7 +41,7 @@ The points, and where the code makes them, in the words of `lean/Contraagent/Pip
     checkpoint  a Python task's function calls `contraagent.checkpoint` (`runs.checkpoints.checkpoint`,
                 as it decides, under the lock of the run's checkpoints): `run_dir`, `task` (the
                 task's `TaskContext`), `name`, `value` (the value it returns, or None when it raises),
-                `reused` (whether the value came from the record), `emitted` (the rows its life held
+                `from_record` (whether the value came from the record), `emitted` (the rows its life held
                 then, or None for a kind that emits none); no step of the description's `Reachable`
     stop        the run begins to stop (`_Wiring.stop`), once: `wiring`
 

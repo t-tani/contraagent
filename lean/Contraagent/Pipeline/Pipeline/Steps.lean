@@ -63,7 +63,7 @@ every `started` step comes after
 the `call` of its task (`called_before_started`), within one invocation, once flow code got a
 result of a key, it gets no other (`result_once`), and once a `checkpoint` step gave a value, every
 later `checkpoint` step of the same task, name and fingerprint gives it from the record
-(`checkpoint_reused`), and one that raised recorded nothing (`checkpoint_raised`); these two come from
+(`checkpoint_from_record`), and one that raised recorded nothing (`checkpoint_raised`); these two come from
 `Runs/Checkpoints/Found.lean`, through every step being answered as the checkpoints decide
 (`Observed.answered`). `Order.lean` adds the order of the `finished` of
 the attempt whose result flow code gets and the `give` of that result (`finished_before_give`).
@@ -107,7 +107,7 @@ and of a Python task's checkpoints (`RunStep` of `contraagent.testing`, by its `
   the run wrote its in-flight marker.
 - `checkpoint`: a Python task's function, in the attempt `attempt` of the task of `key` with the
   fingerprint `fingerprint`, calls `contraagent.checkpoint` with the name `name`: what it got, a value
-  or an error (`answer`), whether the value came from the record (`reused`), and, of a kind that emits
+  or an error (`answer`), whether the value came from the record (`fromRecord`), and, of a kind that emits
   rows, how many rows the task's life held then (`emitted`).
 - `finished`: an attempt of the task of `key` finished with `stop`, `ok` or not: the run appended
   its journal row, written whole or not.
@@ -126,7 +126,7 @@ inductive RunStep where
   | deadline (flowCall : FlowCallId) (seconds : Option Duration) (time : Option Time)
   | started (key : Key) (attempt : Nat)
   | checkpoint (key : Key) (attempt : Nat) (name : String) (fingerprint : String) (answer : CheckpointAnswer)
-      (reused : Bool) (emitted : Option Nat)
+      (fromRecord : Bool) (emitted : Option Nat)
   | finished (key : Key) (attempt : Nat) (stop : Stop) (ok : Bool)
   | give (key : Key) (row : Option Nat) (question : Option Nat) (result : Option FlowResult)
   | arrival (flowCall : FlowCallId) (item : ArrivalItem)
@@ -188,10 +188,10 @@ theorem RunStep.checkpointRows_append (key : Key) (steps more : List RunStep) :
 attempt gives on the rows of the values the `checkpoint` steps of its task among `pre` gave
 (`checkpointRows`), whatever `fn` answers and whatever rows no step shows; every other run step is. -/
 def RunStep.Answered (pre : List RunStep) : RunStep → Prop
-  | .checkpoint key attempt name fingerprint answer reused _ =>
+  | .checkpoint key attempt name fingerprint answer fromRecord _ =>
     ∃ c : CheckpointCall, c.name = name ∧ c.fingerprint = fingerprint ∧ c.attempt = attempt
       ∧ (Checkpoints.checkpoint (RunStep.checkpointRows key pre) c).answer = answer
-      ∧ (Checkpoints.checkpoint (RunStep.checkpointRows key pre) c).reused = reused
+      ∧ (Checkpoints.checkpoint (RunStep.checkpointRows key pre) c).fromRecord = fromRecord
   | _ => True
 
 /-- Every run step among `steps` is answered after those before it (`Answered`). -/
@@ -241,9 +241,9 @@ theorem RunStep.AllAnswered.single {steps : List RunStep} {step : RunStep} (h : 
 /-- The value a `checkpoint` step gave is the one the values of the steps up to it, its own included,
 record first of its name and fingerprint. -/
 theorem RunStep.Answered.found {pre : List RunStep} {key : Key} {attempt : Nat} {name fingerprint value : String}
-    {reused : Bool} {emitted : Option Nat}
-    (h : (RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted).Answered pre) :
-    Checkpoints.find (RunStep.checkpointRows key (pre ++ [.checkpoint key attempt name fingerprint (.value value) reused emitted]))
+    {fromRecord : Bool} {emitted : Option Nat}
+    (h : (RunStep.checkpoint key attempt name fingerprint (.value value) fromRecord emitted).Answered pre) :
+    Checkpoints.find (RunStep.checkpointRows key (pre ++ [.checkpoint key attempt name fingerprint (.value value) fromRecord emitted]))
       name fingerprint = some value := by
   obtain ⟨c, rfl, rfl, rfl, answer, _⟩ := h
   rw [RunStep.checkpointRows_append]
@@ -259,13 +259,13 @@ theorem RunStep.Answered.found {pre : List RunStep} {key : Key} {attempt : Nat} 
 /-- Of steps that are all answered, the value a `checkpoint` step among them gave is the one their
 values record first of its task, name and fingerprint. -/
 theorem RunStep.AllAnswered.found {steps : List RunStep} (h : RunStep.AllAnswered steps) {key : Key} {attempt : Nat}
-    {name fingerprint value : String} {reused : Bool} {emitted : Option Nat}
-    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted ∈ steps) :
+    {name fingerprint value : String} {fromRecord : Bool} {emitted : Option Nat}
+    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) fromRecord emitted ∈ steps) :
     Checkpoints.find (RunStep.checkpointRows key steps) name fingerprint = some value := by
   obtain ⟨pre, post, is⟩ := List.append_of_mem gave
   have answered := h pre _ post is
-  rw [is, show pre ++ RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted :: post
-      = (pre ++ [.checkpoint key attempt name fingerprint (.value value) reused emitted]) ++ post by simp,
+  rw [is, show pre ++ RunStep.checkpoint key attempt name fingerprint (.value value) fromRecord emitted :: post
+      = (pre ++ [.checkpoint key attempt name fingerprint (.value value) fromRecord emitted]) ++ post by simp,
     RunStep.checkpointRows_append]
   exact Checkpoints.find_append_some answered.found _
 
@@ -813,7 +813,7 @@ inductive ObservedStep (cfg : PipelineConfig) :
       (∃ e ∈ s.queue.running, e.task.key = key ∧ e.attempt = c.attempt) → s.unbegun cfg key = false →
       ObservedStep cfg done began ids s steps done began ids s (steps ++ [.checkpoint key c.attempt c.name c.fingerprint
         (Checkpoints.checkpoint (RunStep.checkpointRows key steps) c).answer
-        (Checkpoints.checkpoint (RunStep.checkpointRows key steps) c).reused (s.emittedHeld cfg key)])
+        (Checkpoints.checkpoint (RunStep.checkpointRows key steps) c).fromRecord (s.emittedHeld cfg key)])
 
 /-- The points a run reaches from a point, step by step (`ObservedStep`). -/
 inductive ObservedFrom (cfg : PipelineConfig) (done₀ : List (PipelineState × List Task × PipelineState))
@@ -2046,14 +2046,14 @@ theorem result_once {run later : ObservedRun cfg} (within : run.Within later) (a
 /-- A checkpoint's value is recorded once (`Checkpoints.checkpoint_returns_recorded`): once a `checkpoint`
 step of the task of `key` gave the value `value` of the name `name` for the fingerprint `fingerprint`,
 every later `checkpoint` step of the same key, name and fingerprint gives that value, from the record
-(`reused`), so its call did not do the work of `fn` again: in the same attempt, a fresh attempt, a
+(`fromRecord`), so its call did not do the work of `fn` again: in the same attempt, a fresh attempt, a
 resume that runs the task again, or a run that resumes from the run. -/
-theorem checkpoint_reused (run : ObservedRun cfg) {pre post : List RunStep} {key : Key} {attempt later : Nat}
-    {name fingerprint value : String} {reused : Bool} {emitted : Option Nat} {answer : CheckpointAnswer} {reused' : Bool}
+theorem checkpoint_from_record (run : ObservedRun cfg) {pre post : List RunStep} {key : Key} {attempt later : Nat}
+    {name fingerprint value : String} {fromRecord : Bool} {emitted : Option Nat} {answer : CheckpointAnswer} {fromRecord' : Bool}
     {emitted' : Option Nat}
-    (split_ : run.steps = pre ++ RunStep.checkpoint key later name fingerprint answer reused' emitted' :: post)
-    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted ∈ pre) :
-    answer = .value value ∧ reused' = true := by
+    (split_ : run.steps = pre ++ RunStep.checkpoint key later name fingerprint answer fromRecord' emitted' :: post)
+    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) fromRecord emitted ∈ pre) :
+    answer = .value value ∧ fromRecord' = true := by
   have all : RunStep.AllAnswered (pre ++ _ :: post) := split_ ▸ run.observed.answered
   have found := (RunStep.AllAnswered.prefix all).found gave
   obtain ⟨c, rfl, rfl, _, got, from_⟩ := all pre _ post rfl
@@ -2064,14 +2064,14 @@ theorem checkpoint_reused (run : ObservedRun cfg) {pre post : List RunStep} {key
 records nothing: its `checkpoint` step gave no value from the record, and the values the steps give
 to later calls are those of the other steps (`RunStep.checkpointRows`). -/
 theorem checkpoint_raised (run : ObservedRun cfg) {pre post : List RunStep} {key : Key} {attempt : Nat}
-    {name fingerprint : String} {reused : Bool} {emitted : Option Nat}
-    (split_ : run.steps = pre ++ RunStep.checkpoint key attempt name fingerprint .raised reused emitted :: post) :
-    reused = false ∧ RunStep.checkpointRows key run.steps = RunStep.checkpointRows key pre ++ RunStep.checkpointRows key post := by
+    {name fingerprint : String} {fromRecord : Bool} {emitted : Option Nat}
+    (split_ : run.steps = pre ++ RunStep.checkpoint key attempt name fingerprint .raised fromRecord emitted :: post) :
+    fromRecord = false ∧ RunStep.checkpointRows key run.steps = RunStep.checkpointRows key pre ++ RunStep.checkpointRows key post := by
   have all : RunStep.AllAnswered (pre ++ _ :: post) := split_ ▸ run.observed.answered
   obtain ⟨c, _, _, _, got, from_⟩ := all pre _ post rfl
-  refine ⟨from_ ▸ (Checkpoints.checkpoint_raised_unreused got), ?_⟩
-  rw [split_, show pre ++ RunStep.checkpoint key attempt name fingerprint .raised reused emitted :: post
-      = pre ++ ([.checkpoint key attempt name fingerprint .raised reused emitted] ++ post) by simp,
+  refine ⟨from_ ▸ (Checkpoints.checkpoint_raised_not_from_record got), ?_⟩
+  rw [split_, show pre ++ RunStep.checkpoint key attempt name fingerprint .raised fromRecord emitted :: post
+      = pre ++ ([.checkpoint key attempt name fingerprint .raised fromRecord emitted] ++ post) by simp,
     RunStep.checkpointRows_append, RunStep.checkpointRows_append]
   simp [RunStep.checkpointRows]
 
@@ -2121,9 +2121,9 @@ end ObservedRun
 #guard_msgs in
 #print axioms ObservedRun.result_once
 
-/-- info: 'Contraagent.ObservedRun.checkpoint_reused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.ObservedRun.checkpoint_from_record' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms ObservedRun.checkpoint_reused
+#print axioms ObservedRun.checkpoint_from_record
 
 /-- info: 'Contraagent.ObservedRun.checkpoint_raised' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

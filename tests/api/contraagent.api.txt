@@ -4478,6 +4478,7 @@ class RunStep(BaseModel)
     fingerprint: str | None = None
     first_started_at: str | None = None
     flow_call: str | None = None
+    from_record: bool | None = None
     item: dict[str, Any] | None = None
     key: str | None = None
     kind: str | None = None
@@ -4492,7 +4493,6 @@ class RunStep(BaseModel)
     reason: str | None = None
     recorded: bool | None = None
     resumed_from: str | None = None
-    reused: bool | None = None
     row: int | None = None
     run_id: str
     seconds: float | None = None

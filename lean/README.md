@@ -1020,7 +1020,7 @@ returns is the one the log holds after it (`checkpoint_value_found`). So after a
 value, every later call with the same name and fingerprint, after any calls between them, returns it
 unchanged from the record and does not call `fn` (`checkpoint_returns_recorded`). A call whose `fn`
 raised records nothing of its own (`checkpoint_raised`), nor one whose row could not be appended
-(`checkpoint_unwritten`), neither gives a value from the record (`checkpoint_raised_unreused`), and
+(`checkpoint_unwritten`), neither gives a value from the record (`checkpoint_raised_not_from_record`), and
 the next call with the same name and fingerprint calls `fn` again (`checkpoint_after_nothing`).
 
 `Contraagent/Pipeline/Pipeline/Carry.lean` proves what a run does when a task first starts in an
@@ -1967,7 +1967,7 @@ These promises are stated in those words, each from the promise of `Promises.lea
   same invocation (`called_before_started`).
 - Once a `checkpoint` step gave a value, every later `checkpoint` step of the same task, name and
   fingerprint gives that value from the record, in a fresh attempt, a resume and a run that resumes
-  from the run too (`checkpoint_reused`); a `checkpoint` step that raised gave no value from the record
+  from the run too (`checkpoint_from_record`); a `checkpoint` step that raised gave no value from the record
   and recorded nothing (`checkpoint_raised`). These two come from `Runs/Checkpoints/Found.lean`, not
   from `Promises.lean`.
 - The `finished` of the attempt whose result flow code gets comes before the `give` of that result, in

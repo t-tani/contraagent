@@ -100,7 +100,7 @@ theorem find_after {rows : List CheckpointRow} {name fingerprint value : String}
 as it was, and does not call `fn`. -/
 theorem checkpoint_of_found {rows : List CheckpointRow} {c : CheckpointCall} {value : String}
     (found : find rows c.name c.fingerprint = some value) :
-    checkpoint rows c = { rows := rows, answer := .value value, called := false, reused := true } := by
+    checkpoint rows c = { rows := rows, answer := .value value, called := false, fromRecord := true } := by
   unfold checkpoint
   rw [found]
 
@@ -141,7 +141,7 @@ theorem checkpoint_returns_recorded {rows : List CheckpointRow} {c : CheckpointC
     (got : (checkpoint rows c).answer = .value value) (between : List CheckpointCall) {later : CheckpointCall}
     (sameName : later.name = c.name) (sameFingerprint : later.fingerprint = c.fingerprint) :
     checkpoint (after (checkpoint rows c).rows between) later
-      = { rows := after (checkpoint rows c).rows between, answer := .value value, called := false, reused := true } := by
+      = { rows := after (checkpoint rows c).rows between, answer := .value value, called := false, fromRecord := true } := by
   apply checkpoint_of_found
   rw [sameName, sameFingerprint]
   exact find_after (checkpoint_value_found got) between
@@ -150,7 +150,7 @@ theorem checkpoint_returns_recorded {rows : List CheckpointRow} {c : CheckpointC
 `fn` ran, and the task's function gets the error. -/
 theorem checkpoint_raised {rows : List CheckpointRow} {c : CheckpointCall}
     (none_ : find rows c.name c.fingerprint = none) (raised : c.called = .raised) :
-    checkpoint rows c = { rows := rows ++ c.between, answer := .raised, called := true, reused := false } := by
+    checkpoint rows c = { rows := rows ++ c.between, answer := .raised, called := true, fromRecord := false } := by
   unfold checkpoint
   rw [none_, raised]
 
@@ -158,7 +158,7 @@ theorem checkpoint_raised {rows : List CheckpointRow} {c : CheckpointCall}
 when no other thread kept the name while `fn` ran. -/
 theorem checkpoint_unwritten {rows : List CheckpointRow} {c : CheckpointCall}
     (none_ : find (rows ++ c.between) c.name c.fingerprint = none) (unwritten : c.written = false) :
-    checkpoint rows c = { rows := rows ++ c.between, answer := .raised, called := true, reused := false } := by
+    checkpoint rows c = { rows := rows ++ c.between, answer := .raised, called := true, fromRecord := false } := by
   have first : find rows c.name c.fingerprint = none := by
     cases found : find rows c.name c.fingerprint with
     | none => rfl
@@ -170,8 +170,8 @@ theorem checkpoint_unwritten {rows : List CheckpointRow} {c : CheckpointCall}
   | value value => simp [keep, none_, unwritten]
 
 /-- A call that gives the error gave no value from the record. -/
-theorem checkpoint_raised_unreused {rows : List CheckpointRow} {c : CheckpointCall}
-    (raised : (checkpoint rows c).answer = .raised) : (checkpoint rows c).reused = false := by
+theorem checkpoint_raised_not_from_record {rows : List CheckpointRow} {c : CheckpointCall}
+    (raised : (checkpoint rows c).answer = .raised) : (checkpoint rows c).fromRecord = false := by
   unfold checkpoint at raised ⊢
   cases found : find rows c.name c.fingerprint with
   | some value => simp [found] at raised

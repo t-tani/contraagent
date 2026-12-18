@@ -64,7 +64,7 @@ def play (rows : List CheckpointRow) : List Call → List Json × List Checkpoin
     let done := Contraagent.Checkpoints.checkpoint rows c.toCall
     let (more, final) := play done.rows rest
     (Json.mkObj [("answer", answerJson done.answer), ("called", Json.bool done.called),
-      ("reused", Json.bool done.reused)] :: more, final)
+      ("from_record", Json.bool done.fromRecord)] :: more, final)
 
 /-- Play a scenario from its JSON. -/
 def runScenario (text : String) : Json :=

@@ -108,7 +108,7 @@ class RunStep(BaseModel):
     #: came before it (`checkpoint`).
     checkpoint: str | None = None
     fingerprint: str | None = None
-    reused: bool | None = None
+    from_record: bool | None = None
     emitted: int | None = None
     #: Whether the invocation's end cut it: an interrupt, a signal or an error ended the run, not
     #: the end of its flow (`end`).
@@ -266,7 +266,12 @@ class RunSteps:
             return RunStep(step="finished", **base, key=result.task.key, attempt=result.task.attempt, **ended)
         if note.point == "checkpoint":
             task = facts["task"]
-            made = {"checkpoint": facts["name"], "fingerprint": task.fingerprint, "value": facts["value"], "reused": facts["reused"]}
+            made = {
+                "checkpoint": facts["name"],
+                "fingerprint": task.fingerprint,
+                "value": facts["value"],
+                "from_record": facts["from_record"],
+            }
             return RunStep(step="checkpoint", **base, key=task.key, attempt=task.attempt, emitted=facts["emitted"], **made)
         if note.point == "cancel":
             recorded = bool(answer) if exc is None else None

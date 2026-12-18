@@ -76,7 +76,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         log.parent.mkdir()  # as the first keep makes it, so another thread's rows have a folder
         for call in scenario["calls"]:
             called: list[bool] = []
-            reused: list[bool] = []
+            from_record: list[bool] = []
 
             def fn(call: dict[str, Any] = call, called: list[bool] = called) -> Any:
                 called.append(True)
@@ -86,8 +86,8 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
                 refused[0] = not call["written"]
                 return json.loads(call["value"])
 
-            def told(value: Any, came: bool, /, reused: list[bool] = reused) -> None:
-                reused.append(came)
+            def told(value: Any, came: bool, /, from_record: list[bool] = from_record) -> None:
+                from_record.append(came)
 
             try:
                 name, fingerprint, attempt = call["name"], call["fingerprint"], call["attempt"]
@@ -97,7 +97,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
                 answer = None
             finally:
                 refused[0] = False
-            answers.append({"answer": answer, "called": bool(called), "reused": reused == [True]})
+            answers.append({"answer": answer, "called": bool(called), "from_record": from_record == [True]})
         return {"answers": answers, "rows": _rows(log)}
 
 

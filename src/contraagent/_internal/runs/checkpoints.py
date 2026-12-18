@@ -58,12 +58,12 @@ class Checkpoint:
 
 class Told(Protocol):
     """What a call of `checkpoint` tells while it holds the lock, as it decides what it returns: the
-    value, and whether it came from the record (`reused`) rather than from this call's `fn`."""
+    value, and whether it came from the record (`from_record`) rather than from this call's `fn`."""
 
-    def __call__(self, value: Any, reused: bool, /) -> None: ...
+    def __call__(self, value: Any, from_record: bool, /) -> None: ...
 
 
-def _untold(value: Any, reused: bool, /) -> None:
+def _untold(value: Any, from_record: bool, /) -> None:
     """Tells no one."""
 
 

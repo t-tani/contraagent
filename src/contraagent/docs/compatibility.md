@@ -370,7 +370,7 @@ Contraagent.ObservedRun.cancel_final
 Contraagent.ObservedRun.cancel_flow_kept
 Contraagent.ObservedRun.cancel_flow_held
 Contraagent.ObservedRun.result_once
-Contraagent.ObservedRun.checkpoint_reused
+Contraagent.ObservedRun.checkpoint_from_record
 Contraagent.ObservedRun.checkpoint_raised
 Contraagent.ObservedRun.run_deadline_step
 Contraagent.ObservedRun.deadline_counts_from
