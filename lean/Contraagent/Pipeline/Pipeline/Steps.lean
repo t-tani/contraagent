@@ -54,12 +54,15 @@ that resume from one another, which an `ObservedRun` spans; one attempt of a key
 stopped (`cancel_stopped`), a cancel in force as an invocation began is final, and no attempt of its
 task starts (`cancel_final`), a cancel of flow code's holds in the next invocation
 (`cancel_flow_kept`) and at every later point (`cancel_flow_held`), the run's deadline is the time of
-the deadline flow code makes with no seconds (`run_deadline_step`), every `started` step comes after
+the deadline flow code makes with no seconds (`run_deadline_step`), it counts from the start that
+`deadline_from` chooses, as the `start` and the `resume` steps name them (`deadline_counts_from`),
+every `started` step comes after
 the `call` of its task (`called_before_started`), and within one invocation, once flow code got a
-result of a key, it gets no other (`result_once`).
+result of a key, it gets no other (`result_once`). `Order.lean` adds the order of the `finished` of
+the attempt whose result flow code gets and the `give` of that result (`finished_before_give`).
 
 A run step holds what the description decides. `RunStep` of `contraagent.testing` holds more: the run
-it is of (`run_id`); of `start` and `resume`, the run's first start, its chain's and its config file;
+it is of (`run_id`); of `start` and `resume`, the config file;
 the flow call of a notice, a cancel and an arrival; a task call's params; the seconds' time as text;
 the `Arrivals`' number among its flow call's and the item's place; the value of a row, a question or
 an answer, and the output and the attempt of a given result; a milestone's facts; the reason of a
@@ -77,9 +80,12 @@ namespace Contraagent
 
 /-- One step of a run that flow code observes, or that the run makes beside them of a task's attempts
 and of a Python task's work (`RunStep` of `contraagent.testing`, by its `step`):
-- `start`: the first invocation of a run that resumes from none begins.
+- `start`: the first invocation of a run that resumes from none begins, and writes the run's starts
+  (`starts`, `RunStarts.opened`), each the clock's reading.
 - `resume`: a resume, of the same run, or of a run that resumes from another (`resumedFrom`); the
-  keys whose attempt the end of the invocation before cut, which it runs again (`unfinished`).
+  keys whose attempt the end of the invocation before cut, which it runs again (`unfinished`); the
+  starts it writes, which keep the run's first start and its chain's, or, of a run that resumes from
+  another, take that run's chain start (`starts`).
 - `call`: a task call of flow code in the flow call `flowCall` (`"0"` outside one): the task's key, or
   the key its call options give when the graph refused it, its kind, its unit and the keys of the
   tasks it comes after; `error`, why the graph refused it.
@@ -101,8 +107,8 @@ and of a Python task's work (`RunStep` of `contraagent.testing`, by its `step`):
 - `end`: an invocation ends; `cut` when an interrupt, a signal or an error ended it, not its flow.
   An invocation killed outright notes no end. -/
 inductive RunStep where
-  | start
-  | resume (resumedFrom : Bool) (unfinished : List Key)
+  | start (starts : RunStarts)
+  | resume (resumedFrom : Bool) (unfinished : List Key) (starts : RunStarts)
   | call (flowCall : FlowCallId) (key : Option Key) (kind : Kind) (unit : String) (after : List Key)
       (error : Option GraphRefusal)
   | notify (key : Key) (text : String) (noticeId : Option String) (question : Option Nat)
@@ -130,7 +136,7 @@ def RunStep.ofQueue (step : RunStep) : Prop :=
 
 /-- The name of a run step, as the `step` of the code's row holds it. -/
 def RunStep.name : RunStep → String
-  | .start => "start"
+  | .start .. => "start"
   | .resume .. => "resume"
   | .call .. => "call"
   | .notify .. => "notify"
@@ -154,9 +160,28 @@ theorem RunStep.name_mem (step : RunStep) : step.name ∈ RunStep.names := by
 
 /-- Whether a run step begins an invocation: `start` or `resume`. -/
 def RunStep.begins : RunStep → Bool
-  | .start => true
+  | .start .. => true
   | .resume .. => true
   | _ => false
+
+/-- The run's starts that a run step that begins an invocation names: of `start` and `resume`, the
+starts the invocation wrote; none of any other. -/
+def RunStep.startsOf : RunStep → Option RunStarts
+  | .start starts => some starts
+  | .resume _ _ starts => some starts
+  | _ => none
+
+/-- The run's starts as the last run step that began an invocation names them (`startsOf`). -/
+def RunStep.lastStarts (steps : List RunStep) : Option RunStarts :=
+  steps.reverse.findSome? RunStep.startsOf
+
+/-- The first start of the run of the current invocation: the time of the last run step that began a
+run, a `start` or the `resume` of a run that resumes from another. -/
+def RunStep.runStart (steps : List RunStep) : Option Time :=
+  steps.reverse.findSome? fun
+    | .start starts => some starts.started
+    | .resume true _ starts => some starts.started
+    | _ => none
 
 /-- The run steps of the current invocation: those after the last that began one (`begins`). -/
 def RunStep.current (steps : List RunStep) : List RunStep :=
@@ -647,8 +672,10 @@ inductive ObservedStep (cfg : PipelineConfig) :
       ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.tick env.now)) (steps ++ (s.driveSteps cfg env (s.driver.tick env.now)))
   | dueRecorded {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
       ObservedStep cfg done began ids s steps done began ids (s.drive cfg env s.driver.dueRecorded) (steps ++ (s.driveSteps cfg env s.driver.dueRecorded))
-  | resume {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} {taken : Bool} (env : PipelineEnv) (appending : Option TaskResult) (ended : Option Bool) :
-      (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending → ObservedStep cfg done began ids s steps ((began, ids, s) :: done) (s.resume cfg env appending taken) [] (s.resume cfg env appending taken) (steps ++ endSteps ended ++ [.resume taken (s.resume cfg env appending taken).unfinished])
+  | resume {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} {taken : Bool} {now : Time} (env : PipelineEnv) (appending : Option TaskResult) (ended : Option Bool) :
+      (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending → ObservedStep cfg done began ids s steps ((began, ids, s) :: done) (s.resume cfg env appending taken) [] (s.resume cfg env appending taken) (steps ++ endSteps ended ++ [.resume taken (s.resume cfg env appending taken).unfinished
+        (RunStarts.opened (if taken then none else RunStep.lastStarts steps) (if taken then RunStep.lastStarts steps else none)
+          now)])
   | milestone {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (attempt : Nat) (name : String) :
       (∃ e ∈ s.queue.running, e.task.key = key ∧ e.attempt = attempt) → s.unbegun cfg key = false →
       ObservedStep cfg done began ids s steps done began ids s (steps ++ [.milestone key attempt name (s.milestoneRows cfg key)])
@@ -672,7 +699,8 @@ from the run's start, whose first run step is `start`, every invocation of the r
 that resumes from it in order. -/
 def Observed (cfg : PipelineConfig) (done : List (PipelineState × List Task × PipelineState)) (began : PipelineState)
     (ids : List Task) (s : PipelineState) (steps : List RunStep) : Prop :=
-  ObservedFrom cfg [] (initial cfg) [] (initial cfg) [.start] done began ids s steps
+  ∃ now, ObservedFrom cfg [] (initial cfg) [] (initial cfg) [.start (RunStarts.opened none none now)] done began ids s
+    steps
 
 variable {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
   {ids : List Task} {s : PipelineState} {steps : List RunStep}
@@ -753,157 +781,158 @@ theorem ObservedFrom.reachable (h : ObservedFrom cfg done₀ began₀ ids₀ s�
 
 /-- A state observed with some steps is one the run reaches. -/
 theorem Observed.reachable (h : Observed cfg done began ids s steps) : Reachable cfg began ids s :=
+  let ⟨_, h⟩ := h
   ObservedFrom.reachable h .start
 
 /-- Every state the run reaches is observed, with the invocations before it and the run steps made on
 the way. -/
 theorem Reachable.observed (h : Reachable cfg began ids s) : ∃ done steps, Observed cfg done began ids s steps := by
   induction h with
-  | start => exact ⟨_, _, .refl⟩
+  | start => exact ⟨_, _, 0, .refl⟩
   | called env call decl unit asked after node _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.called env call decl unit asked after node p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.called env call decl unit asked after node p1 p2)⟩
   | refused env call decl unit asked after why _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.refused env call decl unit asked after why p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.refused env call decl unit asked after why p1)⟩
   | createTop env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.createTop env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.createTop env )⟩
   | create env up _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.create env up p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.create env up p1)⟩
   | wait env call key _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.wait env call key p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.wait env call key p1)⟩
   | give env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.give env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.give env )⟩
   | cancelled env call _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.cancelled env call )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.cancelled env call )⟩
   | ended env call how _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.ended env call how )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.ended env call how )⟩
   | closeStuck env ready _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.closeStuck env ready )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.closeStuck env ready )⟩
   | attach env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.attach env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.attach env )⟩
   | endStuck env ready _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.endStuck env ready )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.endStuck env ready )⟩
   | cancelRest env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.cancelRest env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.cancelRest env )⟩
   | closeRest env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.closeRest env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.closeRest env )⟩
   | iterate env call key _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.iterate env call key p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.iterate env call key p1)⟩
   | nextRow env call id _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.nextRow env call id )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.nextRow env call id )⟩
   | closeRows env id _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.closeRows env id )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.closeRows env id )⟩
   | arrivals env call sources _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.arrivals env call sources p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.arrivals env call sources p1)⟩
   | addSource env id source _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.addSource env id source p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.addSource env id source p1)⟩
   | nextArrival env call id _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.nextArrival env call id )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.nextArrival env call id )⟩
   | closeArrivals env id _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.closeArrivals env id )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.closeArrivals env id )⟩
   | started env key _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.started env key p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.started env key p1)⟩
   | pass env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.pass env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.pass env )⟩
   | done env id outcome waitS _ p1 p2 p3 p4 p5 p6 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.done env id outcome waitS p1 p2 p3 p4 p5 p6)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.done env id outcome waitS p1 p2 p3 p4 p5 p6)⟩
   | giveUp env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.giveUp env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.giveUp env )⟩
   | take key session point _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.take key session point p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.take key session point p1 p2)⟩
   | ask key session _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.ask key session p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.ask key session p1 p2)⟩
   | emit key attempt session _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.emit key attempt session p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.emit key attempt session p1 p2)⟩
   | poll key _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.poll key p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.poll key p1 p2)⟩
   | reserve key need _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.reserve key need p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.reserve key need p1)⟩
   | settle key reported _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.settle key reported p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.settle key reported p1)⟩
   | personNotice key text _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.personNotice key text )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.personNotice key text )⟩
   | notify key id text _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.notify key id text )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.notify key id text )⟩
   | question key attempt session same _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.question key attempt session same p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.question key attempt session same p1 p2)⟩
   | pollAsk key written _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.pollAsk key written p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.pollAsk key written p1 p2)⟩
   | handAnswer key session life number _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.handAnswer key session life number p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.handAnswer key session life number p1 p2)⟩
   | answer key number text _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.answer key number text )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.answer key number text )⟩
   | closeAsked env ready now lost _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.closeAsked env ready now lost )⟩
+    obtain ⟨_, _, first, o⟩ := ih
+    exact ⟨_, _, first, o.step (.closeAsked env ready now lost )⟩
   | iterateAsks env call key _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.iterateAsks env call key p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.iterateAsks env call key p1)⟩
   | nextAsk env call id _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.nextAsk env call id )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.nextAsk env call id )⟩
   | closeAsks env id _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.closeAsks env id )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.closeAsks env id )⟩
   | awaitOutcome env call i note _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.awaitOutcome env call i note p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.awaitOutcome env call i note p1 p2)⟩
   | readNotices key _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.readNotices key )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.readNotices key )⟩
   | stop  _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.stop  )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.stop  )⟩
   | cancelTask env key reason _ p1 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.cancelTask env key reason p1)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.cancelTask env key reason p1)⟩
   | deadline env call seconds _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.deadline env call seconds )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.deadline env call seconds )⟩
   | clock env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.clock env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.clock env )⟩
   | dueRecorded env _  ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.dueRecorded env )⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.dueRecorded env )⟩
   | resume env appending _ p1 p2 ih =>
-    obtain ⟨_, _, o⟩ := ih
-    exact ⟨_, _, o.step (.resume env appending none p1 p2)⟩
+    obtain ⟨_, _, now, o⟩ := ih
+    exact ⟨_, _, now, o.step (.resume (now := 0) env appending none p1 p2)⟩
 
 /-- A step after the invocations of a run leads to a point after the invocations of the run. -/
 theorem ObservedStep.invocations (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
@@ -920,6 +949,7 @@ theorem ObservedFrom.invocations (h : ObservedFrom cfg done₀ began₀ ids₀ s
 
 /-- The invocations an observed state comes after are those of the run. -/
 theorem Observed.invocations (h : Observed cfg done began ids s steps) : Invocations cfg done began :=
+  let ⟨_, h⟩ := h
   ObservedFrom.invocations h .first .start
 
 /-- The state an invocation that comes after another began with is one a resume made of the state the
@@ -928,7 +958,7 @@ theorem ObservedStep.began_resumed (step : ObservedStep cfg done began ids s ste
     (ih : ∀ b i e rest, done = (b, i, e) :: rest → ∃ env appending taken, began = e.resume cfg env appending taken) :
     ∀ b i e rest, done' = (b, i, e) :: rest → ∃ env appending taken, began' = e.resume cfg env appending taken := by
   cases step with
-  | @resume taken env appending _ _ _ =>
+  | @resume taken _ env appending _ _ _ =>
     intro _ _ _ _ same
     cases same
     exact ⟨env, appending, taken, rfl⟩
@@ -936,7 +966,7 @@ theorem ObservedStep.began_resumed (step : ObservedStep cfg done began ids s ste
 
 theorem Observed.began_resumed (h : Observed cfg done began ids s steps) :
     ∀ b i e rest, done = (b, i, e) :: rest → ∃ env appending taken, began = e.resume cfg env appending taken := by
-  unfold Observed at h
+  obtain ⟨_, h⟩ := h
   induction h with
   | refl => intro _ _ _ _ none; cases none
   | step _ step ih => exact step.began_resumed ih
@@ -1137,7 +1167,7 @@ theorem ObservedStep.current_resumed (step : ObservedStep cfg done began ids s s
 one the queue's log tells of. -/
 theorem Observed.started_logged (h : Observed cfg done began ids s steps) :
     ∀ key attempt, RunStep.started key attempt ∈ RunStep.current steps → StartLogged s.queue.log key attempt := by
-  unfold Observed at h
+  obtain ⟨_, h⟩ := h
   induction h with
   | refl => intro _ _ mem; simp [RunStep.current, RunStep.begins] at mem
   | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
@@ -1161,7 +1191,7 @@ theorem Observed.given_held (h : Observed cfg done began ids s steps) :
         ∧ ObservedFrom cfg done' began' ids' s' steps' done began ids s steps ∧ steps' <+: steps
         ∧ result ∈ s'.driver.resultsOf key
         ∧ (RunStep.give key none none (some result) ∈ RunStep.current steps → done' = done) := by
-  unfold Observed at h
+  obtain ⟨_, h⟩ := h
   induction h with
   | refl => intro _ _ mem; simp at mem
   | @step done began ids s steps done' began' ids' s' steps' o step ih =>
@@ -1169,7 +1199,7 @@ theorem Observed.given_held (h : Observed cfg done began ids s steps) :
     by_cases same : done' = done
     · obtain ⟨_, more, is, fresh⟩ := step.within_steps same
       by_cases new : RunStep.give key none none (some result) ∈ more
-      · exact ⟨done, began, ids, s, steps, o, .step .refl step, step.prefix, (fresh _ new).2.2.1 key result rfl,
+      · exact ⟨done, began, ids, s, steps, ⟨_, o⟩, .step .refl step, step.prefix, (fresh _ new).2.2.1 key result rfl,
           fun _ => same.symm⟩
       · have old : RunStep.give key none none (some result) ∈ steps := by
           rw [is] at mem; exact (List.mem_append.1 mem).resolve_right new
@@ -1252,7 +1282,7 @@ theorem ObservedFrom.flow_kept (h : ObservedFrom cfg done₀ began₀ ids₀ s�
 the run's deadline (`PipelineConfig.runDeadline`). -/
 theorem Observed.run_deadline (h : Observed cfg done began ids s steps) :
     ∀ call time, RunStep.deadline call none (some time) ∈ steps → cfg.runDeadline = some time := by
-  unfold Observed at h
+  obtain ⟨_, h⟩ := h
   induction h with
   | refl => intro _ _ mem; simp at mem
   | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
@@ -1345,7 +1375,7 @@ theorem ObservedStep.graph_kept (step : ObservedStep cfg done began ids s steps 
 invocation: each one's key is that of a `call` run step of the invocation that the graph took. -/
 theorem Observed.calls (h : Observed cfg done began ids s steps) :
     ∀ node ∈ s.graph.nodes, ∃ c kind unit after, RunStep.call c (some node.key) kind unit after none ∈ RunStep.current steps := by
-  unfold Observed at h
+  obtain ⟨_, h⟩ := h
   induction h with
   | refl => intro _ mem; cases mem
   | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
@@ -1378,7 +1408,7 @@ created by flow code's task call before any attempt of it started. -/
 theorem Observed.called_first (h : Observed cfg done began ids s steps) (apart : IdsApart ids ∧ ∀ inv ∈ done, IdsApart inv.2.1) :
     ∀ pre post key attempt, RunStep.current steps = pre ++ RunStep.started key attempt :: post →
       ∃ c kind unit after, RunStep.call c (some key) kind unit after none ∈ pre := by
-  unfold Observed at h
+  obtain ⟨_, h⟩ := h
   induction h with
   | refl => intro pre post _ _ is; simp [RunStep.current, RunStep.begins] at is
   | @step done began ids s steps done' began' ids' s' steps' o step ih =>
@@ -1403,11 +1433,11 @@ theorem Observed.called_first (h : Observed cfg done began ids s steps) (apart :
         rw [← its, ← keyIs]
         rcases step.graph_kept same with kept | ⟨c, kind, unit, after, added, rest, is', grown⟩
         · rw [kept] at held
-          obtain ⟨c, kind, unit, after, called⟩ := Observed.calls o node held
+          obtain ⟨c, kind, unit, after, called⟩ := Observed.calls ⟨_, o⟩ node held
           exact ⟨c, kind, unit, after, pre_is ▸ List.mem_append_left _ called⟩
         · rw [grown] at held
           rcases List.mem_append.1 held with old | now
-          · obtain ⟨c, kind, unit, after, called⟩ := Observed.calls o node old
+          · obtain ⟨c, kind, unit, after, called⟩ := Observed.calls ⟨_, o⟩ node old
             exact ⟨c, kind, unit, after, pre_is ▸ List.mem_append_left _ called⟩
           · rw [List.mem_singleton] at now
             subst now
@@ -1524,6 +1554,65 @@ theorem ObservedFrom.keeps_result (h : ObservedFrom cfg done₀ began₀ ids₀ 
     exact step.keeps_result (same.trans mid.symm) (o.reachable base) (step.apart apart).1
       (ih mid (step.apart apart))
 
+
+/-! ### The run's starts that the run steps name -/
+
+theorem startsOf_plain {step : RunStep} (plain : step.begins = false) : step.startsOf = none := by
+  cases step <;> simp_all [RunStep.startsOf, RunStep.begins]
+
+theorem lastStarts_append (steps more : List RunStep) (none_ : ∀ step ∈ more, step.begins = false) :
+    RunStep.lastStarts (steps ++ more) = RunStep.lastStarts steps := by
+  unfold RunStep.lastStarts
+  rw [List.reverse_append, List.findSome?_append,
+    List.findSome?_eq_none_iff.2 fun step mem => startsOf_plain (none_ step (List.mem_reverse.1 mem))]
+  rfl
+
+theorem runStart_append (steps more : List RunStep) (none_ : ∀ step ∈ more, step.begins = false) :
+    RunStep.runStart (steps ++ more) = RunStep.runStart steps := by
+  unfold RunStep.runStart
+  rw [List.reverse_append, List.findSome?_append, List.findSome?_eq_none_iff.2 fun step mem => by
+    have plain := none_ step (List.mem_reverse.1 mem)
+    cases step <;> simp_all [RunStep.begins]]
+  rfl
+
+theorem endSteps_plain (ended : Option Bool) : ∀ step ∈ endSteps ended, step.begins = false := by
+  intro step mem
+  cases ended <;> simp_all [endSteps, RunStep.begins]
+
+/-- At every point of a run, the last run step that began an invocation names the starts the run
+wrote: those of a run of the chain whose first run first started at the time of the first `start`
+(`RunStarts.Chained`), and those of a run that first started at the time of the last run step that began
+a run (`RunStarts.Own`, `RunStep.runStart`). -/
+theorem ObservedFrom.starts {now : Time}
+    (h : ObservedFrom cfg [] (initial cfg) [] (initial cfg) [.start (RunStarts.opened none none now)] done began ids s
+      steps) :
+    ∃ st t, RunStep.lastStarts steps = some st ∧ RunStep.runStart steps = some t ∧ RunStarts.Chained now st
+      ∧ RunStarts.Own t st := by
+  induction h with
+  | refl =>
+    exact ⟨_, now, by simp [RunStep.lastStarts, RunStep.startsOf], by simp [RunStep.runStart, RunStarts.opened],
+      .first now, .began none now⟩
+  | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
+    obtain ⟨st, t, last, run, chained, own⟩ := ih
+    by_cases same : done' = done
+    · obtain ⟨_, more, is, fresh⟩ := step.within_steps same
+      rw [is, lastStarts_append _ _ fun st m => (fresh st m).1, runStart_append _ _ fun st m => (fresh st m).1]
+      exact ⟨st, t, last, run, chained, own⟩
+    · cases step with
+      | @resume taken now' env appending ended _ _ =>
+        rw [List.append_assoc, last]
+        cases taken with
+        | false =>
+          refine ⟨_, t, by cases ended <;> simp [RunStep.lastStarts, RunStep.startsOf, endSteps, List.findSome?_cons],
+            ?_, .resume none now' chained, .resume none now' own⟩
+          rw [← run]
+          cases ended <;> simp [RunStep.runStart, endSteps]
+        | true =>
+          exact ⟨_, now', by cases ended <;> simp [RunStep.lastStarts, RunStep.startsOf, endSteps, List.findSome?_cons],
+            by cases ended <;> simp [RunStep.runStart, endSteps, RunStarts.opened],
+            .resumeFrom now' chained, .began (some st) now'⟩
+      | _ => exact absurd rfl same
+
 end PipelineState
 
 /-- A run up to some point, as flow code observed it: the run steps it observed (`steps`), every
@@ -1622,8 +1711,14 @@ def cancelledAtStart (run : ObservedRun cfg) (key : Key) (reason : String) : Pro
 /-- An invocation of the run ended other than at its flow's end, and a resume followed: its end was
 cut by an interrupt, a signal or an error, or, killed outright, it noted no end. -/
 def crashed (run : ObservedRun cfg) : Prop :=
-  ∃ before after resumedFrom unfinished, run.steps = before ++ RunStep.resume resumedFrom unfinished :: after
+  ∃ before after resumedFrom unfinished starts,
+    run.steps = before ++ RunStep.resume resumedFrom unfinished starts :: after
     ∧ before.getLast? ≠ some (.«end» false)
+
+/-- The run's starts as the current invocation wrote them (`run.json`'s `started_at`,
+`first_started_at` and `chain_started_at`): those its `start` or `resume` names. -/
+def starts (run : ObservedRun cfg) : Option RunStarts :=
+  RunStep.lastStarts run.steps
 
 /-- The current invocation is a resume: of the run, or the first of a run that resumes from another. -/
 def resumed (run : ObservedRun cfg) : Prop :=
@@ -1756,6 +1851,23 @@ theorem result_once {run later : ObservedRun cfg} (within : run.Within later) (a
     {r r' : FlowResult} (got : run.gets key r) (gets : later.gets key r') : r' = r :=
   later.reached.result_one apart.1 gets (PipelineState.ObservedFrom.keeps_result within.1 run.reached within.2 apart got)
 
+
+/-- Where the run's deadline counts from, as `deadline_from` chooses (`Promises.deadline_counts_from`), in
+the words of the run steps: the current invocation's `start` or `resume` names the run's starts. Counted
+from the chain start, it is the start the run's first step names, the `start` of the first run of the
+chain, through every resume and every run that resumes from another; counted from the first start, it is
+the start the last `start` or `resume` of a run that resumes from another names, the first start of the
+current run, through every resume of it; counted from the start, it is the current invocation's own. -/
+theorem deadline_counts_from (run : ObservedRun cfg) :
+    ∃ starts, run.starts = some starts
+      ∧ (∃ first, run.steps.head? = some (.start first) ∧ starts.countsFrom .chainStart = first.started)
+      ∧ (∃ t, RunStep.runStart run.steps = some t ∧ starts.countsFrom .firstStart = t)
+      ∧ starts.countsFrom .start = starts.started := by
+  obtain ⟨now, h⟩ := run.observed
+  obtain ⟨st, t, last, first, chained, own⟩ := PipelineState.ObservedFrom.starts h
+  obtain ⟨rest, is⟩ := PipelineState.ObservedFrom.prefix h
+  exact ⟨st, last, ⟨_, by rw [← is]; rfl, chained.chainStart⟩, ⟨t, first, own.firstStart⟩, rfl⟩
+
 end ObservedRun
 
 /-- info: 'Contraagent.ObservedRun.delivered_gets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1785,5 +1897,9 @@ end ObservedRun
 /-- info: 'Contraagent.ObservedRun.result_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms ObservedRun.result_once
+
+/-- info: 'Contraagent.ObservedRun.deadline_counts_from' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.deadline_counts_from
 
 end Contraagent

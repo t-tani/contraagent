@@ -1951,8 +1951,22 @@ These promises are stated in those words, each from the promise of `Promises.lea
   is in force as the next invocation begins (`cancel_flow_kept`), and holds at every later point
   (`cancel_flow_held`).
 - The deadline flow code makes with no seconds passes at the run's deadline (`run_deadline_step`).
+- The `start` and each `resume` step name the run's starts. The run's deadline counts from the chain
+  start the first `start` names, from the first start of the current run that its `start`, or the
+  `resume` of a run that resumes from another, names, or from the current invocation's own start, as
+  `deadline_from` chooses (`deadline_counts_from`). The time box of the queue is not restated in these
+  words: the configuration of an `ObservedRun` is one for all its invocations, while the queue makes
+  the run's time box from each invocation's start.
 - Every `started` step of an invocation comes after a `call` of its key that the graph took, in the
   same invocation (`called_before_started`).
+- The `finished` of the attempt whose result flow code gets comes before the `give` of that result, in
+  the same invocation (`finished_before_give`, `Order.lean`). A result `skipped`, of a task a resume
+  skipped, and a result `deferred`, of an attempt deferred before it launched, have no `finished`. The
+  proof joins two invariants of a run: every result the flow driver holds is one the queue's log tells
+  of as finished, with its key and its stop (`Reachable.results_traced`), and every `result` event of the
+  queue's log has its `finished` step among the run steps of the invocation (`Observed.result_stepped`).
+  The queue's log holds the `result` event of every result that finished and is not a skip, a deferral
+  or a refused duplicate (`Contraagent.Reachable.finished_recorded`).
 
 ## What stays outside the proofs
 

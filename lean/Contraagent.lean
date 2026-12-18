@@ -1,12 +1,14 @@
-import Contraagent.Pipeline.Pipeline.Steps
+import Contraagent.Pipeline.Pipeline.Order
+import Contraagent.Runs.Remembered.Found
 
 /-!
 # What flow code may rely on, for another Lake project
 
 The module a Lake project imports to state its own theorems on what a run of contraagent promises
-flow code (`import Contraagent`). It imports `Contraagent/Pipeline/Pipeline/Steps.lean`, and with it
-`Contraagent/Pipeline/Pipeline/Promises.lean` and every definition their theorems name. It adds
-nothing of its own.
+flow code (`import Contraagent`). It imports `Contraagent/Pipeline/Pipeline/Order.lean`, and with it
+`Contraagent/Pipeline/Pipeline/Steps.lean`, `Contraagent/Pipeline/Pipeline/Promises.lean` and every
+definition their theorems name, and `Contraagent/Runs/Remembered/Found.lean`, the promise of the values
+a Python task remembers. It adds nothing of its own.
 
 What flow code observes of a run is in the namespace `Contraagent` (`Steps.lean`), and a theorem of
 another project speaks of a run in these words alone:
@@ -21,10 +23,13 @@ another project speaks of a run in these words alone:
   (`ObservedRun.delivered`, `ObservedRun.gets`, `ObservedRun.delivered_gets`), the tasks that run
   (`ObservedRun.runningKeys`, `ObservedRun.running`), the cancels the run holds (`ObservedRun.cancelReason`,
   `ObservedRun.cancelled`, `ObservedRun.cancelledAtStart`), a resume after an end other than the flow's
-  (`ObservedRun.crashed`), a resume (`ObservedRun.resumed`), and the invocation after another
-  (`ObservedRun.follows`).
-- The promises in these words, each a theorem of `ObservedRun` (`Steps.lean` lists them), and the
-  assumption that the ids of each invocation do not collide (`ObservedRun.Apart`).
+  (`ObservedRun.crashed`), a resume (`ObservedRun.resumed`), the invocation after another
+  (`ObservedRun.follows`), and the run's starts its `start` and `resume` steps name (`ObservedRun.starts`).
+- The promises in these words, each a theorem of `ObservedRun` (`Steps.lean` lists them, and
+  `Order.lean` adds the order of a task's `finished` and the `give` of its result), and the assumption
+  that the ids of each invocation do not collide (`ObservedRun.Apart`).
+- What `contraagent.remember` returns, which makes no run step: a value once remembered is returned
+  unchanged by every later call of the same name and fingerprint (`Remembered.remember_returns_remembered`).
 
 The description of a run itself, which those words are defined by, is in the same namespace:
 

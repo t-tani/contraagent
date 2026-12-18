@@ -2119,7 +2119,7 @@ theorem Reachable.unknown_open {cfg : PipelineConfig} {began : PipelineState} {i
     obtain ⟨r, told, own, rkey⟩ := mem_finishedKeys.mp (wired.results.subset resulted)
     have endedKey : s.endedKey note.key = true := by
       rw [endedKey_iff]
-      rcases parts.queue.finished_told told own with ⟨a, endedAt⟩ | ⟨c, deferredAt⟩
+      rcases parts.queue.finished_told told own with ⟨a, endedAt⟩ | ⟨_, c, deferredAt⟩
       · exact .inl ⟨r, a, endedAt, rkey⟩
       · exact .inr ⟨r.task, c, deferredAt, rkey⟩
     obtain ⟨o, known⟩ := h.ended_known apart endedKey held rfl

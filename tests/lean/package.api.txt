@@ -888,6 +888,9 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
 @Contraagent.ObservedRun.resumed : {cfg : Contraagent.PipelineConfig} → Contraagent.ObservedRun cfg → Prop
 @Contraagent.ObservedRun.follows : {cfg : Contraagent.PipelineConfig} →
   Contraagent.ObservedRun cfg → Contraagent.ObservedRun cfg → Prop
+@Contraagent.ObservedRun.starts : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.ObservedRun cfg → Option Contraagent.RunStarts
+Contraagent.RunStep.runStart : List Contraagent.RunStep → Option Contraagent.Time
 @Contraagent.ObservedRun.delivered_gets : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {key : Contraagent.Key} {result : Contraagent.FlowResult},
   run.delivered key result →
@@ -944,6 +947,17 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
 @Contraagent.ObservedRun.run_deadline_step : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {call : Contraagent.FlowCallId} {time : Contraagent.Time},
   Contraagent.RunStep.deadline call none (some time) ∈ run.steps → cfg.runDeadline = some time
+@Contraagent.ObservedRun.deadline_counts_from : ∀ {cfg : Contraagent.PipelineConfig}
+  (run : Contraagent.ObservedRun cfg),
+  ∃ starts,
+    run.starts = some starts ∧
+      (∃ first,
+          run.steps.head? = some (Contraagent.RunStep.start first) ∧
+            starts.countsFrom Contraagent.DeadlineFrom.chainStart = first.started) ∧
+        (∃ t,
+            Contraagent.RunStep.runStart run.steps = some t ∧
+              starts.countsFrom Contraagent.DeadlineFrom.firstStart = t) ∧
+          starts.countsFrom Contraagent.DeadlineFrom.start = starts.started
 @Contraagent.ObservedRun.started_logged : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {key : Contraagent.Key} {attempt : Nat},
   Contraagent.RunStep.started key attempt ∈ run.current →
@@ -954,6 +968,13 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
     ∀ {pre post : List Contraagent.RunStep} {key : Contraagent.Key} {attempt : Nat},
       run.current = pre ++ Contraagent.RunStep.started key attempt :: post →
         ∃ call kind unit after, Contraagent.RunStep.call call (some key) kind unit after none ∈ pre
+@Contraagent.ObservedRun.finished_before_give : ∀ {cfg : Contraagent.PipelineConfig}
+  (run : Contraagent.ObservedRun cfg),
+  run.Apart →
+    ∀ {pre post : List Contraagent.RunStep} {key : Contraagent.Key} {r : Contraagent.FlowResult},
+      run.current = pre ++ Contraagent.RunStep.give key none none (some r) :: post →
+        r.stop ≠ Contraagent.Stop.skipped →
+          r.stop ≠ Contraagent.Stop.deferred → ∃ attempt ok, Contraagent.RunStep.finished key attempt r.stop ok ∈ pre
 Contraagent.PipelineState.ObservedStep : Contraagent.PipelineConfig →
   List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState) →
     Contraagent.PipelineState →
@@ -979,3 +1000,13 @@ Contraagent.PipelineState.Observed : Contraagent.PipelineConfig →
   {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →
     ∃ done steps, Contraagent.PipelineState.Observed cfg done began ids s steps
+@Contraagent.Remembered.remember_returns_remembered : ∀ {rows : List Contraagent.RememberedRow}
+  {c : Contraagent.RememberCall} {value : String},
+  (Contraagent.Remembered.remember rows c).answer = Contraagent.RememberAnswer.value value →
+    ∀ (between : List Contraagent.RememberCall) {later : Contraagent.RememberCall},
+      later.name = c.name →
+        later.fingerprint = c.fingerprint →
+          Contraagent.Remembered.remember
+              (Contraagent.Remembered.after (Contraagent.Remembered.remember rows c).rows between) later =
+            { rows := Contraagent.Remembered.after (Contraagent.Remembered.remember rows c).rows between,
+              answer := Contraagent.RememberAnswer.value value, called := false }
