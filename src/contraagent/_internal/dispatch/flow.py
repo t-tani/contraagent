@@ -1020,7 +1020,6 @@ class FlowDriver:
             return
         with steps.noted("give", driver=self, key=key, row=None, result=None, question=ask):
             self._asks_given[key] = ask + 1
-            self._asks_taken[key] = max(self._asks_taken_of(key), ask + 1)
             self._give_to_readers(key, ArrivalItem(key, ask=ask))
 
     def _give_to_readers(self, key: str, item: ArrivalItem) -> None:
