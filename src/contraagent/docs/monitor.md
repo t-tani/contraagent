@@ -72,20 +72,23 @@ live, one tab each:
   flow.py:42". A task a resume ran again says why, with the parts of its fingerprint
   that changed ("Changed: params") and a divergence. A resumed run numbers a task's
   attempts from 1 again, so an attempt of a later run start reads "Attempt 1 |
-  resumed run". A task whose kind emits rows has a view of the
-  [rows it emitted](tasks.md#rows-and-questions-a-task-sends) (`emitted/<key>.jsonl`),
-  its count on the view's tab: a table with a column per field of the rows, the newest
-  first, each with its number and when it was emitted, and the attempt that emitted it
-  when more than one did. A task run again by a resume has one table per run start, the
-  latest first; a row it [carried](tasks.md#a-task-that-starts-again-goes-on-from-its-rows)
-  from an earlier run start is marked "carried", with the time and the session of the row
-  it copies. The [notices](tasks.md#notices) sent to a task (`notices/<key>.jsonl`)
-  are listed beside its attempts, oldest first: each text, who sent it and when, and
-  where its agent session was handed it ("handed after tool calls"), or why a notice of
-  flow code was not sent ("not sent: the notice limit was reached"). In a live run the
-  run's feed brings each new row and each change of the notices as it is written; a
-  notice of flow code refused because its task had ended comes within ten seconds. A
-  task that emits no rows and was sent no notice shows neither.
+  resumed run". A task that emitted rows, asked a question or was sent a notice has a view,
+  Sent and received, of what it [sent and was sent](tasks.md#rows-questions-notices-and-answers)
+  (`emitted/<key>.jsonl`, `notices/<key>.jsonl`), its count on the view's tab. It shows one
+  life of the task at a time, the latest first, and a row of buttons chooses another when a
+  resume ran the task again: "First run", "Resumed run". A line counts the life's rows,
+  questions and notices, and says so when the run stopped before the task ended. One table
+  holds the life's items, the oldest first: each row on a line of its own, a column per field
+  of the rows, with its number, when it was sent, and the attempt that sent it when more than
+  one did; each question with its answer and when a session was handed it; and each notice
+  with who sent it and when, its id when flow code named one, where its agent session was
+  handed it ("handed after tool calls") or why a notice of flow code was not sent ("not
+  sent: notice limit"), and what became of it. A row the task
+  [carried](tasks.md#a-task-that-starts-again-goes-on-from-its-rows) from an earlier run
+  start is marked "carried", with the time and the session of the row it copies. In a live
+  run the run's feed brings each new row and each change of the questions and the notices as
+  it is written; a notice of flow code refused because its task had ended comes within ten
+  seconds.
 
 With the keyboard, the tabs are one tab stop: the arrow keys,
 Home and End move between them and Enter opens one; the keys 1 to 9 open a tab
