@@ -38,9 +38,11 @@ The points, and where the code makes them, in the words of `lean/Contraagent/Pip
     finished    an attempt of a task finished: the run appends its journal row (`Run._journal_attempt`,
                 `done`), the result of the attempt, which flow code is given later, if at all:
                 `run`, `result`
-    milestone   a Python task's function reaches a milestone (`contraagent.milestone`): `run_dir`,
-                `task` (the task's `TaskContext`), `name`, `facts`, `emitted` (the rows its life held
-                then, or None for a kind that emits none); no step of the description
+    checkpoint  a Python task's function calls `contraagent.checkpoint` (`runs.checkpoints.checkpoint`,
+                as it decides, under the lock of the run's checkpoints): `run_dir`, `task` (the
+                task's `TaskContext`), `name`, `value` (the value it returns, or None when it raises),
+                `reused` (whether the value came from the record), `emitted` (the rows its life held
+                then, or None for a kind that emits none); no step of the description's `Reachable`
     stop        the run begins to stop (`_Wiring.stop`), once: `wiring`
 
 Only the standard library: the code of every layer above this one makes its steps here.

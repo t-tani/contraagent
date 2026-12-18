@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `remembered/<key>.jsonl`, the log of one task, in a run directory of run format 2.",
-  "description": "One line of `runs/<run>/remembered/<key>.jsonl`, a value the Python task of `<key>` remembered\n(`contraagent.remember(name, fn)`): what `fn` returned, which every later run of the task with\nthe same fingerprint gets back for the name, without calling `fn` (`<key>` as a file name:\n`runs.layout.file_name`). The first line of a name and a fingerprint is the value; a reader\npasses over a line of another shape.",
+  "$comment": "One line of `checkpoints/<key>.jsonl`, the log of one task, in a run directory of run format 2.",
+  "description": "One line of `runs/<run>/checkpoints/<key>.jsonl`, the value of a checkpoint of the Python task\nof `<key>` (`contraagent.checkpoint(name, fn)`): what `fn` returned, which every later call of\nthe name by a run of the task with the same fingerprint returns from the record, without\ncalling `fn` (`<key>` as a file name: `runs.layout.file_name`). The first line of a name and a\nfingerprint is the value; a reader passes over a line of another shape.",
   "properties": {
     "name": {
-      "description": "the name the task's function remembered the value under",
+      "description": "the checkpoint's name, as the task's function gave it",
       "title": "Name",
       "type": "string"
     },
@@ -18,13 +18,13 @@
       "title": "Value"
     },
     "attempt": {
-      "description": "the attempt of the task that remembered it, from 0",
+      "description": "the attempt of the task that recorded it, from 0",
       "minimum": 0,
       "title": "Attempt",
       "type": "integer"
     },
     "session": {
-      "description": "the session of the attempt that remembered it",
+      "description": "the session of the attempt that recorded it",
       "title": "Session",
       "type": "string"
     },
@@ -42,6 +42,6 @@
     "session",
     "at"
   ],
-  "title": "RememberedLogRow",
+  "title": "CheckpointLogRow",
   "type": "object"
 }

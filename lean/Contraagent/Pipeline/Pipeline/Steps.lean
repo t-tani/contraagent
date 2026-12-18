@@ -1,5 +1,6 @@
 import Contraagent.Pipeline.Pipeline.Promises
 import Contraagent.Dispatch.Flow.Order
+import Contraagent.Runs.Checkpoints.Found
 
 /-!
 # What flow code observes of a run, and what it may rely on in those words
@@ -8,15 +9,17 @@ Flow code meets a run at a few points: it calls a task, sends a notice or an ans
 makes a deadline, is given a row, a question or a result, takes an item of an `Arrivals`, and an
 invocation ends, cut or not, and a resume begins the next. Beside these, the run makes a step of the
 start and of the finish of each attempt of a task, and a Python task's function makes one of each
-milestone it reaches. Each is a run step (`RunStep`), the step that `RunSteps` of
+call of `contraagent.checkpoint`. Each is a run step (`RunStep`), the step that `RunSteps` of
 `contraagent.testing` notes as a row of the same name, with the same fields where the description
 holds them. The other steps of `PipelineState.Reachable` are the run's own, which flow code does not
 observe: the queue's, the sessions', the spend cap's and the driver's waits.
 
 `PipelineState.ObservedStep` is a step of `Reachable` with the run steps it makes, from one point of a
 run (the invocations before the current one, the state the current one began with and the tasks its
-task calls made, the state, and the run steps made) to the next, and the milestone a Python task
-reaches while an attempt of it runs, which changes no state. Flow code's own step comes first; then
+task calls made, the state, and the run steps made) to the next, and the checkpoint a Python task
+makes while an attempt of it runs, which changes no state: its answer is what the description of the
+checkpoints (`Runs/Checkpoints.lean`) gives on the values the `checkpoint` steps before it gave
+(`RunStep.checkpointRows`). Flow code's own step comes first; then
 come the run steps the run makes as it handles the queue's events the step brought (`handledSteps`):
 `started` as it writes an attempt's in-flight marker, `finished` as it appends the attempt's journal
 row, and the questions of a task given with its result. A cancel's own step comes after them, as the
@@ -57,29 +60,34 @@ task starts (`cancel_final`), a cancel of flow code's holds in the next invocati
 the deadline flow code makes with no seconds (`run_deadline_step`), it counts from the start that
 `deadline_from` chooses, as the `start` and the `resume` steps name them (`deadline_counts_from`),
 every `started` step comes after
-the `call` of its task (`called_before_started`), and within one invocation, once flow code got a
-result of a key, it gets no other (`result_once`). `Order.lean` adds the order of the `finished` of
+the `call` of its task (`called_before_started`), within one invocation, once flow code got a
+result of a key, it gets no other (`result_once`), and once a `checkpoint` step gave a value, every
+later `checkpoint` step of the same task, name and fingerprint gives it from the record
+(`checkpoint_reused`), and one that raised recorded nothing (`checkpoint_raised`); these two come from
+`Runs/Checkpoints/Found.lean`, through every step being answered as the checkpoints decide
+(`Observed.answered`). `Order.lean` adds the order of the `finished` of
 the attempt whose result flow code gets and the `give` of that result (`finished_before_give`).
 
 A run step holds what the description decides. `RunStep` of `contraagent.testing` holds more: the run
 it is of (`run_id`); of `start` and `resume`, the config file;
 the flow call of a notice, a cancel and an arrival; a task call's params; the seconds' time as text;
 the `Arrivals`' number among its flow call's and the item's place; the value of a row, a question or
-an answer, and the output and the attempt of a given result; a milestone's facts; the reason of a
+an answer, and the output and the attempt of a given result; the reason of a
 finished attempt; the error of a step that raised other than a refused task call; and what the
 readers read. The description holds none of them, so its steps leave them out. A give of the result
 of a key whose cancel the run holds is, in the code's row, the stop `cancelled` with the cancel's
 reason; here it is the result, whose `reason` is the cancel's (`cancel_wins`). An attempt that a
 fresh attempt follows within its task's runner, which the code notes as a `finished` and a `started`,
 is no step here: the description's queue sees the attempts of a task's runner as one. The description
-makes no milestone of its own: the step `milestone` may come wherever an attempt of the task runs,
-with any name.
+makes no checkpoint of its own: the step `checkpoint` may come wherever an attempt of the task runs,
+with any name and fingerprint, and what `fn` answers is the outside's. A value of a checkpoint is its
+JSON text here.
 -/
 
 namespace Contraagent
 
 /-- One step of a run that flow code observes, or that the run makes beside them of a task's attempts
-and of a Python task's work (`RunStep` of `contraagent.testing`, by its `step`):
+and of a Python task's checkpoints (`RunStep` of `contraagent.testing`, by its `step`):
 - `start`: the first invocation of a run that resumes from none begins, and writes the run's starts
   (`starts`, `RunStarts.opened`), each the clock's reading.
 - `resume`: a resume, of the same run, or of a run that resumes from another (`resumedFrom`); the
@@ -97,8 +105,10 @@ and of a Python task's work (`RunStep` of `contraagent.testing`, by its `step`):
   reading, or the run's deadline (`none`), and its time, none when none was made.
 - `started`: an attempt of the task of `key` starts, numbered as the queue numbers it (`attempt`):
   the run wrote its in-flight marker.
-- `milestone`: a Python task's function, in the attempt `attempt` of the task of `key`, reaches the
-  milestone `name`; `emitted`, of a kind that emits rows, how many rows the task's life held then.
+- `checkpoint`: a Python task's function, in the attempt `attempt` of the task of `key` with the
+  fingerprint `fingerprint`, calls `contraagent.checkpoint` with the name `name`: what it got, a value
+  or an error (`answer`), whether the value came from the record (`reused`), and, of a kind that emits
+  rows, how many rows the task's life held then (`emitted`).
 - `finished`: an attempt of the task of `key` finished with `stop`, `ok` or not: the run appended
   its journal row, written whole or not.
 - `give`: the driver gives flow code the next row of the task of `key`, by its number among the rows
@@ -115,7 +125,8 @@ inductive RunStep where
   | cancel (key : Key) (reason : String) (recorded : Bool)
   | deadline (flowCall : FlowCallId) (seconds : Option Duration) (time : Option Time)
   | started (key : Key) (attempt : Nat)
-  | milestone (key : Key) (attempt : Nat) (name : String) (emitted : Option Nat)
+  | checkpoint (key : Key) (attempt : Nat) (name : String) (fingerprint : String) (answer : CheckpointAnswer)
+      (reused : Bool) (emitted : Option Nat)
   | finished (key : Key) (attempt : Nat) (stop : Stop) (ok : Bool)
   | give (key : Key) (row : Option Nat) (question : Option Nat) (result : Option FlowResult)
   | arrival (flowCall : FlowCallId) (item : ArrivalItem)
@@ -143,7 +154,7 @@ def RunStep.name : RunStep → String
   | .cancel .. => "cancel"
   | .deadline .. => "deadline"
   | .started .. => "started"
-  | .milestone .. => "milestone"
+  | .checkpoint .. => "checkpoint"
   | .finished .. => "finished"
   | .give .. => "give"
   | .arrival .. => "arrival"
@@ -151,12 +162,112 @@ def RunStep.name : RunStep → String
 
 /-- The names of the run steps, in the order `RunStep` declares them (`tests/lean/vocabulary.json`). -/
 def RunStep.names : List String :=
-  ["start", "resume", "call", "notify", "cancel", "deadline", "started", "milestone", "finished", "give", "arrival",
+  ["start", "resume", "call", "notify", "cancel", "deadline", "started", "checkpoint", "finished", "give", "arrival",
     "end"]
 
 /-- Every run step's name is one of `RunStep.names`. -/
 theorem RunStep.name_mem (step : RunStep) : step.name ∈ RunStep.names := by
   cases step <;> simp [RunStep.name, RunStep.names]
+
+/-- The rows of the values the `checkpoint` steps of the task of `key` among `steps` gave, in order:
+each value a call got, from `fn` or from the record, under the call's name and fingerprint and by its
+attempt; a call that raised gave none. The first of a name and fingerprint is the value the task's
+checkpoints log recorded first of them, which every later call finds (`Checkpoints.find`). -/
+def RunStep.checkpointRows (key : Key) (steps : List RunStep) : List CheckpointRow :=
+  steps.filterMap fun
+    | .checkpoint k attempt name fingerprint (.value value) _ _ =>
+      if k = key then some { name, fingerprint, value, attempt } else none
+    | _ => none
+
+theorem RunStep.checkpointRows_append (key : Key) (steps more : List RunStep) :
+    RunStep.checkpointRows key (steps ++ more) = RunStep.checkpointRows key steps ++ RunStep.checkpointRows key more := by
+  simp [RunStep.checkpointRows, List.filterMap_append]
+
+/-- Whether the run step `step` is answered after the run steps `pre` as the checkpoints decide
+(`Checkpoints.checkpoint`): a `checkpoint` step gives what a call of its name, its fingerprint and its
+attempt gives on the rows of the values the `checkpoint` steps of its task among `pre` gave
+(`checkpointRows`), whatever `fn` answers and whatever rows no step shows; every other run step is. -/
+def RunStep.Answered (pre : List RunStep) : RunStep → Prop
+  | .checkpoint key attempt name fingerprint answer reused _ =>
+    ∃ c : CheckpointCall, c.name = name ∧ c.fingerprint = fingerprint ∧ c.attempt = attempt
+      ∧ (Checkpoints.checkpoint (RunStep.checkpointRows key pre) c).answer = answer
+      ∧ (Checkpoints.checkpoint (RunStep.checkpointRows key pre) c).reused = reused
+  | _ => True
+
+/-- Every run step among `steps` is answered after those before it (`Answered`). -/
+def RunStep.AllAnswered (steps : List RunStep) : Prop :=
+  ∀ pre step post, steps = pre ++ step :: post → step.Answered pre
+
+theorem RunStep.AllAnswered.nil : RunStep.AllAnswered [] :=
+  fun _ _ _ is => absurd is (by simp)
+
+theorem RunStep.AllAnswered.prefix {steps more : List RunStep} (h : RunStep.AllAnswered (steps ++ more)) :
+    RunStep.AllAnswered steps :=
+  fun pre step post is => h pre step (post ++ more) (by rw [is]; simp)
+
+theorem RunStep.AllAnswered.append {steps more : List RunStep} (h : RunStep.AllAnswered steps)
+    (each : ∀ pre step post, more = pre ++ step :: post → step.Answered (steps ++ pre)) :
+    RunStep.AllAnswered (steps ++ more) := by
+  intro pre step post is
+  rcases List.append_eq_append_iff.1 is with ⟨rest, before, after⟩ | ⟨rest, before, after⟩
+  · rw [before]
+    exact each rest step post after
+  · cases rest with
+    | nil =>
+      simp only [List.append_nil] at before
+      simp only [List.nil_append] at after
+      rw [← before]
+      simpa using each [] step post after.symm
+    | cons first rest =>
+      simp only [List.cons_append, List.cons.injEq] at after
+      obtain ⟨rfl, _⟩ := after
+      exact h pre step rest before
+
+theorem RunStep.AllAnswered.plain {steps more : List RunStep} (h : RunStep.AllAnswered steps)
+    (plain : ∀ step ∈ more, ∀ pre, step.Answered pre) : RunStep.AllAnswered (steps ++ more) :=
+  h.append fun _ step _ is => plain step (by rw [is]; simp) _
+
+theorem RunStep.ofQueue.answered {step : RunStep} (h : step.ofQueue) (pre : List RunStep) : step.Answered pre := by
+  rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> exact True.intro
+
+theorem RunStep.AllAnswered.queued {steps more : List RunStep} (h : RunStep.AllAnswered steps)
+    (fromQueue : ∀ step ∈ more, step.ofQueue) : RunStep.AllAnswered (steps ++ more) :=
+  h.plain fun step mem pre => (fromQueue step mem).answered pre
+
+theorem RunStep.AllAnswered.single {steps : List RunStep} {step : RunStep} (h : RunStep.AllAnswered steps)
+    (plain : ∀ pre, step.Answered pre) : RunStep.AllAnswered (steps ++ [step]) :=
+  h.plain fun _ mem pre => by rw [List.mem_singleton.1 mem]; exact plain pre
+
+/-- The value a `checkpoint` step gave is the one the values of the steps up to it, its own included,
+record first of its name and fingerprint. -/
+theorem RunStep.Answered.found {pre : List RunStep} {key : Key} {attempt : Nat} {name fingerprint value : String}
+    {reused : Bool} {emitted : Option Nat}
+    (h : (RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted).Answered pre) :
+    Checkpoints.find (RunStep.checkpointRows key (pre ++ [.checkpoint key attempt name fingerprint (.value value) reused emitted]))
+      name fingerprint = some value := by
+  obtain ⟨c, rfl, rfl, rfl, answer, _⟩ := h
+  rw [RunStep.checkpointRows_append]
+  cases found : Checkpoints.find (RunStep.checkpointRows key pre) c.name c.fingerprint with
+  | some first =>
+    rw [Checkpoints.checkpoint_of_found found] at answer
+    cases answer
+    exact Checkpoints.find_append_some found _
+  | none =>
+    rw [Checkpoints.find_append_none found]
+    simp [RunStep.checkpointRows, Checkpoints.find, Checkpoints.holds]
+
+/-- Of steps that are all answered, the value a `checkpoint` step among them gave is the one their
+values record first of its task, name and fingerprint. -/
+theorem RunStep.AllAnswered.found {steps : List RunStep} (h : RunStep.AllAnswered steps) {key : Key} {attempt : Nat}
+    {name fingerprint value : String} {reused : Bool} {emitted : Option Nat}
+    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted ∈ steps) :
+    Checkpoints.find (RunStep.checkpointRows key steps) name fingerprint = some value := by
+  obtain ⟨pre, post, is⟩ := List.append_of_mem gave
+  have answered := h pre _ post is
+  rw [is, show pre ++ RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted :: post
+      = (pre ++ [.checkpoint key attempt name fingerprint (.value value) reused emitted]) ++ post by simp,
+    RunStep.checkpointRows_append]
+  exact Checkpoints.find_append_some answered.found _
 
 /-- Whether a run step begins an invocation: `start` or `resume`. -/
 def RunStep.begins : RunStep → Bool
@@ -265,11 +376,30 @@ theorem arrivalSteps_plain (call : FlowCallPath) (next : NextArrival) : ∀ step
   · rw [List.mem_singleton] at mem; subst mem; exact ⟨rfl, fun _ _ no => by cases no⟩
   · exact absurd mem (by simp)
 
+theorem givenSteps_answered (d : FlowDriverState) : ∀ step ∈ d.givenSteps, ∀ pre, step.Answered pre := by
+  intro step mem pre
+  unfold FlowDriverState.givenSteps at mem
+  repeat (first | (split at mem) | (rw [List.mem_singleton] at mem; subst mem; exact True.intro) | exact absurd mem (by simp))
+
+theorem arrivalSteps_answered (call : FlowCallPath) (next : NextArrival) :
+    ∀ step ∈ arrivalSteps call next, ∀ pre, step.Answered pre := by
+  intro step mem pre
+  unfold arrivalSteps at mem
+  split at mem
+  · rw [List.mem_singleton] at mem; subst mem; exact True.intro
+  · exact absurd mem (by simp)
+
+theorem endSteps_answered (ended : Option Bool) : ∀ step ∈ endSteps ended, ∀ pre, step.Answered pre := by
+  intro step mem pre
+  cases ended with
+  | none => exact absurd mem (by simp [endSteps])
+  | some cut => simp only [endSteps, List.mem_singleton] at mem; subst mem; exact True.intro
+
 namespace PipelineState
 
 /-- How many rows the life of the emitted rows of `key` holds, of a kind that emits rows: what a
-milestone its task reaches names (`emitted`). -/
-def milestoneRows (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Option Nat :=
+checkpoint its task makes names (`emitted`). -/
+def emittedHeld (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Option Nat :=
   if cfg.emits key then some (lifeRows (s.emittedOf cfg key)) else none
 
 /-- The run steps the run makes as it handles the event `event` of the queue in `s` (`handle`): of a
@@ -568,8 +698,11 @@ theorem deadlineSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : 
 
 /-- One step of a run, from a point (the invocations before the current one, the state the current
 one began with and the tasks its task calls made, the state, and the run steps made) to the next:
-each step of `Reachable` of its name, with the run steps it makes appended, and the milestone a
-Python task reaches as an attempt of it runs, which changes no state. Within a step, the run steps
+each step of `Reachable` of its name, with the run steps it makes appended, and the checkpoint a
+Python task makes as an attempt of it runs, which changes no state: the description of the
+checkpoints answers it (`Checkpoints.checkpoint`), on the rows of the values the `checkpoint` steps
+before it gave (`RunStep.checkpointRows`) and the rows no step shows, which the call finds as rows
+other threads appended (`between`): a row whose step a kill cut. Within a step, the run steps
 flow code's own step makes come first, and then those the run noted as it handled the queue's events
 (`handledSteps`); but a cancel's own step comes after them, as the code notes it once the queue's cancel
 returned. A resume appends the end of the invocation before it, as the code notes it (`endSteps`), and
@@ -676,9 +809,11 @@ inductive ObservedStep (cfg : PipelineConfig) :
       (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending → ObservedStep cfg done began ids s steps ((began, ids, s) :: done) (s.resume cfg env appending taken) [] (s.resume cfg env appending taken) (steps ++ endSteps ended ++ [.resume taken (s.resume cfg env appending taken).unfinished
         (RunStarts.opened (if taken then none else RunStep.lastStarts steps) (if taken then RunStep.lastStarts steps else none)
           now)])
-  | milestone {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (attempt : Nat) (name : String) :
-      (∃ e ∈ s.queue.running, e.task.key = key ∧ e.attempt = attempt) → s.unbegun cfg key = false →
-      ObservedStep cfg done began ids s steps done began ids s (steps ++ [.milestone key attempt name (s.milestoneRows cfg key)])
+  | checkpoint {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (c : CheckpointCall) :
+      (∃ e ∈ s.queue.running, e.task.key = key ∧ e.attempt = c.attempt) → s.unbegun cfg key = false →
+      ObservedStep cfg done began ids s steps done began ids s (steps ++ [.checkpoint key c.attempt c.name c.fingerprint
+        (Checkpoints.checkpoint (RunStep.checkpointRows key steps) c).answer
+        (Checkpoints.checkpoint (RunStep.checkpointRows key steps) c).reused (s.emittedHeld cfg key)])
 
 /-- The points a run reaches from a point, step by step (`ObservedStep`). -/
 inductive ObservedFrom (cfg : PipelineConfig) (done₀ : List (PipelineState × List Task × PipelineState))
@@ -771,7 +906,7 @@ theorem ObservedStep.reachable (step : ObservedStep cfg done began ids s steps d
   | clock env  => exact .clock env h 
   | dueRecorded env  => exact .dueRecorded env h 
   | resume env appending ended p1 p2 => exact .resume env appending h p1 p2
-  | milestone => exact h
+  | checkpoint => exact h
 
 theorem ObservedFrom.reachable (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
     (base : Reachable cfg began₀ ids₀ s₀) : Reachable cfg began ids s := by
@@ -1153,7 +1288,7 @@ theorem ObservedStep.within_steps (step : ObservedStep cfg done began ids s step
   | pollAsk key written _ _ => exact ⟨by rw [(pollAsk_step cfg s key written).shape]; exact List.suffix_refl _, _, rfl, appendedQ (questionsGiven_ofQueue _ _) fun _ _ m => by obtain ⟨_, _, no⟩ := questionsGiven_give _ _ _ m; cases no⟩
   | cancelTask env key reason _ => exact ⟨cancelTask_suffix cfg env s key reason, _, List.append_assoc _ _ _, appendedFirst (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (cancelTaskSteps_ofQueue _ _ _ _ _ _) fun _ _ m => cancelTaskSteps_started _ _ _ _ _ _ m⟩
   | deadline env call seconds => exact ⟨by rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact List.suffix_refl _ | exact drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp only [List.mem_singleton, RunStep.deadline.injEq] at m; obtain ⟨_, rfl, made⟩ := m; exact deadlineMade_none s cfg env call made.symm) (deadlineSteps_ofQueue _ _ _ _ _) fun _ _ m => deadlineSteps_started _ _ _ _ _ m⟩
-  | milestone => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
+  | checkpoint => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
   | resume => exact absurd same (by simp)
 
 /-- A resume leaves no run step of the current invocation: its own begins it. -/
@@ -1252,7 +1387,7 @@ theorem ObservedStep.cancels_grow (step : ObservedStep cfg done began ids s step
     rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact List.prefix_refl _
     · exact drive_grows _ h.cancelsOk _ _
-  | milestone => exact List.prefix_refl _
+  | checkpoint => exact List.prefix_refl _
   | resume => exact absurd same (by simp)
   | _ => exact drive_grows _ h.cancelsOk _ _
 
@@ -1345,7 +1480,7 @@ theorem ObservedStep.graph_kept (step : ObservedStep cfg done began ids s steps 
   | handAnswer => exact .inl rfl
   | readNotices => exact .inl rfl
   | stop => exact .inl rfl
-  | milestone => exact .inl rfl
+  | checkpoint => exact .inl rfl
   | createTop => exact .inl (by rw [drive_graph])
   | create => exact .inl (by rw [drive_graph])
   | wait => exact .inl (by rw [drive_graph])
@@ -1525,7 +1660,7 @@ theorem ObservedStep.keeps_result (step : ObservedStep cfg done began ids s step
   | question => exact held
   | handAnswer => exact held
   | stop => exact held
-  | milestone => exact held
+  | checkpoint => exact held
   | poll key _ _ => unfold PipelineState.poll; split <;> (try split) <;> first | exact held | (rw [FlowDriverState.emitted_resultsOf]; exact held)
   | readNotices key => unfold PipelineState.readNotices; rw [decidedOnly_resultsOf (FlowDriverState.decided_only _ _ _)]; exact held
   | notify key id text => rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> unfold PipelineState.readNotices <;> rw [decidedOnly_resultsOf (FlowDriverState.decided_only _ _ _)] <;> exact held
@@ -1612,6 +1747,62 @@ theorem ObservedFrom.starts {now : Time}
             by cases ended <;> simp [RunStep.runStart, endSteps, RunStarts.opened],
             .resumeFrom now' chained, .began (some st) now'⟩
       | _ => exact absurd rfl same
+
+/-! ### Every checkpoint is answered as the checkpoints decide -/
+
+/-- A step keeps every run step answered (`RunStep.AllAnswered`): a checkpoint is answered by the
+description of the checkpoints on the steps before it, and every other step makes no `checkpoint`
+step. -/
+theorem ObservedStep.answered (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (h : RunStep.AllAnswered steps) : RunStep.AllAnswered steps' := by
+  cases step with
+  | checkpoint key c =>
+    refine h.append fun pre step post is => ?_
+    cases pre with
+    | nil =>
+      simp only [List.nil_append, List.cons.injEq] at is
+      obtain ⟨rfl, -⟩ := is
+      rw [List.append_nil]
+      exact ⟨c, rfl, rfl, rfl, rfl, rfl⟩
+    | cons first rest => simp at is
+  | called => exact (h.single fun _ => by exact True.intro).queued (taskCallSteps_ofQueue _ _ _ _ _ _ _ _)
+  | refused => exact (h.single fun _ => by exact True.intro).queued (taskCallSteps_ofQueue _ _ _ _ _ _ _ _)
+  | give => exact (h.plain (givenSteps_answered _)).queued (driveSteps_ofQueue _ _ _ _ _)
+  | nextArrival => exact (h.plain (arrivalSteps_answered _ _)).queued (driveSteps_ofQueue _ _ _ _ _)
+  | pass => exact h.queued (queueSteps_ofQueue _ _ _ _)
+  | done => exact h.queued (queueSteps_ofQueue _ _ _ _)
+  | giveUp => exact h.queued (queueSteps_ofQueue _ _ _ _)
+  | notify => exact h.single fun _ => True.intro
+  | answer => exact h.single fun _ => True.intro
+  | pollAsk => exact h.queued (questionsGiven_ofQueue _ _)
+  | cancelTask => exact (h.queued (cancelTaskSteps_ofQueue _ _ _ _ _ _)).single fun _ => True.intro
+  | deadline => exact (h.single fun _ => by exact True.intro).queued (deadlineSteps_ofQueue _ _ _ _ _)
+  | resume => exact (h.plain (endSteps_answered _)).single fun _ => True.intro
+  | take => exact h
+  | ask => exact h
+  | emit => exact h
+  | poll => exact h
+  | reserve => exact h
+  | settle => exact h
+  | personNotice => exact h
+  | question => exact h
+  | handAnswer => exact h
+  | closeAsked => exact h
+  | readNotices => exact h
+  | stop => exact h
+  | _ => exact h.queued (driveSteps_ofQueue _ _ _ _ _)
+
+theorem ObservedFrom.answered (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
+    (base : RunStep.AllAnswered steps₀) : RunStep.AllAnswered steps := by
+  induction h with
+  | refl => exact base
+  | step _ step ih => exact step.answered ih
+
+/-- Every run step of a run is answered after those before it: each `checkpoint` step as the
+checkpoints decide on the values the `checkpoint` steps before it gave. -/
+theorem Observed.answered (h : Observed cfg done began ids s steps) : RunStep.AllAnswered steps :=
+  let ⟨_, h⟩ := h
+  h.answered (RunStep.AllAnswered.nil.single fun _ => True.intro)
 
 end PipelineState
 
@@ -1852,6 +2043,38 @@ theorem result_once {run later : ObservedRun cfg} (within : run.Within later) (a
   later.reached.result_one apart.1 gets (PipelineState.ObservedFrom.keeps_result within.1 run.reached within.2 apart got)
 
 
+/-- A checkpoint's value is recorded once (`Checkpoints.checkpoint_returns_recorded`): once a `checkpoint`
+step of the task of `key` gave the value `value` of the name `name` for the fingerprint `fingerprint`,
+every later `checkpoint` step of the same key, name and fingerprint gives that value, from the record
+(`reused`), so its call did not do the work of `fn` again: in the same attempt, a fresh attempt, a
+resume that runs the task again, or a run that resumes from the run. -/
+theorem checkpoint_reused (run : ObservedRun cfg) {pre post : List RunStep} {key : Key} {attempt later : Nat}
+    {name fingerprint value : String} {reused : Bool} {emitted : Option Nat} {answer : CheckpointAnswer} {reused' : Bool}
+    {emitted' : Option Nat}
+    (split_ : run.steps = pre ++ RunStep.checkpoint key later name fingerprint answer reused' emitted' :: post)
+    (gave : RunStep.checkpoint key attempt name fingerprint (.value value) reused emitted ∈ pre) :
+    answer = .value value ∧ reused' = true := by
+  have all : RunStep.AllAnswered (pre ++ _ :: post) := split_ ▸ run.observed.answered
+  have found := (RunStep.AllAnswered.prefix all).found gave
+  obtain ⟨c, rfl, rfl, _, got, from_⟩ := all pre _ post rfl
+  rw [Checkpoints.checkpoint_of_found found] at got from_
+  exact ⟨got.symm, from_.symm⟩
+
+/-- A call of `contraagent.checkpoint` that raised (`fn` raised, or its row could not be appended)
+records nothing: its `checkpoint` step gave no value from the record, and the values the steps give
+to later calls are those of the other steps (`RunStep.checkpointRows`). -/
+theorem checkpoint_raised (run : ObservedRun cfg) {pre post : List RunStep} {key : Key} {attempt : Nat}
+    {name fingerprint : String} {reused : Bool} {emitted : Option Nat}
+    (split_ : run.steps = pre ++ RunStep.checkpoint key attempt name fingerprint .raised reused emitted :: post) :
+    reused = false ∧ RunStep.checkpointRows key run.steps = RunStep.checkpointRows key pre ++ RunStep.checkpointRows key post := by
+  have all : RunStep.AllAnswered (pre ++ _ :: post) := split_ ▸ run.observed.answered
+  obtain ⟨c, _, _, _, got, from_⟩ := all pre _ post rfl
+  refine ⟨from_ ▸ (Checkpoints.checkpoint_raised_unreused got), ?_⟩
+  rw [split_, show pre ++ RunStep.checkpoint key attempt name fingerprint .raised reused emitted :: post
+      = pre ++ ([.checkpoint key attempt name fingerprint .raised reused emitted] ++ post) by simp,
+    RunStep.checkpointRows_append, RunStep.checkpointRows_append]
+  simp [RunStep.checkpointRows]
+
 /-- Where the run's deadline counts from, as `deadline_from` chooses (`Promises.deadline_counts_from`), in
 the words of the run steps: the current invocation's `start` or `resume` names the run's starts. Counted
 from the chain start, it is the start the run's first step names, the `start` of the first run of the
@@ -1897,6 +2120,14 @@ end ObservedRun
 /-- info: 'Contraagent.ObservedRun.result_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms ObservedRun.result_once
+
+/-- info: 'Contraagent.ObservedRun.checkpoint_reused' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.checkpoint_reused
+
+/-- info: 'Contraagent.ObservedRun.checkpoint_raised' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.checkpoint_raised
 
 /-- info: 'Contraagent.ObservedRun.deadline_counts_from' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

@@ -129,7 +129,7 @@ process and resume it in its own. Linux and macOS only; only Linux has the subre
 a child in a session of its own outlives its launch.
 
 The **run steps** (`RunSteps`) are what flow code observes of a run, noted step by step as the
-run makes them, with what the run answered, and the milestones its Python tasks reach, for a test
+run makes them, with what the run answered, and the checkpoints its Python tasks make, for a test
 that replays a run on a specification of its own flow and compares what each wrote. A step holds
 what a replay needs of it, so the replay reads no file of the run. While it is entered, it notes the run steps of every
 run of this process, one run at a time, its resumes and a run that resumes from another included,
@@ -175,18 +175,21 @@ The steps (`RunStep.step`), named as the Lean description of a run names them
   JSON), the cancel in place of the result of a task it cancelled;
 * `arrival`: an `Arrivals` gave flow code its next item (`arrivals`, `place`, and `item` as
   `arrivals.jsonl` writes it);
-* `milestone`: a Python task's function reached a milestone (`contraagent.milestone`): `key`,
-  `attempt`, `milestone`, its name, `facts`, and `emitted`, of a kind that emits rows, how many
-  rows the task's life held then, so that the rows numbered below it came before it, whenever the
-  run gave them to flow code; each attempt reaches its own, a retry and a resume that runs the task
-  again from the first, and a task a resume skips none;
+* `checkpoint`: a Python task's function called `contraagent.checkpoint`: `key`, `attempt`,
+  `fingerprint`, the task's, `checkpoint`, the name, `value`, the value it got as JSON, `reused`,
+  whether that value came from the record rather than from its `fn`, and `emitted`, of a kind that
+  emits rows, how many rows the task's life held then, so that the rows numbered below it came
+  before it, whenever the run gave them to flow code; a call whose `fn` raised, or whose value could
+  not be recorded, has `error` and no value. Each attempt makes its own: a retry and a resume that
+  runs the task again call it from the first, and get from the record each value an earlier call of
+  the name and fingerprint got; a task a resume skips makes none;
 * `end`: the invocation ended, at its flow's end (`cut` False), or cut by an interrupt, a signal or
   an error (`cut` True, `error`). A run killed outright notes no `end`: the `resume` that follows
   names what it cut.
 
 The steps come in the order the run made them, those of its threads as they happened. Of one
 task, a downstream project may rely on this order: its `started` steps come after the `call` that
-created it; each attempt's `finished` comes after its `started`, and its milestones between the
+created it; each attempt's `finished` comes after its `started`, and its checkpoints between the
 two; a fresh attempt's `started` comes after the `finished` of the attempt before it; and the
 `finished` of the attempt whose result flow code gets comes before the `give` of that result. The
 rows a task emitted are given as the run's poll finds them, before or after the `finished` of the
@@ -198,8 +201,9 @@ run cancelled while it was queued, or could not start (`launch_failed`), has no 
 it.
 
 `flow_call` names the flow call whose code made a step, and `error` the exception flow code got of
-it. A step is noted as the run makes it: a milestone in the thread of its task, at its place among
-the steps of flow code, which do not wait for it. A reader (`StepReader`, by its name in
+it. A step is noted as the run makes it: a checkpoint in the thread of its task, at its place among
+the steps of flow code, which do not wait for it, and in the order the checkpoints of its task were
+recorded. A reader (`StepReader`, by its name in
 `readers=`) runs after each step, inside it, before the run goes on, and the step holds what it
 read (`RunStep.read`); it reads the files as they are then, with what the run's threads wrote
 meanwhile. `path=` appends each step to a file as it is noted, one JSON object per line

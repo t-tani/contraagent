@@ -460,12 +460,14 @@ first step of each invocation names the run's first start and the config file it
 with, by its path and a digest of its tables, so a replay tells two runs apart without
 the file. A replay needs only the steps, not the run's files.
 
-A Python task marks the phases of its own work with `contraagent.milestone(name,
-facts)`. Each milestone is a step too, noted as the task's function reaches it, among
-the steps of flow code, with the task's attempt and, for a kind that emits rows, how
-many rows its life held then. A test aligns a model of the task's work with what the
-run did by them: each attempt reaches its milestones from the first, after a retry and
-after a resume that runs the task again, and a task the resume skips reaches none.
+Each call of `contraagent.checkpoint(name, fn)` in a Python task is a step too
+([Tasks](tasks.md#checkpoints)), noted as the call returns or raises, among the steps of
+flow code. It holds the task's attempt and fingerprint, the name, the value, whether the
+value came from the record, and, for a kind that emits rows, how many rows its life held
+then. A test aligns a model of the task's work with what the run did by them: each
+attempt calls its checkpoints from the first, after a retry and after a resume that runs
+the task again, and gets from the record each value an earlier call recorded. A task the
+resume skips makes none.
 
 A reader of the pipeline's own files (`StepReader`) runs after each step, before the run
 goes on, and the step holds what it read under the reader's name (`step.read`). A

@@ -23,6 +23,7 @@ from contraagent._internal.dispatch.records import RestEvent, ServiceEvent
 from contraagent._internal.execution.schemas import (
     ArrivalsLogRow,
     CancelsLogRow,
+    CheckpointLogRow,
     Cursor,
     DeadlinesLogRow,
     DeferredRow,
@@ -32,7 +33,6 @@ from contraagent._internal.execution.schemas import (
     LaunchRow,
     NoticeLogRow,
     PlanRow,
-    RememberedLogRow,
     RunInfo,
     SpendLogRow,
     WorkerRow,
@@ -68,7 +68,7 @@ RECORDS: dict[str, type[BaseModel]] = {
 TASK_LOGS: dict[str, type[BaseModel]] = {
     layout.EMITTED: EmittedLogRow,
     layout.NOTICES: NoticeLogRow,
-    layout.REMEMBERED: RememberedLogRow,
+    layout.CHECKPOINTS: CheckpointLogRow,
 }
 
 

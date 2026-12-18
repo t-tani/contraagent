@@ -3,8 +3,8 @@
 `publish` creates a draft of a report on a publishing server, then sends it. A dropped
 connection while it sends is worth a fresh attempt (`retry_on`), up to two more
 (`retries=2`), and so is a resume after the run was killed. Neither creates a second
-draft: `contraagent.remember` keeps the draft's id the first time and gives it back to
-every later run of the task with the same report.
+draft: `contraagent.checkpoint` records the draft's id the first time and gives it back
+to every later run of the task with the same report.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ class Report(BaseModel):
 @python_task(retries=2, retry_on=(ConnectionError,))
 def publish(unit: str, report: Report) -> str:
     """Publish `report`: one draft, whatever runs this again."""
-    draft = contraagent.remember("draft", lambda: desk.create_draft(report.text))
+    draft = contraagent.checkpoint("draft", lambda: desk.create_draft(report.text))
     return desk.send(draft["id"])
 
 

@@ -36,7 +36,7 @@ class RunStep(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True, extra="forbid")
 
     #: Which step it is (the module docstring of `contraagent.testing` lists them).
-    step: Literal["start", "resume", "call", "notify", "cancel", "deadline", "started", "milestone", "finished", "give", "arrival", "end"]
+    step: Literal["start", "resume", "call", "notify", "cancel", "deadline", "started", "checkpoint", "finished", "give", "arrival", "end"]
     #: The run it is of.
     run_id: str
     #: The run's first start, ISO 8601 as `run.json` writes it (`start`, `resume`): when its own
@@ -54,7 +54,7 @@ class RunStep(BaseModel):
     #: The flow call whose code made it (`call`, `notify`, `cancel`, `deadline`, `arrival`).
     flow_call: str | None = None
     #: The task it is of: its key (`call`, `notify`, `cancel`, `give`, `arrival`, the item's;
-    #: `started`, `milestone`, `finished`).
+    #: `started`, `checkpoint`, `finished`).
     key: str | None = None
     #: The task's kind and unit, its params as JSON, and the keys of the tasks it comes after
     #: (`call`).
@@ -69,7 +69,7 @@ class RunStep(BaseModel):
     #: `notify` of an answer).
     question: int | None = None
     #: The row, the question or the answer, as JSON, as the task's logs hold it (`give` of a row or
-    #: of a question, `notify` of an answer).
+    #: of a question, `notify` of an answer); the value the call got, as JSON (`checkpoint`).
     value: Any = None
     #: Whether the cancel holds (`cancel`): the run recorded it, or recorded it in an earlier
     #: invocation; False when it is late or the run is stopping, and nothing changed.
@@ -85,7 +85,7 @@ class RunStep(BaseModel):
     row: int | None = None
     #: The result given: its stop, whether it is ok, and its attempt, as flow code gets it, the
     #: cancel in place of the result of a task the run cancelled (`give` of a result); the attempt
-    #: that started (`started`), whose function reached the milestone (`milestone`), or that
+    #: that started (`started`), whose function made the checkpoint (`checkpoint`), or that
     #: finished, with its stop and whether it is ok as its journal row records them (`finished`).
     stop: str | None = None
     ok: bool | None = None
@@ -102,11 +102,13 @@ class RunStep(BaseModel):
     resumed_from: str | None = None
     #: The tasks whose attempt the end of an earlier invocation cut, which it runs again (`resume`).
     unfinished: tuple[str, ...] = ()
-    #: The milestone's name and its facts, as JSON, and how many rows the task's life held as its
-    #: function reached it, of a kind that emits rows: those numbered below it came before it
-    #: (`milestone`).
-    milestone: str | None = None
-    facts: dict[str, Any] | None = None
+    #: The checkpoint's name, the fingerprint of the task, whether the value came from the record
+    #: rather than from the call's `fn` (False for a call that raised), and how many rows the
+    #: task's life held as its function made it, of a kind that emits rows: those numbered below it
+    #: came before it (`checkpoint`).
+    checkpoint: str | None = None
+    fingerprint: str | None = None
+    reused: bool | None = None
     emitted: int | None = None
     #: Whether the invocation's end cut it: an interrupt, a signal or an error ended the run, not
     #: the end of its flow (`end`).
@@ -262,10 +264,10 @@ class RunSteps:
             result: TaskResult = facts["result"]
             ended = {"stop": result.stop, "ok": bool(result.ok), "reason": result.reason or None}
             return RunStep(step="finished", **base, key=result.task.key, attempt=result.task.attempt, **ended)
-        if note.point == "milestone":
+        if note.point == "checkpoint":
             task = facts["task"]
-            reached = {"milestone": facts["name"], "facts": facts["facts"], "emitted": facts["emitted"]}
-            return RunStep(step="milestone", **base, key=task.key, attempt=task.attempt, **reached)
+            made = {"checkpoint": facts["name"], "fingerprint": task.fingerprint, "value": facts["value"], "reused": facts["reused"]}
+            return RunStep(step="checkpoint", **base, key=task.key, attempt=task.attempt, emitted=facts["emitted"], **made)
         if note.point == "cancel":
             recorded = bool(answer) if exc is None else None
             flow_call = _flow_call(facts["driver"])

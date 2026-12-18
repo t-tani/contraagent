@@ -18,7 +18,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice; the answers of flow code to the task's questions, one of each question in a life, which only the tool `ask` hands, to a session of the life that asked |
 | `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch round, marked when the round's cost was not known; what the rows charge, which reservations no charge settles, and what a resume appends of them; what launches cost together when some reported no cost (`CostTotal`) |
 | `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, the fingerprint a life began with, a life that begins as a carry of the one before it and the life each carried row came from, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
-| `Contraagent/Runs/Remembered.lean` | `runs/remembered.py` | the values a Python task remembers (`contraagent.remember`): the value found of a name for the task's fingerprint, when `fn` is called and when it is not, what is kept when it returns, when it raises and when the row cannot be appended, and the value kept first when another thread of the task kept the name while `fn` ran |
+| `Contraagent/Runs/Checkpoints.lean` | `runs/checkpoints.py` | the checkpoints of a Python task (`contraagent.checkpoint`): the value found of a name for the task's fingerprint, when `fn` is called and when it is not, what is recorded when it returns, when it raises and when the row cannot be appended, the value recorded first when another thread of the task recorded the name while `fn` ran, and whether the value came from the record |
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number; the rows of the deadlines, each the time of a flow call's deadline, and the time a reader reads of them |
 | `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason and its cause, flow code's choice or a result that a resume redoes, the rows in force in an invocation, those of flow code's cancels of the invocations before it and every row it appended, one row of a key in force at most, and the reason a reader reads of a key |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
@@ -1012,15 +1012,16 @@ of a traced log reached is the row of that number, attempt and session of a life
 where a session emitted it, and both lives began with one fingerprint (`Traced.origin`,
 `Reachable.traced_origin`).
 
-`Contraagent/Runs/Remembered/Found.lean` proves what `contraagent.remember` promises a Python task.
-The log is only appended to (`remember_extends`, `after_extends`), so a value found stays the value
-found (`find_after`). A call that finds a value of its name and fingerprint returns it, leaves the log
-as it was and does not call `fn` (`remember_of_found`); the value a call returns is the one the log
-holds after it (`remember_value_found`). So after a call returned a value, every later call with the
-same name and fingerprint, after any calls between them, returns it unchanged and does not call `fn`
-(`remember_returns_remembered`). A call whose `fn` raised keeps nothing of its own
-(`remember_raised`), nor one whose row could not be appended (`remember_unwritten`), and the next
-call with the same name and fingerprint calls `fn` again (`remember_after_nothing`).
+`Contraagent/Runs/Checkpoints/Found.lean` proves what `contraagent.checkpoint` promises a Python
+task. The log is only appended to (`checkpoint_extends`, `after_extends`), so a value found stays the
+value found (`find_after`). A call that finds a value of its name and fingerprint returns it from the
+record, leaves the log as it was and does not call `fn` (`checkpoint_of_found`); the value a call
+returns is the one the log holds after it (`checkpoint_value_found`). So after a call returned a
+value, every later call with the same name and fingerprint, after any calls between them, returns it
+unchanged from the record and does not call `fn` (`checkpoint_returns_recorded`). A call whose `fn`
+raised records nothing of its own (`checkpoint_raised`), nor one whose row could not be appended
+(`checkpoint_unwritten`), neither gives a value from the record (`checkpoint_raised_unreused`), and
+the next call with the same name and fingerprint calls `fn` again (`checkpoint_after_nothing`).
 
 `Contraagent/Pipeline/Pipeline/Carry.lean` proves what a run does when a task first starts in an
 invocation and its life of emitted rows begins as a carry of the cut life. A carry happens only when
@@ -1900,15 +1901,20 @@ not require, so that a worker before the hello never holds the file again is cod
 name the state of the description. Flow code meets a run at its run steps (`RunStep`): the start of a
 run, a resume, a task call, a notice or an answer, a cancel, a deadline, a row, a question or a
 result given, an item of an `Arrivals`, and the end of an invocation, cut or not. Beside them the run
-makes a step of the start and of the finish of each attempt, and a Python task one of each milestone
-it reaches. These are the steps that `RunSteps` of `contraagent.testing` notes, under the same names,
+makes a step of the start and of the finish of each attempt, and a Python task one of each call of
+`contraagent.checkpoint`. These are the steps that `RunSteps` of `contraagent.testing` notes, under the same names,
 which `tests/test_lean.py` compares (`RunStep.names`). A run step holds the fields of the code's row
 that the description decides; the run's id, its starts and its config file, the flow call of a
 notice, a cancel and an arrival, a task call's params, the value of a row, a question or an answer, a
-result's output and attempt, a milestone's facts, and what the readers read are not among them.
+result's output and attempt, and what the readers read are not among them. A checkpoint's value is
+its JSON text.
 
-`PipelineState.ObservedStep` is a step of `Reachable` with the run steps it makes, and the milestone a
-Python task reaches as an attempt of it runs, which changes no state. Flow code's own run step comes
+`PipelineState.ObservedStep` is a step of `Reachable` with the run steps it makes, and the checkpoint
+a Python task makes as an attempt of it runs, which changes no state: the description of the
+checkpoints answers it on the values the `checkpoint` steps before it gave (`RunStep.checkpointRows`),
+and on rows no step shows, a row whose step a kill cut among them, which the call finds as rows other
+threads appended. So every run step of a run is answered after those before it (`Observed.answered`).
+Flow code's own run step comes
 first, then those the run makes as it handles the queue's events that the step brought
 (`handledSteps`): `started` as it writes an attempt's in-flight marker, `finished` as it appends the
 attempt's journal row, and the questions of a task given with its result; a cancel's own step comes
@@ -1959,6 +1965,11 @@ These promises are stated in those words, each from the promise of `Promises.lea
   the run's time box from each invocation's start.
 - Every `started` step of an invocation comes after a `call` of its key that the graph took, in the
   same invocation (`called_before_started`).
+- Once a `checkpoint` step gave a value, every later `checkpoint` step of the same task, name and
+  fingerprint gives that value from the record, in a fresh attempt, a resume and a run that resumes
+  from the run too (`checkpoint_reused`); a `checkpoint` step that raised gave no value from the record
+  and recorded nothing (`checkpoint_raised`). These two come from `Runs/Checkpoints/Found.lean`, not
+  from `Promises.lean`.
 - The `finished` of the attempt whose result flow code gets comes before the `give` of that result, in
   the same invocation (`finished_before_give`, `Order.lean`). A result `skipped`, of a task a resume
   skipped, and a result `deferred`, of an attempt deferred before it launched, have no `finished`. The
@@ -2608,13 +2619,13 @@ the Python package:
   (`Conformance/Spend.lean`, `tests/lean/spend_scenarios.py`, 300 scenarios in
   `tests/lean/spend_scenarios.jsonl`). Each amount is a whole number of quarters of a
   USD, which a float holds exactly, as it holds every sum of them that a scenario
-  reaches, so the two sides are compared with no rounding. A scenario of the values a Python
-  task remembers is the calls of `remember` that runs of one task make on one log: each with
+  reaches, so the two sides are compared with no rounding. A scenario of the checkpoints of a
+  Python task is the calls of `checkpoint` that runs of one task make on one log: each with
   its name, fingerprint and attempt, the value `fn` returns or none when it raises, rows other
   threads append while `fn` runs, and whether the append reaches the log, else `OSError`. What
-  each call gives, whether it called `fn`, and the rows at the end are compared
-  (`Conformance/Remembered.lean`, `tests/lean/remembered_scenarios.py`, 300 scenarios in
-  `tests/lean/remembered_scenarios.jsonl`). A scenario of the caps of money
+  each call gives, whether it called `fn`, whether the value came from the record, and the rows
+  at the end are compared (`Conformance/Checkpoints.lean`, `tests/lean/checkpoints_scenarios.py`,
+  300 scenarios in `tests/lean/checkpoints_scenarios.jsonl`). A scenario of the caps of money
   is a kind's `max_spend_usd` and `max_budget_usd` and the run spend cap, each or none, whether
   the route's coding agent reports a cost, one to three credentials, the route's own or a pool's
   members, each metered or not and reporting a cost of 0 or not, as a backend of the player's

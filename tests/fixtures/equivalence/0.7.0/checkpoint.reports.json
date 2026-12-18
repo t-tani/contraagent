@@ -1,7 +1,7 @@
 {
-  "call": "examples/remember/flow.py:reports",
+  "call": "examples/checkpoint/flow.py:reports",
   "config": false,
-  "flow": "remember.reports",
+  "flow": "checkpoint.reports",
   "kwargs": {
     "titles": [
       "alpha",

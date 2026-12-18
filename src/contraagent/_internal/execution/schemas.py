@@ -614,18 +614,18 @@ class EmittedLogRow(RootModel[LifeBegan | RowEmitted | LifeEnded | QuestionAsked
     over a line of another shape."""
 
 
-class RememberedLogRow(RecordModel):
-    """One line of `runs/<run>/remembered/<key>.jsonl`, a value the Python task of `<key>` remembered
-    (`contraagent.remember(name, fn)`): what `fn` returned, which every later run of the task with
-    the same fingerprint gets back for the name, without calling `fn` (`<key>` as a file name:
-    `runs.layout.file_name`). The first line of a name and a fingerprint is the value; a reader
-    passes over a line of another shape."""
+class CheckpointLogRow(RecordModel):
+    """One line of `runs/<run>/checkpoints/<key>.jsonl`, the value of a checkpoint of the Python task
+    of `<key>` (`contraagent.checkpoint(name, fn)`): what `fn` returned, which every later call of
+    the name by a run of the task with the same fingerprint returns from the record, without
+    calling `fn` (`<key>` as a file name: `runs.layout.file_name`). The first line of a name and a
+    fingerprint is the value; a reader passes over a line of another shape."""
 
-    name: str = Field(description="the name the task's function remembered the value under")
+    name: str = Field(description="the checkpoint's name, as the task's function gave it")
     fingerprint: str = Field(description="the fingerprint of the task as it ran (`Task.fingerprint`)")
     value: Any = Field(description="the value, as JSON: what `fn` returned")
-    attempt: int = Field(ge=0, description="the attempt of the task that remembered it, from 0")
-    session: str = Field(description="the session of the attempt that remembered it")
+    attempt: int = Field(ge=0, description="the attempt of the task that recorded it, from 0")
+    session: str = Field(description="the session of the attempt that recorded it")
     at: str = _at()
 
 

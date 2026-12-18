@@ -32,7 +32,7 @@ lake exe contraagent-lean changes      # the same for two tasks' changes pattern
 lake exe contraagent-lean notices      # the same for a task's notices
 lake exe contraagent-lean emitted      # the same for a task's emitted rows
 lake exe contraagent-lean spend        # the same for the run spend cap and the run's spend log
-lake exe contraagent-lean remembered   # the same for the values a Python task remembers
+lake exe contraagent-lean checkpoints  # the same for the checkpoints of a Python task
 lake exe contraagent-lean connection   # the same for a connection to a worker
 lake exe contraagent-lean mirror       # the same for the write-backs of a worker's copies
 lake exe contraagent-lean worker       # the same for a run's workers on a host
@@ -70,7 +70,7 @@ uv run python tests/lean/changes_scenarios.py                    # rewrites test
 uv run python tests/lean/notices_scenarios.py                    # rewrites tests/lean/notices_scenarios.jsonl
 uv run python tests/lean/emitted_scenarios.py                    # rewrites tests/lean/emitted_scenarios.jsonl
 uv run python tests/lean/spend_scenarios.py                      # rewrites tests/lean/spend_scenarios.jsonl
-uv run python tests/lean/remembered_scenarios.py                 # rewrites tests/lean/remembered_scenarios.jsonl
+uv run python tests/lean/checkpoints_scenarios.py                # rewrites tests/lean/checkpoints_scenarios.jsonl
 uv run python tests/lean/connection_scenarios.py                 # rewrites tests/lean/connection_scenarios.jsonl
 uv run python tests/lean/mirror_scenarios.py                     # rewrites tests/lean/mirror_scenarios.jsonl
 uv run python tests/lean/worker_scenarios.py                     # rewrites tests/lean/worker_scenarios.jsonl
@@ -96,7 +96,7 @@ uv run python tests/lean/money_scenarios.py                      # rewrites test
 - `Contraagent.lean` is the module another Lake project imports (`import Contraagent`): it imports
   `Pipeline/Pipeline/Order.lean`, which imports `Pipeline/Pipeline/Steps.lean`, the words of flow
   code's run steps and the promises in them, which imports `Pipeline/Pipeline/Promises.lean`; and
-  `Runs/Remembered/Found.lean`; and it declares nothing. A promise that flow code relies on is stated
+  `Runs/Checkpoints/Found.lean`; and it declares nothing. A promise that flow code relies on is stated
   in `Promises.lean`, and in the words of `Steps.lean` when they can say it. The names that
   `src/contraagent/docs/compatibility.md` lists ("The Lean specification") are public: rename one,
   or change a statement, only with a changelog fragment, and rewrite `tests/lean/package.api.txt`
@@ -188,7 +188,7 @@ uv run python tests/lean/changes_scenarios.py
 uv run python tests/lean/notices_scenarios.py
 uv run python tests/lean/emitted_scenarios.py
 uv run python tests/lean/spend_scenarios.py
-uv run python tests/lean/remembered_scenarios.py
+uv run python tests/lean/checkpoints_scenarios.py
 uv run python tests/lean/connection_scenarios.py
 uv run python tests/lean/mirror_scenarios.py
 uv run python tests/lean/worker_scenarios.py
