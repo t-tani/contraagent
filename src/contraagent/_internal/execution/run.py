@@ -484,6 +484,16 @@ class Run:
     and the run lock `runs/<run-id>.lock`, which refuses a second process
     driving the same run id: two drivers would launch the same work twice and
     bill for it twice.
+
+    What a resume rests on reaches the disk in an order a power loss cannot undo: a journal
+    row is on disk before the run goes on, the output of an ok task before its row, and a
+    task's in-flight marker before the task starts. `run.json` and `cursor.json` are on disk
+    when they are written, and each change of a task's emitted rows and of its notices when
+    it returns, so a power loss takes back no row that `emit` numbered, no notice that was
+    sent and none that a session was handed. The other records, and the files a task changes
+    in its working directory, are left to the operating system to write; a file system that
+    has no flush gets none. `Pipeline.run` says what happens to a record that cannot be read
+    or written.
     """
 
     def __init__(

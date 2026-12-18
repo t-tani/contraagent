@@ -1278,7 +1278,7 @@ class Pipeline:
           (`contraagent docs tasks`, "What flow code keeps to"): a resume may read it
           otherwise and so take another path. A call resolved to such a read is an error; a
           method of `pathlib.Path` matched by its name alone, on a value whose type the check
-          cannot tell, is a warning;
+          cannot tell, is a warning (below, the calls it knows and the code it looks at);
         * each task created: its parameters fit its `params` model;
         * the output files: no two kinds, reachable ones included, whose `output_name`
           templates name one file;
@@ -1310,7 +1310,51 @@ class Pipeline:
         as a run does; `contraagent.log` and `save` write into a temporary directory the
         check removes. Nothing is launched, no run directory is written and no token is spent. The one
         check left to a run is the preflight (`[run] preflight = "stop"`), which probes
-        each route of the same kinds. The `CheckReport` holds every problem found."""
+        each route of the same kinds. The `CheckReport` holds every problem found.
+
+        The check of flow code knows these calls of the standard library, by what they read:
+        `clock`, `time.time`, `time.monotonic`, `time.perf_counter` and the other clocks of
+        `time`, `time.localtime`, `time.gmtime`, `time.ctime`, `datetime.datetime.now`, `utcnow`
+        and `today`, `datetime.date.today`; `file`, `open`, `io.open`, `os.open`, `os.listdir`,
+        `os.scandir`, `os.walk`, `os.stat`, `os.lstat`, `os.access`, `os.readlink`, the tests,
+        sizes and times of `os.path`, `glob.glob`, `glob.iglob`, and the methods of
+        `pathlib.Path` that read (`read_text`, `read_bytes`, `open`, `exists`, `is_file`,
+        `is_dir`, `iterdir`, `glob`, `rglob`, `stat`); `environment`, `os.environ`,
+        `os.environb`, `os.getenv`, `os.getenvb`; `randomness`, the functions of `random`,
+        `random.SystemRandom`, `secrets`, `os.urandom`, `os.getrandom`, `uuid.uuid1`,
+        `uuid.uuid4`; `sleep`, `asyncio.sleep` (but `asyncio.sleep(0)`) and `time.sleep`;
+        `thread`, `threading.Thread`, `threading.Timer`,
+        `concurrent.futures.ThreadPoolExecutor` and `ProcessPoolExecutor`, `asyncio.to_thread`.
+
+        It looks at the flow and at each function of flow code the flow reaches, as it finds
+        the reachable kinds: the functions its code names, those of its closure and of its
+        default arguments, the methods of its classes, the function a decorator wraps (through
+        `__wrapped__`), the code nested in each (lambdas, comprehensions, inner functions), and
+        each function of flow code that this code names but the flow does not reach otherwise
+        (a function it imports inside a function, a method it calls on a value of a known
+        type). It resolves each name as the code sees it when the check runs, so `from time
+        import monotonic as now` is `time.monotonic`: a global, a builtin, a value of the
+        closure, a name the function imports itself, or a local name, which holds what the code
+        last bound to it in the order of its lines; a call of a `functools.partial` is a call of
+        the function it wraps. It knows the type of a value that exists as the check runs, of a
+        parameter whose annotation names one class (`path: Path`; string annotations and names
+        an `if TYPE_CHECKING:` block imports evaluate; `Path | None` is a `Path`), of `self` and
+        `cls` in a method of a class of flow code, and of a field or class attribute a class
+        annotates, and resolves a method on that type. A read through contraagent's own types
+        is none: an `InputFile` reads the content its hash pins. Of a value whose type it
+        cannot tell (a computed value, an attribute no class annotates, an annotation of two
+        classes or more), a call of one of the methods of `pathlib.Path` above is matched by
+        the method's name alone, a warning. It does not look at a Python task's own function
+        or a task's `outside_state`, which run as part of a task; at code of contraagent, of
+        the standard library or of an installed package; at a function the flow takes from a
+        value it computes; at a name a module gives only through its `__getattr__`; or at what
+        another library reads for the flow (`pandas.read_csv`).
+
+        A comment on the line of a read, or on the comment lines right above it, allows it:
+        `# contraagent: allow clock: the time goes only into a log line`. It names one or more
+        of `clock`, `file`, `environment`, `randomness`, `sleep` and `thread`, separated by
+        commas, and gives the reason after the colon; one with another name, or with no
+        reason, allows nothing, and the check says why."""
         return check_flow(self, flow, args, kwargs)
 
     def run(
@@ -1335,6 +1379,31 @@ class Pipeline:
         never awaited (a call of an async def function with no `await`) is logged as a
         warning.
 
+        Every kind the flow's code reaches is routed, and probed by the preflight, before the
+        first launch: a config problem refuses the run. A kind declared inside the flow's body
+        is routed when its first task is created, and a config problem raises at that task call.
+        A kind is one declaration: when the flow's code reaches two of one kind (a default
+        argument that its caller replaces), the one whose tasks are created is the kind's, and
+        creating tasks of two that differ (`AgentTask.differences`) raises ValueError at the
+        second task call.
+
+        Flow code runs on an event loop of contraagent's own, on the thread that schedules every
+        task. That loop has no clock, no threads and no I/O, so an `await` that needs one of them
+        raises TypeError at its line, which says what to write instead: `asyncio.sleep(5)`,
+        `asyncio.wait_for(..., timeout=5)` and `asyncio.timeout(5)` need a clock;
+        `asyncio.to_thread` and `run_in_executor` a thread; a socket, a subprocess and the async
+        API of another library I/O. `asyncio.sleep(0)` and `asyncio.timeout(None)` work. A future
+        of another event loop raises asyncio's RuntimeError, and `Pipeline.run` and
+        `asyncio.run` raise inside a flow. A step of flow code between two `await`s that takes
+        more than a second, of flow code's own time, is logged. When a flow call waits while no
+        task is queued or running and every other flow call waits too, what it waits for can
+        never come: the run closes it at once (`flow_calls.jsonl` `closed`), its error names the
+        line where it waits, and a top flow call closed so is in `RunReport.flow_errors`. A task
+        that waits for an answer is still queued, so no flow call is closed while it waits. A
+        flow call that is cancelled (by a failure in its `asyncio.TaskGroup`, or as the run ends)
+        is recorded `closed`; the tasks it created run to their end, but those called with
+        `cancel_unawaited=True`.
+
         `run_id` defaults to the flow's name (`<flow>-stub` in a stub run), with each character a
         file name cannot hold on every operating system turned into `_` (`<lambda>` runs as
         `_lambda_`). A `run_id` given that is not such a name (`a:b`, `CON`, a trailing `.`) is
@@ -1344,18 +1413,27 @@ class Pipeline:
         fingerprint, reading its output from the run directory (a task declared
         `on_resume="run_again"` runs again, and so does a task whose last result was `partial`,
         with the tasks that wait for it, and a task whose output no longer reads under its
-        output schema).
+        output schema). A task whose attempt the end of an invocation cut runs again too, also
+        when an earlier attempt finished it: its in-flight marker, which stays until an attempt
+        of the task finishes and names its task even when it does not read, says so. A task that
+        runs again although an earlier attempt finished it says why in its journal row's `rerun`
+        (`contraagent docs concepts`, rerun and divergence). A resume gives the flow the results
+        of the tasks it skips one at a time, in the order the journal recorded them, so flow
+        code that depends on that order takes the path it took; a task that runs again finishes
+        when it finishes, after them.
 
-        `resume_from` names another run of the runs directory, which a new run id resumes
-        from: it skips, by the same rule, every task that run finished, and runs the rest;
-        it starts from a copy of that run's `out/`, `emitted/`, `notices/`, `pipeline/`,
-        `definitions/` and `arrivals.jsonl`, and each task it skips gets a journal row naming that run
-        (`resumed_from`). The other run may be of an earlier run format: the new run writes
-        this release's, under whose names it copies the files of each task. A run that does
-        not exist, that another process drives, or whose files of two tasks share one name in
-        its run format, is refused (`EarlierRunError`), and so is
-        `resume_from` with `resume=True` or with a replay, or naming `run_id` itself
-        (ValueError). `contraagent docs tasks` says what is copied and what is not.
+        `resume_from` names another run of the runs directory, which a new run id
+        resumes from: it skips, by the same rule, every task that run finished, and runs
+        the rest; it starts from a copy of that run's records (`contraagent docs
+        concepts`, resumed from; `contraagent docs compatibility` lists each), its spend
+        log among them, so one run spend cap covers the chain of runs, and each task it
+        skips gets a journal row naming that run (`resumed_from`). The working directory
+        is not copied, and the earlier run is only read. The other run may be of an
+        earlier run format: the new run writes this release's, under whose names it
+        copies the files of each task. A run that does not exist, that another process
+        drives, or whose files of two tasks share one name in its run format, is refused
+        (`EarlierRunError`), and so is `resume_from` with `resume=True` or with a
+        replay, or naming `run_id` itself (ValueError).
 
         A record that only the monitor reads (the plan, a transcript, a running marker, ...)
         and that cannot be written is said in a warning line of the run's log and counted in
@@ -1369,13 +1447,28 @@ class Pipeline:
         raises `ContraagentError`, which names the journal and the first error, and leaves
         the run unfinished for a resume. A journal or a `run.json` that cannot be read, and
         a `run.json` that does not read, raise `ContraagentError` too, and are never taken
-        for empty: before the run starts, nothing runs and neither is replaced. A journal
-        line that does not read is a warning line.
+        for empty: before the run starts, nothing runs and neither is replaced. So does a spend
+        log (`spend.jsonl`) that cannot be read, or to which a resume cannot append the charges
+        of the launches that the end of an earlier invocation cut: no task runs, and the next
+        resume charges them. A journal line that does not read is a warning line, and a resume
+        runs again the task whose last row it was. A line cut short as it was written (a full
+        disk, a killed process) costs that line only: a run ends the cut last line of each log
+        before it reads it, and a line cut while it runs is ended by the next append.
+        A task whose in-flight marker cannot be written does not start, nor does one whose life
+        cannot begin in its emitted rows log: it ends with stop `launch_failed`, which the queue
+        retries once by default. A launch round whose reservation of the run spend cap cannot be
+        written does not launch: a first round ends its attempt with stop `launch_failed`, and a
+        later round ends the launch on what the rounds before it gave. A charge that cannot be
+        written is a warning line and a count in `record_failures`; a resume counts that round
+        at what it reserved.
 
         On the main thread, SIGTERM and SIGINT (Ctrl-C) stop the run's agents while it
         runs, then end the process as they would have; the handlers in place before are
         put back when it returns. An agent of a process killed outright (SIGKILL) is
-        stopped by a watchdog process: no agent outlives its run.
+        stopped by a watchdog process: no agent outlives its run. A resume, and a run resumed
+        from another, first stop the agents that the in-flight markers name and wait until none
+        is left; a launch on a worker that lost its connection starts again only once that
+        worker has stopped it.
 
         The run's tasks are scheduled on a new asyncio event loop, as `run_async` runs
         them. From a thread whose event loop is running (an `async def` function, a
@@ -1403,7 +1496,7 @@ class Pipeline:
 
         The flow's code and every callback run on the event loop's thread, the flow's code
         on an event loop of contraagent's own with no clock, no threads and no I/O
-        (`contraagent docs tasks`); the agents
+        (`Pipeline.run`); the agents
         and the Python tasks' functions run on threads of the run's own pool, so the
         event loop stays free while tasks run. One event loop runs one run at a time: a
         second `run_async` while one runs on the same event loop raises RuntimeError.

@@ -72,8 +72,21 @@ class OutsideState(Protocol):
     the files the task reads, a version, a list or a dict of them, a pydantic model. The
     task's fingerprint covers the value, so a resume runs the task again when it returns
     another. It is called when the task is about to start, once
-    every task it waits for finished; one that raises, or returns what is not JSON, refuses
-    the task (`invalid_input`)."""
+    every task it waits for finished, so it sees what they wrote; a relative path is relative
+    to the pipeline's process, as in the task itself. One that raises, or returns what is not
+    JSON, refuses the task (`invalid_input`, its reason the exception), and the tasks that wait
+    for it do not start.
+
+    A digest stands for a file of any size (`hashlib.file_digest` reads it in blocks). A file
+    that is missing is a state too: return a value for it (an empty string), so the task runs
+    again once the file appears. A file the task itself writes is no outside state, as its
+    digest changes with every run; so `on_resume="run_again"` and `outside_state` do not go
+    together, and the declaration raises. A task given the output of a task with outside
+    state runs again when that output changed, as for any output; one that only waits for it
+    (`after=`) does not, unless it declares outside state of its own. A recording keeps the
+    digest, not the state: a replay calls the function in its own working directory, and plays
+    a recording made with another outside state all the same, its result's reason saying
+    so."""
 
     def __call__(self, unit: str, params: dict[str, Any], /) -> Any: ...
 
@@ -156,7 +169,16 @@ _NO_OPTIONS = _CallOptions()
 @dataclass(frozen=True, eq=False)
 class AgentTask[ParamsT: BaseModel | None, Out]:
     """An agent task's interface. Build one with `agent_task`. `ParamsT` is its params
-    model (None for a task declared without one), `Out` its output (None for none)."""
+    model (None for a task declared without one), `Out` its output (None for none).
+
+    A task call is typed: `task(unit, params)` takes a `ParamsT` and returns `Pending[Out]`,
+    whose `await` gives an `Out`. So mypy and pyright find a misspelled field, a value of
+    another type, a required field left out and the model of another task before anything
+    runs, and a function that takes any task with its params
+    (`async def attempt[P: BaseModel, Out](task: AgentTask[P, Out], unit: str, params: P) -> Out`)
+    keeps both types. ty finds the same, except where it reads the model as pydantic's lax
+    mode does: a `str` for an `int` field passes, and so does any value for a field whose type
+    is a class, such as `InputFile`."""
 
     kind: str
     output: type | None
@@ -414,15 +436,25 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         """This task with call options: calling what it returns is a task call of this task,
         its declaration the same (one kind, one digest), so `summarize.options(key="k")(unit)`
         is `summarize(unit)` under key `k`. An option not given keeps the value it had
-        (none at first); the task itself is not changed.
+        (none at first); the task itself is not changed, and the type is the task's own
+        (`AgentTask[P, Out]`), so a function that takes a task and calls it with a key keeps
+        both types. Each option is checked here, and one that is wrong raises TypeError. A
+        call option given as a keyword of the task call raises TypeError that names `options`;
+        a params field named as an option (`key`, `priority`) is a param like any other.
 
         `key`: the task's key in place of `<kind>-<unit>`; it names its output file in place of
         the unit too (`{unit}` of `output_name`), so two keys on one unit write two files. A key
         names one task in an invocation: the first call with it creates the task under the key
         itself, and a later call with it, from any flow call, gives that task's `Pending` when
-        it is the same call (the same declaration, unit, params and call options) and creates
-        no task, else raises `ValueError`, which names what differs. None clears it: the key is
-        `<kind>-<unit>` again, and the n-th task a flow call creates under it is `<kind>-<unit>~n`.
+        it is the same call (the same declaration and unit, the same params compared as the JSON
+        the fingerprint holds, so a Python task's default given or left out is the same, and the
+        same call options) and creates no task, else raises `ValueError`, which names what
+        differs; so does a call whose key is that of a task a call with no key created. A
+        resume runs the flow from its start, so the first call of the key in it creates the
+        task again, which the resume skips when it finished. None clears it: the key is
+        `<kind>-<unit>` again, and the n-th task a flow call creates under it is
+        `<kind>-<unit>~n`; two flow calls that create one such key raise `ValueError` at the
+        second.
         `after`: tasks this one starts after, each a task call's `Pending` or a task's key,
         for an order with no output passed on. `priority`: breaks ties in the queue, higher
         first (`WorkQueue`). `credential` names a `[credentials.<name>]` this task runs as on
@@ -732,7 +764,7 @@ def agent_task(
     its instructions or role tell the agent to read, a version of a state another process
     keeps. Its fingerprint covers the value, so a resume runs the task again when it returns
     another. It is called when the task is about to start, so it sees what the tasks it waits
-    for wrote; `contraagent docs tasks` tells more.
+    for wrote; `OutsideState` gives its rules.
     `implementations`: one step done in several ways, by name: `{"python": "plugins/review-python",
     "go": "plugins/review-go"}` (plugin directories, relative as `plugin` is; it takes the place
     of `plugin`). Each is a kind of its own, `<kind>-<name>` (`review-go`), with that plugin
@@ -1507,11 +1539,27 @@ def python_task(
     pydantic has a JSON Schema for, since a task is given JSON
     (`Annotated[T, Field(description=...)]` documents one); a parameter annotated
     `InputFile` is given a file by its path, checked against the hash its task call took.
+    A function with no `unit` parameter makes tasks with no unit (key `python:<kind>`).
+    Its arguments are JSON values, copied at the task call, and each is converted to its
+    parameter's annotation before the function is called, as pydantic's lax mode does: a model
+    given to a model parameter arrives as the model, a list of dicts given to `list[Model]` as
+    a list of models, `"3"` given to `int` as 3. An argument that does not convert refuses the
+    task (`invalid_input`, the parameter named in its reason), and the function is not
+    called; an unannotated parameter takes the JSON as it is (a model as a dict, a tuple as a
+    list).
     Its return annotation is its output: a pydantic model (the schema),
     any JSON-able type (kept as a JSON file), or None (no output). A function that could do
     only part of its work returns `Partial(value, reason=)` (annotated `-> Out | Partial[Out]`):
-    `value` is its output as usual, the task finishes ok with stop `partial`, and a resume
-    runs it again. `claims` (templates), as for
+    `value` is its output as usual, checked and written to its output file, the task finishes
+    ok with stop `partial` and `reason` as its result's reason (`RunReport.partial` lists such
+    results), and a resume runs it again, with every task that waits for it, directly or
+    through others, since their outputs were made from the placeholder.
+
+    The function runs in this process, on a thread of the run, in the process's current
+    directory: a relative path it opens resolves there, not against `Pipeline(cwd=)`. So a
+    Python task has no `cwd` call option; a function that works in a directory of its own
+    takes the directory as a parameter. It has no budget, as budgets cap coding-agent
+    launches. `claims` (templates), as for
     `agent_task`: the names each of its tasks holds while it runs. `on_resume`, as for
     `agent_task`: what a resume does with its tasks (`"run_again"`, for a step that publishes the
     work's state).
@@ -1526,8 +1574,12 @@ def python_task(
     `(ConnectionError, TimeoutError)`); any other exception fails the task at once, and so
     do an off-contract input (`invalid_input`) and output (`invalid_output`). Each attempt is
     a journal row of its own. The two go together: `retries` above 0 with no `retry_on`, or
-    `retry_on` with `retries=0`, raises here. A function that needs a server restores it
-    itself at its start, so a fresh attempt finds it running.
+    `retry_on` with `retries=0`, raises here. Each attempt waits `RetryingRunner`'s backoff
+    first. A function that needs a server restores it itself at its start, so a fresh attempt
+    finds it running. `retries` and `retry_on` say how a task runs, not what it produces: they
+    are not part of the kind's digest, so changing them runs no finished task again on a
+    resume. A retry is not a partial result: to end with a placeholder once the attempts run
+    out, catch the exception and return `Partial`.
 
     `emits`: a pydantic model, that of a row the function emits while it runs, before it
     returns, so the flow has each row as soon as it is emitted (`async for` over its `Pending`): the
@@ -1543,7 +1595,8 @@ def python_task(
     `max_emitted`, the most rows a task may emit, its attempts in one invocation of the run
     together, past which `contraagent.emit` raises `EmitRefused` (none: no cap); `max_notices`
     and `max_notice_length`, as for an agent task. It reads no other key, as a Python task runs
-    no coding agent."""
+    no coding agent, and `contraagent check` warns about a table of a Python task kind that
+    gives one (`max_concurrent` among them): it would bound nothing."""
 
     def wrap(f: Callable[..., Any]) -> PythonTask[..., Any]:
         if not (inspect.isfunction(f) or inspect.ismethod(f)):  # its type hints are read

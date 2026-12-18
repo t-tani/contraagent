@@ -68,7 +68,7 @@ second part.
 | Concept | What the author writes | Where it is explained |
 |---|---|---|
 | Tasks | `agent_task`, `@python_task`, the output model, `validators` | [Agent tasks](tasks.md#agent-tasks), [Python tasks](tasks.md#python-tasks) |
-| The flow | `Pending`, `await`, `TaskFailed`, `asyncio.gather`, `asyncio.TaskGroup`, `max_passes` | [The flow](tasks.md#the-flow), [Flows that depend on results](tasks.md#flows-that-depend-on-results) |
+| The flow | `Pending`, `await`, `TaskFailed`, `asyncio.gather`, `asyncio.TaskGroup`, `max_passes` | [The flow](tasks.md#the-flow), [Failures](tasks.md#failures-the-run-keeps-going) |
 | Running and resuming | `Pipeline`, `contraagent run`, `RunReport`, `outside_state`, `on_resume` | [Running a flow](tasks.md#running-a-flow), [What a resume does](tasks.md#what-a-resume-does) |
 | A task call's identity | `<kind>-<unit>~n`, `.options(key=)`, `after` | [Call options](tasks.md#call-options) |
 | Task tables and the run table | `[tasks.<kind>]`, `table=`, `[run]` | [Task tables and the run table](tasks.md#task-tables-and-the-run-table), [Routing](routing.md) |
@@ -96,7 +96,7 @@ second part.
 | A rule the schema cannot express? | A validator; a `CommandValidator` when the agent should also run it before it stops. → [Contracts](contracts.md) |
 | A rule about the output and the input together? | A validator that takes `params` (or a `CommandValidator` given `{call}`). → [Contracts](contracts.md) |
 | Order without passing data? | `.options(after=[...])` on the later task. |
-| What runs depends on results? | An `async def` flow: `await` a task call and receive its output there; loops, branches and fan-outs are plain Python and asyncio (`asyncio.gather`). → [Tasks](tasks.md#flows-that-depend-on-results) |
+| What runs depends on results? | An `async def` flow: `await` a task call and receive its output there; loops, branches and fan-outs are plain Python and asyncio (`asyncio.gather`). → [The flow](tasks.md#the-flow) |
 | A one-off task with no plugin? | `agent_task(..., instructions=...)`; a plugin for anything kept. |
 | Where may a task's data go? | `requires=` traits in code; credentials in the config. → [Routing](routing.md) |
 

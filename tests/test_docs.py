@@ -399,7 +399,7 @@ def test_every_page_of_every_package_expands(tmp_path):
     for index, home in ((docs.INDEX, docs.DIR), *((p / "README.md", p) for p in packages)):
         for page in [index, *(e.path for e in docs.entries(index))]:
             docs.expand(page, home)
-    assert 'title="examples/demo/tasks.py"' in docs.text("tasks") and "def docs_one_review(" in docs.text("tasks")
+    assert 'title="examples/demo/tasks.py"' in docs.text("tasks") and "def review_loop(" in docs.text("tasks")
 
 
 def _collector():

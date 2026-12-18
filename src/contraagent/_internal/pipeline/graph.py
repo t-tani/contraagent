@@ -153,7 +153,14 @@ class Pending[Out]:
     """A task's future output. Await it in an async flow (its checked output, or
     `TaskFailed` / `TaskDeferred`) and pass the value on, give it in another task's
     `.options(after=[...])` for an order with no output passed on, or read `.output` after
-    the run. A task is never given a `Pending` among its params: that raises TypeError.
+    the run. A task is never given a `Pending` among its params: at any depth (in a list, a
+    dict or a model) that raises TypeError at the task call, which says how to write it, and a
+    field of a params model whose type is not `Any` refuses one as the model is built, with
+    pydantic's `ValidationError`, to which `contraagent run` and `contraagent check` add the
+    same advice. A task is given values: its params are copied as JSON at the call, so what the
+    flow does with a value afterwards does not reach the task. A task called and never awaited,
+    given in no `after=` and never returned runs all the same (an unawaited task: information,
+    never an error).
 
     While the task runs, an async flow reads the rows it emits and the questions it asks with
     `async for item in pending` (for a kind that declares `emits=` or `asks=`), answers each
