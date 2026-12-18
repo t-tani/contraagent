@@ -32,13 +32,12 @@ came before the cut.
 namespace Contraagent
 
 /-- The session a launch is a round of, as the run sent the launch (`_Waiter.reply`): the
-session, the attempt, and the caps of the task's kind on emitted rows (`max_emitted`) and on
-questions (`max_asks`). -/
+session, the attempt, and the cap of the task's kind on its emitted rows and questions together
+(`max_emitted`). -/
 structure Caller where
   session : String := ""
   attempt : Nat := 0
   maxEmitted : Option Nat := none
-  maxAsks : Option Nat := none
   deriving DecidableEq, Repr
 
 /-- A request of a launch's coding agent that its worker relays (`request` frame): emit a row
@@ -80,7 +79,7 @@ def Caller.handle (c : Caller) (request : Request) (emitted : List EmittedRow) (
     let (e, r) := Emitted.emit c.maxEmitted c.attempt c.session emitted
     (e, notices, .emitted r)
   | .ask same =>
-    let (e, r) := Emitted.ask c.maxAsks c.attempt c.session (fun n => same.contains n) emitted
+    let (e, r) := Emitted.ask c.maxEmitted c.attempt c.session (fun n => same.contains n) emitted
     match r, Emitted.currentLife e with
     | .ok q, some life =>
       let (ns, a) := Notices.handAnswer c.session life q notices

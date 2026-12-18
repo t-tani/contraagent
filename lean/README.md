@@ -17,7 +17,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Files.lean` | `runs/files.py` | a run's log: the bytes an append writes, what a write that was cut leaves, how a run ends the line it left as the run opens, the lines a reader reads, the rows a reader parses of them in the format of its rows, and what a reader that rests on it reads of no file or of one it cannot read |
 | `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice; the answers of flow code to the task's questions, one of each question in a life, which only the tool `ask` hands, to a session of the life that asked |
 | `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch round, marked when the round's cost was not known; what the rows charge, which reservations no charge settles, and what a resume appends of them; what launches cost together when some reported no cost (`CostTotal`) |
-| `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, the fingerprint a life began with, a life that begins as a carry of the one before it and the life each carried row came from, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
+| `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: which life of the task's notices log each life of the log is, the life each row names and its number in that life, when an emit is refused, how a life ends, the fingerprint a life began with, a life that begins as a carry of the one before it and the life each carried row came from, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows and placed among them, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
 | `Contraagent/Runs/Checkpoints.lean` | `runs/checkpoints.py` | the checkpoints of a Python task (`contraagent.checkpoint`): the value found of a name for the task's fingerprint, when `fn` is called and when it is not, what is recorded when it returns, when it raises and when the row cannot be appended, the value recorded first when another thread of the task recorded the name while `fn` ran, and whether the value came from the record |
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number; the rows of the deadlines, each the time of a flow call's deadline, and the time a reader reads of them |
 | `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason and its cause, flow code's choice or a result that a resume redoes, the rows in force in an invocation, those of flow code's cancels of the invocations before it and every row it appended, one row of a key in force at most, and the reason a reader reads of a key |
@@ -728,9 +728,9 @@ its reason (`send_refused`) and with no more of its text than `maxLength` charac
 (`recorded_cap`). When every send of a life passes the cap `maxNotices = some m`,
 the life holds at most `m` notices (`Capped.held_le`).
 
-`Contraagent/Runs/Notices/Outcome.lean` proves what a notice of flow code with an id
-(`Notices.notify`) promises flow code, of every log the notices reach. An id takes effect once in
-a life: for each life and id, at most one `sent` row of that life holds the id
+`Contraagent/Runs/Notices/Outcome.lean` proves what a notice of flow code (`Notices.notify`), which
+always has an id (`NoticeId`: a name, or its position), promises flow code, of every log the
+notices reach. An id takes effect once in a life: for each life and id, at most one `sent` row of that life holds the id
 (`Reachable.once`). The second send of an id and a text in the life whose notice of the id took
 effect adds no row and gives the first send's ticket (`notify_repeat`); a send of the id with
 another text is refused `reused` and recorded with the id (`notify_reused`); and a send whose id
@@ -792,18 +792,21 @@ rows of a life hold, in the order of the file, are 0, 1, …, n − 1, n the row
 (`Reachable.seq_numbered`). An emit that is not refused answers the number it writes
 (`emit_number`), and every change appends to the file, so a reader of any life reads
 afterwards the rows it read before, with any new ones after them (`Later.rows_prefix`,
-`Later.numbered`). A `began` row names the next life, numbered by the `began` rows before
-it, so no life begins twice (`Reachable.began_next`, `Reachable.began_once`). An `emitted`
+`Later.numbered`). A `began` row names a life after the current one, the life the task's
+notices log gives, so lives begin in the order of their numbers and none begins twice
+(`Reachable.began_after`, `Reachable.began_once`); a begin that is not refused leaves the life it
+names current (`begin_current`). An `emitted`
 or an `ended` row names the life of the last `began` row before it
-(`Reachable.emitted_current`, `Reachable.ended_current`). A life holds at most the rows its
-cap allows when every emit into it passed that cap (`Reachable.capped`). A life has at
+(`Reachable.emitted_current`, `Reachable.ended_current`). A life holds at most the rows and
+questions together that its cap allows when every emit and question into it passed that cap
+(`Reachable.capped`). A life has at
 most one `ended` row, and its count is the number of rows the life holds
 (`Reachable.ends`, `Reachable.ended_count`), and no later row of the file names that life
 (`Reachable.none_after_ended`). A resume gives the flow driver the number of rows of a
 complete life and nothing of a cut one, and that number stays the same afterwards
-(`Reachable.countOf_rows`, `countOf_cut`, `Later.countOf_kept`). A new life leaves the rows
-and the `ended` row of every earlier life as they were, so a cut life stays cut
-(`Later.earlier_kept`). `Runs/Emitted/Told.lean` proves what a new session of the task, a
+(`Reachable.countOf_rows`, `countOf_cut`, `Later.countOf_kept`). The current life never goes
+back (`Later.current_grows`), so once a life began, the rows and the `ended` row of every earlier
+life stay as they were, and a cut life stays cut (`Later.earlier_kept`). `Runs/Emitted/Told.lean` proves what a new session of the task, a
 fresh hop or attempt, is told as it starts: the rows of the current life
 (`told_current`), numbered 0, 1, …, n − 1 in the order it is told them
 (`Reachable.told_numbered`). Each row numbered `k` there is the row of an emit into that
@@ -815,18 +818,24 @@ session was told is the first rows of what a later session of the same life is t
 `Runs/Emitted/Asks.lean` proves what the log holds of the questions the tool `ask` appends. A
 question is appended into the current life, numbered by the questions that life held
 (`ask_number`), and refused when no life began, once the life ended, and past the cap of the kind
-(`ask_notBegun`, `ask_ended`, `ask_full`). A question with the value of one the life holds is not
+on rows and questions together (`ask_notBegun`, `ask_ended`, `ask_full`). A question with the value of one the life holds is not
 appended again, and the tool waits for the answer to that one (`ask_same`). A question changes no
 row, no `ended` row and no current life, so every theorem above about the rows holds as it is
 (`ask_rows_kept`). The numbers the questions of a life hold are 0, 1, …, n − 1 in the order of the
 file (`Reachable.asks_numbered`), and the question an ask numbered `n` is the `n`th question of its
 life in every later log (`Reachable.asked_numbered`). A life holds at most the questions its cap
 allows (`Reachable.asks_capped`), and no question follows its `ended` row
-(`Reachable.no_ask_after_ended`). A resume gives the number of questions of a complete life, the
-same in every later log, and nothing of a cut one (`Reachable.asksCount_asks`,
-`Later.asksCount_kept`, `asksCount_cut`). A new session is told the questions of its life, numbered
+(`Reachable.no_ask_after_ended`). A new session is told the questions of its life, numbered
 0, 1, …, n − 1, and what one session was told is the first questions a later session of the same
 life is told (`Reachable.toldAsks_numbered`, `Later.toldAsks_prefix`).
+
+`Runs/Emitted/Order.lean` proves where each question came among the rows of its life
+(`asksAfter`, the code's `Asked.after`). The question that comes `k`th among the questions of its
+life came after exactly the rows of its life that the log holds before it (`asked_after`), every
+later log keeps these places (`Later.asksAfter_prefix`), and there is one place for each question
+(`asksAfter_length`). A resume gives the places of the questions of a complete life, the same in
+every later log, and nothing of a cut one (`asksAfterOf_complete`, `Later.asksAfterOf_kept`,
+`asksAfterOf_cut`).
 
 `Contraagent/Hub/Segments/Rows.lean` proves, of the hub's logs, that in every
 state the hub reaches, each index row names an object that is in the store
@@ -986,9 +995,10 @@ rows that the recorded attempt emitted.
 `Contraagent/Runs/Emitted/Carry.lean` proves what a carry (`carry`) does to a task's emitted rows.
 A carry is a begin followed by emits under the cap of the life it begins, so a log a carry reaches is
 one the begins and the emits reach (`Later.carry`, `Reachable.carry`), and every theorem above about
-the logs reached holds of it as it is. The life a carry begins is numbered as `begin` numbers it
-(`carry_life`), is the current life and is not complete (`carry_current`), and its `began` row holds
-the fingerprint given (`carry_beganWith`). Its first rows are the rows of the life carried from, with
+the logs reached holds of it as it is. A carry into the current life, or into an earlier one,
+writes nothing, as a begin does (`carry_stays`). A life a carry begins is the current life and is
+not complete (`carry_current`), and its `began` row holds the fingerprint given
+(`carry_beganWith`). Its first rows are the rows of the life carried from, with
 their numbers, their attempts and their sessions, in order: as many as the cap of the kind allows
 (`carry_rows`), all of them when the cap is no lower than their count (`carry_rows_all`); a new
 session of the task is told them (`carry_told`). Every life before the carry keeps its rows and its
@@ -1009,7 +1019,7 @@ began with one fingerprint. A begin, an emit of a session, a finish and a questi
 whose current life began with the fingerprint the carry begins the new life with (`Traced.carry`). In
 a log reached, the current life began with the fingerprint `beganWith` gives
 (`Reachable.fingerprintOf_current`), and every life that began has a fingerprint
-(`Reachable.fingerprintOf_below`). So, by well-founded induction over the lives, every row of a life
+(`fingerprintOf_began`). So, by well-founded induction over the lives, every row of a life
 of a traced log reached is the row of that number, attempt and session of a life no later than it,
 where a session emitted it, and both lives began with one fingerprint (`Traced.origin`,
 `Reachable.traced_origin`).

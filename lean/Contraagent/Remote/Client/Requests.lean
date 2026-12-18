@@ -110,7 +110,7 @@ theorem Caller.handle_appends (c : Caller) (req : Request) (e : List EmittedRow)
     obtain ⟨_, _, rfl⟩ := by_ row h
     exact ⟨rfl, rfl⟩
   | ask same =>
-    obtain ⟨xe, he, by_⟩ := ask_appends c.maxAsks c.attempt c.session (fun n => same.contains n) e
+    obtain ⟨xe, he, by_⟩ := ask_appends c.maxEmitted c.attempt c.session (fun n => same.contains n) e
     have rows : ∀ row ∈ xe, row.By c := fun row h => by
       obtain ⟨_, _, rfl⟩ := by_ row h
       exact ⟨rfl, rfl⟩
@@ -265,7 +265,7 @@ theorem Caller.handle_recorded (c : Caller) (req : Request) (e : List EmittedRow
     simp only [Caller.handle]
     split
     · rename_i q life r _
-      refine ⟨ask_recorded c.maxAsks c.attempt c.session (fun n => same.contains n) e r, fun x hx => ?_⟩
+      refine ⟨ask_recorded c.maxEmitted c.attempt c.session (fun n => same.contains n) e r, fun x hx => ?_⟩
       exact handAnswer_recorded c.session life q ns hx
     · simp [Reply.Recorded]
     · simp [Reply.Recorded]
