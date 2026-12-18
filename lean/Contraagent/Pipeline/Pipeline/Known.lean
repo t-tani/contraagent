@@ -94,6 +94,11 @@ end Notices
 
 namespace PipelineState
 
+/-- A change of what the driver holds of the questions alone leaves every wait for an outcome. -/
+theorem FlowDriverState.AsksKept.unawaited {s t : FlowDriverState} (only : FlowDriverState.AsksKept s t) :
+    Contraagent.FlowDriverState.Unawaited s t := by
+  rw [only]; exact Contraagent.FlowDriverState.Unawaited.refl s
+
 /-! ## What a read of a notices log changes -/
 
 theorem readOf_readNotices (s : PipelineState) (cfg : PipelineConfig) (key other : Key) :
@@ -358,7 +363,7 @@ theorem handle_cases (cfg : PipelineConfig) (env : PipelineEnv) (u : PipelineSta
     simp only [handle]
     split
     · split
-      · exact ⟨u.withEmitted cfg task.key (fun log => (Emitted.begin task.fingerprint log).1), task.key, env.placeFails task.key,
+      · exact ⟨u.withEmitted cfg task.key (Emitted.begin task.fingerprint _), task.key, env.placeFails task.key,
           rfl, rfl, rfl, rfl, ended.withEmitted cfg _ _, fun _ => List.prefix_refl _, rfl⟩
       · exact ⟨u, task.key, env.placeFails task.key, rfl, rfl, rfl, rfl, ended, fun _ => List.prefix_refl _, rfl⟩
     · split
@@ -550,12 +555,10 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
     exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.cancelRest_unawaited _) _).waits ih
   | closeRest env reached ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.closeRest_unawaited _) _).waits ih
-  | iterate env call key reached _ ih =>
-    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.iterate_unawaited _ _ _) _).waits ih
-  | nextRow env call id reached ih =>
-    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.nextRow_unawaited _ _ _) _).waits ih
-  | closeRows env id reached ih =>
-    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.closeRows_unawaited _ _) _).waits ih
+  | read env call key reached _ ih =>
+    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.read_unawaited _ _ _) _).waits ih
+  | nextItem env call id reached ih =>
+    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.nextItem_unawaited _ _ _) _).waits ih
   | arrivals env call sources reached _ ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.arrivals_unawaited _ _ _ _ _) _).waits ih
   | addSource env id source reached _ ih =>
@@ -566,19 +569,13 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
     exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.closeArrivals_unawaited _ _) _).waits ih
   | @started _ _ s env key reached _ ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (.of_eq (t := s.driver.started key) rfl) _).waits ih
-  | iterateAsks env call key reached _ ih =>
-    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.AsksOnly.unawaited (FlowDriverState.iterateAsks_only _ _ _)) _).waits ih
-  | nextAsk env call id reached ih =>
-    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.AsksOnly.unawaited (FlowDriverState.nextAsk_only _ _ _)) _).waits ih
-  | closeAsks env id reached ih =>
-    exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.AsksOnly.unawaited (FlowDriverState.closeAsks_only _ _)) _).waits ih
   | awaitOutcome env call i note reached held holds ih =>
     exact (Moves.drive env ih.within reached.logsEnded _ _ fun h => h.awaitOutcome env call held holds).waits ih
   | @deadline _ _ s env call seconds inside reached ih =>
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact (Moves.driveQuiet env ih.within reached.logsEnded
-        (FlowDriverState.DeadlineOnly.unawaited (FlowDriverState.deadline_only _ _ _ _)) _).waits ih
+        (FlowDriverState.CountsOnly.unawaited (FlowDriverState.deadline_only _ _ _ _)) _).waits ih
   | @clock _ _ s env reached ih =>
     exact (Moves.driveQuiet env ih.within reached.logsEnded (.of_eq (t := s.driver.tick env.now) rfl) _).waits ih
   | @attach _ _ s env reached ih =>
@@ -625,15 +622,15 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
   | @pollAsk _ _ s key written reached _ _ ih =>
     have step := pollAsk_step cfg s key written
     exact (Moves.quiet ih.within (NotesStep.pollAsk reached.logsEnded key written).1 (by rw [step.shape])
-      (by rw [step.shape]) (FlowDriverState.AskedOnly.unawaited step.driver) (by rw [step.shape])).waits ih
+      (by rw [step.shape]) (FlowDriverState.AsksKept.unawaited step.driver) (by rw [step.shape])).waits ih
   | @answer _ _ s key number text reached ih =>
     have step := answer_step cfg s key number text
     exact (Moves.quiet ih.within (NotesStep.answer reached.logsEnded key number text).1 (by rw [step.shape])
-      (by rw [step.shape]) (FlowDriverState.AskedOnly.unawaited step.driver) (by rw [step.shape])).waits ih
+      (by rw [step.shape]) (FlowDriverState.AsksKept.unawaited step.driver) (by rw [step.shape])).waits ih
   | @closeAsked _ _ s env ready now lost reached ih =>
     have step := closeAsked_step cfg s env ready now lost
     exact (Moves.quiet ih.within (NotesStep.closeAsked reached.logsEnded env ready now lost).1 (by rw [step.shape])
-      (by rw [step.shape]) (FlowDriverState.AskedOnly.unawaited step.driver) (by rw [step.shape])).waits ih
+      (by rw [step.shape]) (FlowDriverState.AsksKept.unawaited step.driver) (by rw [step.shape])).waits ih
   | @notify _ _ s key id text reached ih =>
     have kept := (NotesStep.notify (cfg := cfg) reached.logsEnded key id text).1
     obtain ⟨ticket, notes, -⟩ := notify_appended cfg s key id text
@@ -868,14 +865,14 @@ theorem Steps.quietThenRead {cfg : PipelineConfig} {s t : PipelineState} (key : 
   first.trans (Steps.readNotices first.within key)
 
 theorem Steps.notify {cfg : PipelineConfig} {s : PipelineState} (within : ReadWithin cfg s) (ended : s.LogsEnded)
-    (key : Key) (id : Option String) (text : String) : Steps cfg s (s.notify cfg key id text) := by
+    (key : Key) (id : NoticeId) (text : String) : Steps cfg s (s.notify cfg key id text) := by
   have kept := (NotesStep.notify (cfg := cfg) ended key id text).1
   rcases notify_cases cfg s key id text with is | is <;> rw [is] at kept ⊢ <;> exact Steps.quietThenRead key kept rfl within
 
 /-- A notice of flow code: the run reads the key's log as it sends it, so a notice to a task that
 ended is decided as it is sent, against the closed log. -/
 theorem EndsDecided.notify {cfg : PipelineConfig} {s : PipelineState} (h : EndsDecided cfg s) (within : ReadWithin cfg s)
-    (ended : s.LogsEnded) (closedEnded : EndedClosed cfg s) (key : Key) (id : Option String) (text : String)
+    (ended : s.LogsEnded) (closedEnded : EndedClosed cfg s) (key : Key) (id : NoticeId) (text : String)
     (tickets : TicketsSent cfg (s.notify cfg key id text)) : EndsDecided cfg (s.notify cfg key id text) := by
   have learns := (Steps.notify within ended key id text).learns within
   obtain ⟨ticket, notes, holdsIff⟩ := notify_appended cfg s key id text
@@ -962,11 +959,9 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | closeRest env reached ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | iterate env call key reached _ ih =>
+  | read env call key reached _ ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | nextRow env call id reached ih =>
-    intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | closeRows env id reached ih =>
+  | nextItem env call id reached ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | arrivals env call sources reached _ ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
@@ -977,12 +972,6 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
   | closeArrivals env id reached ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | started env key reached _ ih =>
-    intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | iterateAsks env call key reached _ ih =>
-    intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | nextAsk env call id reached ih =>
-    intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | closeAsks env id reached ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | awaitOutcome env call i note reached _ _ ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
