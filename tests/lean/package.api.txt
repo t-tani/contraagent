@@ -986,3 +986,13 @@ Contraagent.PipelineState.Observed : Contraagent.PipelineConfig →
   {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →
     ∃ done steps, Contraagent.PipelineState.Observed cfg done began ids s steps
+@Contraagent.Remembered.remember_returns_remembered : ∀ {rows : List Contraagent.RememberedRow}
+  {c : Contraagent.RememberCall} {value : String},
+  (Contraagent.Remembered.remember rows c).answer = Contraagent.RememberAnswer.value value →
+    ∀ (between : List Contraagent.RememberCall) {later : Contraagent.RememberCall},
+      later.name = c.name →
+        later.fingerprint = c.fingerprint →
+          Contraagent.Remembered.remember
+              (Contraagent.Remembered.after (Contraagent.Remembered.remember rows c).rows between) later =
+            { rows := Contraagent.Remembered.after (Contraagent.Remembered.remember rows c).rows between,
+              answer := Contraagent.RememberAnswer.value value, called := false }

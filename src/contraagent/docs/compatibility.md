@@ -376,6 +376,7 @@ Contraagent.PipelineState.ObservedStep
 Contraagent.PipelineState.ObservedFrom
 Contraagent.PipelineState.Observed
 Contraagent.PipelineState.Reachable.observed
+Contraagent.Remembered.remember_returns_remembered
 ```
 
 A theorem's statement and an assumption's definition name other definitions of the package,
