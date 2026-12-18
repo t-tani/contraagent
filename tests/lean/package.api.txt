@@ -379,14 +379,6 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
 @Contraagent.PipelineState.Promises.stopped_no_cancel : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s → s.stopping = true → s.cancels = s.cancelsAtStop
-@Contraagent.PipelineState.Promises.once_one_task : ∀ {cfg : Contraagent.PipelineConfig}
-  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
-  Contraagent.PipelineState.Reachable cfg began ids s →
-    ∀ {decl : Contraagent.Declaration} {unit : String} {asked : Option Contraagent.Key} {after : List Contraagent.Key}
-      {call : Contraagent.FlowCallId} {params : String} {t : Contraagent.GraphState} {node : Contraagent.GraphNode},
-      Contraagent.addOnce s.graph decl unit asked after call params = (t, Except.ok node) →
-        ∀ (again : Contraagent.FlowCallId),
-          Contraagent.addOnce t decl unit asked after again params = (t, Except.ok node)
 @Contraagent.PipelineState.Promises.arrivals_recorded : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →
@@ -988,6 +980,22 @@ Contraagent.RunStep.runStart : List Contraagent.RunStep → Option Contraagent.T
     ∀ {pre post : List Contraagent.RunStep} {key : Contraagent.Key} {attempt : Nat},
       run.current = pre ++ Contraagent.RunStep.started key attempt :: post →
         ∃ call kind unit after, Contraagent.RunStep.call call (some key) kind unit after none ∈ pre
+@Contraagent.ObservedRun.key_one_task : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
+  (env : Contraagent.PipelineEnv) {call : Option Contraagent.FlowCallPath} {decl : Contraagent.Declaration}
+  {unit key : String} {after : List Contraagent.Key} {params : String} {node : Contraagent.GraphNode},
+  key ≠ "" →
+    node ∈ run.now.graph.nodes →
+      node.key = key →
+        node.sameCall decl unit (some key) after params = true →
+          run.now.graphCall call decl unit (some key) after params = (run.now.graph, Except.ok node) ∧
+            Contraagent.PipelineState.taskCall cfg env run.now call decl unit (some key) after params = run.now ∧
+              ∃ again,
+                run.Within again ∧
+                  again.now = run.now ∧
+                    again.ids = run.ids ∧
+                      again.steps =
+                        run.steps ++
+                          [Contraagent.RunStep.call (Contraagent.callIdOf call) (some key) decl.kind unit after none]
 @Contraagent.ObservedRun.finished_before_give : ∀ {cfg : Contraagent.PipelineConfig}
   (run : Contraagent.ObservedRun cfg),
   run.Apart →

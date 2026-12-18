@@ -195,8 +195,8 @@ the working directory, an input file, the output file, a file of a plugin direct
 that is a git checkout goes without its `.git`), the settings or a context file. A task call whose values do not fit is refused before it launches: by `contraagent
 check` and by `Pipeline.run`, before anything launches, for the tasks the flow creates before
 its first wait, and at the task call for a task an async flow creates later (a `ValueError` in
-that flow call). So is the n-th task under one key (`<key>~n`) when its confinement names its
-key: give it a key of its own with `.options(key=)`.
+that flow call). So is the n-th task of one kind and unit in a flow call (`<kind>-<unit>~n`) when
+its confinement names its key: give it a key of its own with `.options(key=)`.
 
 The part of a path before its first field is its declared parent, and every path a value
 fills in lies under it: `contraagent check` asks that the worker offer the declared parent,

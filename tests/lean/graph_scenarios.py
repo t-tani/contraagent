@@ -94,8 +94,6 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                 options: dict[str, Any] = {}
                 if call["key"] is not None:
                     options["key"] = call["key"]
-                if call["once"]:
-                    options["once"] = True
                 after = [pendings[i] for i in call["after"] if pendings[i] is not None]
                 if after:
                     options["after"] = after
@@ -119,7 +117,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: up to five kinds, agent and Python tasks, with templates that give
     each unit a file, each key a file, or every task one file, kinds that fill in another's
     file, and up to twelve calls by three flow calls, some under a key of their own, some
-    after earlier ones, some for a unit that puts the file outside `out/`, some with `once=True`,
+    after earlier ones, some for a unit that puts the file outside `out/`, some under one key again,
     and a Python task's parameter given or not (`params`)."""
     templates = ["{kind}/{unit}.json", "{kind}/{unit}.json", "shared/{unit}.json", "{kind}/{key}.json", "{kind}.json", "{unit}/{kind}.json"]
     kinds: list[dict[str, Any]] = []
@@ -146,7 +144,6 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 "key": rng.choice([None, None, None, None, "x", "a/b", "k0-a", "k0-a~2"]),
                 "after": sorted(i for i in range(n) if rng.random() < 0.2),
                 "flowCall": rng.choice(["0", "0", "0", "0.1", "0.2"]),
-                "once": rng.random() < 0.3,
                 "params": rng.choice(["", "", "x"]) if kinds[place]["python"] else "",
             }
         )

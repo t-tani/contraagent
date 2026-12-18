@@ -60,7 +60,6 @@ class AgentTask[ParamsT: BaseModel | None, Out]
         credential: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
-        once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self
     output: type | None
     @property output_format: str | None
@@ -524,7 +523,6 @@ class PythonTask[**P, Out]
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
         cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
-        once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self
     output_format = 'json'
     output_name: str = DEFAULT_OUTPUT_NAME

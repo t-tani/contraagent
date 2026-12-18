@@ -22,19 +22,18 @@ Every node records where it was created (`Origin`, see `origin.py`) and how it
 is numbered:
 
 * its key is `<kind>-<unit>` (`python:` first for a Python task), or the `key` of
-  its call options (`.options(key=)`);
-  the n-th task a flow call creates under one key is `<key>~n` (n >= 2), and
-  its output file `<stem>~n<suffix>`. A call whose options give `once=True` creates the
-  task of its key once: when the flow created a task under its key already, in any flow
-  call, it gives that task's `Pending` for the same call (the same declaration, unit,
-  params, by the JSON its fingerprint holds, and call options; `_again`) and raises
-  `ValueError` for another, and it creates no task; with none, it creates the task under
-  the key itself. The output file is its kind's `output_name`
+  its call options (`.options(key=)`). A key of the call options names one task in an
+  invocation: the first call with it creates the task under the key itself, and a later
+  call with it, in any flow call, gives that task's `Pending` for the same call (the same
+  declaration, unit, params, by the JSON its fingerprint holds, and call options; `_again`)
+  and raises `ValueError`, which names what differs, for another, and it creates no task.
+  Without one, the n-th task a flow call creates under `<kind>-<unit>` is
+  `<kind>-<unit>~n` (n >= 2), and its output file `<stem>~n<suffix>`; such a key used by
+  two flow calls raises `ValueError` at the second: `.options(key=)` tells them apart.
+  The output file is its kind's `output_name`
   under `<out>`, filled in (default `<out>/<kind>/<unit>.json`, `.md` for a text
   output), `{unit}` being the key when its call options give one, so tasks of one kind
-  and unit with different keys never write one file. A key used by two flow calls
-  raises `ValueError` at the second, but for a call with `once=True` that gives the task
-  of the key: `.options(key=)` tells them apart;
+  and unit with different keys never write one file;
 * one output file, one writer: two kinds whose `output_name` templates name one
   file, or a task given a file another task writes (but by `output_of`), raise
   `ValueError` when the flow reaches the second (`layout`, `add`). A task that fills
@@ -443,8 +442,10 @@ class Node:
     input_files: tuple[Bound, ...] = ()
     #: The keys its call named in `after` (`_again` compares them; `after` adds the task it fills in after).
     call_after: tuple[str, ...] = ()
+    #: Its call options gave its key (`.options(key=)`): a later call of the key gives its task (`_again`).
+    keyed: bool = False
     task: Task | None = field(default=None, repr=False)
-    #: What its task call returned, which a call with `once=True` of its key returns again (`_again`).
+    #: What its task call returned, which a later call of the key of its call options returns again (`_again`).
     pending: Pending[Any] | None = field(default=None, repr=False)
 
     @property
@@ -617,7 +618,6 @@ class Graph:
         credential: str = "",
         cancel_unawaited: bool = False,
         cwd: str | None = None,
-        once: bool = False,
     ) -> Pending[Any]:
         """A task call of flow code, a step of the run (`steps`, `call`): the task it creates, the
         `Pending` flow code gets of it (`_add`)."""
@@ -632,7 +632,6 @@ class Graph:
                 credential=credential,
                 cancel_unawaited=cancel_unawaited,
                 cwd=cwd,
-                once=once,
             )
             return note.answer
 
@@ -648,7 +647,6 @@ class Graph:
         credential: str,
         cancel_unawaited: bool,
         cwd: str | None,
-        once: bool,
     ) -> Pending[Any]:
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
             call = self.driver.current if self.driver is not None else None
@@ -656,7 +654,7 @@ class Graph:
             stem: str = f"{spec.kind}-{unit}" if unit else spec.kind
             given = key  # the key of its call options, when they give one
             base = key or (f"{PYTHON_KEY_PREFIX}{stem}" if spec.executor == "python" else stem)
-            if once and (found := self._by_key.get(base)) is not None:
+            if given and (found := self._by_key.get(base)) is not None:
                 return self._again(
                     found, spec, unit, after, params, priority=priority, credential=credential, cancel_unawaited=cancel_unawaited, cwd=cwd
                 )
@@ -742,6 +740,7 @@ class Graph:
                 fingerprinted=fingerprinted,
                 input_files=files,
                 call_after=called_after,
+                keyed=bool(given),
             )
             node.at_start = getattr(spec, "outside_state", None) is not None or getattr(spec, "output_of", None) is not None
             node.fingerprint = self._fingerprint(node)
@@ -769,14 +768,16 @@ class Graph:
         cancel_unawaited: bool,
         cwd: str | None,
     ) -> Pending[Any]:
-        """A call with `once=True` of the key of `found`, a task the flow created already: its
+        """A call whose options give the key of `found`, a task the flow created already: its
         `Pending` when the call is the one that created it, the same declaration, unit, params
         (the JSON its fingerprint holds, the hash of each input file included), keys in `after`
-        and call options; else `ValueError`, which names what differs. It creates no task."""
+        and call options, its key among them; else `ValueError`, which names what differs. It
+        creates no task."""
         own = Path(os.path.abspath(self.cwd / cwd)) if cwd is not None else None
         _, fingerprinted, _ = _params_json(spec, unit, params, lambda file: bind(file, own or self.cwd, self.roots))
         keys = tuple(dict.fromkeys((a.key if isinstance(a, Pending) else str(a)) for a in after))
         same = (
+            ("key option", found.keyed),
             ("declaration", found.spec is spec or (found.spec.kind == spec.kind and self._digest(found.spec) == self._digest(spec))),
             ("unit", found.unit == unit),
             ("params", found.fingerprinted == fingerprinted),
@@ -789,7 +790,7 @@ class Graph:
         if differs := [name for name, equal in same if not equal]:
             raise ValueError(
                 f"task key {found.key!r} is called again with other {', '.join(differs)} than the call that created its task; "
-                "a call with once=True gives that task only for the same call: give this one another key"
+                "a key names one task in an invocation: give this call another key"
             )
         return found.pending if found.pending is not None else Pending._of(found, self)
 

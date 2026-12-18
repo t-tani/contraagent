@@ -175,6 +175,16 @@ deadline of its own, as the grace window ends is closed with an error, a flow er
 `FlowDriver(past_grace=)` is gone: no deferral closes a flow call
 ([the run's deadline](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)).
 
+## One key, one task
+
+A key given in the call options (`.options(key=k)`) now names one task in an invocation.
+A second call with `k` in one flow call created the task `k~2` on 0.14; on 0.15 it gives
+the task the first call created when it is the same call, and raises `ValueError`, which
+names what differs, when it is not. A call from another flow call with `k` raised on 0.14,
+and now gives the task too. A flow that calls one key twice for two tasks gives each its
+own key. A call with no key is numbered as on 0.14: `<kind>-<unit>~2`. See
+[One key, one task](tasks.md#one-key-one-task).
+
 ## The monitor
 
 The monitor's API is version 4.0.0. A transcript's line about the coding agent's
