@@ -388,7 +388,7 @@ theorem endCall_quiet (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
         · by_cases its : (r.call == call && r.state == .«open») = true
           · simp only [its, ↓reduceIte]; exact ⟨rfl, rfl, rfl, fun _ _ => Or.inr rfl⟩
           · simp only [its, Bool.false_eq_true, ↓reduceIte]; exact ⟨rfl, rfl, rfl, fun _ _ => Or.inl rfl⟩
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_quiet _ _)
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
 
@@ -3208,10 +3208,10 @@ theorem Reachable.closeArrivals_cancels {replay : List (Key × Nat)} {s : FlowDr
 
 /-- A flow call that ends cancels nothing by closing its `EmittedRows` and its `Arrivals`: the
 keys its end adds to the cancels are each the key of a `cancelUnawaited` task the flow call created or
-waited for, and there are none unless it ends `closed`. -/
+waited for, and there are none unless it returns or is closed (`FlowCallState.letsGo`). -/
 theorem endCall_cancels (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) :
     (∀ key ∈ (s.endCall call state).cancels ++ (s.endCall call state).toCancel, key ∈ s.cancels ++ s.toCancel
-        ∨ (state = .closed ∧ ∃ found, s.callOf call = some found ∧ key ∈ found.cancelUnawaitedKeys))
+        ∨ (state.letsGo = true ∧ ∃ found, s.callOf call = some found ∧ key ∈ found.cancelUnawaitedKeys))
       ∧ s.cancels <:+ (s.endCall call state).cancels ∧ s.toCancel <+: (s.endCall call state).toCancel := by
   /- Each key that cancelling the unwaited tasks of `keys` adds is one of them. -/
   have each : ∀ (keys : List Key) (u : FlowDriverState),
@@ -3256,7 +3256,7 @@ theorem endCall_cancels (s : FlowDriverState) (call : FlowCallPath) (state : Flo
       exact ⟨fun key mem => Or.inl mem, List.suffix_refl _, List.prefix_refl _⟩
     · rw [ite_eq_right over]
       dsimp only
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · rw [ite_eq_left closed]
         obtain ⟨within, cancels, toCancel⟩ := each (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b))
           { (s.setCall call fun c => { c with state := state }) with
@@ -3265,7 +3265,7 @@ theorem endCall_cancels (s : FlowDriverState) (call : FlowCallPath) (state : Flo
         refine ⟨fun key mem => ?_, cancels, toCancel⟩
         rcases within key mem with old | sorted
         · exact Or.inl old
-        · exact Or.inr ⟨by simpa using closed, found, isFound, (List.mergeSort_perm _ _).subset sorted⟩
+        · exact Or.inr ⟨closed, found, isFound, (List.mergeSort_perm _ _).subset sorted⟩
       · rw [ite_eq_right closed]
         exact ⟨fun key mem => Or.inl mem, List.suffix_refl _, List.prefix_refl _⟩
 

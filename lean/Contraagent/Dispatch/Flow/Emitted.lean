@@ -280,7 +280,7 @@ theorem endCall_tame (s : FlowDriverState) (call : FlowCallPath) (state : FlowCa
           running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
           arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :=
         ⟨rfl, rfl, fun _ mem => mem, rfl, closeRowsOf_tame s.emittedRows call⟩
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_tame _ _)
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
 

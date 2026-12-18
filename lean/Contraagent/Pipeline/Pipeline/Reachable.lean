@@ -20,8 +20,9 @@ which reserves under the run spend cap before the launch (`reserve`) or settles 
 (`settle`); a notice that a person sends, under no cap, or that flow code sends (`notify`); a wait
 of flow code for the outcome of a notice it sent (`awaitOutcome`), and the run's read of a notices
 log as the queue's poll reads it (`readNotices`); a cancel of flow code, for any reason, of a task the
-graph holds, through what its task call returned (`cancelTask`, `Pending.cancel`), whose row's append
-fails or not as the outside answers (`PipelineEnv.cancelFails`); the stop of the run (`stop`), after
+graph holds, through what its task call returned (`cancelTask`, `Pending.cancel`), of the cause and
+whose row's append fails or not as the outside answers (`PipelineEnv.cancelCause`,
+`PipelineEnv.cancelFails`); the stop of the run (`stop`), after
 which the run records no cancel; a deadline flow code makes in a flow call, whose row's append fails
 or not as the outside answers (`deadline`, `PipelineEnv.deadlineFails`); a reading of the clock, at
 any time the outside answers (`clock`, `PipelineEnv.now`), which gives every deadline whose time
@@ -269,7 +270,7 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       Reachable cfg began ids s → Reachable cfg began ids s.stop
   | cancelTask {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (key : Key)
       (reason : String) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
-      Reachable cfg began ids (s.cancelTask cfg env key reason .flow).1
+      Reachable cfg began ids (s.cancelTask cfg env key reason (env.cancelCause key)).1
   | deadline {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (call : FlowCallPath)
       (seconds : Option Duration) : Reachable cfg began ids s → Reachable cfg began ids (s.deadline cfg env call seconds)
   | clock {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :

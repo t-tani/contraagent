@@ -350,33 +350,6 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                 Contraagent.QueueEvent.start task attempt running slots ∈ s.queue.log → task.key ≠ key) ∧
               (∀ (e : Contraagent.QueueEntry), e ∈ s.queue.queued ++ s.queue.running → e.task.key ≠ key) ∧
                 ∀ (r : Contraagent.FlowResult), r ∈ s.driver.resultsOf key → r.reason = some reason
-@Contraagent.PipelineState.Promises.cancel_cause : ∀ {cause : Contraagent.CancelCause}
-  {cfg : Contraagent.PipelineConfig} {began : Contraagent.PipelineState} {ids : List Contraagent.Task}
-  {s : Contraagent.PipelineState},
-  Contraagent.PipelineState.Reachable cfg began ids s →
-    ∀ (env : Contraagent.PipelineEnv) (key : Contraagent.Key) (reason : String),
-      s.cancelOf cfg key = none →
-        (Contraagent.PipelineState.cancelTask cfg env s key reason cause).snd =
-            Contraagent.PipelineState.CancelReply.recorded →
-          Contraagent.Cancels.causeOf
-              ((Contraagent.PipelineState.cancelTask cfg env s key reason cause).fst.cancelsOf cfg) key =
-            some cause
-@Contraagent.PipelineState.Promises.cancel_flow_kept : ∀ {cfg : Contraagent.PipelineConfig}
-  {ended : Contraagent.PipelineState} {key : Contraagent.Key},
-  Contraagent.Cancels.causeOf (ended.cancelsOf cfg) key = some Contraagent.CancelCause.flow →
-    ∀ (env : Contraagent.PipelineEnv) (appending : Option Contraagent.TaskResult) (taken : Bool),
-      (Contraagent.PipelineState.resume cfg env ended appending taken).cancelOf cfg key = ended.cancelOf cfg key ∧
-        Contraagent.Cancels.causeOf ((Contraagent.PipelineState.resume cfg env ended appending taken).cancelsOf cfg)
-            key =
-          some Contraagent.CancelCause.flow
-@Contraagent.PipelineState.Promises.cancel_redone_lifted : ∀ {cfg : Contraagent.PipelineConfig}
-  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {ended : Contraagent.PipelineState},
-  Contraagent.PipelineState.Reachable cfg began ids ended →
-    ∀ {key : Contraagent.Key},
-      Contraagent.Cancels.causeOf (ended.cancelsOf cfg) key = some Contraagent.CancelCause.redone →
-        ∀ (env : Contraagent.PipelineEnv) (appending : Option Contraagent.TaskResult) (taken : Bool),
-          (Contraagent.PipelineState.resume cfg env ended appending taken).cancelOf cfg key = none ∧
-            (Contraagent.PipelineState.resume cfg env ended appending taken).cancelReplays cfg key = false
 @Contraagent.PipelineState.Promises.stopped_no_cancel : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s → s.stopping = true → s.cancels = s.cancelsAtStop
@@ -930,7 +903,7 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
 @Contraagent.ObservedRun.cancelReason : {cfg : Contraagent.PipelineConfig} →
   Contraagent.ObservedRun cfg → Contraagent.Key → Option String
 @Contraagent.ObservedRun.cancelled : {cfg : Contraagent.PipelineConfig} →
-  Contraagent.ObservedRun cfg → Contraagent.Key → String → Contraagent.CancelCause → Prop
+  Contraagent.ObservedRun cfg → Contraagent.Key → String → Prop
 @Contraagent.ObservedRun.cancelledAtStart : {cfg : Contraagent.PipelineConfig} →
   Contraagent.ObservedRun cfg → Contraagent.Key → String → Prop
 @Contraagent.ObservedRun.crashed : {cfg : Contraagent.PipelineConfig} → Contraagent.ObservedRun cfg → Prop
@@ -980,16 +953,18 @@ Contraagent.RunStep.runStart : List Contraagent.RunStep → Option Contraagent.T
       run.cancelledAtStart key reason →
         run.cancelReason key = some reason ∧
           ¬run.started key ∧ ∀ (r : Contraagent.FlowResult), run.gets key r → r.reason = some reason
-@Contraagent.ObservedRun.cancel_flow_kept : ∀ {cfg : Contraagent.PipelineConfig}
+@Contraagent.ObservedRun.cancel_kept : ∀ {cfg : Contraagent.PipelineConfig} {run later : Contraagent.ObservedRun cfg},
+  run.Later later →
+    ∀ {key : Contraagent.Key} {reason : String},
+      Contraagent.RunStep.cancel key reason true true ∈ run.steps →
+        ∃ held,
+          run.cancelled key held ∧ later.cancelled key held ∧ (later.done ≠ run.done → later.cancelledAtStart key held)
+@Contraagent.ObservedRun.cancel_lifted : ∀ {cfg : Contraagent.PipelineConfig}
   {run earlier : Contraagent.ObservedRun cfg},
   run.follows earlier →
     ∀ {key : Contraagent.Key} {reason : String},
-      earlier.cancelled key reason Contraagent.CancelCause.flow → run.cancelledAtStart key reason
-@Contraagent.ObservedRun.cancel_flow_held : ∀ {cfg : Contraagent.PipelineConfig}
-  {run later : Contraagent.ObservedRun cfg},
-  run.Later later →
-    ∀ {key : Contraagent.Key} {reason : String},
-      run.cancelled key reason Contraagent.CancelCause.flow → later.cancelled key reason Contraagent.CancelCause.flow
+      Contraagent.RunStep.cancel key reason true false ∈ earlier.current →
+        ∀ (held : String), ¬run.cancelledAtStart key held
 @Contraagent.ObservedRun.result_once : ∀ {cfg : Contraagent.PipelineConfig} {run later : Contraagent.ObservedRun cfg},
   run.Within later →
     later.Apart → ∀ {key : Contraagent.Key} {r r' : Contraagent.FlowResult}, run.gets key r → later.gets key r' → r' = r

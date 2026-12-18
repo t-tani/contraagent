@@ -58,7 +58,7 @@ theorem endCall_waiting (s : FlowDriverState) (call : FlowCallPath) (state : Flo
           running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
           arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :=
         ⟨rfl, rfl, rfl, rfl, rfl⟩
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_waiting _ _)
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
 

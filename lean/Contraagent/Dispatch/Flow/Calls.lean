@@ -400,7 +400,7 @@ theorem endCall_cases (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
     · exact Or.inl ⟨by simp only [over, ↓reduceIte], Or.inr ⟨found, eq, by simpa using over⟩⟩
     · refine Or.inr ⟨found, eq, by simpa using over, ?_⟩
       simp only [over, Bool.false_eq_true, ↓reduceIte]
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]
         have same := cancelEach_same
           { (s.setCall call fun c => { c with state := state }) with
