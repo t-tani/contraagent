@@ -147,7 +147,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def test_omp_s_catalogue_lists_each_model_s_window():
     """`omp models --json`, as omp 18.9.1 prints it."""
     models = omp_models((FIXTURES / "omp" / "18.9.1" / "models.json").read_text())
-    assert models == {"anthropic/claude-haiku-5-5": 100_000, "anthropic-wif/claude-haiku-5-5": 1_000_000, "opencode-go/omen-alpha": None}
+    assert models == {"anthropic/claude-haiku-5-5": 100_000, "anthropic-team/claude-haiku-5-5": 1_000_000, "opencode-go/omen-alpha": None}
     assert omp_models("not json") == {}
 
 

@@ -127,7 +127,7 @@ def local_providers(events: list[dict], omp: bytes) -> dict[str, str]:
     """The providers `events` name that omp does not ship (a name of this machine's own
     configuration: no string of the omp executable, `omp`), each with the name that stands for
     it in a recording: the longest provider omp ships that its name starts with (`anthropic`
-    for `anthropic-wif`), else `custom`."""
+    for `anthropic-team`), else `custom`."""
     names: set[str] = set()
 
     def walk(value) -> None:
