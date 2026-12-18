@@ -209,20 +209,18 @@ def skipped_asks(last: Mapping[str, Mapping[str, Any]], key: str, asks_count: Em
 def finished_before(row: dict[str, Any] | None, task: Task, fingerprint: str | None = None) -> bool:
     """Whether `row`, its key's last journal row, shows `task` finished: ok and not
     `partial`, with the task's fingerprint (`fingerprint`, when given, in its place). What a
-    resume skips; never a task that reruns on resume (`Task.rerun_on_resume`)."""
-    if task.rerun_on_resume or row is None or row.get("stop") == STOP_PARTIAL:
+    resume skips; never a task whose `on_resume` is `run_again` (`Task.on_resume`)."""
+    if task.on_resume == "run_again" or row is None or row.get("stop") == STOP_PARTIAL:
         return False
     return bool(row.get("ok")) and row.get("fingerprint", "") == (task.fingerprint if fingerprint is None else fingerprint)
 
 
-def carries(carry: bool, task: Task, began_with: str | None) -> bool:
+def carries(task: Task, began_with: str | None) -> bool:
     """Whether `task`, which starts and begins a life of its emitted rows, carries the current life
-    of its emitted rows log into the new one (`carries`): its kind carries (`carry`: a kind that
-    emits rows does by default; not one declared `carry_emitted=False`, nor one with `changes` or
-    `rerun_on_resume`), the task does not rerun on resume, and the current life of the log began
-    with the fingerprint the task starts with (`began_with`, `EmittedLog.began_with`). How that
-    life ended, and what it was handed, do not count."""
-    return carry and not task.rerun_on_resume and began_with == task.fingerprint
+    of its emitted rows log into the new one (`carries`): its `on_resume` is `keep`, and the current
+    life of the log began with the fingerprint the task starts with (`began_with`,
+    `EmittedLog.began_with`). How that life ended, and what it was handed, do not count."""
+    return task.on_resume == "keep" and began_with == task.fingerprint
 
 
 def _left_by(rows: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], set[str]]:
@@ -333,7 +331,7 @@ def resume_skip(
                 why = UNREAD
             elif uncounted:
                 why = EMITTED_CUT
-            elif refill and not task.rerun_on_resume and row.get("stop") != STOP_PARTIAL:
+            elif refill and task.on_resume != "run_again" and row.get("stop") != STOP_PARTIAL:
                 why = REFILL
             else:
                 why = rerun_reason(row, judged, skipped)
@@ -347,7 +345,7 @@ def resume_skip(
 
 def rerun_reason(row: Mapping[str, Any], task: Task, skipped: Iterable[str] | None = None) -> str:
     """Why a resume runs `task` again although its last journal row, `row`, is ok: it is
-    declared `rerun_on_resume`; its last result was `partial`; its outside state changed;
+    declared `on_resume="run_again"`; its last result was `partial`; its outside state changed;
     or other parts of its fingerprint did, each named (from the row's `fingerprint_parts`).
 
     A divergence: its params changed although every task it was given from
@@ -355,8 +353,8 @@ def rerun_reason(row: Mapping[str, Any], task: Task, skipped: Iterable[str] | No
     this resume skipped, and its input files did not: a file on disk with other content is
     no divergence. The flow gave other params for the same outputs: its code takes
     another path on a clock, randomness or outside state, or the code itself changed."""
-    if task.rerun_on_resume:
-        return "its kind is declared rerun_on_resume"
+    if task.on_resume == "run_again":
+        return "its kind is declared on_resume=run_again"
     if row.get("stop") == STOP_PARTIAL:
         return "its last result was partial"
     if task.outside and row.get("outside") and task.outside != row["outside"] and _changed(row, task) in ([], ["outside"]):
@@ -578,10 +576,10 @@ class Run:
         # Of each task whose life of emitted rows began in this invocation as a carry of the life
         # before it (`_begin_life`), what it carried: the life it came from and how many rows.
         self._carried: dict[str, emitted.Carried] = {}
-        # Whether the kind of a task carries its emitted rows, and the kind's cap of them
-        # (`max_emitted`), as the task begins its life (`_begin_life`): set by whoever builds the
-        # tasks; None, as for a kind that does not carry.
-        self._carry_of: Callable[[Task], tuple[bool, int | None]] | None = None
+        # The cap of the rows of a task's kind (`max_emitted`; None: no cap), which a carry copies
+        # under as the task begins its life (`_begin_life`): set by whoever builds the tasks; None,
+        # no cap for any kind.
+        self._max_emitted_of: Callable[[Task], int | None] | None = None
         # The number of each running task's latest start in this invocation, or of the continue
         # of its attempt once its answer came, from 0, in the order the queue reported them:
         # the order of the tasks that run (`_close_cut_cancels`).
@@ -1679,8 +1677,8 @@ class Run:
         """The task starts, and no life of its emitted rows began in this invocation: when its
         kind emits rows (`Journal.emits`), a new life of them begins, with the fingerprint the
         task starts with, into which its sessions emit; `_lives` holds its number. It begins as a
-        carry of the log's current life (`runs.emitted.carry`) when `carries` holds, its kind's
-        word and cap given by `_carry_of`: the rows of that life are copied into the new one
+        carry of the log's current life (`runs.emitted.carry`) when `carries` holds, under its
+        kind's cap (`_max_emitted_of`): the rows of that life are copied into the new one
         first, which its sessions are told and the poll gives the flow from 0, and `_carried`
         notes what it carried; else it is a plain begin (`runs.emitted.begin`). A life that
         cannot begin is said and counted (`_record_failed`), and the task does not start
@@ -1691,9 +1689,9 @@ class Run:
         if self.journal.emits is None or not self.journal.emits(task):
             return
         log = emitted.EmittedLog(emitted.path_of(self.dir, task.key))
-        carry, cap = self._carry_of(task) if self._carry_of is not None else (False, None)
+        cap = self._max_emitted_of(task) if self._max_emitted_of is not None else None
         try:
-            if carries(carry, task, log.began_with()):
+            if carries(task, log.began_with()):
                 carried = log.carry(task.fingerprint, max_emitted=cap)
                 self._lives[task.key], self._carried[task.key] = carried.life, carried
                 if carried.copied:

@@ -426,7 +426,7 @@ def test_an_answer_with_no_value_that_cannot_be_written_leaves_the_question_to_t
 def test_an_answer_of_an_earlier_life_is_not_handed_to_a_later_question_of_the_same_number(tmp_path, monkeypatch):
     # The run cannot close the task's notices log (as the task ends, nor as the resume opens), so
     # the log's current life goes on into the resume, with the first invocation's answer in it.
-    # The kind runs again on every resume (`rerun_on_resume`): a resume skips a finished task
+    # The kind runs again on every resume (`on_resume="run_again"`): a resume skips a finished task
     # whatever it was answered.
     again_asking = agent_task(
         "asking",
@@ -434,7 +434,7 @@ def test_an_answer_of_an_earlier_life_is_not_handed_to_a_later_question_of_the_s
         output=Review,
         asks=Question,
         answers=Answer,
-        rerun_on_resume=True,
+        on_resume="run_again",
         table={"max_turns": 5, "timeout_s": 8},
     )
     real = notices._append

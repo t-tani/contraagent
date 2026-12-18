@@ -394,21 +394,21 @@ def _keywords(fn: object, *, leave: tuple[str, ...] = ()) -> dict[str, object]:
 
 def test_agent_task_takes_the_declaration_and_one_task_table():
     """`agent_task` takes what the task does, and the kind's task table as one mapping
-    (`table=`, a `TaskTable`), whose keys are those of a `[tasks.<kind>]` table but the ones
-    that are an argument of `agent_task` itself: no key of a task table is a parameter."""
+    (`table=`, a `TaskTable`), whose keys are those of a `[tasks.<kind>]` table: no key of a
+    task table is a parameter."""
     from contraagent import agent_task
     from contraagent._internal.routing.config import TASK_KEYS
     from contraagent.config import TaskTable
 
     declaration = {
         "kind", "output", "params", "plugin", "skills_from", "role", "instructions", "validators", "output_name", "output_from",
-        "unwrap", "requires", "claims", "changes", "tools", "rerun_on_resume", "preserve", "output_of", "implementations", "outside_state",
-        "emits", "asks", "answers", "partial_on", "keep_failed_changes", "carry_emitted", "table",
+        "unwrap", "requires", "claims", "changes", "tools", "on_resume", "preserve", "output_of", "implementations", "outside_state",
+        "emits", "asks", "answers", "partial_on", "keep_failed_changes", "table",
     }  # fmt: skip
     keywords = _keywords(agent_task)
     assert set(keywords) == declaration
-    assert set(TaskTable.__optional_keys__) == set(TASK_KEYS) - set(keywords)
-    assert set(TASK_KEYS) & set(keywords) == {"carry_emitted"}
+    assert set(TaskTable.__optional_keys__) == set(TASK_KEYS)
+    assert not set(TASK_KEYS) & set(keywords)
     for overload in typing.get_overloads(agent_task):
         assert set(_keywords(overload)) == set(keywords)
 

@@ -6,12 +6,13 @@ A scenario is the rows of a journal, the in-flight markers the run left, those o
 that do not read (the keys they are named for), the tasks a resume is asked about, in
 order, the keys whose output no longer reads, and the emitted rows logs of some keys, each as
 the changes that made it (`begin`, `begin:<fingerprint>`, `carry:<fingerprint>`, `emit`,
-`finish`), and at times the keys whose kind carries its emitted rows (`carryEmitted`);
+`finish`), and at times whether to ask what a task carries (`carries`); each task says what a
+resume does with it (`onResume`);
 `lean/Conformance/Run.lean` has its fields. A row may say that flow code sent its task notices (`notified`), which no resume
 reads, and name a life of its task's emitted rows (`emittedLife`); a row without them is one of
 an earlier release.
 `play` plays one on `resume_skip` and returns whether each task is skipped and why each task
-that an earlier attempt finished runs again, and, with `carryEmitted`, of each task it does not
+that an earlier attempt finished runs again, and, with `carries`, of each task it does not
 skip, whether the life the task begins as it starts carries the current life of its log
 (`carries`) and how many rows that life then holds (`lake exe contraagent-lean resume`).
 `tests/lean/resume_scenarios.jsonl` holds scenarios (`scenarios`) with what the specification
@@ -110,7 +111,7 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
                 fingerprint=t["fingerprint"],
                 fingerprint_parts=dict(t["fingerprintParts"]),
                 outside=t["outside"],
-                rerun_on_resume=t["rerunOnResume"],
+                on_resume=t["onResume"],
                 fingerprint_at_start=t["fingerprintAtStart"],
                 origin=Origin(given_from=tuple(t["givenFrom"]), created_from=tuple(t["createdFrom"])) if t["hasOrigin"] else None,
             )
@@ -118,15 +119,12 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         ]
         skips = [skip(task) for task in tasks]
         out: dict[str, Any] = {"skips": skips, "reruns": [list(item) for item in sorted(reruns.items())]}
-        if "carryEmitted" in scenario:
-            keys = set(scenario["carryEmitted"])
-            out["carries"] = [
-                None if skipped else _begins(Path(folder), task, task.key in keys) for task, skipped in zip(tasks, skips, strict=True)
-            ]
+        if scenario.get("carries"):
+            out["carries"] = [None if skipped else _begins(Path(folder), task) for task, skipped in zip(tasks, skips, strict=True)]
     return out
 
 
-def _begins(folder: Path, task: Task, carry: bool) -> list[Any]:
+def _begins(folder: Path, task: Task) -> list[Any]:
     """What the run does as `task` starts and begins a life of its emitted rows (`Run._begin_life`),
     on a copy of its key's log: whether it carries the log's current life (`carries`), and how many
     rows the life it begins holds."""
@@ -137,7 +135,7 @@ def _begins(folder: Path, task: Task, carry: bool) -> list[Any]:
     if source.exists():
         shutil.copyfile(source, copy)
     log = emitted.EmittedLog(copy)
-    carried = carries(carry, task, log.began_with())
+    carried = carries(task, log.began_with())
     life = log.carry(task.fingerprint, max_emitted=None).life if carried else log.begin(task.fingerprint)
     return [carried, len(log.rows_of(life))]
 
@@ -235,7 +233,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 "fingerprint": fingerprint_of(kind, unit, key, parts),
                 "fingerprintParts": sorted(parts.items()) if rng.random() < 0.93 else [],
                 "outside": outside,
-                "rerunOnResume": rng.random() < 0.08,
+                "onResume": rng.choices(["keep", "start_over", "run_again"], weights=[70, 22, 8])[0],
                 "fingerprintAtStart": fills or bool(outside) or rng.random() < 0.1,
                 "hasOrigin": (flowed := rng.random() < 0.8),
                 "givenFrom": [k for k in keys if flowed and rng.random() < 0.3],
@@ -269,7 +267,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "emitted": [[key, changes] for key, changes in logs.items()],
     }
     if rng.random() < 0.6:
-        out["carryEmitted"] = [k for k in keys if rng.random() < 0.7]
+        out["carries"] = True
     return out
 
 

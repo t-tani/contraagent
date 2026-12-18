@@ -896,7 +896,7 @@ def test_a_cancel_that_a_result_a_resume_redoes_led_to_is_of_the_cause_redone(st
 
 def test_a_cancel_that_an_ok_result_led_to_is_flow_code_s_unless_the_task_runs_again_on_each_resume():
     """An ok result a resume skips, and keeps: a cancel flow code chose on it is `flow`. A task
-    declared `rerun_on_resume` runs again on each resume, so a cancel its ok result led to is
+    declared `on_resume="run_again"` runs again on each resume, so a cancel its ok result led to is
     `redone`."""
 
     def chooses(rerun: bool):
@@ -907,7 +907,7 @@ def test_a_cancel_that_an_ok_result_led_to_is_flow_code_s_unless_the_task_runs_a
                 await driver.wait(wanted)
 
             other = asyncio.create_task(waits_wanted())
-            await driver.wait(Task("step", key="done", rerun_on_resume=rerun))
+            await driver.wait(Task("step", key="done", on_resume="run_again" if rerun else "keep"))
             other.cancel()  # flow code closes the flow call that waits, after an ok result
 
         return flow

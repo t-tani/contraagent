@@ -256,6 +256,7 @@ a declaration by its full name:
 Contraagent
 Contraagent.PipelineConfig
 Contraagent.PipelineEnv
+Contraagent.OnResume
 Contraagent.PipelineState
 Contraagent.PipelineState.initial
 Contraagent.PipelineState.Reachable
@@ -316,6 +317,9 @@ Contraagent.PipelineState.Promises.resume_same_attempt
 Contraagent.PipelineState.Promises.resume_takes_refused
 Contraagent.PipelineState.Promises.rows_on_disk
 Contraagent.PipelineState.Promises.rows_numbered
+Contraagent.PipelineState.Promises.keep_goes_on
+Contraagent.PipelineState.Promises.not_keep_starts_over
+Contraagent.PipelineState.Promises.run_again_not_skipped
 Contraagent.PipelineState.Promises.rows_carried
 Contraagent.PipelineState.Promises.carried_reread
 Contraagent.PipelineState.Promises.spend_recorded

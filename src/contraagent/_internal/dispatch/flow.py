@@ -110,7 +110,7 @@ Rules:
 * The cause of an `unawaited` cancel (`runs.cancels.CAUSES`) is `redone` when a result that a
   resume redoes led to it: such a result reached a flow call that created the task or waited for
   it (`received`, its causal past; `_redone_led`). A resume redoes a deferred, failed or partial
-  result, the result of a task declared `rerun_on_resume` and a cancel of cause `redone`
+  result, the result of a task declared `on_resume="run_again"` and a cancel of cause `redone`
   (`_redone`), as when a time box deferred a task or a task failed, flow code got the exception,
   and an `asyncio.TaskGroup` closed the other flow calls of the group. Such a cancel holds in its
   invocation only, and a resume runs the task again. Else it is `flow`, flow code's choice, which
@@ -2345,7 +2345,7 @@ class FlowDriver:
         again, so that the result may differ: a cancel of cause `redone`; not another cancel in
         force (`FlowRun.cancel_of`), which a resume keeps, whatever the attempt ended with; else a
         result that is not ok (deferred, failed), a partial one, or one of a task declared
-        `rerun_on_resume`. An ok result a resume skips, and keeps."""
+        `on_resume="run_again"`. An ok result a resume skips, and keeps."""
         result = self.done.get(key)
         if result is None:
             return False
@@ -2353,7 +2353,7 @@ class FlowDriver:
             return True
         if self._run.cancel_of(key) is not None:
             return False
-        return not result.ok or result.stop == STOP_PARTIAL or result.task.rerun_on_resume
+        return not result.ok or result.stop == STOP_PARTIAL or result.task.on_resume == "run_again"
 
     def _cancel_recorded(self, key: str) -> None:
         """Cancel on the queue the task of `key`, which the driver just queued, when the run

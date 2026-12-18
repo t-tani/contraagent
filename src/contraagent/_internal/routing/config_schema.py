@@ -3,7 +3,7 @@
 
 `PipelineConfig` reads the file itself, with messages that name the table and the key;
 these models state the same tables and keys (`TABLES`, `DEFAULTS_KEYS`,
-`TASK_ROUTING_KEYS`, `TASK_TABLE_KEYS`, `TASK_ATTEMPT_KEYS`, `NOTICE_KEYS`, the credential types), so an editor or a CI step
+`TASK_ROUTING_KEYS`, `TASK_TABLE_KEYS`, `NOTICE_KEYS`, the credential types), so an editor or a CI step
 can check a file with no contraagent installed.
 """
 
@@ -197,11 +197,6 @@ class _TaskRouting(_Routing):
     safety_stop_failover: list[Literal["response", "tool"]] | None = Field(
         None,
         description="the parts of a launch whose safety stop moves a launch that ended well to the next hop of the chain",
-    )
-    carry_emitted: StrictBool | None = Field(
-        None,
-        description="go on from the rows a task emitted in a life the run's end cut, as it starts again with the same "
-        "fingerprint (default true; never for a kind with `changes` or `rerun_on_resume`)",
     )
 
 

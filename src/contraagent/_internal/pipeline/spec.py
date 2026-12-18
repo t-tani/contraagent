@@ -45,7 +45,7 @@ from contraagent._internal.contracts.rows import is_rows, rows_file, rows_model
 from contraagent._internal.contracts.validators import Validator, validator_name
 from contraagent._internal.dispatch.code import flow_code
 from contraagent._internal.dispatch.python_task import InvalidInput, checked_retries
-from contraagent._internal.dispatch.task import GLOB_CHARACTERS, Partial
+from contraagent._internal.dispatch.task import GLOB_CHARACTERS, OnResume, Partial
 from contraagent._internal.dispatch.templates import PARAM_FIELD
 from contraagent._internal.errors import did_you_mean
 from contraagent._internal.pipeline.graph import Pending, current_graph
@@ -172,8 +172,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     role: str | None
     instructions: str | None
     #: Its kind's settings as declared (`RoutingPlan.build(declared=)`): its task table
-    #: (`agent_task(table=)`), and its `partial_on`, `keep_failed_changes` and `carry_emitted`
-    #: when given.
+    #: (`agent_task(table=)`), and its `partial_on` and `keep_failed_changes` when given.
     config: dict[str, Any]
     validators: tuple[Validator, ...]
     output_name: str
@@ -188,8 +187,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     unwrap: bool = False
     #: The agent's tools: None, those its role and settings allow; `()`, none (a light launch).
     tools: tuple[str, ...] | None = None
-    #: A resume runs its tasks again even when an earlier attempt finished them.
-    rerun_on_resume: bool = False
+    #: What a resume does with its tasks (`agent_task(on_resume=)`).
+    on_resume: OnResume = "keep"
     #: JSON pointers to the parts of the output file a launch must keep (`agent_task(preserve=)`).
     preserve: tuple[str, ...] = ()
     #: The task declaration whose output file this kind writes (`agent_task(output_of=)`).
@@ -287,7 +286,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     def differences(self, other: AgentTask[Any, Any]) -> list[str]:
         """What `other`, a declaration of the same kind, declares otherwise: the parts of the
         digest, the plugin, `skills_from`, `config`, `requires`, `claims`, `output_name`,
-        `rerun_on_resume` and `base_kind`. None:
+        `on_resume` and `base_kind`. None:
         one kind, declared twice the same way."""
         if other is self:
             return []
@@ -299,7 +298,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             parts.append("skills_from")
         return parts + [
             name
-            for name in ("config", "requires", "claims", "output_name", "rerun_on_resume", "base_kind")
+            for name in ("config", "requires", "claims", "output_name", "on_resume", "base_kind")
             if getattr(self, name) != getattr(other, name)
         ]
 
@@ -486,14 +485,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, OutT]: ...
 
@@ -519,14 +517,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, str]: ...
 
@@ -552,14 +549,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> Implementations[ParamsT, OutT]: ...
 
@@ -585,14 +581,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> Implementations[ParamsT, str]: ...
 
@@ -617,14 +612,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path] | None = None,
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal["timeout", "stalled"]] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> AgentTask[Any, Any] | Implementations[Any, Any]:
     """Declare an agent task.
@@ -731,10 +725,17 @@ def agent_task(
     created so far that writes that file, of any kind, so two never write it at once; one
     created later is not waited for. `output` is the schema of the whole file after this
     task, JSON or text as the other kind's; `output_name` is not taken with it.
-    `rerun_on_resume`: a resume (`Pipeline.run(resume=True)`) runs its tasks again even when
-    an earlier attempt of the run finished them, for a final step that reports or publishes
-    the state of the work. A task that takes the output of a task that ran again already
-    runs again, through its fingerprint.
+    `on_resume`: what a resume (`Pipeline.run(resume=True)`) does with its tasks. `"keep"`
+    (default): a task that an earlier attempt of the run finished is skipped, and a task that the
+    run's end cut goes on from the rows it emitted (`emits`) when it starts again with the same
+    fingerprint: its new life begins with copies of them, under `max_emitted`, which its sessions
+    are told and the flow is given again. A kind with `changes` starts such a task over, as its
+    rows may rest on files the cut attempt left. `"start_over"`: a finished task is skipped as
+    with `"keep"`, and a cut task starts over, so the flow gets none of the rows of the cut life:
+    for a kind whose later rows correct or rank its earlier ones. It takes `emits`. `"run_again"`:
+    a resume runs its tasks again even when an earlier attempt finished them, for a final step
+    that reports or publishes the state of the work. A task that takes the output of a task that
+    ran again already runs again, through its fingerprint.
     `outside_state`: a function of the task's unit and params (`OutsideState`) that returns
     what its work depends on beside its params and inputs, as a JSON value: a digest of a file
     its instructions or role tell the agent to read, a version of a state another process
@@ -759,12 +760,6 @@ def agent_task(
     `keep_failed_changes`: leave the files a failed attempt created under `changes` in place,
     as the evidence of why it failed, instead of removing them; its journal row lists them
     as `changes.kept`. The next attempt, and a resume, start from the tree with them in it.
-    `carry_emitted`: whether a task of a kind with `emits` that a run's end cut goes on, as a
-    resume starts it again with the same fingerprint, from the rows it emitted before the cut:
-    its new life begins with copies of them, under `max_emitted`, which its sessions are told
-    and the flow is given again (default: it does). `carry_emitted=False` makes such a task
-    start over, and the flow gets none of the rows of the cut life. A kind with `changes` or
-    `rerun_on_resume` never carries, and refuses `carry_emitted=True`.
     `table`: the kind's defaults for its task table (`TaskTable`): its routing, its budgets and
     its caps, under the keys of a `[tasks.<kind>]` table of the config file, which outranks it
     key by key (`{"max_turns": 3, "timeout_s": 300, "max_corrections": 1}`). Without it, or
@@ -800,13 +795,12 @@ def agent_task(
                         claims=claims,
                         changes=changes,
                         tools=tools,
-                        rerun_on_resume=rerun_on_resume,
+                        on_resume=on_resume,
                         preserve=preserve,
                         output_of=output_of,
                         outside_state=outside_state,
                         partial_on=partial_on,
                         keep_failed_changes=keep_failed_changes,
-                        carry_emitted=carry_emitted,
                         table=table,
                     ),
                     base_kind=kind,
@@ -863,16 +857,14 @@ def agent_task(
         raise TypeError(f"agent_task({kind!r}): changes holds only patterns that leave paths out (`!`); give one that covers paths")
     if keep_failed_changes and not changes:
         raise TypeError(f"agent_task({kind!r}): keep_failed_changes keeps the files under changes=; give the patterns, or drop it")
-    _check_carry(f"agent_task({kind!r})", carry_emitted, emits, changes=bool(changes), rerun_on_resume=rerun_on_resume)
+    _check_on_resume(f"agent_task({kind!r})", on_resume, emits)
     # Its settings as declared: the table, then what only the declaration gives.
     if stops:
         settings["partial_on"] = list(stops)
     if keep_failed_changes:
         settings["keep_failed_changes"] = True
-    if carry_emitted is not None:
-        settings["carry_emitted"] = carry_emitted
     checked_claims = _checked_claims(f"agent_task({kind!r})", claims, _model_fields(params))
-    _check_outside_state(f"agent_task({kind!r})", outside_state, rerun_on_resume)
+    _check_outside_state(f"agent_task({kind!r})", outside_state, on_resume)
     loaded = Plugin.load(_relative_to(base, plugin)) if plugin is not None else None
     shared = tuple(Plugin.load(_relative_to(base, p)) for p in ([skills_from] if isinstance(skills_from, (str, Path)) else skills_from))
     for p in shared:
@@ -903,7 +895,7 @@ def agent_task(
         output_from=output_from,
         unwrap=bool(unwrap),
         tools=checked_tools,
-        rerun_on_resume=bool(rerun_on_resume),
+        on_resume=on_resume,
         preserve=checked_preserve,
         output_of=output_of,
         outside_state=outside_state,
@@ -930,22 +922,16 @@ def _check_emits(where: str, emits: Any, tools: tuple[str, ...] | None, max_emit
         )
 
 
-def _check_carry(where: str, carry_emitted: Any, emits: Any, *, changes: bool, rerun_on_resume: bool) -> None:
-    """`carry_emitted`: None, True or False; only with `emits`; True neither with `changes`, whose
-    files a cut attempt left as they were, nor with `rerun_on_resume`, which starts every task over."""
-    if carry_emitted is None:
-        return
-    if not isinstance(carry_emitted, bool):
-        raise TypeError(f"{where}: carry_emitted must be True or False, not {carry_emitted!r}")
-    if emits is None:
-        raise TypeError(f"{where}: carry_emitted carries the rows a task emits: give emits=, the model of a row, or drop carry_emitted")
-    if carry_emitted and changes:
+def _check_on_resume(where: str, on_resume: Any, emits: Any) -> None:
+    """`on_resume`: one of `OnResume`; `start_over` only with `emits`, as it drops the rows a cut
+    task emitted, and a task that emits none starts over anyway."""
+    if on_resume not in typing.get_args(OnResume):
+        raise TypeError(f'{where}: on_resume must be "keep", "start_over" or "run_again", not {on_resume!r}')
+    if on_resume == "start_over" and emits is None:
         raise TypeError(
-            f"{where}: carry_emitted=True with changes=: a task that changes files starts over on a resume, for the rows "
-            "it emitted may rest on files its cut attempt left; drop carry_emitted"
+            f'{where}: on_resume="start_over" drops the rows a cut task emitted, and the kind emits none (emits=), so a '
+            'resume starts a cut task over anyway; drop on_resume, or give on_resume="run_again" to run a finished task again'
         )
-    if carry_emitted and rerun_on_resume:
-        raise TypeError(f"{where}: carry_emitted=True with rerun_on_resume=True: a resume runs such a task over; drop one of them")
 
 
 def _check_asks(where: str, asks: Any, answers: Any, tools: tuple[str, ...] | None, max_asks: int | None) -> None:
@@ -1041,7 +1027,7 @@ def _checked_table(kind: str, table: Any) -> dict[str, Any]:
         if key not in _TABLE_KEYS:
             hint = (
                 f"; give it as agent_task({kind!r}, {key}=...)"
-                if key in ("partial_on", "keep_failed_changes", "carry_emitted")
+                if key in ("partial_on", "keep_failed_changes")
                 else did_you_mean(str(key), _TABLE_KEYS)
             )
             raise TypeError(f"{where}: table takes the keys of a [tasks.<kind>] table, and {key!r} is not one{hint}")
@@ -1198,8 +1184,8 @@ class PythonTask[**P, Out]:
     output_schema: type[BaseModel] | None
     validators: tuple[Validator, ...]
     claims: tuple[str, ...] = ()
-    #: A resume runs its tasks again even when an earlier attempt finished them.
-    rerun_on_resume: bool = False
+    #: What a resume does with its tasks (`python_task(on_resume=)`).
+    on_resume: OnResume = "keep"
     #: Fresh attempts after the first, each after an exception of `retry_on`.
     retries: int = 0
     #: The exception classes that give an attempt a fresh one; any other fails the task.
@@ -1210,9 +1196,6 @@ class PythonTask[**P, Out]:
     outside_state: OutsideState | None = None
     #: The model of the rows its function emits while it runs (`python_task(emits=)`); None: it emits none.
     emits: type[BaseModel] | None = None
-    #: Whether a task of it that a run's end cut goes on, on a resume, from the rows it emitted
-    #: (`python_task(carry_emitted=)`): by default; never with `rerun_on_resume`.
-    carry_emitted: bool = True
     #: What checks and converts its arguments against the function's annotations.
     _param_types: _ParamTypes = dataclasses.field(init=False, repr=False)
     #: Its call options (`options`); none for a declaration.
@@ -1344,10 +1327,10 @@ class PythonTask[**P, Out]:
             body["retry_on"] = [_class_name(c) for c in self.retry_on]
         if self.outside_state is not None:
             body["outside_state"] = _function_name(self.outside_state)
+        if self.on_resume != "keep":
+            body["on_resume"] = self.on_resume
         if self.emits is not None:
             body["emits"] = _type_name(self.emits)
-            if not self.carry_emitted:
-                body["carry_emitted"] = False
         try:
             try:  # annotations as written (`str`, not `'str'` under `from __future__ import annotations`)
                 sig = inspect.signature(fn, eval_str=True)
@@ -1507,13 +1490,12 @@ def python_task(
     kind: str | None = None,
     validators: Sequence[Validator] = (),
     claims: Sequence[str] = (),
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     retries: int = 0,
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
     emits: type[BaseModel] | None = None,
-    carry_emitted: bool | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]: ...
 
 
@@ -1524,13 +1506,12 @@ def python_task(
     kind: str | None = None,
     validators: Sequence[Validator] = (),
     claims: Sequence[str] = (),
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     retries: int = 0,
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
     emits: Any = None,  # a pydantic model, checked here
-    carry_emitted: bool | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]:
     """Turn a function into a Python task of kind `kind` (default: the function's
     name; no `*`, `?` or `[`, as for `agent_task`). A task call calls it as the function is
@@ -1545,8 +1526,9 @@ def python_task(
     only part of its work returns `Partial(value, reason=)` (annotated `-> Out | Partial[Out]`):
     `value` is its output as usual, the task finishes ok with stop `partial`, and a resume
     runs it again. `claims` (templates), as for
-    `agent_task`: the names each of its tasks holds while it runs. `rerun_on_resume`, as for
-    `agent_task`: a resume runs its tasks again (a step that publishes the work's state).
+    `agent_task`: the names each of its tasks holds while it runs. `on_resume`, as for
+    `agent_task`: what a resume does with its tasks (`"run_again"`, for a step that publishes the
+    work's state).
     `output_name`, as for `agent_task`: the output file's path relative to `<run>/out/`
     (default `{kind}/{unit}.json`). `outside_state`, as for `agent_task`: a function that
     returns the state the function reads beside its arguments (a digest of a state file the
@@ -1564,10 +1546,9 @@ def python_task(
     `emits`: a pydantic model, that of a row the function emits while it runs, before it
     returns, so the flow has each row as soon as it is emitted (`Pending.emitted()`): the
     function calls `contraagent.emit(row)` for each one, which checks it against the model. A
-    row is final once emitted. `carry_emitted`, as for `agent_task`: whether a task
-    that a run's end cut goes on, on a resume, from the rows it emitted before the cut, which
-    `contraagent.emitted()` then gives its function (default: it does; never with
-    `rerun_on_resume`). The model's schema is part of the kind's digest. A
+    row is final once emitted. A task that a run's end cut goes on, on a resume, from the rows
+    it emitted before the cut, which `contraagent.emitted()` then gives its function, unless its
+    `on_resume` is `"start_over"` or `"run_again"`. The model's schema is part of the kind's digest. A
     Python task reads the notices sent to it with `contraagent.notices()`, whether or not it
     emits rows: a task that turns each notice into a row is how input from outside the run
     reaches the flow (`contraagent docs tasks`).
@@ -1587,9 +1568,9 @@ def python_task(
         signature = _checked_signature(owner, f)
         checked = _checked_claims(owner, claims, set(signature.parameters) - {"unit"})
         tries, on = checked_retries(owner, retries, retry_on)
-        _check_outside_state(owner, outside_state, rerun_on_resume)
+        _check_outside_state(owner, outside_state, on_resume)
         _check_emits(owner, emits, None, None)
-        _check_carry(owner, carry_emitted, emits, changes=False, rerun_on_resume=bool(rerun_on_resume))
+        _check_on_resume(owner, on_resume, emits)
         if output_name is not None:
             _check_output_name(owner, output_name)
         schema = _output_schema_of(f)
@@ -1599,13 +1580,12 @@ def python_task(
             output_schema=schema,
             validators=tuple(validators),
             claims=checked,
-            rerun_on_resume=bool(rerun_on_resume),
+            on_resume=on_resume,
             retries=tries,
             retry_on=on,
             output_name=output_name or ("{kind}/{unit}.jsonl" if is_rows(schema) else DEFAULT_OUTPUT_NAME),
             outside_state=outside_state,
             emits=emits,
-            carry_emitted=carry_emitted is not False,
         )
 
     return wrap(fn) if fn is not None else wrap
@@ -1845,16 +1825,16 @@ def _function_name(fn: Callable[..., Any]) -> str:
     return f"{getattr(fn, '__module__', '') or ''}.{name}".lstrip(".")
 
 
-def _check_outside_state(owner: str, outside_state: Any, rerun_on_resume: bool) -> None:
-    """`outside_state`: None, or a function; not beside `rerun_on_resume`, which runs every
-    task of the kind again on a resume whatever it returns."""
+def _check_outside_state(owner: str, outside_state: Any, on_resume: Any) -> None:
+    """`outside_state`: None, or a function; not beside `on_resume="run_again"`, which runs
+    every task of the kind again on a resume whatever it returns."""
     if outside_state is None:
         return
     if not callable(outside_state):
         raise TypeError(f"{owner}: outside_state must be a function of (unit, params), not {outside_state!r}")
-    if rerun_on_resume:
+    if on_resume == "run_again":
         raise TypeError(
-            f"{owner}: rerun_on_resume runs every task of it again on a resume, so outside_state changes nothing; drop one of them"
+            f'{owner}: on_resume="run_again" runs every task of it again on a resume, so outside_state changes nothing; drop one of them'
         )
 
 

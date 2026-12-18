@@ -9,13 +9,14 @@ import asyncio
 import itertools
 import threading
 import time
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Arrivals, Pipeline, PipelineConfig, Task, TaskFailed, TaskResult, agent_task, arrivals
+from contraagent import AgentTask, Arrivals, Pipeline, PipelineConfig, Task, TaskFailed, TaskResult, agent_task, arrivals
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.contracts import mcp_server
@@ -807,7 +808,7 @@ def test_a_run_that_resumes_from_another_follows_the_other_s_record(tmp_path: Pa
     assert [(r["place"], r["key"]) for r in log_rows(taken.run_dir)] == [(0, "fix-b")]  # copied, and followed
 
 
-gate = agent_task("gate", instructions="Gate.", output=Report, rerun_on_resume=True, table=BUDGET)
+gate = agent_task("gate", instructions="Gate.", output=Report, on_resume="run_again", table=BUDGET)
 
 
 async def collect() -> list[tuple[str, Any]]:
@@ -919,7 +920,7 @@ def test_a_resume_after_a_resume_from_another_run_follows_a_record_of_the_same_a
     later task fails. The resume of b skips both fixes, each the attempt the record names: it
     follows the record and writes nothing."""
     a_dir, b_dir = tmp_path / "runs" / "a", tmp_path / "runs" / "b"
-    end = agent_task("end", instructions="End.", output=Report, rerun_on_resume=True, table=BUDGET)
+    end = agent_task("end", instructions="End.", output=Report, on_resume="run_again", table=BUDGET)
 
     async def flow() -> list[str]:
         tries = [fix(way) for way in ("a", "b")]
@@ -1020,8 +1021,17 @@ def test_a_row_that_could_not_be_written_ends_the_record_there(tmp_path: Path, m
     assert [(r["place"], r["key"]) for r in log_rows(again.run_dir)][1:] == [(1, "fix-b"), (2, "fix-c")]
 
 
-async def quorum(enough: int = 2) -> list[str]:
-    surveys = [survey.options(cancel_unawaited=True)(unit) for unit in ("a", "b")]
+def quorum_of(surveyor: AgentTask[None, Report]) -> Callable[[], Coroutine[Any, Any, list[str]]]:
+    """The flow that reads the rows of two surveys of `surveyor` until two of them are verified real."""
+
+    async def quorum(enough: int = 2) -> list[str]:
+        return await _quorum(surveyor, enough)
+
+    return quorum
+
+
+async def _quorum(surveyor: AgentTask[None, Report], enough: int) -> list[str]:
+    surveys = [surveyor.options(cancel_unawaited=True)(unit) for unit in ("a", "b")]
     real: list[str] = []
     async with arrivals(*(s.emitted() for s in surveys)) as arrived:
         async for _, item in arrived:
@@ -1037,6 +1047,9 @@ async def quorum(enough: int = 2) -> list[str]:
                 if len(real) == enough:
                     break
     return real
+
+
+quorum = quorum_of(survey)
 
 
 def test_a_resume_of_a_quorum_follows_the_record_while_its_items_come_from_skipped_tasks(tmp_path: Path):
@@ -1070,13 +1083,15 @@ def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again_an
         return fails(reason="stub: the survey broke off") if breaks[0] else writes(Report(count=2))
 
     agent = StubAgent({"survey": emits_then_fails, "verify": writes(Verdict(real=True))})
-    anew = PipelineConfig({"tasks": {"survey": {"carry_emitted": False}}})
+    anew = PipelineConfig({})
+    anew_survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, on_resume="start_over", table=BUDGET)
+    surveys_anew = quorum_of(anew_survey)
     one_at_a_time = Pipeline(anew, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, max_concurrent=1)
-    first = one_at_a_time.run(quorum, run_id="r")
+    first = one_at_a_time.run(surveys_anew, run_id="r")
     assert len(first.value) == 2 and sorted(result.task.key for result in first.failed) == ["survey-a", "survey-b"]
     before = log_rows(first.run_dir)
     breaks[0] = False
-    again = Pipeline(anew, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(quorum, run_id="r", resume=True)
+    again = Pipeline(anew, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(surveys_anew, run_id="r", resume=True)
     assert again.ok and len(again.value) == 2
     after = log_rows(again.run_dir)
     assert after[: len(before)] == before and after[len(before)]["place"] == 0

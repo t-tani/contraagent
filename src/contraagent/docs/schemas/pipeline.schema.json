@@ -771,11 +771,6 @@
           "description": "the parts of a launch whose safety stop moves a launch that ended well to the next hop of the chain",
           "title": "Safety Stop Failover"
         },
-        "carry_emitted": {
-          "type": "boolean",
-          "description": "go on from the rows a task emitted in a life the run's end cut, as it starts again with the same fingerprint (default true; never for a kind with `changes` or `rerun_on_resume`)",
-          "title": "Carry Emitted"
-        },
         "max_turns": {
           "type": "integer",
           "description": "turns per launch, a turn being one response of the model (50)",

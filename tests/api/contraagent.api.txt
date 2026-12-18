@@ -22,7 +22,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]
         output_from: str = 'file',
         unwrap: bool = False,
         tools: tuple[str, ...] | None = None,
-        rerun_on_resume: bool = False,
+        on_resume: OnResume = 'keep',
         preserve: tuple[str, ...] = (),
         output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
         base_kind: str = '',
@@ -51,6 +51,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]
     instructions: str | None
     kind: str
     @property light: bool
+    on_resume: OnResume = 'keep'
     def options(
         self,
         *,
@@ -76,7 +77,6 @@ class AgentTask[ParamsT: BaseModel | None, Out]
     @property plugins: tuple[Plugin, ...]
     preserve: tuple[str, ...] = ()
     requires: tuple[str, ...] = ()
-    rerun_on_resume: bool = False
     role: str | None
     skills_from: tuple[Plugin, ...] = ()
     def system_prompt(self, instructions: str | None = None) -> str | None
@@ -480,13 +480,12 @@ class PythonTask[**P, Out]
         output_schema: type[BaseModel] | None,
         validators: tuple[Validator, ...],
         claims: tuple[str, ...] = (),
-        rerun_on_resume: bool = False,
+        on_resume: OnResume = 'keep',
         retries: int = 0,
         retry_on: tuple[type[Exception], ...] = (),
         output_name: str = DEFAULT_OUTPUT_NAME,
         outside_state: OutsideState | None = None,
         emits: type[BaseModel] | None = None,
-        carry_emitted: bool = True,
     ) -> None
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pending[Out]
     def arguments(
@@ -497,7 +496,6 @@ class PythonTask[**P, Out]
         cwd: Path | None = None,
         roots: Mapping[str, Path] | None = None,
     ) -> dict[str, Any]
-    carry_emitted: bool = True
     claims: tuple[str, ...] = ()
     def definition(self, cwd: Path | None = None) -> dict[str, Any]
     def digest(self) -> str
@@ -513,6 +511,7 @@ class PythonTask[**P, Out]
         roots: Mapping[str, Path] | None = None,
     ) -> Any
     kind: str
+    on_resume: OnResume = 'keep'
     def options(
         self,
         *,
@@ -526,7 +525,6 @@ class PythonTask[**P, Out]
     output_name: str = DEFAULT_OUTPUT_NAME
     output_schema: type[BaseModel] | None
     outside_state: OutsideState | None = None
-    rerun_on_resume: bool = False
     retries: int = 0
     retry_on: tuple[type[Exception], ...] = ()
     validators: tuple[Validator, ...]
@@ -643,7 +641,7 @@ class Task
         fn: Callable[[], object] | None = None,
         claims: tuple[str, ...] = (),
         time_boxes: tuple[TimeBox, ...] = (),
-        rerun_on_resume: bool = False,
+        on_resume: OnResume = 'keep',
         estimate_s: float | None = None,
         tail_s: float | None = None,
         priority: float = 0.0,
@@ -679,12 +677,12 @@ class Task
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     key: str = ''
     kind: str
+    on_resume: OnResume = 'keep'
     origin: Origin | None = None
     outside: str = ''
     params: dict[str, Any] = field(default_factory=dict)
     payload: Any = None
     priority: float = 0.0
-    rerun_on_resume: bool = False
     tail_s: float | None = None
     time_boxes: tuple[TimeBox, ...] = ()
     unit: str = ''
@@ -816,14 +814,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal['keep', 'start_over', 'run_again'] = 'keep',
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, OutT]
 @overload
@@ -847,14 +844,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal['keep', 'start_over', 'run_again'] = 'keep',
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, str]
 @overload
@@ -878,14 +874,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal['keep', 'start_over', 'run_again'] = 'keep',
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> Implementations[ParamsT, OutT]
 @overload
@@ -909,14 +904,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal['keep', 'start_over', 'run_again'] = 'keep',
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> Implementations[ParamsT, str]
 def agent_task(
@@ -939,14 +933,13 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal['keep', 'start_over', 'run_again'] = 'keep',
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path] | None = None,
     outside_state: OutsideState | None = None,
     partial_on: Sequence[Literal['timeout', 'stalled']] = (),
     keep_failed_changes: bool = False,
-    carry_emitted: bool | None = None,
     table: TaskTable | None = None,
 ) -> AgentTask[Any, Any] | Implementations[Any, Any]
 
@@ -986,13 +979,12 @@ def python_task(
     kind: str | None = None,
     validators: Sequence[Validator] = (),
     claims: Sequence[str] = (),
-    rerun_on_resume: bool = False,
+    on_resume: Literal['keep', 'start_over', 'run_again'] = 'keep',
     retries: int = 0,
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
     emits: type[BaseModel] | None = None,
-    carry_emitted: bool | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]
 def python_task(
     fn: Callable[..., Any] | None = None,
@@ -1001,13 +993,12 @@ def python_task(
     kind: str | None = None,
     validators: Sequence[Validator] = (),
     claims: Sequence[str] = (),
-    rerun_on_resume: bool = False,
+    on_resume: Literal['keep', 'start_over', 'run_again'] = 'keep',
     retries: int = 0,
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
     emits: Any = None,
-    carry_emitted: bool | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]
 
 def restart_service(name: str) -> str | None
@@ -1104,13 +1095,11 @@ class KindConfig
         worker: str = '',
         max_emitted: int | None = None,
         max_asks: int | None = None,
-        carry_emitted: bool = True,
         confinement: Confinement | None = None,
     ) -> None
     agent: str = 'claude'
     @classmethod
     def build(cls, defaults: dict[str, Any], overrides: dict[str, Any] | None) -> KindConfig
-    carry_emitted: bool = True
     confinement: Confinement | None = None
     context_budget: int | None = None
     context_warn_pct: int | None = None
