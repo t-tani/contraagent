@@ -42,23 +42,19 @@ class ReviseParams(BaseModel):
     critique: Critique = Field(description="the problems to fix")
 
 
-write = agent_task(
-    "write", params=WriteParams, instructions="Write a short draft on ${subject}.", output=Draft, table={"max_turns": 10, "timeout_s": 600}
-)
+write = agent_task("write", params=WriteParams, instructions="Write a short draft on ${subject}.", output=Draft)
 critique = agent_task(
     "critique",
     params=CritiqueParams,
     instructions="List the problems of params.draft and count them.",
     output=Critique,
     output_from="message",
-    table={"max_turns": 3, "timeout_s": 300},
 )
 revise = agent_task(
     "revise",
     params=ReviseParams,
     instructions="Revise params.draft to fix the problems in params.critique.",
     output=Draft,
-    table={"max_turns": 10, "timeout_s": 600},
 )
 
 
