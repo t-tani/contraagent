@@ -653,13 +653,53 @@ class RunTrace:
             self.steps.append(step)
 
     def snapshot(self, step: Step) -> None:
-        """Read what the run holds now: what it gained since the last read goes to `step`."""
+        """Read what the run holds now: what it gained since the last read goes to `step`, but the
+        notices another process sent meanwhile, each a step of its own (`_sent_apart`)."""
         now = self.holding.now()
         step.delta = merged(step.delta, delta(self.last, now))
         self.last = now
         spend = self.run._spend
         step.spent = usd(spend.spent) or 0
         step.held = {k: usd(v) or 0 for k, v in spend.held.items()}
+        self._sent_apart(step)
+
+    def _sent_apart(self, step: Step) -> None:
+        """Make each notice a person sent from another process while `step` ran a step of its own,
+        before `step` or after it. A step reads and changes a notices log under the lock of the
+        run's notices, as the other process appends under it, so the log's order is the order of
+        the two: a notice before the first row the step appended to the key's log came before every
+        read the step made of the log under the lock, and one after its last row came after them.
+        A notice the step's read found before a row the step appended, such as the hand-off of that
+        notice to the task, is so a step before it, as it is in the description; one in a log the
+        step appended nothing to came after the step's reads. Without it, a notice sent as the step
+        began would be noted as the step's own write."""
+        if step.op in ("person", "outside") or not step.delta.get("notices"):
+            return
+        before: list[Step] = []
+        after: list[Step] = []
+        kept: dict[str, list[Any]] = {}
+        for key, rows in step.delta["notices"].items():
+            own = [n for n, row in enumerate(rows) if not (isinstance(row, list) and len(row) == 2 and row[0] == "sent")]
+            first, last = (own[0], own[-1]) if own else (0, -1)
+            for n, row in enumerate(rows):
+                if first <= n <= last:
+                    kept.setdefault(key, []).append(row)
+                    continue
+                sent = Step("person", "notice", key=key, text=row[1])
+                sent.delta = {**EMPTY_DELTA, "notices": {key: [row]}}
+                sent.closed = True
+                (before if n < first else after).append(sent)
+        if not before and not after:
+            return
+        step.delta = {**step.delta, "notices": kept}
+        place = self.steps.index(step)
+        earlier = self.steps[place - 1] if place > 0 else None
+        for sent in before:  # what the run had spent and held as the step began
+            sent.spent = earlier.spent if earlier is not None else 0
+            sent.held = dict(earlier.held) if earlier is not None else {}
+        for sent in after:
+            sent.spent, sent.held = step.spent, dict(step.held)
+        self.steps[place : place + 1] = [*before, step, *after]
 
 
 class Recorder:
