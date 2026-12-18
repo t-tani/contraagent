@@ -74,6 +74,10 @@ class RunStep(BaseModel):
     #: Whether the cancel holds (`cancel`): the run recorded it, or recorded it in an earlier
     #: invocation; False when it is late or the run is stopping, and nothing changed.
     recorded: bool | None = None
+    #: Whether the cancel the run holds is kept (`cancel`): it holds in every later invocation.
+    #: False for a cancel that holds in its invocation only, as one that its flow call made after
+    #: it had received a result that a resume redoes, and for one that does not hold.
+    kept: bool | None = None
     #: The cancel's reason (`cancel`); the reason of the result flow code got (`give`), or of the
     #: attempt that finished (`finished`).
     reason: str | None = None
@@ -275,8 +279,10 @@ class RunSteps:
             return RunStep(step="checkpoint", **base, key=task.key, attempt=task.attempt, emitted=facts["emitted"], **made)
         if note.point == "cancel":
             recorded = bool(answer) if exc is None else None
+            kept = bool(answer) and facts["driver"]._cancel_kept(facts["key"]) if exc is None else None
             flow_call = _flow_call(facts["driver"])
-            return RunStep(step="cancel", **base, flow_call=flow_call, key=facts["key"], reason=facts["reason"], recorded=recorded)
+            made = {"key": facts["key"], "reason": facts["reason"], "recorded": recorded, "kept": kept}
+            return RunStep(step="cancel", **base, flow_call=flow_call, **made)
         if note.point == "deadline":
             made = answer.time.isoformat(timespec="microseconds") if answer is not None else None
             return RunStep(step="deadline", **base, flow_call=_flow_call(facts["driver"]), seconds=facts["seconds"], time=made)

@@ -161,7 +161,8 @@ The steps (`RunStep.step`), named as the Lean description of a run names them
   questions (`key`, `question`, its number, and `value`, the answer as JSON): an answer is a notice
   of flow code;
 * `cancel`: flow code cancelled a task (`key`, `reason`); `recorded` is what `Pending.cancel`
-  returned: whether the cancel holds;
+  returned: whether the cancel holds; `kept`, whether it holds in every later invocation, which it
+  does not when its flow call had received a result that a resume redoes before it;
 * `deadline`: flow code made a deadline (`seconds`), and the run gave it its time (`time`), from
   the clock, or on a resume the time it recorded;
 * `started`: an attempt of a task started (`key`, `attempt`): the run wrote its in-flight marker as

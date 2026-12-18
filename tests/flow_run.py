@@ -15,7 +15,9 @@ class GivenRun(NoRun):
     """A run whose answers are those given: `row_value(key, number)`, the record of each
     `Arrivals` (`records`) and the time of each deadline (`deadlines`) of an earlier invocation,
     `on_arrival(row)`, `on_deadline(call, number, time)` and `on_cancel(key, reason, cause)` for
-    what the run records, `mark_of(item)`, `on_answer(key, number, answer)` and `clock()`."""
+    what the run records, `mark_of(item)`, `on_answer(key, number, answer)` and `clock()`. It holds
+    each cancel it recorded, as a run does in its invocation: a second cancel of a key records
+    nothing (`cancel_of`)."""
 
     def __init__(
         self,
@@ -40,6 +42,7 @@ class GivenRun(NoRun):
         self._on_answer = on_answer
         self._clock = clock
         self._on_cancel = on_cancel
+        self._cancels: dict[str, str] = {}
 
     def row_value(self, key: str, number: int, /) -> Any:
         return self._row_value(key, number) if self._row_value is not None else super().row_value(key, number)
@@ -66,9 +69,14 @@ class GivenRun(NoRun):
             self._on_answer(key, number, answer)
 
     def cancel(self, key: str, reason: str, cause: CancelCause, /) -> bool:
-        if self._on_cancel is not None:
-            self._on_cancel(key, reason, cause)
+        if key not in self._cancels:
+            self._cancels[key] = reason
+            if self._on_cancel is not None:
+                self._on_cancel(key, reason, cause)
         return True
+
+    def cancel_of(self, key: str, /) -> str | None:
+        return self._cancels.get(key)
 
     def now(self) -> datetime:
         return self._clock() if self._clock is not None else super().now()

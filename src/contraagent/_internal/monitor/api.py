@@ -407,10 +407,10 @@ class JournalPage(Closed):
 #: `failed`: ran and failed. `partial`: its last result was `partial` (ok, its output a
 #: placeholder a resume makes again). `blocked`: did not start (refused for a missing or
 #: off-contract input, or waiting behind a failed or blocked task). `cancelled`: the run
-#: cancelled it for flow code's choice (`cancels.jsonl`, cause `flow`: flow code's
-#: `Pending.cancel`, or called with `.options(cancel_unawaited=True)` and waited for by no flow call
-#: any longer), whatever its last attempt ended with, or its last result was `cancelled`, as a
-#: cancel that a result a resume redoes led to ends it (cause `redone`). `asked`: in a live run, queued
+#: cancelled it, flow code's `Pending.cancel`, or called with `.options(cancel_unawaited=True)` and
+#: waited for by no flow call any longer, and the cancel holds in every later invocation
+#: (`cancels.jsonl`, cause `flow`), whatever its last attempt ended with; or its last result was
+#: `cancelled`, as a cancel that a resume runs again ends it (cause `redone`). `asked`: in a live run, queued
 #: and waiting for the answer to a question it asked (its run stopped `asked`): a question of
 #: its current life, asked after its last journal row, to which its notices log holds no answer.
 TaskState = Literal["pending", "running", "asked", "done", "partial", "failed", "skipped", "blocked", "cancelled"]
@@ -522,9 +522,9 @@ class PlanNode(PlanRow):
     )
     cancelled_cause: CancelCause | None = Field(
         None,
-        description="the cause of that cancel (`cancels.jsonl`): `flow`, flow code chose it, and it holds in every later "
-        "invocation; `redone`, a result that a resume redoes led to it (a deferral, a failure), it held in its invocation only, "
-        "and a resume runs the task again; null when it was not cancelled",
+        description="the cause of that cancel (`cancels.jsonl`), what a resume does with it: `flow`, it holds in every later "
+        "invocation; `redone`, its flow call had received a result that a resume redoes (a deferral, a failure) before it, so "
+        "it held in its invocation only, and a resume runs the task again; null when it was not cancelled",
     )
     rerun: str = Field(
         "",

@@ -100,23 +100,28 @@ Rules:
 * A deferred task (`TaskResult.stop == "deferred"`) is answered like any other result,
   past the run's grace window too: the result closes no flow call, and the flow code that
   waits for it decides what follows (`answer` makes the exception it receives).
-* The tasks a closed flow call created run to their end, as a task nothing awaits does,
-  but a `Task.cancel_unawaited` one: once the flow call that created it and every flow call
-  that waited for it are closed, and no flow call waits for it (each `await` waits on a
-  future of its own, which closing its flow call cancels, and no `EmittedRows` of it is
-  open), the driver cancels it (`WorkQueue.cancel`; before `attach`, as it attaches), for
-  the reason `unawaited` (`runs.cancels.UNAWAITED`). A flow call that returns or raises
-  does not cancel what it created.
-* The cause of an `unawaited` cancel (`runs.cancels.CAUSES`) is `redone` when a result that a
-  resume redoes led to it: such a result reached a flow call that created the task or waited for
-  it (`received`, its causal past; `_redone_led`). A resume redoes a deferred, failed or partial
+* The tasks a flow call created run to their end, as a task nothing awaits does, but a
+  `Task.cancel_unawaited` one: once the flow call that created it returned or was closed
+  (`_LETS_GO`), and no flow call waits for it (each `await` waits on a future of its own, which
+  the end of its flow call ends, and no `EmittedRows` of it is open), the driver cancels it
+  (`WorkQueue.cancel`; before `attach`, as it attaches), for the reason `unawaited`
+  (`runs.cancels.UNAWAITED`). It decides so as a flow call that created the task or waited for it
+  returns or is closed. A flow call that raises cancels nothing it created: its error may be one
+  of flow code that a resume, the code mended, goes past, and that resume then uses the results
+  of those tasks.
+* The cause of a cancel (`runs.cancels.CAUSES`) follows one rule of a resume: it is `redone`
+  when the flow call that made the cancel had received a result that a resume redoes (its
+  causal past, `received`; `_cause`), else `flow`. A resume redoes a deferred, failed or partial
   result, the result of a task declared `on_resume="run_again"` and a cancel of cause `redone`
-  (`_redone`), as when a time box deferred a task or a task failed, flow code got the exception,
-  and an `asyncio.TaskGroup` closed the other flow calls of the group. Such a cancel holds in its
-  invocation only, and a resume runs the task again. Else it is `flow`, flow code's choice, which
-  holds in every later invocation.
-* Flow code cancels a task for a reason of its own (`cancel(key, reason)`, what
-  `Pending.cancel` calls), always of cause `flow`. Every cancel goes through
+  (`_redone`). The flow call that makes a cancel of flow code's (`cancel(key, reason)`, what
+  `Pending.cancel` calls) is the one whose code calls it; the flow calls that make an
+  `unawaited` cancel are those that created the task or waited for it. So a time box that
+  deferred a task, or a task that failed, and a cancel that followed in the flow call that got the
+  exception, or in the flow calls an `asyncio.TaskGroup` then closed, make cancels of cause
+  `redone`. Such a cancel holds in its invocation only, and a resume runs the task again: what led
+  to it may not come again. A cancel of cause `flow` holds in every later invocation
+  (`_cancel_kept(key)`).
+* Every cancel goes through
   `FlowRun.cancel(key, reason, cause)`, the run's record of it, before the queue is told; one it
   does not record (late, or the run stops) tells the queue nothing. A task whose cancel the run
   holds in force (`FlowRun.cancel_of(key)`) is cancelled in the call that queues it, before the
@@ -143,9 +148,10 @@ Rules:
   `async with rows:`) tells the driver that its flow call stopped reading: a
   `Task.cancel_unawaited` task that a flow call created and whose result was not given is
   cancelled when no flow call waits for it any more (no await of it goes on and no other
-  `EmittedRows` of it is open), whether or not the flow call that created it is closed.
+  `EmittedRows` of it is open), whether or not the flow call that created it ended.
   One left open (a `break` out of `async for`) closes as its flow call ends, which cancels
-  nothing by itself.
+  nothing by itself: the end of the flow call cancels such a task, when it returned or was
+  closed.
 * Flow code reads the items of several sources in the order they arrive through an
   `Arrivals` (`arrivals(*sources)`, `contraagent.arrivals`): a source is an `EmittedRows`, which
   the `Arrivals` reads in its place (an item is a row), or what a wait waits for (its item is
@@ -336,6 +342,10 @@ from contraagent._internal.runs.notices import Outcome
 _logger = logging.getLogger(__name__)
 
 FlowState = Literal["running", "returned", "raised", "closed"]
+#: How a flow call ends when it lets go of the `cancel_unawaited` tasks it created: it returned, or
+#: was closed. The driver cancels each that no flow call waits for any more. One that raised keeps
+#: them (`lean/Contraagent/Dispatch/Flow.lean`'s `FlowCallState.letsGo`).
+_LETS_GO: frozenset[FlowState] = frozenset({"returned", "closed"})
 
 _TOPIC = "(contraagent docs tasks)"
 
@@ -765,7 +775,7 @@ class FlowDriver:
         self._creators: dict[str, FlowCall] = {}
         # The keys to cancel as the queue is attached: closed before it was.
         self._to_cancel: list[str] = []
-        # The keys whose cancel a result that a resume redoes led to (`_redone_led`), which the run recorded.
+        # The keys whose cancel the run recorded in this invocation of cause `redone` (`_cause`).
         self._redone_cancels: set[str] = set()
         #: The flow calls the latest `_close_stuck` cancelled, for `_end_stuck`.
         self._stuck: list[FlowCall] = []
@@ -2271,7 +2281,7 @@ class FlowDriver:
         if top is not None and top._tree == 0 and top.state != "running":
             top.unawaited = self._unused(top.id)
             self._ended(top)
-        if state == "closed":
+        if state in _LETS_GO:
             for key in sorted(call._cancel_unawaited_keys):
                 self._cancel_unwaited(key)
 
@@ -2305,11 +2315,11 @@ class FlowDriver:
             _logger.exception("on_flow_call('end') of flow call %s raised", call.id)
 
     def _cancel_unwaited(self, key: str) -> None:
-        """Cancel the `cancel_unawaited` task of `key` when the flow call that created it is closed
-        and no flow call waits for it: every flow call that waited for it was closed too, and
-        no `EmittedRows` of it is open."""
+        """Cancel the `cancel_unawaited` task of `key` when the flow call that created it returned
+        or was closed (`_LETS_GO`) and no flow call waits for it: no await of it goes on, no
+        `EmittedRows` of it is open and no open `Arrivals` waits for its result."""
         creator = self._creators.get(key)
-        if creator is None or creator.state != "closed" or key in self.done:
+        if creator is None or creator.state not in _LETS_GO or key in self.done:
             return
         if self._waited_for(key):
             return
@@ -2317,28 +2327,24 @@ class FlowDriver:
 
     def _cancel_task(self, key: str) -> None:
         """Cancel the `cancel_unawaited` task of `key` for the reason `unawaited`: it has no creator any
-        more. Of cause `redone` when a result that a resume redoes led to it (`_redone_led`), else
-        `flow`. What recording the cancel raises is logged, and the task runs on."""
+        more. The flow calls that make the cancel are those that created the task or waited for it
+        (`_cause`). What recording the cancel raises is logged, and the task runs on."""
         del self._creators[key]
-        cause = REDONE if self._redone_led(key) else FLOW
+        cause = self._cause(call for call in self.calls.values() if key in call._cancel_unawaited_keys)
         try:
-            if self._tell_cancel(key, UNAWAITED, cause) and cause == REDONE:
-                self._redone_cancels.add(key)
+            self._tell_cancel(key, UNAWAITED, cause)
         except Exception as exc:  # no flow code asked: the task runs on, and its result is given
             _logger.warning("[flow] the cancel of %s could not be recorded (%s: %s); it runs on", key, type(exc).__name__, exc)
 
-    def _redone_led(self, key: str) -> bool:
-        """Whether a result that a resume redoes (`_redone`) led to the cancel of the task of
-        `key`, which no flow call waits for any more: such a result had reached a flow call that
-        created the task or waited for it (`received`). The causal past holds whatever led to a
-        flow call's close or to its code's close of a reader, so a cancel that what the invocation
-        met (its time, a failure) decided is never taken for flow code's choice; one that flow
-        code would have made all the same, after an unrelated failure or deferral reached the flow
-        call, is taken for one a resume redoes, and a resume runs its task again."""
-        for call in self.calls.values():
-            if key in call._cancel_unawaited_keys and any(self._redone(k) for k in call._received):
-                return True
-        return False
+    def _cause(self, calls: Iterable[FlowCall]) -> CancelCause:
+        """The cause of a cancel that `calls` make, by the rule of a resume: `redone` when a result
+        that a resume redoes (`_redone`) had reached one of them (`received`), else `flow`. The
+        causal past holds whatever led to a flow call's close or to its code's close of a reader, so
+        a cancel that what the invocation met (its time, a failure) decided is never taken for one
+        that holds in every later invocation; one that flow code would have made all the same, after
+        an unrelated failure or deferral reached the flow call, is taken for one a resume redoes,
+        and a resume runs its task again."""
+        return REDONE if any(self._redone(k) for call in calls for k in call._received) else FLOW
 
     def _redone(self, key: str) -> bool:
         """Whether a resume redoes the result of `key` given to the flow code, for it runs the task
@@ -2364,10 +2370,14 @@ class FlowDriver:
     def _tell_cancel(self, key: str, reason: str, cause: CancelCause) -> bool:
         """Cancel the task of `key` for `reason`, of `cause`: the run records it (`FlowRun.cancel`),
         then the queue is told (`WorkQueue.cancel`; before `attach`, as it attaches). Whether the
-        cancel holds; what recording it raises, and nothing was cancelled."""
+        cancel holds; what recording it raises, and nothing was cancelled. A cancel in force keeps
+        its reason and its cause: the run records nothing then."""
+        fresh = self._run.cancel_of(key) is None
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
             if not self._run.cancel(key, reason, cause):
                 return False
+        if fresh and cause == REDONE:
+            self._redone_cancels.add(key)
         if self._queue is not None:
             self._queue.cancel(key)
         else:
@@ -2375,14 +2385,24 @@ class FlowDriver:
         return True
 
     def cancel(self, key: str, reason: str) -> bool:
-        """Cancel the task of `key` for `reason`, flow code's (`Pending.cancel`), of cause `flow`:
-        the run records the cancel before the queue is told, and the result the flow code gets of
-        the task is the cancel. Whether the cancel holds: False when it is late, the task's result
-        having come, or the run is stopping, and nothing changed. What recording it raises
-        reaches flow code, and nothing was cancelled. A step of the run (`steps`, `cancel`)."""
+        """Cancel the task of `key` for `reason`, flow code's (`Pending.cancel`): the run records the
+        cancel before the queue is told, and the result the flow code gets of the task is the
+        cancel. Its cause follows the rule of a resume (`_cause`): `redone` when the flow call whose
+        code cancels had received a result that a resume redoes, else `flow`. Whether the cancel
+        holds: False when it is late, the task's result having come, or the run is stopping, and
+        nothing changed. What recording it raises reaches flow code, and nothing was cancelled. A
+        step of the run (`steps`, `cancel`)."""
+        call = _call.get()
+        cause = self._cause(() if call is None else (call,))
         with steps.noted("cancel", driver=self, key=key, reason=reason) as note:
-            note.answer = self._tell_cancel(key, reason, FLOW)
+            note.answer = self._tell_cancel(key, reason, cause)
             return note.answer
+
+    def _cancel_kept(self, key: str) -> bool:
+        """Whether the run holds a cancel of the task of `key` that holds in every later invocation:
+        one of cause `flow`, of this invocation or of an earlier one. False for one of cause
+        `redone`, which holds in this invocation only, and when the run holds none."""
+        return self._run.cancel_of(key) is not None and key not in self._redone_cancels
 
 
 @dataclass(frozen=True)
@@ -2438,7 +2458,8 @@ class EmittedRows[Row]:
     `async with rows:` closes it as the block ends, `await rows.aclose()` at once: closing
     it before its end cancels a task called with `.options(cancel_unawaited=True)` that no
     flow call waits for any more. One left open, as a `break` leaves it, closes as its
-    flow call ends, and cancels nothing. Given to an `Arrivals` (`contraagent.arrivals`), it is
+    flow call ends, and the end of the flow call, returned or closed, cancels such a task.
+    Given to an `Arrivals` (`contraagent.arrivals`), it is
     read through the `Arrivals` alone, and closed through it while it is open: a read of it, or
     closing it then, raises RuntimeError.
 
@@ -2842,7 +2863,8 @@ class Arrivals:
     cancels the task of each source it still waited on, called with
     `.options(cancel_unawaited=True)`, that no flow call waits for any more; a `SentNotice` and an
     `Asks` are no wait for their task, and a `Deadline` is of no task: they cancel nothing. One
-    left open, as a `break` leaves it, closes as its flow call ends, and cancels nothing.
+    left open, as a `break` leaves it, closes as its flow call ends, and the end of the flow call,
+    returned or closed, cancels such a task.
 
     `state`: `open`; `ended`, once every source ended and it gave every item; or `closed`
     before that."""

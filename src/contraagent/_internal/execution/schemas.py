@@ -796,11 +796,12 @@ class CancelsLogRow(RecordModel):
     key: str = Field(min_length=1, description="the key of the task cancelled")
     reason: str = Field(min_length=1, description="why: the reason flow code gave, or `unawaited`")
     cause: CancelCause = Field(
-        description="`flow`: flow code chose the cancel (every `Pending.cancel`, and an `unawaited` cancel that no result a "
-        "resume redoes led to); `redone`: a result that a resume redoes led to it, a deferred, failed or partial result, the result "
-        'of a task declared `on_resume="run_again"`, or the cancel of another task of this cause, having reached a '
-        "flow call that created the task or waited for it, as when a task that a time box deferred, or that failed, made an "
-        "`asyncio.TaskGroup` close the flow call that created it"
+        description="what a resume does with the cancel, by one rule for a `Pending.cancel` and an `unawaited` cancel alike: "
+        "`redone`, the flow call that made the cancel had received a result that a resume redoes, a deferred, failed or "
+        'partial result, the result of a task declared `on_resume="run_again"`, or the cancel of another task of this cause, '
+        "so the cancel holds in its invocation only and a resume runs the task again; `flow`, every other cancel, which holds "
+        "in every later invocation. The flow call that makes a `Pending.cancel` is the one whose code calls it; those that make "
+        "an `unawaited` cancel created the task or waited for it"
     )
     at: str = Field(description="when the line was written, in ISO 8601")
 

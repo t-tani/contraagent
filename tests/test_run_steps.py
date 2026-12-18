@@ -137,6 +137,8 @@ def test_the_steps_of_a_run_and_its_resume_come_one_row_each_in_the_order_flow_c
     log = tmp_path / "runs" / "r" / "cancels.jsonl"
     logged = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     assert cancel.recorded == bool(logged) and cancel.reason == "enough findings"
+    # Flow code cancelled after ok results only: a cancel that holds is kept, in both invocations.
+    assert all(s.kept == s.recorded for s in steps if s.step == "cancel")
     survey_given = next(s for s in steps[:end] if s.step == "give" and s.key == "survey-alpha" and s.row is None)
     assert survey_given.stop == ("cancelled" if cancel.recorded else "completed")
 

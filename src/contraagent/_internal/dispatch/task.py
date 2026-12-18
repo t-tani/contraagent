@@ -181,9 +181,8 @@ class Task:
     every route of its kind runs it as; empty: its kind's own. Routing, not work: no part
     of the fingerprint.
     `cancel_unawaited`: its task call's options gave `cancel_unawaited=True`: once the flow call that
-    created it and every flow call that waited for it were closed, and no flow call waits for
-    it, the flow driver cancels it (`WorkQueue.cancel`). False: it runs to its end whatever
-    happens to its flow calls.
+    created it returned or was closed, and no flow call waits for it, the flow driver cancels it
+    (`WorkQueue.cancel`). False: it runs to its end whatever happens to its flow calls.
     `cwd`: an agent task's working directory, absolute, when its call options name one
     (`.options(cwd=)`): the coding agent runs in it, and its call file, its validators and
     its `changes` patterns are relative to it. None: the runner's (`Pipeline(cwd=)`). A
@@ -261,7 +260,8 @@ STOP_PARTIAL = "partial"
 # A task the run cancelled (`WorkQueue.cancel`): flow code cancelled it (`Pending.cancel`), or it was
 # called with `cancel_unawaited=True` and no flow call waits for it any longer; not launched, or its launch
 # stopped; not ok, not retried. A pipeline records the cancel (`runs.cancels`), and a resume does
-# not start the task again, but when a result that a resume redoes led to the cancel (cause `redone`).
+# not start the task again, but when its flow call had received a result that a resume redoes
+# before the cancel (cause `redone`).
 STOP_CANCELLED = "cancelled"
 # Not an end: the agent ended its turn while the task's life held a question whose answer no
 # session was handed (`TaskResult.question`). The queue holds the task until the answer comes,
