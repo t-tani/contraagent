@@ -431,10 +431,11 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         (`Overrides(credential=)`) outranks it; None clears it, so the kind's credential is
         used. A credential that does not exist or does not carry the traits the task
         `requires` is refused before the task launches. `cancel_unawaited`: True cancels the task (stop `cancelled`) once the flow call that
-        created it and every flow call that waited for it were closed and no flow call waits
-        for it: a queued one is not launched, a running one's launch is stopped; a resume runs it
-        again when a result that a resume redoes led to the cancel, such as a deferral or a failure
-        (`cancels.jsonl` cause `redone`). False, the
+        created it returned or was closed and no flow call waits for it: a queued one is not
+        launched, a running one's launch is stopped. A flow call that raised cancels nothing it
+        created. A resume runs it again when the flow call that made the cancel had received a
+        result that a resume redoes, such as a deferral or a failure (`cancels.jsonl` cause
+        `redone`). False, the
         default: it runs to its end whatever happens to its flow calls. `cwd`: the task's
         working directory in place of the run's (`Pipeline(cwd=)`), relative to the run's or
         absolute: the coding agent runs in it, and its call file's `cwd`, its validators'

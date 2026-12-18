@@ -108,7 +108,7 @@ through the monitor's API, which is public.
 | `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run and every run it resumes from | yes: `spend.schema.json` |
 | `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
 | `workers.jsonl` | each worker's hello, once per connection: its host and its [canary](workers.md#check-a-worker) | yes: `workers.schema.json` |
-| `cancels.jsonl` | each task the run cancelled, with the reason and the cause: every later invocation keeps a cancel of flow code's cancelled, and runs a task again whose cancel a result that a resume redoes led to | yes: `cancels.schema.json` |
+| `cancels.jsonl` | each task the run cancelled, with the reason and the cause: every later invocation keeps a cancel of cause `flow`, and runs again a task whose cancel is of cause `redone`, one that a flow call made after it received a result that a resume redoes | yes: `cancels.schema.json` |
 | `deadlines.jsonl` | the time of each deadline flow code made, which a deadline made again on a resume takes | yes: `deadlines.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `emitted/<key>.jsonl` | the rows a task emitted while it ran and the questions it asked, by life | yes: `emitted.schema.json` |
@@ -306,9 +306,6 @@ Contraagent.PipelineState.Promises.cancel_recorded_first
 Contraagent.PipelineState.Promises.cancel_wins
 Contraagent.PipelineState.Promises.cancel_stopped
 Contraagent.PipelineState.Promises.cancel_final
-Contraagent.PipelineState.Promises.cancel_cause
-Contraagent.PipelineState.Promises.cancel_flow_kept
-Contraagent.PipelineState.Promises.cancel_redone_lifted
 Contraagent.PipelineState.Promises.stopped_no_cancel
 Contraagent.PipelineState.Promises.arrivals_recorded
 Contraagent.PipelineState.Promises.resume_takes_record
@@ -370,8 +367,8 @@ Contraagent.ObservedRun.one_live_attempt
 Contraagent.ObservedRun.cancel_wins
 Contraagent.ObservedRun.cancel_stopped
 Contraagent.ObservedRun.cancel_final
-Contraagent.ObservedRun.cancel_flow_kept
-Contraagent.ObservedRun.cancel_flow_held
+Contraagent.ObservedRun.cancel_kept
+Contraagent.ObservedRun.cancel_lifted
 Contraagent.ObservedRun.result_once
 Contraagent.ObservedRun.checkpoint_from_record
 Contraagent.ObservedRun.checkpoint_raised

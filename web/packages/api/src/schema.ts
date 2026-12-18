@@ -2562,7 +2562,7 @@ export type components = {
             cancelled?: string;
             /**
              * Cancelled Cause
-             * @description the cause of that cancel (`cancels.jsonl`): `flow`, flow code chose it, and it holds in every later invocation; `redone`, a result that a resume redoes led to it (a deferral, a failure), it held in its invocation only, and a resume runs the task again; null when it was not cancelled
+             * @description the cause of that cancel (`cancels.jsonl`), what a resume does with it: `flow`, it holds in every later invocation; `redone`, its flow call had received a result that a resume redoes (a deferral, a failure) before it, so it held in its invocation only, and a resume runs the task again; null when it was not cancelled
              */
             cancelled_cause?: ("flow" | "redone") | null;
             /**

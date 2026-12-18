@@ -1,8 +1,8 @@
 """Call options (`AgentTask.options`, `PythonTask.options`) and cancellation: by default a task
 runs to its end whatever happens to the flow call that created it; one called with
-`.options(cancel_unawaited=True)` is cancelled (stop `cancelled`) once every flow call that
-created it or waited for it was closed. A call whose options give a key gives the task the flow
-created under that key for the same call."""
+`.options(cancel_unawaited=True)` is cancelled (stop `cancelled`) once the flow call that created
+it returned or was closed and no flow call waits for it. A call whose options give a key gives the
+task the flow created under that key for the same call."""
 
 import asyncio
 import errno
@@ -25,7 +25,7 @@ from contraagent._internal.runs import emitted
 from contraagent.backends import ClaudeBackend
 from contraagent.config import Limits
 from contraagent.monitor import Monitor
-from contraagent.testing import StubAgent, fails
+from contraagent.testing import RunSteps, StubAgent, fails
 from fake_cli import write_fake_cli
 
 
@@ -601,6 +601,8 @@ def test_the_example_s_security_probe_cancels_the_others_with_its_reason_and_a_r
     assert report.ok and sorted(report.summary["cancelled"]) == cancelled and report.summary["ok"] == 1
     assert report.summary["by_stop"] == {"completed": 1, "cancelled": 2}
     assert {row["key"]: row["reason"] for row in journal(report) if row["stop"] == "cancelled"} == dict.fromkeys(cancelled, reason)
+    # The finding that led to the cancels is ok, which a resume keeps: the cancels hold.
+    assert {key: cause for key, _, cause in cancel_causes(report.run_dir)} == dict.fromkeys(cancelled, "flow")
     again = pipeline(tmp_path, agent, max_concurrent=1).run(flow.review_security_first, "c1", run_id="r", resume=True)
     assert again.value == report.value and len(agent.launches) == 1
     assert again.ok and sorted(again.summary["cancelled"]) == cancelled and again.summary["by_stop"] == {"skipped": 1, "cancelled": 2}
@@ -781,7 +783,7 @@ def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
     assert report.summary["by_kind"]["slow"] == {**report.summary["by_kind"]["slow"], "n": 1, "ok": 0}
 
 
-# --- when a cancel holds -----------------------------------------------------------------------
+# --- what a resume does with a cancel ---------------------------------------------------------
 
 late = agent_task("late", instructions="Answer late.", output=Answer, table={"max_turns": 1, "timeout_s": 30})
 
@@ -851,19 +853,109 @@ def test_a_task_cancelled_as_its_time_box_closed_runs_again_on_a_resume_whose_bo
     assert node["state"] == "done" and "cancelled" not in node and "cancelled_cause" not in node
 
 
-def test_a_task_flow_code_cancelled_as_its_time_box_closed_does_not_run_again(tmp_path):
+def test_flow_code_s_cancel_after_its_time_box_deferred_a_task_runs_again_on_a_resume(tmp_path):
+    """Flow code cancels the probe with a reason as it catches the deferral: the deferral reached its
+    flow call, so the cancel holds in its invocation only (cause `redone`), as the close of the
+    group's flow call would. The resume, whose box has time, runs the probe again."""
     agent = StubAgent({"probe": answered, "late": answered})
     flow = boxed(decides=True)
     report = pipeline(tmp_path, agent).run(flow, 0.2, run_id="r")
     assert report.value == ("out of time", "cancelled: out of time")
     [cancel] = [json.loads(line) for line in (report.run_dir / "cancels.jsonl").read_text().splitlines()]
-    assert (cancel["key"], cancel["reason"], cancel["cause"]) == ("probe-wanted", "out of time", "flow")
+    assert (cancel["key"], cancel["reason"], cancel["cause"]) == ("probe-wanted", "out of time", "redone")
+    [node] = [n for n in Monitor(tmp_path / "runs").plan("r")["nodes"] if n["key"] == "probe-wanted"]
+    assert (node["state"], node["cancelled"], node["cancelled_cause"]) == ("cancelled", "out of time", "redone")
 
     again = pipeline(tmp_path, agent).run(flow, 60, run_id="r", resume=True)
-    assert again.value == ("cancelled", "cancelled: out of time")
-    assert [launch.key for launch in agent.launches] == ["late-x"]
-    [node] = [n for n in Monitor(tmp_path / "runs").plan("r")["nodes"] if n["key"] == "probe-wanted"]
-    assert (node["state"], node["cancelled"], node["cancelled_cause"]) == ("cancelled", "out of time", "flow")
+    assert again.value == ("wanted", "wanted") and again.ok and again.cancelled == []
+    assert sorted(launch.key for launch in agent.launches) == ["late-x", "probe-wanted"]
+
+
+def test_flow_code_s_cancel_after_a_failure_runs_again_on_a_resume(tmp_path):
+    """One task at a time: `first` fails, after its retry too, and flow code that caught the failure
+    cancels `second`, still queued. The failure is work a resume redoes, so the cancel holds in its
+    invocation only: its run step is not kept, and the resume, in which `first` ends ok, runs
+    `second` too."""
+    fixed: list[bool] = []
+
+    def first_fails_until_fixed(launch):
+        return {"text": launch.unit} if fixed else fails(reason="stub: not yet")
+
+    async def flow():
+        first, second = probe("first"), probe("second")
+        try:
+            await first
+        except TaskFailed:
+            second.cancel("the first probe failed")
+        return await reason_of(second)
+
+    agent = StubAgent({"probe-first": first_fails_until_fixed, "probe": answered})
+    with RunSteps() as noted:
+        report = pipeline(tmp_path, agent, max_concurrent=1).run(flow, run_id="r")
+    assert report.value == "cancelled: the first probe failed"
+    assert {launch.key for launch in agent.launches} == {"probe-first"}
+    assert cancel_causes(report.run_dir) == [("probe-second", "the first probe failed", "redone")]
+    [step] = [s for s in noted.steps if s.step == "cancel"]
+    assert (step.key, step.recorded, step.kept) == ("probe-second", True, False)
+
+    fixed.append(True)
+    tried = len(agent.launches)
+    again = pipeline(tmp_path, agent, max_concurrent=1).run(flow, run_id="r", resume=True)
+    assert again.ok and again.value == "second" and again.cancelled == []
+    assert [launch.key for launch in agent.launches[tried:]] == ["probe-first", "probe-second"]
+
+
+def test_flow_code_s_cancel_after_ok_results_only_holds_in_every_later_invocation(tmp_path):
+    """No result that a resume redoes reached the flow call that cancels: the cancel is kept (cause
+    `flow`), and a resume gives flow code the same cancel and launches nothing again."""
+
+    async def flow():
+        first, second = probe("first"), probe("second")
+        await first
+        second.cancel("the first probe is enough")
+        return await reason_of(second)
+
+    agent = StubAgent({"probe": answered})
+    with RunSteps() as noted:
+        report = pipeline(tmp_path, agent, max_concurrent=1).run(flow, run_id="r")
+        again = pipeline(tmp_path, agent, max_concurrent=1).run(flow, run_id="r", resume=True)
+    assert report.value == again.value == "cancelled: the first probe is enough"
+    assert [launch.key for launch in agent.launches] == ["probe-first"]
+    assert cancel_causes(report.run_dir) == [("probe-second", "the first probe is enough", "flow")]
+    assert [(s.recorded, s.kept) for s in noted.steps if s.step == "cancel"] == [(True, True), (True, True)]
+
+
+def test_a_cancel_unawaited_task_of_a_flow_call_that_returns_is_cancelled(tmp_path):
+    """A flow call that returns lets go of the tasks it created with `.options(cancel_unawaited=True)`,
+    as one that is closed does: a task that nothing awaits is cancelled, never launched, and the
+    cancel holds in every later invocation, for no result that a resume redoes reached the flow
+    call. A flow call that raises keeps its tasks: they run to their end."""
+
+    async def creates(block, raises: bool) -> None:
+        probe.options(cancel_unawaited=True, after=[block])("raises" if raises else "returns")
+        if raises:
+            raise RuntimeError("a bug of flow code")
+
+    async def flow():
+        block = hold("block", 0.3)
+        await asyncio.create_task(creates(block, False))
+        try:
+            await asyncio.create_task(creates(block, True))
+        except RuntimeError:
+            pass
+        await block
+        return "done"
+
+    agent = StubAgent({"probe": answered})
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.value == "done"
+    assert [launch.key for launch in agent.launches] == ["probe-raises"] and report.results["probe-raises"].ok
+    assert report.results["probe-returns"].stop == "cancelled"
+    assert cancel_causes(report.run_dir) == [("probe-returns", "unawaited", "flow")]
+
+    again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
+    assert again.value == "done" and len(agent.launches) == 1
+    assert again.results["probe-returns"].stop == "cancelled"
 
 
 def test_a_task_cancelled_as_a_failed_sibling_closed_its_group_runs_again_on_a_resume(tmp_path):

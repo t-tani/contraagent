@@ -1186,9 +1186,10 @@ def install(rec: Recorder) -> None:
 
     def wiring_cancel(self: Any, key: str, reason: str, cause: str) -> bool:
         """The run's record of a cancel, part of the step it is made in: one whose append fails is the
-        outside's answer of that step (`cancelFails`), and so is the cause of a cancel that a result a
-        resume redoes led to (`redoneCancels`, `unawaitedCause`), which the driver finds from what the
-        description leaves out."""
+        outside's answer of that step (`cancelFails`), and so is the cause `redone` of a cancel, flow
+        code's or the driver's, whose flow call had received a result that a resume redoes
+        (`redoneCancels`, `cancelCause`), which the driver finds from what the description leaves
+        out."""
         touched("cancels")
         step = rec.local_step()
         if step is not None and cause == cancels_log.REDONE:
@@ -2009,7 +2010,8 @@ def install_driver(rec: Recorder) -> None:
                     step.answer = item_json(made._taken[-1])
 
     def on_cancel(note: step_points.Note) -> Iterator[None]:
-        """A cancel of flow code (`cancel`): it answers `recorded`, `late`, `stopping` or `failed`."""
+        """A cancel of flow code (`cancel`): it answers `kept` (it holds in every later invocation),
+        `recorded` (it holds in its invocation only), `late`, `stopping` or `failed`."""
         key, reason = note.facts["key"], note.facts["reason"]
         with rec.step("cancel", "driver", key=key, reason=reason) as step:
             try:
@@ -2021,7 +2023,8 @@ def install_driver(rec: Recorder) -> None:
             if step is not None:
                 wiring = rec.current.wiring if rec.current is not None else None
                 late = wiring is not None and wiring.late(key)
-                step.answer = "recorded" if note.answer else "late" if late else "stopping"
+                kept = bool(note.answer) and note.facts["driver"]._cancel_kept(key)
+                step.answer = ("kept" if kept else "recorded") if note.answer else "late" if late else "stopping"
 
     rec._points.update(give=on_give, deadline=on_deadline, arrival=on_arrival, cancel=on_cancel)
 

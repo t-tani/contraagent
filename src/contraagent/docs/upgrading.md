@@ -38,10 +38,13 @@ Do these steps in this order for a pipeline that runs in production.
 5. Move the numbers of each `Pipeline(...)` and the run's keys of `[defaults]` into
    [the run table](#the-run-table), and import the operator's classes from
    `contraagent.config`.
-6. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
+6. Give no `cancel_unawaited=True` to a task call that a flow call returns to its caller
+   unawaited: the run now
+   [cancels such a task as the flow call returns](#cancelled-and-failed-tasks-in-flow-code).
+7. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
    of [the monitor's API](#the-monitor).
-7. [Render again](#plugins-render-them-again) each plugin with hooks.
-8. [Check the upgrade](#check-the-upgrade).
+8. [Render again](#plugins-render-them-again) each plugin with hooks.
+9. [Check the upgrade](#check-the-upgrade).
 
 ## Run format 2
 
@@ -161,13 +164,18 @@ asks flow code to restart it, and a Python task restarts it with
 a cancelled one included, as it does for one whose output does not pass its checks.
 Read `.output` only of a task that ended ok, or catch the error.
 
-The cancel of a task called with `.options(cancel_unawaited=True)` that no flow call waits
-for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. When flow
-code chose it (the cause `flow`), a resume does not run such a task again: it gives flow
-code the same cancel. On 0.14 a resume ran it. When a result that a resume redoes led
-to it (the cause `redone`), as when a time box deferred a task, or a task failed, and an
-`asyncio.TaskGroup` then closed the flow call that waited for the cancelled one, a resume
-runs the task again, as on 0.14. See [When a cancel holds](tasks.md#when-a-cancel-holds).
+The run now cancels a task called with `.options(cancel_unawaited=True)` also when the flow
+call that created it returns and no flow call waits for the task. On 0.14 only the close of
+that flow call cancelled it. So when a flow call returns a task's call unawaited, and its
+caller awaits it later, the caller gets the cancel: give such a call no
+`cancel_unawaited=True`. A flow call that raises still cancels nothing it created.
+
+The cancel is now recorded in `cancels.jsonl`, with the reason `unawaited`, and a resume
+does not run such a task again: it gives flow code the same cancel. On 0.14 a resume ran
+it. When the flow call that made the cancel had received a result that a resume redoes,
+as when a time box deferred a task, or a task failed, and an `asyncio.TaskGroup` then
+closed the flow call that waited for the cancelled one, a resume runs the task again, as
+on 0.14. See [What a resume runs again](tasks.md#what-a-resume-runs-again).
 
 A cancelled task is counted on its own. `RunReport.summary` holds the keys of the
 cancelled tasks (`cancelled`), and its `ok` never counts one, also when its attempt

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contraagent import Task, TaskDeferred, TaskFailed, TaskResult
+from contraagent import EmittedRows, Task, TaskDeferred, TaskFailed, TaskResult
 from contraagent._internal.dispatch import result_or_raise, time_box
 from contraagent.engine import FlowDriver, WorkQueue
 from flow_run import GivenRun, driver_in
@@ -739,17 +739,23 @@ def test_closing_the_rows_cancels_nothing_while_another_flow_call_waits_for_the_
     assert (rows.state, rows.taken, rows.numbers) == ("closed", 1, (0,))
 
 
-def test_rows_left_by_a_break_close_as_their_flow_call_ends_and_cancel_nothing():
+@pytest.mark.parametrize("returns", [True, False])
+def test_rows_left_by_a_break_close_as_their_flow_call_ends_whose_end_alone_may_cancel(returns):
+    """A break leaves the rows open, and they close as their flow call ends, which cancels nothing by
+    itself. The end of the flow call that created the task cancels it when the flow call returned,
+    for nothing waits for it; one that raised cancels nothing."""
     driver = FlowDriver()
     board = Board()
+    made: list[EmittedRows] = []
 
     async def flow():
         survey = Task("survey", key="survey-1", cancel_unawaited=True)
         driver.add(survey)
-        rows = driver.iterate(survey)
+        made.append(rows := driver.iterate(survey))
         async for _ in rows:
             break
-        return rows
+        if not returns:
+            raise RuntimeError("a bug of flow code")
 
     with driver.driving():
         driver.start(flow())
@@ -757,9 +763,9 @@ def test_rows_left_by_a_break_close_as_their_flow_call_ends_and_cancel_nothing()
         driver.settle_here()
         driver._emitted("survey-1")
         driver.settle_here()
-        assert driver.calls["0"].value.state == "closed"
+        assert made[0].state == "closed"
         driver.finish_here()
-    assert board.cancels == []
+    assert board.cancels == (["survey-1"] if returns else [])
 
 
 def test_each_emitted_rows_reads_every_row_from_the_first():
@@ -949,7 +955,7 @@ def test_a_cancel_that_a_cancel_of_the_cause_redone_led_to_is_of_that_cause_too(
     ]
 
 
-def test_leaving_the_rows_as_a_deferral_passes_is_a_cancel_of_the_cause_redone_and_flow_code_s_own_cancel_is_its_choice():
+def test_leaving_the_rows_as_a_deferral_passes_is_a_cancel_of_the_cause_redone():
     async def leaves(driver: FlowDriver):
         survey = Task("step", key="survey", cancel_unawaited=True)
         driver.add(survey)
@@ -958,12 +964,69 @@ def test_leaving_the_rows_as_a_deferral_passes_is_a_cancel_of_the_cause_redone_a
 
     assert cancels_of(leaves, ("late", "deferred")) == [("survey", "unawaited", "redone")]
 
+
+@pytest.mark.parametrize("stop", ["deferred", "error", "partial"])
+def test_flow_code_s_cancel_after_a_result_a_resume_redoes_is_of_the_cause_redone(stop):
+    """`Pending.cancel` follows the rule of every cancel: the flow call that cancels had received a
+    result that a resume redoes, so the cancel holds in its invocation only."""
+
     async def cancels(driver: FlowDriver):
-        survey = Task("step", key="survey", cancel_unawaited=True)
+        survey = Task("step", key="survey")
         driver.add(survey)
         try:
             await driver.wait(Task("step", key="late"))
-        except TaskDeferred:
-            driver.cancel("survey", "out of time")  # `Pending.cancel`: flow code's choice, whatever led to it
+        except TaskFailed:
+            pass
+        driver.cancel("survey", "out of time")
 
-    assert cancels_of(cancels, ("late", "deferred")) == [("survey", "out of time", "flow")]
+    assert cancels_of(cancels, ("late", stop)) == [("survey", "out of time", "redone")]
+
+
+def test_flow_code_s_cancel_after_ok_results_only_is_of_the_cause_flow():
+    """The flow call received only an ok result, which a resume skips and keeps; another flow
+    call's failure did not reach it. Its cancel holds in every later invocation."""
+
+    async def cancels(driver: FlowDriver):
+        survey = Task("step", key="survey")
+        driver.add(survey)
+
+        async def fails():
+            try:
+                await driver.wait(Task("step", key="late"))
+            except TaskFailed:
+                pass
+
+        await asyncio.gather(fails(), driver.wait(Task("step", key="done")))  # the failure reaches this flow call
+        driver.cancel("survey", "enough")
+
+    async def apart(driver: FlowDriver):
+        survey = Task("step", key="survey")
+        driver.add(survey)
+        other = asyncio.create_task(driver.wait(Task("step", key="late")))  # never awaited here
+        await driver.wait(Task("step", key="done"))
+        driver.cancel("survey", "enough")
+        other.cancel()
+
+    assert cancels_of(apart, ("late", "error"), ("done", "completed")) == [("survey", "enough", "flow")]
+    assert cancels_of(cancels, ("late", "error"), ("done", "completed")) == [("survey", "enough", "redone")]
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_a_flow_call_that_returns_cancels_the_cancel_unawaited_tasks_nothing_awaits(returns):
+    """A flow call that returns lets go of the `cancel_unawaited` tasks it created, as one that is
+    closed does: a task nothing awaits is cancelled. One that raises keeps them: they run on."""
+
+    async def flow(driver: FlowDriver):
+        async def creates():
+            driver.add(Task("step", key="wanted", cancel_unawaited=True))
+            await driver.wait(Task("step", key="done"))
+            if not returns:
+                raise RuntimeError("a bug of flow code")
+
+        try:
+            await asyncio.create_task(creates())
+        except RuntimeError:
+            pass
+
+    expected = [("wanted", "unawaited", "flow")] if returns else []
+    assert cancels_of(flow, ("done", "completed")) == expected

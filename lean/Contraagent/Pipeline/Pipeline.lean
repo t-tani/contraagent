@@ -233,9 +233,9 @@ and of which the run writes no row. The run reads the clock at any time the outs
 (`FlowDriver.tick`), and lets the records give the deadlines they name (`FlowDriver.dueRecorded`).
 
 A cancel is a fact the run records (`cancelTask`). Flow code cancels a task through what its task
-call returned (`Pending.cancel(reason)`), of cause `flow`, and the driver cancels a
-`Task.cancelUnawaited` task that no flow call waits for any more, for the reason `unawaited`, of the cause
-the outside answers (`cancelOne`, `PipelineEnv.unawaitedCause`); the run does both alike. It
+call returned (`Pending.cancel(reason)`), and the driver cancels a `Task.cancelUnawaited` task that no
+flow call waits for any more, for the reason `unawaited` (`cancelOne`); the run does both alike, each of
+the cause the outside answers (`PipelineEnv.cancelCause`), by the rule of a resume. It
 appends the cancel's row to the cancels log, every byte of it, before it tells the queue
 (`tellCancel`), and tells the queue nothing when the append fails (`PipelineEnv.cancelFails`): the run
 is then as it was, and flow code's call raises. A cancel of a task whose result the driver holds is
@@ -245,9 +245,9 @@ when it records one (`withCancel`): the flow code gets the cancel in place of th
 the queue reported after the row, an ok result of an attempt that ended as the cancel came included;
 the attempt's journal row records that result as it is. The cancels log stays across invocations,
 and the rows in force in an invocation (`cancelsOf`) are those of cause `flow` the log held as it
-began and every row it appended (`Cancels.inForce`, `CancelsLog`): a cancel that a result a resume
-redoes led to holds in its invocation only. A resume gives a task whose cancel of cause `flow` an earlier invocation
-recorded from its record (`cancelReplays`),
+began and every row it appended (`Cancels.inForce`, `CancelsLog`): a cancel that a flow call made
+after it had received a result that a resume redoes holds in its invocation only. A resume gives a
+task whose cancel of cause `flow` an earlier invocation recorded from its record (`cancelReplays`),
 when the key's last journal row records an attempt that ended ok or `cancelled`, no cut attempt came
 after it, and the rows of the life it names are counted: the queue skips the task as it skips one that
 finished before, so the driver gets those rows, in their order, then the result, which the flow code
@@ -368,11 +368,13 @@ deadline's row fails (a full disk): the run makes no deadline, and flow code's c
 `cutCancelsFail`: as a resume begins, whether the rows it writes of the cut attempts of cancelled
 tasks, or the close of their lives, cannot be written (`cutCancels`); the resume then stops with an
 error, and no invocation begins (`CutWrites`).
-`unawaitedCause key`: the cause of the cancel the driver makes in the step of the task of `key`, which
-no flow call waits for any more (`FlowDriver._redone_led`): `redone` when a result that a resume redoes
-(a deferred, failed or partial result, the result of a task declared `on_resume="run_again"`, or a cancel of
-cause `redone`) had reached a flow call that created the task or waited for it, else `flow`. The description of the driver leaves out what reached a flow call
-(`Dispatch/Flow.lean`), so the cause is the outside's answer. -/
+`cancelCause key`: the cause of the cancel the run makes in the step of the task of `key`, flow code's
+(`Pending.cancel`) or the driver's of a task no flow call waits for any more (`FlowDriver._cause`), by
+the rule of a resume: `redone` when a result that a resume redoes (a deferred, failed or partial result,
+the result of a task declared `on_resume="run_again"`, or a cancel of cause `redone`) had reached the
+flow call that made it, the flow call whose code called `Pending.cancel` or a flow call that created
+the task or waited for it; else `flow`. The description of the driver leaves out what reached a flow
+call (`Dispatch/Flow.lean`), so the cause is the outside's answer. -/
 structure PipelineEnv where
   queue : QueueEnv
   now : Time
@@ -395,7 +397,7 @@ structure PipelineEnv where
   cancelFails : Key → Bool := fun _ => false
   deadlineFails : Bool := false
   cutCancelsFail : Bool := false
-  unawaitedCause : Key → CancelCause := fun _ => .flow
+  cancelCause : Key → CancelCause := fun _ => .flow
 
 /-- A notice flow code sent the task of `key` in the current invocation, as the run keeps it for
 flow code to await (`NoticeHandle`): its id and its text, and `ticket`, its number in the key's
@@ -1029,9 +1031,9 @@ def cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (k
 
 /-- The driver cancels the task of `key` on the queue (`queue.cancel`): a `Task.cancelUnawaited` task that no
 flow call waits for any more, which the run cancels for the reason `unawaited`, of the cause the outside
-answers (`PipelineEnv.unawaitedCause`), its row first (`cancelTask`). -/
+answers (`PipelineEnv.cancelCause`), its row first (`cancelTask`). -/
 def cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) : PipelineState :=
-  (s.cancelTask cfg env key unawaitedReason (env.unawaitedCause key)).1
+  (s.cancelTask cfg env key unawaitedReason (env.cancelCause key)).1
 
 /-- The rows of the arrivals log that a call of the driver took it to `driver` to record: the items
 `Arrivals` gave that the driver took to record (`arrivalRows`), but those of an `Arrivals` a row of

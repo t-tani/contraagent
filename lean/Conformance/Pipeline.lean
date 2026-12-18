@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import Contraagent.Pipeline.Pipeline
 import Contraagent.Pipeline.Pipeline.Reachable
+import Contraagent.Pipeline.Pipeline.CancelCauses
 import Conformance.Queue
 import Conformance.Flow
 import Conformance.Notices
@@ -655,7 +656,7 @@ def EnvSpec.env (e : EnvSpec) (written : Nat) : PipelineEnv where
   placeFails key := e.placeFails.contains key
   cancelFails key := (e.cancelFails.getD []).contains key
   deadlineFails := e.deadlineFails.getD false
-  unawaitedCause key := if (e.redoneCancels.getD []).contains key then .redone else .flow
+  cancelCause key := if (e.redoneCancels.getD []).contains key then .redone else .flow
 
 /-- What a task call names of its kind (`Declaration`). -/
 structure DeclSpec where
@@ -1180,10 +1181,11 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
   | "stop" => { state := s.stop }
   | "attach" => { state := s.attach cfg env }
   | "cancel" =>
-    let (state, reply) := s.cancelTask cfg env step.key (step.reason.getD unawaitedReason)
+    let (state, reply) := s.cancelTask cfg env step.key (step.reason.getD unawaitedReason) (env.cancelCause step.key)
     { state := state,
       answer := toJson (match reply with
-        | .recorded => "recorded" | .late => "late" | .stopping => "stopping" | .failed => "failed"),
+        | .recorded => if state.cancelKept cfg step.key then "kept" else "recorded"
+        | .late => "late" | .stopping => "stopping" | .failed => "failed"),
       premises := if inGraph step.key then [] else ["a cancel of a task the graph does not hold"] }
   | op => { state := s, premises := [s!"no step {op}"] }
 

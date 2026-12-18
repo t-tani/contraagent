@@ -61,7 +61,7 @@ export type DroppedRoute = S['DroppedRoute'];
 export type Substitution = S['Substitution'];
 export type KeptKind = S['KeptKind'];
 export type TaskState = PlanNode['state'];
-/** The cause of a task's cancel (`cancels.jsonl`): `flow`, flow code chose it; `redone`, a result that a resume redoes caused it, and it held in its invocation only. */
+/** The cause of a task's cancel (`cancels.jsonl`): `flow`, it holds in every later invocation; `redone`, its flow call had received a result that a resume redoes before it, so it held in its invocation only and a resume runs the task again. */
 export type CancelCause = NonNullable<PlanNode['cancelled_cause']>;
 export type Frame = S['Frame'];
 export type Loop = S['Loop'];

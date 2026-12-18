@@ -10,7 +10,8 @@ finding would be in the run.
 `review_security_first` does the same in one flow call: it queues every probe, reads the
 security probe's finding first, and when it blocks the change, cancels the other probes
 itself, with the reason (`Pending.cancel`). The run records each cancel, and a resume
-does not start those probes again.
+does not start those probes again: the finding that led to the cancels ended ok, and a resume
+keeps it.
 """
 
 from __future__ import annotations

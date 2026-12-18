@@ -10,14 +10,15 @@ driver cancels a `Task.cancelUnawaited` task that no flow call waits for any mor
 `unawaited` (`Dispatch/Flow.lean`'s `cancelUnwaited`). The run appends the cancel's row before it
 tells the queue (`Pipeline/Pipeline.lean`'s `cancelTask`).
 
-The cause of a cancel (`CancelCause`) is `flow` when flow code chose it, every `Pending.cancel`
-among them, and `redone` when a result that a resume redoes led to it: a deferred, failed or partial
-result, the result of a task declared `on_resume="run_again"`, or a cancel of this cause, whose task a
-resume runs again. A cancel of cause `flow` is a fact of the run, which holds in the invocation that
-made it and in every later one; one of cause `redone` holds in the invocation that made it only, for
-what led to it may not come again. So the rows in force in an invocation
-(`inForce`) are the rows of cause `flow` of the invocations before it, which a resume reads as it
-begins (`kept`), and every row the invocation appended.
+The cause of a cancel (`CancelCause`) follows from one rule of a resume: a cancel that a flow call
+made after it had received a result that a resume redoes is `redone`, and every other cancel is
+`flow`. A resume redoes a deferred, failed or partial result, the result of a task declared
+`on_resume="run_again"`, and a cancel of cause `redone`: it runs that task again. The rule holds
+alike of flow code's `Pending.cancel` and of the driver's cancel of a task no flow call waits for.
+A cancel of cause `flow` holds in the invocation that made it and in every later one; one of cause
+`redone` holds in the invocation that made it only, for what led to it may not come again. So the
+rows in force in an invocation (`inForce`) are the rows of cause `flow` of the invocations before
+it, which a resume reads as it begins (`kept`), and every row the invocation appended.
 
 The run appends a row only for a key no row in force has (`add`): a second cancel of a task in force
 adds nothing. A reader takes a key's first row in force (`reasonOf`).
@@ -27,15 +28,16 @@ Left out: the time of a row, and the JSON of its line.
 
 namespace Contraagent
 
-/-- Why the run made a cancel (`CAUSES`): flow code chose it, or a result that a resume redoes led
-to it. -/
+/-- Why the run made a cancel (`CAUSES`), by the rule of a resume: whether a result that a resume
+redoes had reached the flow call that made it. -/
 inductive CancelCause where
-  /-- Flow code chose it: every `Pending.cancel`, and an `unawaited` cancel that no result a resume
-  redoes led to. -/
+  /-- No result that a resume redoes had reached the flow call that made it: the cancel holds in every
+  later invocation. -/
   | flow
-  /-- A result that a resume redoes led to it: a deferred, failed or partial result, the result of a
-  task declared `on_resume="run_again"`, or a cancel of this cause, reached a flow call that created the
-  task or waited for it (`FlowDriver._redone_led`). -/
+  /-- A result that a resume redoes, a deferred, failed or partial result, the result of a task
+  declared `on_resume="run_again"`, or a cancel of this cause, had reached the flow call that made it:
+  flow code's `Pending.cancel` after such a result, or the driver's cancel of a task that such a flow
+  call created or waited for (`FlowDriver._cause`). It holds in its invocation only. -/
   | redone
   deriving DecidableEq, Repr
 
@@ -60,13 +62,14 @@ def unawaitedReason : String := "unawaited"
 
 namespace Cancels
 
-/-- The rows of flow code's cancels (`kept`): those a resume reads as in force as an invocation
-begins, of every invocation before it. -/
+/-- The rows of cause `flow` (`kept`): those a resume reads as in force as an invocation begins, of
+every invocation before it. -/
 def kept (rows : List CancelRow) : List CancelRow :=
   rows.filter (·.cause == .flow)
 
 /-- The rows in force in an invocation that began with the first `began` rows of the log
-(`_Wiring._cancels`): of those, flow code's (`kept`); and every row the invocation appended. -/
+(`_Wiring._cancels`): of those, the rows of cause `flow` (`kept`); and every row the invocation
+appended. -/
 def inForce (began : Nat) (rows : List CancelRow) : List CancelRow :=
   kept (rows.take began) ++ rows.drop began
 

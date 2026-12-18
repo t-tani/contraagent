@@ -325,11 +325,12 @@ class _Wiring:
 
     * A cancel (`cancel`, `Pipeline.lean`'s `cancelTask`), flow code's (`Pending.cancel`) or the
       driver's of a `cancel_unawaited` task no flow call waits for any more (`runs.cancels.UNAWAITED`),
-      of a cause (`runs.cancels.CAUSES`): late, and nothing, once the driver was given the task's
-      result; else the run appends its row to the cancels log (`runs.cancels`), on disk, before
-      the driver tells the queue, and none for a key whose cancel is in force: one the log
-      records of this invocation, or of cause `flow` of an earlier one (`cancel_of`). A cancel that
-      a result a resume redoes led to (`redone`) holds in its invocation only. An append that fails leaves the
+      of the cause the driver gives it by the rule of a resume (`runs.cancels.CAUSES`): late, and
+      nothing, once the driver was given the task's result; else the run appends its row to the
+      cancels log (`runs.cancels`), on disk, before the driver tells the queue, and none for a key
+      whose cancel is in force: one the log records of this invocation, or of cause `flow` of an
+      earlier one (`cancel_of`). A cancel of cause `redone`, which a flow call made after it had
+      received a result that a resume redoes, holds in its invocation only. An append that fails leaves the
       log as it was and raises: nothing is cancelled. From the stop of the run (`stop`: a
       signal's teardown, or the end of the queue's run, before the driver ends its flow calls) to
       the end of the invocation, it records no cancel, so what the teardown stops is no cancel,

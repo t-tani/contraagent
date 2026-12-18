@@ -3629,9 +3629,9 @@
   <target>Python タスクが再起動した</target>
 </trans-unit>
 <trans-unit id="cancel-cause-redone">
-  <source>Caused by a task that runs again after a resume</source>
-  <note from="lit-localize">The cause of a cancel: another task was not run, failed or was partly done, and a resume runs that task again; it made the flow stop waiting for the cancelled task, so the cancel holds only in the invocation of the run that made it</note>
-  <target>再開後に再実行するタスクが原因</target>
+  <source>Runs again on a resume</source>
+  <note from="lit-localize">The cause of a cancel: the flow call that cancelled the task had received a result that a resume redoes, a task not run, failed or partly done; so the cancel holds only in the invocation of the run that made it, and a resume runs the cancelled task again</note>
+  <target>再開で再実行</target>
 </trans-unit>
 <trans-unit id="s2942c141f93cc59f">
   <source>Tasks drawn as</source>

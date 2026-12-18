@@ -42,8 +42,8 @@ promises it uses name, and speaks of the run through the predicates of this file
   resume skipped (`skipped`);
 - what flow code gets of a task: a result it is given (`delivered`, a `give` step), and the result it
   gets or got in the current invocation (`gets`), which is the same result (`delivered_gets`);
-- a cancel the run holds, with its reason and its cause (`cancelReason`, `cancelled`), and one in
-  force as the invocation began (`cancelledAtStart`);
+- a cancel the run holds, with its reason (`cancelReason`, `cancelled`), and one in force as the
+  invocation began (`cancelledAtStart`);
 - the keys of the tasks that run (`runningKeys`, `running`);
 - a resume after an end other than the flow's (`crashed`), and a resume (`resumed`);
 - a later point of the run (`Later`), and one of the same invocation (`Within`); the invocation after
@@ -55,8 +55,10 @@ the promise of `Promises.lean`: a finished result is final (`result_final`), als
 that resume from one another, which an `ObservedRun` spans; one attempt of a key is alive at a time
 (`one_live_attempt`); the cancel wins (`cancel_wins`), flow code gets a result only once its task
 stopped (`cancel_stopped`), a cancel in force as an invocation began is final, and no attempt of its
-task starts (`cancel_final`), a cancel of flow code's holds in the next invocation
-(`cancel_flow_kept`) and at every later point (`cancel_flow_held`), the run's deadline is the time of
+task starts (`cancel_final`), a kept cancel holds at every later point and is in force as every later
+invocation begins (`cancel_kept`), one that is not kept, as a cancel that its flow call made after it
+had received a result that a resume redoes, is in force as the next invocation begins no more
+(`cancel_lifted`), the run's deadline is the time of
 the deadline flow code makes with no seconds (`run_deadline_step`), it counts from the start that
 `deadline_from` chooses, as the `start` and the `resume` steps name them (`deadline_counts_from`),
 every `started` step comes after
@@ -102,8 +104,10 @@ and of a Python task's checkpoints (`RunStep` of `contraagent.testing`, by its `
   refused it.
 - `notify`: a notice of flow code to the task of `key`, its text and its id; or an answer of flow code
   to the task's question `question`, its text the answer.
-- `cancel`: a cancel of flow code of the task of `key` for `reason`, and whether it holds: the run
-  recorded it, now or before (`recorded`).
+- `cancel`: a cancel of flow code of the task of `key` for `reason`, whether it holds: the run
+  recorded it, now or before (`recorded`), and whether the cancel in force is kept (`kept`): it holds
+  in every later invocation. A cancel that the flow call made after it had received a result that a
+  resume redoes holds in its invocation only, and is not kept; so is one that does not hold.
 - `deadline`: a deadline flow code makes in the flow call `flowCall`, `seconds` from the clock's
   reading, or the run's deadline (`none`), and its time, none when none was made.
 - `started`: an attempt of the task of `key` starts, numbered as the queue numbers it (`attempt`):
@@ -125,7 +129,7 @@ inductive RunStep where
   | call (flowCall : FlowCallId) (key : Option Key) (kind : Kind) (unit : String) (after : List Key)
       (error : Option GraphRefusal)
   | notify (key : Key) (text : String) (noticeId : Option String) (question : Option Nat)
-  | cancel (key : Key) (reason : String) (recorded : Bool)
+  | cancel (key : Key) (reason : String) (recorded : Bool) (kept : Bool)
   | deadline (flowCall : FlowCallId) (seconds : Option Duration) (time : Option Time)
   | started (key : Key) (attempt : Nat)
   | checkpoint (key : Key) (attempt : Nat) (name : String) (fingerprint : String) (answer : CheckpointAnswer)
@@ -444,7 +448,7 @@ by one (`cancelOne`). -/
 def cancelEachSteps (cfg : PipelineConfig) (env : PipelineEnv) : PipelineState → List Key → List RunStep
   | _, [] => []
   | s, key :: rest =>
-    s.cancelTaskSteps cfg env key unawaitedReason (env.unawaitedCause key) ++ cancelEachSteps cfg env (s.cancelOne cfg env key) rest
+    s.cancelTaskSteps cfg env key unawaitedReason (env.cancelCause key) ++ cancelEachSteps cfg env (s.cancelOne cfg env key) rest
 
 /-- The run steps the run makes as it follows a call of the driver (`drive`). -/
 def driveSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (driver : FlowDriverState)
@@ -804,7 +808,7 @@ inductive ObservedStep (cfg : PipelineConfig) :
   | stop {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} :
       ObservedStep cfg done began ids s steps done began ids s.stop steps
   | cancelTask {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (key : Key) (reason : String) :
-      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.cancelTask cfg env key reason .flow).1 (steps ++ (s.cancelTaskSteps cfg env key reason .flow) ++ [.cancel key reason ((s.cancelTask cfg env key reason .flow).2 == .recorded)])
+      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.cancelTask cfg env key reason (env.cancelCause key)).1 (steps ++ (s.cancelTaskSteps cfg env key reason (env.cancelCause key)) ++ [.cancel key reason ((s.cancelTask cfg env key reason (env.cancelCause key)).2 == .recorded) ((s.cancelTask cfg env key reason (env.cancelCause key)).1.cancelKept cfg key)])
   | deadline {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (seconds : Option Duration) :
       ObservedStep cfg done began ids s steps done began ids (s.deadline cfg env call seconds) (steps ++ [.deadline call.id seconds (s.deadlineMade cfg env call seconds)] ++ (s.deadlineSteps cfg env call seconds))
   | clock {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
@@ -1400,27 +1404,147 @@ theorem ObservedStep.cancels_grow (step : ObservedStep cfg done began ids s step
   | resume => exact absurd same (by simp)
   | _ => exact drive_grows _ h.cancelsOk _ _
 
-/-- A cancel of cause `flow` that the run holds at a point it holds at every point reached from it:
-within an invocation the run only appends to its cancels log, and a resume, of the run or the first
-invocation of a run that resumes from it, keeps such a cancel in force (`Promises.cancel_flow_kept`). -/
+/-- A run step that the run makes as it handles the queue's events is no `cancel`. -/
+theorem RunStep.not_cancel_of_ofQueue {step : RunStep} (h : step.ofQueue) (key : Key) (reason : String)
+    (recorded kept : Bool) : step ≠ .cancel key reason recorded kept := by
+  rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> intro no <;> cases no
+
+/-- The `cancel` run steps a step within an invocation makes are flow code's cancel's (`cancelTask`):
+whether the cancel is kept is what the state the step reaches holds of the key (`cancelKept`), and a
+cancel that holds has its row in force there. -/
+theorem ObservedStep.cancels_made (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (same : done' = done) (h : Reachable cfg began ids s) :
+    ∃ more, steps' = steps ++ more ∧ ∀ key reason recorded kept, RunStep.cancel key reason recorded kept ∈ more →
+      kept = s'.cancelKept cfg key ∧ (recorded = true → (s'.cancelOf cfg key).isSome = true) := by
+  cases step with
+  | cancelTask env key reason _ =>
+    refine ⟨_, List.append_assoc _ _ _, fun k r recorded kept mem => ?_⟩
+    rcases List.mem_append.1 mem with queued | own
+    · exact absurd rfl (RunStep.not_cancel_of_ofQueue (cancelTaskSteps_ofQueue _ _ _ _ _ _ _ queued) k r recorded kept)
+    · simp only [List.mem_singleton, RunStep.cancel.injEq] at own
+      obtain ⟨rfl, rfl, rfl, rfl⟩ := own
+      exact ⟨rfl, fun recorded => cancelTask_recorded cfg env s _ _ h.cancelsOk (beq_iff_eq.mp recorded)⟩
+  | resume => exact absurd same (by simp)
+  | _ =>
+    first
+    | exact ⟨[], (List.append_nil _).symm, fun _ _ _ _ no => by cases no⟩
+    | exact ⟨_, rfl, fun k r recorded kept mem => absurd rfl (RunStep.not_cancel_of_ofQueue (driveSteps_ofQueue _ _ _ _ _ _ mem) k r recorded kept)⟩
+    | exact ⟨_, rfl, fun k r recorded kept mem => absurd rfl (RunStep.not_cancel_of_ofQueue (queueSteps_ofQueue _ _ _ _ _ mem) k r recorded kept)⟩
+    | exact ⟨_, rfl, fun k r recorded kept mem => absurd rfl (RunStep.not_cancel_of_ofQueue (questionsGiven_ofQueue _ _ _ mem) k r recorded kept)⟩
+    | exact ⟨_, rfl, fun _ _ _ _ mem => by simp at mem⟩
+    | refine ⟨_, List.append_assoc _ _ _, fun k r recorded kept mem => ?_⟩
+      rcases List.mem_append.1 mem with own | queued
+      · first
+        | simp at own
+        | (unfold FlowDriverState.givenSteps at own; repeat (first | (split at own) | simp at own))
+        | (unfold arrivalSteps at own; split at own <;> simp at own)
+      · first
+        | exact absurd rfl (RunStep.not_cancel_of_ofQueue (driveSteps_ofQueue _ _ _ _ _ _ queued) k r recorded kept)
+        | exact absurd rfl (RunStep.not_cancel_of_ofQueue (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _ _ queued) k r recorded kept)
+        | exact absurd rfl (RunStep.not_cancel_of_ofQueue (deadlineSteps_ofQueue _ _ _ _ _ _ queued) k r recorded kept)
+
+theorem ObservedStep.began_same (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (same : done' = done) : began' = began := by
+  cases step <;> first | rfl | exact absurd same (by simp)
+
+/-- A cancel of cause `flow` that the run holds at a point it holds at every point reached from it, and
+each invocation that began after the point began with it in force: within an invocation the run only
+appends to its cancels log, and a resume, of the run or the first invocation of a run that resumes from
+it, keeps such a cancel in force (`flow_cancel_kept`). -/
 theorem ObservedFrom.flow_kept (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
     (base : Reachable cfg began₀ ids₀ s₀) {key : Key} {reason : String} (held : s₀.cancelOf cfg key = some reason)
     (flow : Cancels.causeOf (s₀.cancelsOf cfg) key = some .flow) :
-    s.cancelOf cfg key = some reason ∧ Cancels.causeOf (s.cancelsOf cfg) key = some .flow := by
+    s.cancelOf cfg key = some reason ∧ Cancels.causeOf (s.cancelsOf cfg) key = some .flow
+      ∧ (done ≠ done₀ → began.cancelOf cfg key = some reason) := by
   induction h with
-  | refl => exact ⟨held, flow⟩
+  | refl => exact ⟨held, flow, fun no => absurd rfl no⟩
   | @step done began ids s steps done' began' ids' s' steps' o step ih =>
-    obtain ⟨reason', flow'⟩ := ih
+    obtain ⟨reason', flow', atStart⟩ := ih
     by_cases same : done' = done
     · obtain ⟨more, is⟩ := step.cancels_grow same (o.reachable base)
-      unfold cancelOf at reason' ⊢
-      rw [← is]
-      exact ⟨Cancels.reasonOf_append_some reason' more, Cancels.causeOf_append_some flow' more⟩
+      refine ⟨?_, ?_, fun other => ?_⟩
+      · unfold cancelOf at reason' ⊢
+        rw [← is]
+        exact Cancels.reasonOf_append_some reason' more
+      · rw [← is]
+        exact Cancels.causeOf_append_some flow' more
+      · rw [step.began_same same]
+        exact atStart (same ▸ other)
+    · cases step with
+      | @resume taken _ env appending _ _ _ =>
+        have kept := flow_cancel_kept _ flow' env appending taken
+        exact ⟨kept.trans reason', flow_cause_kept _ flow' env appending taken, fun _ => kept.trans reason'⟩
+      | _ => exact absurd rfl same
+
+/-- At every point of a run, the run holds the cancel of each `cancel` run step that holds and is kept,
+of cause `flow`. -/
+theorem Observed.kept_held (h : Observed cfg done began ids s steps) :
+    ∀ key reason, RunStep.cancel key reason true true ∈ steps →
+      ∃ held, s.cancelOf cfg key = some held ∧ Cancels.causeOf (s.cancelsOf cfg) key = some .flow := by
+  obtain ⟨_, h⟩ := h
+  induction h with
+  | refl => intro _ _ mem; simp at mem
+  | @step done began ids s steps done' began' ids' s' steps' o step ih =>
+    intro key reason mem
+    have reached := o.reachable .start
+    by_cases same : done' = done
+    · obtain ⟨more, is, made⟩ := step.cancels_made same reached
+      rw [is] at mem
+      rcases List.mem_append.1 mem with old | new
+      · obtain ⟨held, isHeld, flow⟩ := ih key reason old
+        obtain ⟨now, cause, _⟩ := ObservedFrom.flow_kept (.step .refl step) reached isHeld flow
+        exact ⟨held, now, cause⟩
+      · obtain ⟨kept, recorded⟩ := made key reason true true new
+        obtain ⟨held, isHeld⟩ := Option.isSome_iff_exists.mp (recorded rfl)
+        refine ⟨held, isHeld, ?_⟩
+        unfold cancelKept at kept
+        simpa using kept.symm
     · cases step with
       | resume env appending _ _ _ =>
-        obtain ⟨kept, cause⟩ := Promises.cancel_flow_kept flow' env appending _
-        exact ⟨kept.trans reason', cause⟩
+        simp only [List.mem_append] at mem
+        rcases mem with (old | ended) | resumed
+        · obtain ⟨held, isHeld, flow⟩ := ih key reason old
+          exact ⟨held, (flow_cancel_kept _ flow env appending _).trans isHeld, flow_cause_kept _ flow env appending _⟩
+        · unfold endSteps at ended; split at ended <;> simp at ended
+        · simp at resumed
       | _ => exact absurd rfl same
+
+/-- At every point of a run, of each `cancel` run step of the current invocation that holds and is not
+kept, the first row in force of the key is of cause `redone`. -/
+theorem Observed.lifted_redone (h : Observed cfg done began ids s steps) :
+    ∀ key reason, RunStep.cancel key reason true false ∈ RunStep.current steps →
+      Cancels.causeOf (s.cancelsOf cfg) key = some .redone := by
+  obtain ⟨_, h⟩ := h
+  induction h with
+  | refl => intro _ _ mem; simp [RunStep.current, RunStep.begins] at mem
+  | @step done began ids s steps done' began' ids' s' steps' o step ih =>
+    intro key reason mem
+    have reached := o.reachable .start
+    by_cases same : done' = done
+    · obtain ⟨_, more, is, fresh⟩ := step.within_steps same
+      obtain ⟨more', is', made⟩ := step.cancels_made same reached
+      have one : more' = more := List.append_cancel_left (is'.symm.trans is)
+      subst one
+      rw [is, RunStep.current_append _ _ fun st m => (fresh st m).1] at mem
+      rcases List.mem_append.1 mem with old | new
+      · obtain ⟨grown, grew⟩ := step.cancels_grow same reached
+        rw [← grew]
+        exact Cancels.causeOf_append_some (ih key reason old) grown
+      · obtain ⟨kept, recorded⟩ := made key reason true false new
+        have some_ : (Cancels.causeOf (s'.cancelsOf cfg) key).isSome = true := by
+          have held := recorded rfl
+          unfold cancelOf Cancels.reasonOf at held
+          unfold Cancels.causeOf
+          simpa using held
+        unfold cancelKept at kept
+        cases cause : Cancels.causeOf (s'.cancelsOf cfg) key with
+        | none => rw [cause] at some_; cases some_
+        | some c =>
+          cases c with
+          | flow => rw [cause] at kept; cases kept
+          | redone => rfl
+    · rw [step.current_resumed same] at mem
+      cases mem
 
 /-- Every deadline flow code made with no seconds that made one, at any point of the run, was made at
 the run's deadline (`PipelineConfig.runDeadline`). -/
@@ -1903,9 +2027,9 @@ def running (run : ObservedRun cfg) (key : Key) : Prop :=
 def cancelReason (run : ObservedRun cfg) (key : Key) : Option String :=
   run.now.cancelOf cfg key
 
-/-- The run holds a cancel of the task of `key`, for `reason`, made of `cause`. -/
-def cancelled (run : ObservedRun cfg) (key : Key) (reason : String) (cause : CancelCause) : Prop :=
-  run.cancelReason key = some reason ∧ Cancels.causeOf (run.now.cancelsOf cfg) key = some cause
+/-- The run holds a cancel of the task of `key`, for `reason`. -/
+def cancelled (run : ObservedRun cfg) (key : Key) (reason : String) : Prop :=
+  run.cancelReason key = some reason
 
 /-- The run held a cancel of the task of `key` for `reason` as the current invocation began. -/
 def cancelledAtStart (run : ObservedRun cfg) (key : Key) (reason : String) : Prop :=
@@ -2009,26 +2133,36 @@ theorem cancel_final (run : ObservedRun cfg) (apart : run.Apart) {key : Key} {re
   obtain ⟨task, running, slots, mem, its⟩ := run.started_logged started
   exact unstarted task attempt running slots mem its
 
-/-- A cancel of flow code's holds in the next invocation (`Promises.cancel_flow_kept`): of the run, or
-the first of a run that resumes from it. A cancel the run held of cause `flow` where the invocation
-before ended is in force as the next began, with its reason. So `cancel_final` holds of it there, and
-the task runs in no later invocation. -/
-theorem cancel_flow_kept {run earlier : ObservedRun cfg} (next : run.follows earlier) {key : Key} {reason : String}
-    (held : earlier.cancelled key reason .flow) :
-    run.cancelledAtStart key reason := by
-  obtain ⟨env, appending, taken, began⟩ := run.observed.began_resumed _ _ _ _ next
-  obtain ⟨reasonHeld, flow⟩ := held
-  obtain ⟨kept, _⟩ := PipelineState.Promises.cancel_flow_kept flow env appending taken
-  unfold cancelledAtStart
-  rw [began]
-  exact kept.trans reasonHeld
+/-- A kept cancel holds in every later invocation. Of a `cancel` run step that holds and is kept
+(`RunStep.cancel key reason true true`), as every cancel is that its flow call made with no result that
+a resume redoes received before it: the run holds the cancel there, and with the same reason at every
+later point, in the same invocation or in a later one, of the run or of a run that resumes from it; and
+each later invocation begins with it in force (`flow_cancel_kept`), so `cancel_final` holds of it
+there, and the task starts in none of them. -/
+theorem cancel_kept {run later : ObservedRun cfg} (after : run.Later later) {key : Key} {reason : String}
+    (kept : RunStep.cancel key reason true true ∈ run.steps) :
+    ∃ held, run.cancelled key held ∧ later.cancelled key held
+      ∧ (later.done ≠ run.done → later.cancelledAtStart key held) := by
+  obtain ⟨held, isHeld, flow⟩ := run.observed.kept_held key reason kept
+  obtain ⟨now, _, atStart⟩ := PipelineState.ObservedFrom.flow_kept after run.reached isHeld flow
+  exact ⟨held, isHeld, now, atStart⟩
 
-/-- A cancel of flow code's, held at a point, is held at every later point (`ObservedFrom.flow_kept`),
-in the same invocation or in a later one, of the run or of a run that resumes from it: the run only
-adds to the cancels it holds, and a resume keeps those of cause `flow`. -/
-theorem cancel_flow_held {run later : ObservedRun cfg} (after : run.Later later) {key : Key} {reason : String}
-    (held : run.cancelled key reason .flow) : later.cancelled key reason .flow :=
-  PipelineState.ObservedFrom.flow_kept after run.reached held.1 held.2
+/-- A cancel that is not kept holds in its invocation only. Of a `cancel` run step of the invocation
+that `earlier` is a point of, that holds and is not kept (`RunStep.cancel key reason true false`), as a
+cancel is that its flow call made after it had received a deferred, failed or partial result, the result
+of a task declared `on_resume="run_again"` or a cancel that is not kept: the next invocation, of the run
+or of a run that resumes from it, begins with no cancel of the key in force (`redone_cancel_lifted`),
+and does not give the task from its record as cancelled, so a resume runs the task again, unless its
+own rule skips it. -/
+theorem cancel_lifted {run earlier : ObservedRun cfg} (next : run.follows earlier) {key : Key} {reason : String}
+    (lifted : RunStep.cancel key reason true false ∈ earlier.current) : ∀ held, ¬ run.cancelledAtStart key held := by
+  obtain ⟨env, appending, taken, began⟩ := run.observed.began_resumed _ _ _ _ next
+  have redone := earlier.observed.lifted_redone key reason lifted
+  have none_ := (PipelineState.redone_cancel_lifted earlier.reached redone env appending taken).1
+  intro held atStart
+  unfold cancelledAtStart at atStart
+  rw [began, none_] at atStart
+  cases atStart
 
 /-- The run's deadline, as flow code makes it (`contraagent.deadline()`, no seconds), passes at the
 run's deadline in the invocation (`PipelineConfig.runDeadline`, `Promises.run_deadline_item`): every
@@ -2148,9 +2282,13 @@ end ObservedRun
 #guard_msgs in
 #print axioms ObservedRun.cancel_final
 
-/-- info: 'Contraagent.ObservedRun.cancel_flow_held' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.ObservedRun.cancel_kept' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms ObservedRun.cancel_flow_held
+#print axioms ObservedRun.cancel_kept
+
+/-- info: 'Contraagent.ObservedRun.cancel_lifted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.cancel_lifted
 
 /-- info: 'Contraagent.ObservedRun.run_deadline_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in

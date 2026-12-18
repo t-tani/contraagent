@@ -9,9 +9,9 @@ the reason of a key as it was (`reasonOf_add_other`); and a reason in force stay
 invocation appends after it (`reasonOf_add_some`), so a second cancel of a key adds nothing
 (`add_cancelled`).
 
-As the next invocation begins, the rows in force are flow code's (`inForce_length`): a cancel of cause
-`flow` in force stays in force with its reason (`reasonOf_kept_flow`), and a cancel of cause
-`redone` in force is in force no more (`reasonOf_kept_redone`).
+As the next invocation begins, the rows in force are those of cause `flow` (`inForce_length`): a
+cancel of cause `flow` in force stays in force with its reason (`reasonOf_kept_flow`), and a cancel of
+cause `redone` in force is in force no more (`reasonOf_kept_redone`).
 -/
 
 namespace Contraagent
