@@ -3,6 +3,7 @@
 The examples are the documentation's code: they run here, so they cannot go stale.
 """
 
+import inspect
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import contraagent
 from contraagent import CheckReport
 from contraagent._internal import docs
 from contraagent._internal.cli import main
@@ -97,6 +99,26 @@ def test_a_topic_is_printed_and_an_unknown_one_named(capsys):
     assert capsys.readouterr().out.startswith("# Checking and testing")
     assert main(["docs", "nope"]) == 1
     assert "the topics: tutorial, guide, concepts" in capsys.readouterr().err
+
+
+def test_a_public_name_prints_its_signature_and_docstring(capsys):
+    """`contraagent docs <name>` is the reference the topics point to: a bare name, a member,
+    a dotted path and a module; a class shows its fields and its members' docstrings."""
+    assert main(["docs", "agent_task"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("contraagent.agent_task(kind: str, *, output: Any = None")
+    assert inspect.getdoc(contraagent.agent_task) in out
+    assert main(["docs", "Pending.cancel"]) == 0
+    assert capsys.readouterr().out.startswith("contraagent.Pending.cancel(self, reason: str) -> bool\n\nCancel the task")
+    assert main(["docs", "contraagent.config.TaskTable"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("class contraagent.config.TaskTable\n") and "\n  max_turns: int\n" in out
+    assert main(["docs", "Pending"]) == 0
+    assert "\n  cancel(self, reason: str) -> bool\n      Cancel the task" in capsys.readouterr().out
+    assert main(["docs", "contraagent.testing"]) == 0
+    assert capsys.readouterr().out.startswith("module contraagent.testing\n")
+    assert main(["docs", "TaskTable.nope"]) == 1
+    assert "no topic or public name 'TaskTable.nope'" in capsys.readouterr().err
 
 
 def test_the_pointer_names_the_commands_it_points_to(capsys):

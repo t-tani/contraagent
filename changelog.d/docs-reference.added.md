@@ -1,0 +1,1 @@
+`contraagent docs <name>` prints the reference of a public name: its signature and its docstring, and for a class its fields and the docstrings of its members (`contraagent docs agent_task`, `contraagent docs Pending.cancel`, `contraagent docs contraagent.config.TaskTable`). The topics teach how to write a flow and point to these references for the exact rules of each argument.

@@ -230,7 +230,11 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
         "cannot be read, 2 on a usage error",
     )
     add_command(
-        sub, "docs", help="the documentation installed with this version: the index, or one topic", add_arguments=_docs_arguments, run=_docs
+        sub,
+        "docs",
+        help="the documentation installed with this version: the index, one topic, or the reference of a public name",
+        add_arguments=_docs_arguments,
+        run=_docs,
     )
     return ap
 
@@ -339,7 +343,12 @@ def _diagnose(args) -> int:
 
 
 def _docs_arguments(docs: argparse.ArgumentParser) -> None:
-    docs.add_argument("topic", nargs="?", help="a topic the index lists (guide, tasks, ...)")
+    docs.add_argument(
+        "topic",
+        nargs="?",
+        help="a topic the index lists (guide, tasks, ...), or a public name, whose signature and docstring it prints "
+        "(agent_task, Pending.cancel, contraagent.config.TaskTable)",
+    )
     docs.add_argument("--path", action="store_true", help="print where the documentation and its examples are installed")
     docs.add_argument(
         "--pointer",

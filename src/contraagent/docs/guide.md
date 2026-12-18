@@ -261,5 +261,7 @@ task tables, credentials, routes, budgets, `Overrides`, and the callbacks `Quota
 `TaskScope`, `ResultEnricher` and `McpServers`), `contraagent.backends` (the coding agents, the call file),
 `contraagent.engine` (the runners, schedulers and contracts underneath a pipeline),
 `contraagent.plugins`, `contraagent.monitor` and `contraagent.testing`
-([Compatibility](compatibility.md) says what is public). `help(<name>)` prints a
-name's docstring, and `contraagent docs --path` prints where the documentation is.
+([Compatibility](compatibility.md) says what is public). `contraagent docs <name>`
+prints a public name's signature and docstring (`contraagent docs agent_task`,
+`contraagent docs contraagent.config.TaskTable`), as `help(<name>)` does in Python, and
+`contraagent docs --path` prints where the documentation is.

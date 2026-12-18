@@ -22,7 +22,8 @@ positional arguments:
                         call Pipeline.run from Python)
     diagnose            what a finished run's records say to change in its pipeline, kind by kind
                         (contraagent docs improving)
-    docs                the documentation installed with this version: the index, or one topic
+    docs                the documentation installed with this version: the index, one topic, or
+                        the reference of a public name
 
 options:
   -h, --help            show this help message and exit
@@ -515,7 +516,8 @@ $ contraagent docs --help
 usage: contraagent docs [-h] [--path] [--pointer] [topic]
 
 positional arguments:
-  topic       a topic the index lists (guide, tasks, ...)
+  topic       a topic the index lists (guide, tasks, ...), or a public name, whose signature and
+              docstring it prints (agent_task, Pending.cancel, contraagent.config.TaskTable)
 
 options:
   -h, --help  show this help message and exit
