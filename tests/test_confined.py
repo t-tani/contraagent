@@ -105,7 +105,7 @@ def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_on
     shows is mounted from the descriptor the worker holds of it, here 9 and 10."""
     given, plan = _plan()
     held = {p: 9 + n for n, p in enumerate(given.kind_read)}
-    args = bwrap.arguments(plan, held, given.kind_read)
+    args = bwrap.arguments(plan, held.__getitem__, given.kind_read)
     head = args[: args.index("--clearenv")]  # then the variables and the working directory
     groups: list[list[str]] = []
     i = 0
@@ -115,7 +115,7 @@ def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_on
             i += 1 + MOUNTS[head[i]]
         else:
             i += 1
-    assert groups == [bwrap.bind_group(b, held, given.kind_read) for b in plan.binds]
+    assert groups == [bwrap.bind_group(b, held.__getitem__, given.kind_read) for b in plan.binds]
     assert [g[0] for g in groups[:3]] == ["--proc", "--dev", "--symlink"] and groups[2][1:] == ["/usr/bin", "/bin"]
     seen = {(g[-1], g[0]) for g in groups}
     flag = {Mode.READ_ONLY: "--ro-bind", Mode.EGRESS: "--ro-bind", Mode.WRITABLE: "--bind", Mode.FRESH: "--tmpfs"}
@@ -136,7 +136,7 @@ def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_on
 
 def test_the_options_and_their_secrets_reach_bubblewrap_on_a_descriptor_not_its_command_line():
     given, plan = _plan()
-    options = bwrap.arguments(plan, {p: 9 for p in given.kind_read}, given.kind_read)
+    options = bwrap.arguments(plan, {p: 9 for p in given.kind_read}.__getitem__, given.kind_read)
     started = bwrap.command("/usr/bin/bwrap", options, bwrap.spec(plan, ("h", "s", "1"), ("h", "e", "1.sock")), ["agent"])
     try:
         assert "secret" not in " ".join(started.argv)
@@ -268,7 +268,7 @@ def test_the_canary_passes_on_this_host(outside_tmp: Path):
 )
 def test_the_canary_fails_when_a_mechanism_is_left_out(outside_tmp: Path, monkeypatch: pytest.MonkeyPatch, left_out: str, item: int):
     arguments = bwrap.arguments
-    monkeypatch.setattr(bwrap, "arguments", lambda plan, held, kind: [a for a in arguments(plan, held, kind) if a != left_out])
+    monkeypatch.setattr(bwrap, "arguments", lambda plan, take, kind: [a for a in arguments(plan, take, kind) if a != left_out])
     records = outside_tmp / "records.json"
     records.write_text("{}")
     ran = canary.run(outside_tmp, records, str(shutil.which("bwrap")), bwrap.host())
@@ -840,13 +840,13 @@ def _inside(
         made = confine.compile(confine.MECHANISMS, given)
         assert isinstance(made, Plan), made
         plan = made
-    fds = {p: os.dup(fd) for p, fd in (held.fds.items() if held is not None else ())}
+    fds = bwrap.Descriptors(held.fds if held is not None else {})
     started = bwrap.command(
         str(shutil.which("bwrap")),
-        bwrap.arguments(plan, fds, given.kind_read if held is not None else ()),
+        bwrap.arguments(plan, fds.take, given.kind_read if held is not None else ()),
         bwrap.spec(plan, given.state, given.egress(), given.port),
         argv,
-        tuple(fds.values()),
+        tuple(fds.taken),
     )
     try:
         return subprocess.run(started.argv, capture_output=True, text=True, pass_fds=started.fds, timeout=60)

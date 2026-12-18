@@ -209,12 +209,13 @@ def _probe(
         "filters": FILTERS,
         "env": {"names": sorted(env), "digest": enter.env_digest(env)},
     }
+    taken = bwrap.Descriptors(held.fds)
     started = bwrap.command(
         executable,
-        bwrap.arguments(plan, held.fds, given.kind_read),
+        bwrap.arguments(plan, taken.take, given.kind_read),
         bwrap.spec(plan, given.state, given.egress(), given.port),
         [sys.executable, "-I", "-S", str(PROGRAM), json.dumps(spec)],
-        tuple(held.fds.values()),
+        tuple(taken.taken),
     )
     try:
         proc = subprocess.Popen(
@@ -225,6 +226,7 @@ def _probe(
     finally:
         for fd in started.fds:
             os.close(fd)
+        held.close()
     try:
         line = _read(proc.stdout, readline=True)
         proc.kill()

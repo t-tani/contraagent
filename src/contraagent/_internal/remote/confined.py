@@ -197,13 +197,13 @@ class Confined:
         plan's working directory (the launch's, `cwd`)."""
         beneath.remove(self.state, bwrap.MARK)
         self.started += 1
-        given = {path: os.dup(fd) for path, fd in self.held.fds.items()}  # the caller closes these once it started
+        given = bwrap.Descriptors(self.held.fds)  # the caller closes these once it started
         started = bwrap.command(
             self.executable,
-            bwrap.arguments(self.plan, given, self.given.kind_read),
+            bwrap.arguments(self.plan, given.take, self.given.kind_read),
             bwrap.spec(self.plan, self.given.state, self.given.egress(), self.given.port),
             bwrap.resolve(argv, env.get("PATH")),
-            tuple(given.values()),
+            tuple(given.taken),
         )
         return Wrapped(started.argv, {}, started.fds)
 
@@ -931,7 +931,7 @@ def _confine_kind(
     if isinstance(inodes, str):
         return inodes
     try:
-        count = len(bwrap.arguments(made, kind.held.fds, kind_read))
+        count = len(bwrap.arguments(made, kind.held.fds.__getitem__, kind_read))
     except ValueError as exc:
         return str(exc)
     if count > bwrap.MOST_ARGS:

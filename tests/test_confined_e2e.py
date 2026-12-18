@@ -5,8 +5,11 @@ The image (`DOCKERFILE`) is Debian 13 with bubblewrap 0.9 or later (the worker m
 shows from descriptors, `--ro-bind-fd`), sshd and a wheel of this checkout, with the
 tests' worker (`tests/remote/confined_worker.py`, whose coding agent runs `attempts.py`), a user
 without privileges (`USER`) that every worker runs as, in the container (`docker run --user`) and
-over ssh, and a file in that user's home that the worker can read and no launch may see. A worker
-that runs as root does not confine. bubblewrap runs in a container only when the
+over ssh, a file in that user's home that the worker can read and no launch may see, and a
+directory the worker offers (`OFFERED`), which the worker's user may write, of which the kind
+shows one directory and mounts another under its copy. Debian 13's bubblewrap is 0.10 or later, which closes a descriptor once it
+mounted from it, and a mount's path is mounted twice: at its own path and under the copy. A
+worker that runs as root does not confine. bubblewrap runs in a container only when the
 container's seccomp profile, its AppArmor profile and its masked paths of `/proc` are lifted
 (`DOCKER_ARGS`, the smallest set found: with any one of them left out, bubblewrap does not
 start); `docs/workers.md` and `examples/reference/pipeline.toml` give the same arguments. The
@@ -54,6 +57,7 @@ DOCKER_ARGS = (
 INSIDE = "/opt/contraagent-tests/remote"
 USER = "worker"
 HIDDEN = f"/home/{USER}/host-secret.txt"
+OFFERED = "/srv/offered"
 
 DOCKERFILE = f"""\
 FROM python:3.12.12-slim-trixie
@@ -66,6 +70,8 @@ COPY remote {INSIDE}
 USER {USER}
 RUN echo host > {HIDDEN} && mkdir -m 700 /home/{USER}/.ssh
 USER root
+RUN mkdir -p {OFFERED}/lib {OFFERED}/set {OFFERED}/other && echo m > {OFFERED}/lib/m.txt \\
+    && echo s > {OFFERED}/set/s.txt && echo o > {OFFERED}/other/o.txt && chown -R {USER}:{USER} {OFFERED}
 """
 
 
@@ -88,7 +94,15 @@ EXPECTED = {
     "write_tmp": "ok",
     "connect_direct": "ENETUNREACH",
     "unlisted": "403",
+    "read_mounted": "ok",
+    "write_mounted": "EROFS",
+    "read_kind": "ok",
+    "write_kind": "EROFS",
+    "read_offered": "ENOENT",
 }
+
+#: Where `attempts.py` tries the paths of the worker's host that the kind mounts, shows, and leaves out.
+SHOWN = {"ATTEMPT_MOUNTED": "vendor/lib/m.txt", "ATTEMPT_KIND_READ": f"{OFFERED}/set/s.txt", "ATTEMPT_OFFERED": f"{OFFERED}/other/o.txt"}
 
 
 def _docker(*args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
@@ -123,21 +137,30 @@ def _pipeline(tmp_path: Path, command: list[str]) -> Pipeline:
         (project / rel).write_text(text)
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": command, "timeout_grace_s": 10, "kill_grace_s": 11, "start_timeout_s": 120}},
+            "workers": {"box": {"command": command, "timeout_grace_s": 10, "kill_grace_s": 11, "start_timeout_s": 120, "offer": [OFFERED]}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {
                 "fix": {
                     "agent": "stub",
                     "worker": "box",
                     "credential": "key",
-                    "confinement": {"read": ["docs/**", "src/keep.txt"], "write": ["src"]},
+                    "confinement": {
+                        "read": ["docs/**", "src/keep.txt", f"{OFFERED}/set"],
+                        "write": ["src"],
+                        "mount": {"vendor/lib": f"{OFFERED}/lib"},
+                    },
                 }
             },
         }
     )
     backends = StubAgent().backends()
     return Pipeline(
-        config, runs_dir=tmp_path / "runs", backends=backends, cwd=project, env={"ATTEMPT_HIDDEN": HIDDEN}, progress=lambda line: None
+        config,
+        runs_dir=tmp_path / "runs",
+        backends=backends,
+        cwd=project,
+        env={"ATTEMPT_HIDDEN": HIDDEN, **SHOWN},
+        progress=lambda line: None,
     )
 
 

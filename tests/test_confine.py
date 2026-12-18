@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import ipaddress
 import json
+import os
 import random
 import sys
 from pathlib import Path
@@ -338,13 +339,13 @@ def test_a_mount_shows_a_shared_path_read_only_under_the_copy_apart_from_what_th
     assert plan.binds.index(shown[0]) > max(i for i, b in enumerate(plan.binds) if b.mode is confine.Mode.WRITABLE)
     assert confine.Bind(("srv", "data"), confine.Mode.READ_ONLY) in plan.binds  # a path of the kind's read, at its own path
     assert confine.Bind(("opt", "libs", "x"), confine.Mode.READ_ONLY) in plan.binds  # a mount's path, at its own path too
-    assert bwrap.bind_group(shown[0], {("opt", "libs", "x"): 9}, ()) == ["--ro-bind-fd", "9", "/h/w/1/cwd/vendor/x"]
+    assert bwrap.bind_group(shown[0], {("opt", "libs", "x"): 9}.__getitem__, ()) == ["--ro-bind-fd", "9", "/h/w/1/cwd/vendor/x"]
     with pytest.raises(ValueError, match="has no descriptor the worker holds"):
-        bwrap.bind_group(shown[0], {}, ())  # a mount of the kind is never mounted by its name
+        bwrap.bind_group(shown[0], {}.__getitem__, ())  # a mount of the kind is never mounted by its name
     kind_read = confine.Bind(("srv", "data"), confine.Mode.READ_ONLY)
     with pytest.raises(ValueError, match="has no descriptor the worker holds"):
-        bwrap.arguments(plan, {}, [("srv", "data"), ("opt", "libs", "x")])  # nor is a path of its read
-    assert bwrap.bind_group(kind_read, {("srv", "data"): 7}, [("srv", "data")]) == ["--ro-bind-fd", "7", "/srv/data"]
+        bwrap.arguments(plan, {}.__getitem__, [("srv", "data"), ("opt", "libs", "x")])  # nor is a path of its read
+    assert bwrap.bind_group(kind_read, {("srv", "data"): 7}.__getitem__, [("srv", "data")]) == ["--ro-bind-fd", "7", "/srv/data"]
     assert confine.RuleKind.READ_ONLY in plan.kinds()
     unshared = confine.ConfineInput(**{**given.__dict__, "kind_read": (("srv", "data"),)})
     assert confine.compile(confine.MECHANISMS, unshared) == confine.Misplaced(("h", "w", "1", "cwd", "vendor", "x"), ("opt", "libs", "x"))
@@ -353,6 +354,35 @@ def test_a_mount_shows_a_shared_path_read_only_under_the_copy_apart_from_what_th
     assert confine.compile(confine.MECHANISMS, over) == confine.Misplaced((*copy, "src", "lib"), (*copy, "src"))
     hidden = confine.ConfineInput(**{**given.__dict__, "kind_read": (("h",),), "mounts": ((("cwd", "v"), ("h", "x")),)})
     assert isinstance(confine.compile(confine.MECHANISMS, hidden), confine.Misplaced)
+
+
+def test_each_mount_from_a_descriptor_takes_a_new_one_of_the_held_file(tmp_path: Path):
+    """bubblewrap 0.10 and later close a descriptor once they mounted from it: a mount's path of the
+    host, shown at its own path and under the copy, is mounted from two descriptors, each a new
+    one of the file the worker holds, which stays open."""
+    given = confine.ConfineInput(
+        agent="claude",
+        copy=("h", "w", "1"),
+        state=("h", "s", "1"),
+        socket=("h", "e", "1"),
+        home=("h",),
+        kind_read=(("opt", "libs", "x"),),
+        mounts=((("cwd", "vendor", "x"), ("opt", "libs", "x")),),
+    )
+    plan = confine.compile(confine.MECHANISMS, given)
+    assert isinstance(plan, confine.Plan)
+    (tmp_path / "x").write_text("x")
+    held = os.open(tmp_path / "x", os.O_RDONLY)
+    taken = bwrap.Descriptors({("opt", "libs", "x"): held})
+    try:
+        args = bwrap.arguments(plan, taken.take, given.kind_read)
+        used = [int(args[i + 1]) for i, a in enumerate(args) if a == "--ro-bind-fd"]
+        assert used == taken.taken and len(set(used)) == 2 and held not in used
+        file = os.fstat(held)
+        assert all((os.fstat(fd).st_dev, os.fstat(fd).st_ino) == (file.st_dev, file.st_ino) for fd in used)
+    finally:
+        for fd in (held, *taken.taken):
+            os.close(fd)
 
 
 def test_the_egress_refuses_local_addresses_whatever_the_name():

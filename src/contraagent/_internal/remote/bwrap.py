@@ -18,8 +18,8 @@ import json
 import os
 import shutil
 import sys
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from contraagent._internal.remote import enter
@@ -77,20 +77,41 @@ def host() -> Host:
     return Host(_outermost(found), tuple(links))
 
 
-def bind_group(bind: Bind, held: Mapping[HostPath, int], kind: Collection[HostPath]) -> list[str]:
+@dataclass
+class Descriptors:
+    """The descriptors bubblewrap mounts the paths of a kind from, a new one for each mount
+    (`take`): bubblewrap 0.10 and later close a descriptor once they mounted from it, so a path
+    that two mounts show (a mount's path of the host, at its own path and under the copy) needs
+    two. Each is a duplicate (`os.dup`) of the descriptor the worker holds of the path (`held`),
+    so of the same open file. `taken` lists them in order; the caller gives them to bubblewrap and
+    closes them once it started."""
+
+    held: Mapping[HostPath, int]
+    taken: list[int] = field(default_factory=list)
+
+    def take(self, path: HostPath) -> int:
+        """A new descriptor of `path`, for one mount; raises `KeyError` when the worker holds none."""
+        self.taken.append(os.dup(self.held[path]))
+        return self.taken[-1]
+
+
+def bind_group(bind: Bind, take: Callable[[HostPath], int], kind: Collection[HostPath]) -> list[str]:
     """bubblewrap's arguments for one mount of a plan. A path of the host the kind shows (`kind`,
-    and every mount's) is mounted from the descriptor the worker holds of it (`held`, by path:
-    opened as the worker identified it, `--ro-bind-fd`), so a rename on the host after the worker
-    identified it changes nothing the launch sees; raises `ValueError` when it holds none, and
-    mounts no such path by its name."""
+    and every mount's) is mounted from the descriptor `take` gives of it (`--ro-bind-fd`; a new
+    one for each mount, of the file the worker opened as it identified the path, `Descriptors`),
+    so a rename on the host after the worker identified it changes nothing the launch sees.
+    Raises `ValueError` when the worker holds none (`take` raises `KeyError`), and mounts no such
+    path by its name."""
     path = render_path(bind.path)
     shows = bind.target if bind.mode is Mode.MOUNTED else bind.path
     if bind.mode is Mode.MOUNTED or (bind.mode is Mode.READ_ONLY and shows in kind):
-        if shows not in held:
+        try:
+            fd = take(shows)
+        except KeyError:
             raise ValueError(
                 f"{render_path(shows)}, which the kind shows, has no descriptor the worker holds: it is not mounted by its name"
-            )
-        return ["--ro-bind-fd", str(held[shows]), path]
+            ) from None
+        return ["--ro-bind-fd", str(fd), path]
     match bind.mode:
         case Mode.FRESH:
             return ["--tmpfs", path]
@@ -132,17 +153,17 @@ def too_old(version: str) -> str:
     )
 
 
-def arguments(plan: Plan, held: Mapping[HostPath, int], kind: Collection[HostPath]) -> list[str]:
+def arguments(plan: Plan, take: Callable[[HostPath], int], kind: Collection[HostPath]) -> list[str]:
     """bubblewrap's options for a plan: the namespaces and a new session, each mount of the plan
     by `bind_group` in its order and no other (each path the kind shows, `kind`, from the
-    descriptor `held` holds of it), the plan's variables alone, and its working directory. The
+    descriptor `take` gives of it), the plan's variables alone, and its working directory. The
     launch runs as the worker's own user, which is not root: a worker that runs as root does not
     confine (`confine.Hello.why`). Raises `ValueError` for a path of the kind with no descriptor."""
     if set(plan.namespaces) != set(Namespace):
         raise ValueError(f"a plan without each namespace: {sorted(n.value for n in plan.namespaces)}")
     out = ["--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session"]
     for bind in plan.binds:
-        out += bind_group(bind, held, kind)
+        out += bind_group(bind, take, kind)
     out.append("--clearenv")
     for name, value in plan.env:
         out += ["--setenv", name, value]
