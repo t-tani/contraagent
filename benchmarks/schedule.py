@@ -87,8 +87,9 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 import contraagent
-from contraagent import Overrides, Pipeline, TaskDeferred, agent_task, python_task, time_box
+from contraagent import Pipeline, TaskDeferred, agent_task, python_task, time_box
 from contraagent.backends import CallFile, Launch, LaunchResult
+from contraagent.config import Overrides
 from contraagent.testing import StubAgent, StubLaunch, writes_example
 
 #: Real seconds per minute of simulated agent work.
@@ -617,18 +618,21 @@ def run_seed(scenario_name: str, seed: int, scale: float) -> dict[str, Any]:
             if scenario.boxed_min is not None:
                 kwargs = {**kwargs, "deadline_s": scenario.boxed_min * scale, "grace_s": GRACE_MIN * scale}
             pipeline = Pipeline(
-                None,
+                {
+                    "run": {
+                        "max_concurrent": scenario.slots,
+                        "keep_transcripts": False,
+                        "deadline_s": scenario.deadline_min * scale if scenario.deadline_min is not None else None,
+                        "grace_s": GRACE_MIN * scale,
+                        "finishing_kinds": scenario.finishing_kinds,
+                        "overdue_s": OVERDUE_MIN * scale,
+                    }
+                },
                 runs_dir=here / "runs",
                 cwd=here,
                 backends=stub.backends(),
                 overrides=Overrides(agent="stub"),
-                max_concurrent=scenario.slots,
-                keep_transcripts=False,
                 progress=lambda line: None,
-                deadline_s=scenario.deadline_min * scale if scenario.deadline_min is not None else None,
-                grace_s=GRACE_MIN * scale,
-                finishing_kinds=scenario.finishing_kinds,
-                overdue_s=OVERDUE_MIN * scale,
             )
             report = pipeline.run(flow, run_id=run, **kwargs)
             figures[run] = _figures(scenario, stub, report, scale)

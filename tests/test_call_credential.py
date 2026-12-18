@@ -10,9 +10,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Overrides, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import Pipeline, RoutingError, agent_task
 from contraagent.backends import Stop
-from contraagent.config import Route
+from contraagent.config import Overrides, PipelineConfig, Route
 from contraagent.engine import Router
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, rate_limited
@@ -68,9 +68,8 @@ def written(launch):
 
 
 def pipeline(tmp_path, agent, **options) -> Pipeline:
-    return Pipeline(
-        config(tmp_path), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options
-    )
+    options.setdefault("config", config(tmp_path))
+    return Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options)
 
 
 def lines(report, name: str) -> list[dict]:
@@ -111,7 +110,7 @@ def test_a_429_on_the_call_s_credential_moves_its_own_breaker_not_the_kind_s(tmp
         note.options(credential="company", priority=2)("c")
         note.options(priority=1)("a")
 
-    report = pipeline(tmp_path, agent, max_concurrent=1).run(flow)
+    report = pipeline(tmp_path, agent, config=config(tmp_path, CONFIG + "\n[run]\nmax_concurrent = 1\n")).run(flow)
     assert report.ok, report.failed
     assert [launch.model for launch in agent.launches_of("note-b")] == ["m1", "m2"]
     assert [launch.model for launch in agent.launches_of("note-c")] == ["m2"]

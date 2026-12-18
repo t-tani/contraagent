@@ -12,11 +12,12 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Partial, Pipeline, PipelineConfig, RecordingError, agent_task, python_task
+from contraagent import Partial, Pipeline, RecordingError, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.execution.recording import Recorder, base_key
 from contraagent._internal.runs import layout
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, writes
 
@@ -237,9 +238,13 @@ def test_a_recording_of_the_same_fingerprint_names_it_too(tmp_path):
 
 def test_a_replay_is_not_combined_with_what_would_launch_or_record(tmp_path):
     record(tmp_path, flow_=lambda units: write(units[0]))
-    for given in ({"stub": StubAgent()}, {"backends": StubAgent().backends()}, {"record": tmp_path / "x"}, {"preflight": True}):
+    for given in ({"stub": StubAgent()}, {"backends": StubAgent().backends()}, {"record": tmp_path / "x"}):
         with pytest.raises(TypeError, match=f"not with {next(iter(given))}="):
             Pipeline(replay=tmp_path / "rec", **given)
+    # The run table's preflight probes no route of a replay, which launches nothing.
+    probed = Pipeline({"run": {"preflight": "stop"}}, runs_dir=tmp_path / "probed", cwd=tmp_path / "live", replay=tmp_path / "rec")
+    assert probed.run(lambda units: write(units[0]), units=["alpha"], run_id="r").ok
+    assert json.loads((tmp_path / "probed" / "r" / "run.json").read_text())["preflight"]["policy"] == "off"
     with pytest.raises(RecordingError, match="not a directory"):
         Pipeline(replay=tmp_path / "missing")
     (tmp_path / "empty").mkdir()

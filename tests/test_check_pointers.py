@@ -9,9 +9,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.pipeline.check import POINTER
 from contraagent.backends import OmpBackend
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "contraagent" / "_internal"

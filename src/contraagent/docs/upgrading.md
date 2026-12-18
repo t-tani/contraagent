@@ -10,7 +10,9 @@ so 0.15 does not resume a run that 0.14 started, and continues it as a new run t
 resumes from it. A cost is now money: a launch on a
 flat-rate login costs 0, and the caps of money refuse some routes they took before and
 take some they refused. `agent_task` takes its kind's routing and budgets as one task table,
-`table={...}`, and a kind with no budget runs on the default. A worker's `kill_grace_s` is
+`table={...}`, and a kind with no budget runs on the default. The numbers of `Pipeline(...)`
+are the config's run table, `[run]`, and the classes of the operator are in
+`contraagent.config`. A worker's `kill_grace_s` is
 10.5 seconds at least, a plugin
 with hooks for omp, pi or opencode is rendered again, and a client of the monitor's API
 reads version 4.0.0.
@@ -33,10 +35,13 @@ Do these steps in this order for a pipeline that runs in production.
    `keep_failed_changes` of each `[tasks.<kind>]` into the declaration, and give
    [`on_resume="run_again"`](#what-a-resume-does-with-a-task) in place of
    `rerun_on_resume=True`.
-5. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
+5. Move the numbers of each `Pipeline(...)` and the run's keys of `[defaults]` into
+   [the run table](#the-run-table), and import the operator's classes from
+   `contraagent.config`.
+6. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
    of [the monitor's API](#the-monitor).
-6. [Render again](#plugins-render-them-again) each plugin with hooks.
-7. [Check the upgrade](#check-the-upgrade).
+7. [Render again](#plugins-render-them-again) each plugin with hooks.
+8. [Check the upgrade](#check-the-upgrade).
 
 ## Run format 2
 
@@ -172,7 +177,7 @@ true with [cancelled tasks](tasks.md#cancelling-a-task).
 
 ## Deferred tasks past the grace window
 
-Past the run's grace window (`Pipeline(deadline_s=, grace_s=)`), flow code that awaits a
+Past the run's grace window (`deadline_s` and `grace_s` of [the run table](#the-run-table)), flow code that awaits a
 deferred task now receives `TaskDeferred`, as it does before the window ends. On 0.14 the
 flow call that waited was closed with no exception, and a run whose top flow call was
 closed so stayed ok without the flow's value. A flow that catches `TaskDeferred` now does
@@ -253,6 +258,30 @@ A config file of 0.14 that gives a key of 0.15's under its old name or in its ol
 refused with the new one: `'grace_s' (renamed to timeout_grace_s)`, `'partial_on' (moved to
 the declaration, agent_task(partial_on=))`.
 
+## The run table
+
+The settings of the whole run are the config's run table, `[run]`, and no longer arguments
+of `Pipeline`: `Pipeline(...)` keeps the Python values that a config file cannot hold. A
+program gives the run table in the shape of the file, as a mapping:
+`Pipeline({"run": {"max_concurrent": 2, "deadline_s": 3600}})`. To keep a config file and
+give some keys from code, add them to its table: `PipelineConfig({**loaded.raw, "run":
+{...}}, loaded.path)`. `[defaults]` now holds only the defaults of the task tables, and takes
+every key of one. A type checker finds an argument that moved, Python refuses it as the
+pipeline is built, and a config that gives a moved key under `[defaults]` is refused with
+its new place: `'max_passes' (moved to the run table, [run])`.
+
+| 0.14 | 0.15 |
+|---|---|
+| `Pipeline(..., max_concurrent=, max_passes=, preflight=, keep_transcripts=)` | `max_concurrent`, `max_passes`, `preflight`, `keep_transcripts` in `[run]`, or `Pipeline({"run": {...}})` |
+| `Pipeline(..., deadline_s=, grace_s=, slack_s=, finishing_kinds=, overdue_s=, retry_wait_s=, throttle_s=)` | the same keys in `[run]`; `contraagent run --deadline-s` replaces the file's |
+| `Pipeline(..., service_cooloff_s=)` | `[run] service_cooloff_s` |
+| `Pipeline(..., claim_capacity={"index": PerTask(memory_mb=1500)})` | `[run.claim_capacity]`, a `PerTask` as a table: `index = { memory_mb = 1500 }` |
+| `[defaults] max_passes`, `[defaults] preflight`, `[defaults.claim_capacity]` | `[run] max_passes`, `[run] preflight`, `[run.claim_capacity]` |
+| `[defaults]` refused a budget (`max_turns`, `timeout_s`, ...) | `[defaults]` takes every key of a task table, the default of every kind whose table does not give it |
+| `Pipeline.max_concurrent`, `.max_passes`, `.preflight`, `.keep_transcripts`, `.queue_options`, `.service_cooloff_s` | `Pipeline.config.run_table()`, each key at its value or its default |
+| `PipelineConfig.claim_capacity()` | `PipelineConfig.run_table()["claim_capacity"]` |
+| `from contraagent import PipelineConfig, Overrides, Confinement, PerTask, QuotaRule, TaskScope, ResultEnricher, McpServers` | `from contraagent.config import ...`: the classes of the operator; `contraagent` keeps the names a flow's author writes with |
+
 ## What a resume does with a task
 
 One argument of the declaration, `on_resume`, says what a resume does with the tasks of a
@@ -291,7 +320,7 @@ These need nothing from a pipeline of 0.14.
   [cancels it with a reason](tasks.md#cancelling-a-task).
 - `contraagent.arrivals(...)` reads rows, results, questions, outcomes and deadlines of
   several tasks in the order they arrive, and a resume gives the same order.
-- `Pipeline(max_run_spend_usd=)` and `[defaults] max_run_spend_usd` cap what every
+- `max_run_spend_usd` in [the run table](#the-run-table) caps what every
   launch of a run costs together, across its resumes and the runs it resumes from: the
   [run spend cap](routing.md#budgets).
 - A kind can declare a [confinement](workers.md#confine-a-kind): what its coding agent
@@ -300,15 +329,14 @@ These need nothing from a pipeline of 0.14.
   paths of its host that a kind may name. Its paths may name `{unit}`, `{key}` and `{kind}`,
   and its `hide` leaves paths of the host out of what `read` shows. Claude Code, Codex and omp run
   confined, and a kind sees its coding agent's add-ons on the worker with `add_ons = true`.
-- `Pipeline(deadline_from="first_start")` counts the run's deadline from its first
+- `deadline_from = "first_start"` in the run table counts the run's deadline from its first
   start, which `run.json` keeps as `first_started_at`, so the deadline holds across
-  resumes. `deadline_from="chain_start"` counts it from the first start of the run's
+  resumes. `deadline_from = "chain_start"` counts it from the first start of the run's
   chain of runs (`chain_started_at`), which a run that resumes from another takes from
   that run. Past the deadline the finishing kinds launch until a grace window after
   the later of the deadline and the start of the invocation, and flow code reads the
   run's deadline as an item of an `Arrivals` (`contraagent.deadline()`).
-  `[defaults] deadline_s` and `deadline_from` in the config, and `contraagent run
-  --deadline-s` and `--deadline-from`, give the run's deadline too.
+  `contraagent run --deadline-s` and `--deadline-from` give the run's deadline too.
 
 ## Check the upgrade
 

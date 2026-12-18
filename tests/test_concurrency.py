@@ -7,7 +7,9 @@ import time
 
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
+from contraagent._internal.routing.config import RUN_KEYS
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 
@@ -41,7 +43,10 @@ class Peak:
 
 
 def pipeline(tmp_path, agent: StubAgent, **options) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options)
+    run = {key: options.pop(key) for key in list(options) if key in RUN_KEYS}
+    return Pipeline(
+        {"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options
+    )
 
 
 def test_many_long_python_tasks_under_a_claim_leave_the_agent_tasks_their_slots(tmp_path):

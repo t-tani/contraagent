@@ -14,7 +14,16 @@ import time
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, ContraagentError, Pipeline, PipelineConfig, RoutingError, Task, TaskDeferred, agent_task, python_task
+from contraagent import (
+    ConfigError,
+    ContraagentError,
+    Pipeline,
+    RoutingError,
+    Task,
+    TaskDeferred,
+    agent_task,
+    python_task,
+)
 from contraagent._internal.backends import live_processes, process
 from contraagent._internal.backends.launch import Launch, RunSpend, Spend, spending
 from contraagent._internal.contracts.calls import cost_words
@@ -22,11 +31,12 @@ from contraagent._internal.contracts.contract import run_checked
 from contraagent._internal.dispatch.records import Rest
 from contraagent._internal.execution.run import Run
 from contraagent._internal.execution.schemas import SpendLogRow
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent._internal.runs import notices
 from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.spend import CostTotal
 from contraagent.backends import Backend, ClaudeBackend, CodexBackend, LaunchResult, OmpBackend, Stop
-from contraagent.config import KindConfig, Limits, Route
+from contraagent.config import KindConfig, Limits, PipelineConfig, Route
 from contraagent.engine import AgentRunner, RetryingRunner, Router, RoutingPlan, TaskAdapter
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, writes
@@ -286,7 +296,10 @@ def costs(cost: float, value: object = None):
 
 
 def pipeline(tmp_path, stub, config: dict | None = None, **options) -> Pipeline:
-    return Pipeline(PipelineConfig(config or {}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path, **options)
+    """A pipeline whose `options` of the run table (`RUN_KEYS`) go into the config's `[run]`."""
+    run = {key: options.pop(key) for key in list(options) if key in RUN_KEYS}
+    config = {**(config or {}), "run": run}
+    return Pipeline(config, backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path, **options)
 
 
 def journal(report) -> list[dict]:
@@ -832,24 +845,26 @@ def test_once_the_run_is_stopping_no_later_hop_and_no_fresh_attempt_launches_and
 @pytest.mark.parametrize("value", [0, -1, True, "1", float("inf")])
 def test_a_run_spend_cap_that_is_no_amount_above_0_is_refused(value):
     errors: list[str] = []
-    PipelineConfig({"defaults": {"max_run_spend_usd": value}}).defaults(errors)
-    assert len(errors) == 1 and "[defaults].max_run_spend_usd" in errors[0]
-    with pytest.raises(ValueError, match="max_run_spend_usd"):
-        Pipeline(max_run_spend_usd=value, backends=StubAgent().backends())
+    assert PipelineConfig({"run": {"max_run_spend_usd": value}}).run_table(errors)["max_run_spend_usd"] is None
+    assert len(errors) == 1 and "[run].max_run_spend_usd" in errors[0]
 
 
-def test_the_argument_outranks_the_defaults_table():
-    config = PipelineConfig({"defaults": {"max_run_spend_usd": 5}})
-    assert Pipeline(config, backends=StubAgent().backends()).max_run_spend_usd == 5
-    assert Pipeline(config, backends=StubAgent().backends(), max_run_spend_usd=2).max_run_spend_usd == 2
-    assert Pipeline(backends=StubAgent().backends()).max_run_spend_usd is None
-    with pytest.raises(ConfigError, match="unknown keys 'max_run_spend'"):
-        PipelineConfig({"defaults": {"max_run_spend": 5}}).defaults()
+def test_the_run_table_holds_the_cap():
+    assert PipelineConfig({"run": {"max_run_spend_usd": 5}}).run_table()["max_run_spend_usd"] == 5
+    assert PipelineConfig().run_table()["max_run_spend_usd"] is None
+    with pytest.raises(ConfigError, match=r"unknown keys 'max_run_spend' \(did you mean max_run_spend_usd\?\)"):
+        PipelineConfig({"run": {"max_run_spend": 5}}).run_table()
+    with pytest.raises(ConfigError, match=r"'max_run_spend_usd' \(moved to the run table, \[run\]\)"):
+        PipelineConfig({"defaults": {"max_run_spend_usd": 5}}).defaults()
 
 
 def test_routing_refuses_a_coding_agent_that_reports_no_cost_for_every_kind_under_a_run_spend_cap():
     config = PipelineConfig(
-        {"defaults": {"agent": "claude", "max_run_spend_usd": 5}, "tasks": {"w": {"fallbacks": [{"agent": "codex", "model": "gpt-y"}]}}}
+        {
+            "run": {"max_run_spend_usd": 5},
+            "defaults": {"agent": "claude"},
+            "tasks": {"w": {"fallbacks": [{"agent": "codex", "model": "gpt-y"}]}},
+        }
     )
     backends = {"claude": ClaudeBackend(), "omp": OmpBackend(), "codex": CodexBackend()}
     declared = {"w": {**BUDGET, "max_budget_usd": 1}}
@@ -864,16 +879,16 @@ def test_routing_refuses_a_metered_route_that_reports_a_cost_of_0_for_every_kind
     the kind's own route, and the route of a task call that names such a credential."""
     backend, _ = priced_by_login(tmp_path, stored="api")
     credentials = {"key": {"type": "api_key", "provider": "openai", "key": "env:K"}}
-    defaults = {"agent": "opencode", "model": "openai/gpt-5.6-luna", "max_run_spend_usd": 5}
+    defaults = {"agent": "opencode", "model": "openai/gpt-5.6-luna"}
     declared = {"w": {**BUDGET, "max_budget_usd": 1}}
     refusal = (
         f"the run caps its spend (max_run_spend_usd 5), and {ZERO_COST}; ambient is charged for each call, so what a call cost is not known"
     )
-    ambient = PipelineConfig({"defaults": defaults, "credentials": credentials})
+    ambient = PipelineConfig({"run": {"max_run_spend_usd": 5}, "defaults": defaults, "credentials": credentials})
     with pytest.raises(RoutingError) as raised:
         RoutingPlan.build(ambient, ["w"], {"opencode": backend}, declared=declared)
     assert raised.value.errors == [f"w hop 1/1 opencode/openai/gpt-5.6-luna: {refusal}"]
-    keyed = PipelineConfig({"defaults": {**defaults, "credential": "key"}, "credentials": credentials})
+    keyed = PipelineConfig({"run": {"max_run_spend_usd": 5}, "defaults": {**defaults, "credential": "key"}, "credentials": credentials})
     plan = RoutingPlan.build(keyed, ["w"], {"opencode": backend}, declared=declared)  # an OpenAI key: the list price
     assert plan.call_problems("w", "key") == []
     assert plan.call_problems("w", "ambient") == [f"hop 1/1 opencode/openai/gpt-5.6-luna: {refusal}"]
@@ -948,27 +963,23 @@ def test_each_hop_its_launch_row_its_charge_and_the_monitor_record_its_billing_a
 
 def test_a_kind_with_no_cost_cap_is_refused_under_a_run_spend_cap_on_a_metered_route(tmp_path):
     with pytest.raises(RoutingError, match="w hop 1/1 claude: .* and the kind has neither max_spend_usd nor max_budget_usd") as raised:
-        RoutingPlan.build(
-            PipelineConfig({"defaults": {"max_run_spend_usd": 5}}), ["w"], {"claude": ClaudeBackend()}, declared={"w": BUDGET}
-        )
+        RoutingPlan.build(PipelineConfig({"run": {"max_run_spend_usd": 5}}), ["w"], {"claude": ClaudeBackend()}, declared={"w": BUDGET})
     assert "one at a time" in str(raised.value)
     RoutingPlan.build(
-        PipelineConfig({"defaults": {"max_run_spend_usd": 5}}),
+        PipelineConfig({"run": {"max_run_spend_usd": 5}}),
         ["w"],
         {"claude": ClaudeBackend()},
         declared={"w": {**BUDGET, "max_spend_usd": 2}},
     )
     task = count()
     stub = StubAgent()
-    report = Pipeline(PipelineConfig({}), backends=stub.backends(), cwd=tmp_path, max_run_spend_usd=5).check(lambda: task("a"))
+    report = Pipeline({"run": {"max_run_spend_usd": 5}}, backends=stub.backends(), cwd=tmp_path).check(lambda: task("a"))
     assert not report.ok and any("count hop 1/1" in e and "neither max_spend_usd nor max_budget_usd" in e for e in report.errors)
     assert (
-        Pipeline(PipelineConfig({}), backends=stub.backends(), cwd=tmp_path, max_run_spend_usd=5)
-        .check(lambda: count(max_budget_usd=1)("a"))
-        .ok
+        Pipeline({"run": {"max_run_spend_usd": 5}}, backends=stub.backends(), cwd=tmp_path).check(lambda: count(max_budget_usd=1)("a")).ok
     )
     with pytest.raises(RoutingError, match="count hop 1/1 .* neither max_spend_usd nor max_budget_usd"):
-        Pipeline(PipelineConfig({}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path, max_run_spend_usd=5).run(
+        Pipeline({"run": {"max_run_spend_usd": 5}}, backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path).run(
             lambda: task("a"), run_id="r"
         )
     assert stub.launches == []

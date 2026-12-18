@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.backends.claude.backend import ClaudeBackend
 from contraagent._internal.backends.codex.backend import CodexBackend
 from contraagent._internal.backends.launch import Login
@@ -27,6 +27,7 @@ from contraagent._internal.backends.logins import LOGIN_LIMIT, LoginFile
 from contraagent._internal.remote import confined
 from contraagent._internal.remote.confine import LoginOutcome
 from contraagent._internal.testing.stub import StubAgent
+from contraagent.config import PipelineConfig
 from test_confined import HERE, needs_bwrap, outside_tmp  # noqa: F401  (a fixture)
 
 ACCOUNT = "4f6c1c2e-7f0a-4f43-9a55-0d3e3b2a9c11"

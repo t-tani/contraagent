@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from contraagent import Pipeline, PipelineConfig, Task, TaskResult, agent_task
+from contraagent import Pipeline, Task, TaskResult, agent_task
 from contraagent._internal.backends.claude import ClaudeBackend
 from contraagent._internal.backends.credentials import ApiKey, Secret
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Limits, QuotaRefusal, Stop, Usage
@@ -37,6 +37,7 @@ from contraagent._internal.routing.config import MIN_KILL_GRACE_S, ConfigError
 from contraagent._internal.routing.config_schema import WorkerTable
 from contraagent._internal.runs import layout
 from contraagent._internal.runs.times import parse_iso
+from contraagent.config import PipelineConfig
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 

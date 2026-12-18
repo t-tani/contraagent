@@ -17,10 +17,11 @@ from types import ModuleType
 
 import pytest
 
-from contraagent import Pipeline, PipelineConfig
+from contraagent import Pipeline
 from contraagent._internal.cli import main
 from contraagent._internal.pipeline.reach import walk
 from contraagent._internal.pipeline.reads import WHAT, flow_reads
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 HEAD = """\

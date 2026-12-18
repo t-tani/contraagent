@@ -7,10 +7,10 @@ import threading
 
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, Task, agent_task
+from contraagent import Pipeline, Task, agent_task
 from contraagent._internal.monitor import api
 from contraagent.backends import Backend, LaunchResult, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, PipelineConfig, Route
 from contraagent.engine import AgentRunner, CredentialRests, Router, TaskAdapter
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails
@@ -185,9 +185,9 @@ def flow(units):
 
 def test_a_run_records_the_refused_credential_and_the_hops_passed_over(tmp_path):
     chain = '\n[[defaults.fallbacks]]\nagent = "omp"\nmodel = "m2"\ncredential = "ambient"\n'
-    cfg = config(tmp_path, '\n[defaults]\nmodel = "m1"\ncredential = "personal"\n' + chain)
+    cfg = config(tmp_path, '\n[run]\nmax_concurrent = 1\n\n[defaults]\nmodel = "m1"\ncredential = "personal"\n' + chain)
     stub = StubAgent({"note": lambda launch: fails(Stop.AUTH_FAILED) if launch.model == "m1" else {"text": launch.unit}})
-    pipeline = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, preflight="off", max_concurrent=1)
+    pipeline = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path)
     report = pipeline.run(flow, units=["a", "b"])
     assert report.ok
     assert [launch.model for launch in stub.launches] == ["m1", "m2", "m2"]  # m1 refused once, then passed over
@@ -203,9 +203,11 @@ def test_a_run_records_the_refused_credential_and_the_hops_passed_over(tmp_path)
 
 
 def test_a_refused_task_is_not_retried(tmp_path):
-    cfg = config(tmp_path, '\n[defaults]\nmodel = "m1"\ncredential = "personal"\n\n[tasks.note]\nretries = 2\n')
+    cfg = config(
+        tmp_path, '\n[run]\nmax_concurrent = 1\n\n[defaults]\nmodel = "m1"\ncredential = "personal"\n\n[tasks.note]\nretries = 2\n'
+    )
     stub = StubAgent({"note": lambda launch: fails(Stop.AUTH_FAILED)})
-    pipeline = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, preflight="off", max_concurrent=1)
+    pipeline = Pipeline(cfg, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path)
     report = pipeline.run(flow, units=["a", "b"])
     assert sorted(r.task.key for r in report.failed) == ["note-a", "note-b"] and not report.deferred
     assert len(stub.launches) == 1  # note-b never launched: its one route rests

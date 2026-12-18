@@ -16,7 +16,7 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Pipeline, PipelineConfig, python_task
+from contraagent import Pipeline, python_task
 from contraagent._internal.runs import layout
 from contraagent._internal.runs import names as names_module
 from contraagent._internal.runs.files import (
@@ -31,6 +31,7 @@ from contraagent._internal.runs.files import (
     write_document,
 )
 from contraagent._internal.runs.times import iso_of, now_iso, parse_iso
+from contraagent.config import PipelineConfig
 
 
 def test_write_document_replaces_whole_and_leaves_no_temporary(tmp_path: Path):

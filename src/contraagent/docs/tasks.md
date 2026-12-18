@@ -386,7 +386,7 @@ is False.
 
 A flow that creates tasks from results, such as a task for each row another task emits,
 creates as many tasks as the results hold, so a task's spend cap (`max_spend_usd`) does not
-bound what the run costs. `Pipeline(max_run_spend_usd=)` or `[defaults] max_run_spend_usd`
+bound what the run costs. `max_run_spend_usd` in the run table, `[run]`,
 does: it caps what every launch of the run costs together, across its resumes, the
 [run spend cap](routing.md#budgets). Each launch waits for the money it may need while other
 launches hold it. Once the run has spent its cap, every task not yet run is deferred, Python tasks too, with
@@ -613,11 +613,12 @@ A program gives the run id and the resume to `Pipeline.run`, as
 ::code{file="examples/runner/run.py" from="    runs_dir = Path(args.runs_dir)" to="    for key, result"}
 
 `contraagent run` takes the flow's arguments, the config, an agent or model override,
-the run id, the resume (`--resume`, `--resume-from`), the preflight and the stub, record and replay options. A
-`Pipeline` argument that is a function or an object (`row_extras`, `quota_rule`,
-`scopes`, `enrichers`, `backends`, `progress`), and `env`, `max_concurrent`, `cwd`, a
-credential override and the queue's options, need a program like this one; its
-docstring lists them.
+the run id, the resume (`--resume`, `--resume-from`), the preflight, the run's deadline and
+the stub, record and replay options. A `Pipeline` argument that is a function or an object
+(`row_extras`, `quota_rule`, `scopes`, `enrichers`, `services`, `backends`, `progress`), and
+`env`, `cwd` and a credential override, need a program like this one; its docstring lists
+them. The settings of the whole run, such as how many tasks run at once, are the config's
+[run table](routing.md#the-run-table), `[run]`, for the command line and a program alike.
 
 ### When a record cannot be read or written
 
@@ -893,7 +894,7 @@ These are not passes:
   fan-out, its tasks in the passes of the loops around it, with no pass of their
   own.
 
-`max_passes` (`Pipeline(max_passes=)` or `[defaults] max_passes`, 10 by default)
+`max_passes` (`[run] max_passes`, 10 by default)
 bounds every `while` loop: a task call, or the start of a child flow call, in a
 later pass raises `TooManyPasses`, which names the loop (`file:line`) and the
 pass; for a child flow call the parent receives it at the `await`. A `for` or
@@ -1230,10 +1231,9 @@ the item appears.
 
 ## A deadline over part of a flow: time boxes
 
-`Pipeline(deadline_s=)` is a deadline over the whole run; `[defaults] deadline_s` in the
-config and `contraagent run --deadline-s` give it too. `deadline_from` (`[defaults]
-deadline_from`, `--deadline-from`) says which start it counts from, and `run.json` keeps
-each of them:
+`deadline_s` in the run table, `[run]`, is a deadline over the whole run;
+`contraagent run --deadline-s` gives it too. `deadline_from` (`[run] deadline_from`,
+`--deadline-from`) says which start it counts from, and `run.json` keeps each of them:
 
 | `deadline_from` | The deadline counts from | `run.json` |
 |---|---|---|
@@ -1241,8 +1241,8 @@ each of them:
 | `"first_start"` | the run's first start, so the deadline holds across the run's resumes; a run that resumes from another (`resume_from`, `--resume-from`) has a deadline of its own | `first_started_at` |
 | `"chain_start"` | the first start of the run's chain of runs: a run that resumes from another takes that run's, so the deadline holds across every run of the chain | `chain_started_at` |
 
-Past the deadline only the `finishing_kinds` launch, until `grace_s` after the later of the
-deadline and the start of the invocation. So an invocation that begins past the deadline,
+Past the deadline only the `finishing_kinds` of the run table launch, until its `grace_s`
+after the later of the deadline and the start of the invocation. So an invocation that begins past the deadline,
 as a resume can when its deadline counts from an earlier start, still launches the tasks
 that do its clean-up, for a whole `grace_s`, and launches nothing from then on. A
 finishing task that the flow creates once the grace window ended is deferred, and a resume
@@ -1257,8 +1257,8 @@ and the questions of its tasks, and so knows the place where the time of the run
 
 ::code{file="examples/deadline/flow.py" from="async def reviews_until_the_deadline(" to="async def review_in_time("}
 
-Here `Pipeline(deadline_s=..., finishing_kinds=["summary"])` gives the run its deadline, and
-the summary launches past it.
+Here a run table of `deadline_s = ...` and `finishing_kinds = ["summary"]` gives the run its
+deadline, and the summary launches past it.
 
 Flow code that awaits a task the deadline stopped receives `TaskDeferred`, before the
 grace window ends and after it, during the run or on a resume that begins past it. So a
@@ -1335,18 +1335,17 @@ writes run together.
 outranks a pattern, and the longest matching pattern outranks the others; a
 capacity of 0 starts no task that claims the name. A limit that many tasks share
 needs one name that they all claim: a pattern does not share its capacity. The
-config holds them as `[defaults.claim_capacity]`, and `Pipeline(claim_capacity=)`
-outranks it key by key.
+run table holds them as `[run.claim_capacity]`.
 
-A capacity may instead be what one running task that claims the name needs of the
+A capacity may instead be a table of what one running task that claims the name needs of the
 host, a `PerTask`: `memory_mb`, `cores`, or both. Tasks that each start a local
 server of about 1.5 GB claim one name, and the host's free memory sets how many
 run at once:
 
 ::code{file="examples/claims/flow.py" from="lookup = agent_task(" to="def topics("}
 
-`Pipeline(claim_capacity=CLAIM_CAPACITY)` gives it, or
-`index = { memory_mb = 1500, cores = 1 }` in `[defaults.claim_capacity]`. Give as
+A program gives it as `Pipeline(config={"run": {"claim_capacity": CLAIM_CAPACITY}})`, and a
+config file as `index = { memory_mb = 1500, cores = 1 }` in `[run.claim_capacity]`. Give as
 `memory_mb` the most memory one task takes, its coding agent and every process it
 starts included.
 
@@ -1428,8 +1427,8 @@ outright (SIGKILL) runs no stop.
 A start that raises fails the task that started it, and every task that claims the
 name later in the run, with stop `launch_failed` and the start's exception as the
 reason (`service 'index' did not start: OSError: ...`); the other tasks of the run
-still run. By default the start is not tried again in the run. With
-`Pipeline(service_cooloff_s=)`, the failure holds only for that many seconds: the
+still run. By default the start is not tried again in the run. With the run table's
+`service_cooloff_s`, the failure holds only for that many seconds: the
 first task that claims the name after them tries the start again, and the tasks
 before it still fail at once. A task that failed this way gets its one retry of a
 `launch_failed` within `retry_wait_s`, so a cool-off shorter than `retry_wait_s` lets
@@ -1522,8 +1521,8 @@ task's thread calls its function. A task whose dependencies are done starts once
 three limits all have room, and the queue then starts the first such task in its
 order:
 
-- The run's slots: `Pipeline(max_concurrent=)`, 4 by default, is how many tasks run
-  at once. Every running task takes a slot, an agent task or a Python task alike.
+- The run's slots: `max_concurrent` of the run table (`[run]`), 4 by default, is how many
+  tasks run at once. Every running task takes a slot, an agent task or a Python task alike.
   Two `rate_limited` ends in a row halve the slots for `throttle_s`.
 - Its kind's limit: `max_concurrent` of an agent task kind, in its task table
   (`[tasks.<kind>]`, `agent_task(..., table=)`), is how many tasks of that kind run at
@@ -1550,8 +1549,8 @@ and take the others too while nothing computes.
 
 ::code{file="examples/concurrency/flow.py" from="def pipeline("}
 
-The capacity may instead be a share of the host, a `PerTask` (`{"local":
-PerTask(cores=1)}`): as many compute at once as the usable cores hold. Choose
+The capacity may instead be a share of the host, a table of what one task needs of it
+(`{"local": {"cores": 1}}`, a `PerTask`): as many compute at once as the usable cores hold. Choose
 `max_concurrent` above the most that capacity gives, so that slots stay for the agent
 tasks. To keep the agent tasks themselves at a number (a provider's rate limit), every
 agent task kind claims one more name, with that number as its capacity; a kind's
@@ -1567,8 +1566,9 @@ does. The example's `measure` runs its computation in a child process.
 `run.json` records the run's slots (`max_workers`), and the monitor shows them beside
 the running tasks; the plan records each task's claims. `Pipeline.check` warns about a
 `[tasks.<kind>]` table of a Python task kind that gives `max_concurrent`, or any key but
-`max_emitted`, `max_notices` and `max_notice_length`: it would bound nothing. `contraagent run` does not take `max_concurrent`: a program gives it
-("The flow", above), and `[defaults.claim_capacity]` gives the capacities.
+`max_emitted`, `max_notices` and `max_notice_length`: it would bound nothing. The run table
+gives the run's slots and the capacities, in the config file or, from a program, in
+`Pipeline(config={"run": {...}})`.
 
 ## Files a task changes
 
@@ -1803,8 +1803,9 @@ share, and a `break` once another task finished take another path on a resume, a
 other tasks.
 
 `max_emitted` caps the rows of a task, its hops and attempts in one invocation of the run
-together: `[tasks.<kind>] max_emitted`, for an agent task or a Python task, or the
-declaration's `table={"max_emitted": ...}` for an agent task. Past it the `emit` tool refuses a row and
+together: `[tasks.<kind>] max_emitted`, for an agent task or a Python task, the
+declaration's `table={"max_emitted": ...}` for an agent task, or `[defaults] max_emitted` for
+either. Past it the `emit` tool refuses a row and
 tells the agent to emit no more, and the agent goes on to its output. `contraagent.emit`
 raises `EmitRefused` (`reason` `full`), which fails the task unless the function catches
 it. A row emitted once the task's life of rows ended is refused the same way (`ended`). With
@@ -2397,8 +2398,8 @@ answers them anew.
 ### The cap and the records
 
 `max_asks` caps the questions of a task in one life: those of its hops and attempts in one
-invocation of the run together. `[tasks.<kind>] max_asks`, or the declaration's `table={"max_asks": ...}`, gives it,
-a whole number of 1 or more; `[defaults]` does not. `agent_task` raises `TypeError` for a
+invocation of the run together. `[tasks.<kind>] max_asks`, the declaration's
+`table={"max_asks": ...}`, or `[defaults] max_asks` gives it, a whole number of 1 or more. `agent_task` raises `TypeError` for a
 `max_asks` without the two models, and `contraagent check` warns of a `max_asks` in the task
 table of a kind that asks no questions. Past the cap, a new question is refused. A
 question with the same JSON as one that the life asked before, in the same session or in an

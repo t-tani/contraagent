@@ -4,8 +4,8 @@ import json
 
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, TaskDeferred, agent_task
-from contraagent.config import QuotaReading
+from contraagent import Pipeline, TaskDeferred, agent_task
+from contraagent.config import PipelineConfig, QuotaReading
 from contraagent.testing import StubAgent, writes
 
 CONFIG = {

@@ -666,7 +666,7 @@ class Run:
         earlier = resumed_from or previous.get("resumed_from")
         clock = time.time()
         started = iso_of(clock)
-        # The run's starts, which its deadline counts from (`Pipeline(deadline_from=)`,
+        # The run's starts, which its deadline counts from (`[run] deadline_from`,
         # `Execution/Run.lean`'s `RunStarts.opened`): this one; the run's first, kept as its
         # `run_uid` is; and the first of its chain of runs, kept too, which a run that resumes from
         # another takes from that run. A kept start that does not read is written anew.

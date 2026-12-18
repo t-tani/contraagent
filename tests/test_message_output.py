@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.contracts.calls import validate_call
 from contraagent.backends import CallFile, Launch, LaunchResult, Stop
+from contraagent.config import PipelineConfig
 from contraagent.engine import OutputContract, run_until_valid
 from contraagent.testing import StubAgent, writes_nothing
 

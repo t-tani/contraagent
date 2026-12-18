@@ -377,7 +377,7 @@ def _run_arguments(run: argparse.ArgumentParser) -> None:
         choices=("substitute", "stop", "off"),
         default=None,
         help="probe every route before the first task; a kind left with no route that answered runs on the first route "
-        "that answered (substitute) or refuses the run (stop); off: no probe (default: [defaults] preflight, else off)",
+        "that answered (substitute) or refuses the run (stop); off: no probe (default: [run] preflight, else off)",
     )
     run.add_argument(
         "--deadline-s",
@@ -385,7 +385,7 @@ def _run_arguments(run: argparse.ArgumentParser) -> None:
         default=None,
         metavar="SECONDS",
         help="the run's deadline, in seconds from the start it counts from: past it only the finishing kinds launch, for "
-        "the grace window, and every other task is deferred (default: [defaults] deadline_s, else none)",
+        "the grace window, and every other task is deferred (default: [run] deadline_s, else none)",
     )
     run.add_argument(
         "--deadline-from",
@@ -393,7 +393,7 @@ def _run_arguments(run: argparse.ArgumentParser) -> None:
         default=None,
         help="where the run's deadline counts from: start, the start of this invocation; first_start, the run's first "
         "start, kept across its resumes; chain_start, the first start of its chain of runs, which a run that resumes "
-        "from another takes from that run (default: [defaults] deadline_from, else start)",
+        "from another takes from that run (default: [run] deadline_from, else start)",
     )
     run.add_argument(
         "--stub",
@@ -498,6 +498,23 @@ def _input_roots(given: list[str]) -> dict[str, str]:
     return roots
 
 
+def _with_run_flags(args: argparse.Namespace):
+    """The config of `--config`, its run table with the values of `--preflight`, `--deadline-s`
+    and `--deadline-from` in place of the file's (`[run]`); ValueError for a `--deadline-s` that
+    is not one."""
+    from contraagent._internal.routing.config import DEADLINE_S_RANGE, PipelineConfig, is_deadline_s
+
+    config = PipelineConfig.load(args.config) if args.config else PipelineConfig()
+    flags = {key: getattr(args, key, None) for key in ("preflight", "deadline_s", "deadline_from")}
+    given = {key: value for key, value in flags.items() if value is not None}
+    if "deadline_s" in given and not is_deadline_s(given["deadline_s"]):
+        raise ValueError(f"--deadline-s {given['deadline_s']:g} {DEADLINE_S_RANGE}")
+    if not given:
+        return config
+    table = config.raw.get("run")
+    return PipelineConfig({**config.raw, "run": {**(table if isinstance(table, dict) else {}), **given}}, config.path)
+
+
 def _spent(s: dict) -> str:
     """A run's time, cost and correction rounds, from its `RunReport.summary`; under a run spend
     cap, what the run spent of it, every invocation's together."""
@@ -573,15 +590,12 @@ def _flow_command(args) -> int:
             return 2
         overrides = Overrides(agent=args.agent, model=args.model)
         pipeline = Pipeline(
-            args.config,
+            _with_run_flags(args),
             runs_dir=getattr(args, "runs_dir", "runs"),
             backends=backends,
             overrides=overrides,
             input_roots=input_roots,
             stub=stub,
-            preflight=getattr(args, "preflight", None),
-            deadline_s=getattr(args, "deadline_s", None),
-            deadline_from=getattr(args, "deadline_from", None),
             record=record,
             replay=replay,
             execute=args.execute if replay is not None else (),

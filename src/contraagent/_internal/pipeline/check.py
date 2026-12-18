@@ -143,7 +143,8 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     report = CheckReport()
     report.add("tasks", [f"Pipeline(input_roots=): {problem}" for problem in missing_roots(pipeline.input_roots)])
     with tempfile.TemporaryDirectory(prefix="check-", dir=temp_root()) as tmp:
-        graph = Graph(Path(tmp) / "out", max_passes=pipeline.max_passes, cwd=pipeline.cwd, input_roots=pipeline.input_roots)
+        passes = pipeline.config.run_table([])["max_passes"]  # a malformed one: the routing plan says
+        graph = Graph(Path(tmp) / "out", max_passes=passes, cwd=pipeline.cwd, input_roots=pipeline.input_roots)
         driver = FlowDriver(waits_for=graph.waits_for, answer=graph.answer, on_flow_call=graph.on_flow_call)
         graph.driver = driver
         name = f"{getattr(flow, '__module__', '')}.{getattr(flow, '__qualname__', repr(flow))}"
@@ -592,19 +593,18 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
                 light=[kind for kind, spec in specs.items() if spec.light],
                 all_kinds=False,  # the task tables: `_check_task_tables`
                 cwd=pipeline.cwd,
-                max_run_spend_usd=pipeline.max_run_spend_usd,
             )
         except RoutingError as exc:
             report.add("routing", [f"routing: {e}" for e in exc.errors])
             plan = None
-        except (ContraagentError, ValueError) as exc:  # a malformed [credentials] or [defaults] table
+        except (ContraagentError, ValueError) as exc:  # a malformed [credentials] table
             report.add("routing", [f"routing: {exc}"])
             plan = None
     report.warnings += ["routing: " + _LOG_TAG.sub("", w) for w in warnings]
     if plan is None:
         return
     report.routes = plan.routes()
-    billing, guessed = _billing(plan, pipeline.max_run_spend_usd)
+    billing, guessed = _billing(plan, pipeline.config.run_table([])["max_run_spend_usd"])
     for kind, said in billing.items():
         report.routes[kind] += f"; billing: {said}"
     report.warnings += guessed
@@ -628,7 +628,9 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     report.confined_workers = confined_workers(kinds)
     tables = pipeline.config.task_tables([])
     bases = {kind: spec.base_kind for kind, spec in specs.items() if spec.base_kind}
-    report.defaults = default_budgets(plan.configs, resolved_task_tables(tables, specs, {k: s.config for k, s in specs.items()}, bases))
+    declared = {k: s.config for k, s in specs.items()}
+    resolved = resolved_task_tables(tables, specs, declared, bases, pipeline.config.defaults([]))
+    report.defaults = default_budgets(plan.configs, resolved)
     report.warnings += _changes_warnings(pipeline, nodes, plan.configs)
     report.warnings += [
         f"routing: {kind}: safety_stop_failover = {list(rc.safety_stop_failover)} moves a launch to its next hop, "
@@ -707,7 +709,7 @@ def _changes_warnings(pipeline: Pipeline, nodes: list[Node], configs: Mapping[st
     for each pair of kinds, with the first two such tasks and their patterns."""
     by_key = {n.key: n for n in nodes}
     cwd = Path(pipeline.cwd) if pipeline.cwd is not None else Path.cwd()
-    capacity = pipeline.queue_options.get("claim_capacity") or {}
+    capacity = pipeline.config.run_table([])["claim_capacity"]
     earlier: dict[str, set[str]] = {}
 
     def before(key: str) -> set[str]:

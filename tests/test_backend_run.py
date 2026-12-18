@@ -8,13 +8,13 @@ import threading
 
 import pytest
 
-from contraagent import ConfigError, PipelineConfig, agent_task
+from contraagent import ConfigError, agent_task
 from contraagent._internal.backends.claude.wire import StreamReader
 from contraagent._internal.backends.opencode.wire import EventReader
 from contraagent._internal.backends.process import stopped_by
 from contraagent._internal.backends.refusal import classify_stop, parse_retry_after
 from contraagent.backends import ClaudeBackend, Ending, Launch, LaunchResult, OmpBackend, OmpRpcBackend, OpencodeBackend, Signals, Stop
-from contraagent.config import Limits
+from contraagent.config import Limits, PipelineConfig
 from test_backends_offline import fake_cli
 
 

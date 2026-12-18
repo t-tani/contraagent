@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from contraagent import Pipeline, TooManyPasses, agent_task, max_passes, python_task
 from contraagent._internal.pipeline import loops
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent.testing import StubAgent
 
 # --- counting, against counters the flows keep themselves ------------------------------
@@ -425,7 +426,8 @@ def accept(unit: str, n: int = 0) -> bool:
 
 def pipeline(tmp_path, agent=None, **kw):
     agent = agent or StubAgent({})
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def rows(rep, name):

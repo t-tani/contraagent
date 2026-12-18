@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.backends.base import SYSTEM_PATH, is_metered
 from contraagent._internal.backends.credentials import parse_credential
 from contraagent._internal.backends.launch import Confinement, Launch, Limits, Login
@@ -35,6 +35,7 @@ from contraagent._internal.backends.omp.rpc import OmpRpcBackend
 from contraagent._internal.backends.process import confined_in
 from contraagent._internal.remote import confined
 from contraagent._internal.remote.confine import STATE_VARIABLES, LoginOutcome
+from contraagent.config import PipelineConfig
 from fake_cli import write_fake_cli
 from test_confined import needs_bwrap, outside_tmp  # noqa: F401  (a fixture)
 

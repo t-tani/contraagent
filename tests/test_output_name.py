@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
 from contraagent._internal.pipeline.graph import Graph, _stem_and_suffix
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 

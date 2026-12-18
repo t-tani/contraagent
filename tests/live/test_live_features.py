@@ -70,16 +70,19 @@ def route(agent: str) -> dict:
 
 
 def pipeline(ws: Path, config: str | None = None, **options) -> Pipeline:
+    """A pipeline of the config text `config`, whose `options` of the run table (`max_concurrent`)
+    are its `[run]`."""
+    run = "".join(f"{key} = {options.pop(key)}\n" for key in ("max_concurrent",) if key in options)
     path = None
-    if config is not None:
+    if config is not None or run:
         path = ws / f"pipeline-{len(list(ws.glob('pipeline-*.toml')))}.toml"
-        path.write_text(config)
+        path.write_text(f"[run]\n{run}\n{config or ''}")
     return Pipeline(
         path,
         runs_dir=ws / "runs",
         cwd=ws,
         backends={"claude": ClaudeBackend(), "omp": OmpBackend()},
-        **{"log": print, **options},
+        **{"progress": print, **options},
     )
 
 

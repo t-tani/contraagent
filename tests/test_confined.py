@@ -28,13 +28,14 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import InputFile, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import InputFile, Pipeline, RoutingError, agent_task
 from contraagent._internal.backends.launch import Confinement, Launch, Needs, fill_confinement, holding, holes_of
 from contraagent._internal.cli import main
 from contraagent._internal.remote import bwrap, canary, confine, confined, enter, serve
 from contraagent._internal.remote.confine import CANARY_NAME, Bwrap, ConfineInput, Hello, Mode, Plan
 from contraagent._internal.remote.egress import Egress
 from contraagent._internal.testing.stub import StubAgent
+from contraagent.config import PipelineConfig
 
 HERE = Path(__file__).parent / "remote"
 

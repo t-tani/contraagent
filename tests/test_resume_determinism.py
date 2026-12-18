@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from contraagent import Pipeline, Task, TaskResult, agent_task, python_task
 from contraagent._internal.pipeline.graph import Graph
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent.engine import WorkQueue
 from contraagent.testing import StubAgent
 
@@ -43,8 +44,9 @@ class Reading(BaseModel):
 
 
 def pipeline(tmp_path, agent, progress=None, **kw) -> Pipeline:
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
     return Pipeline(
-        None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=progress or (lambda line: None), **kw
+        {"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=progress or (lambda line: None), **kw
     )
 
 

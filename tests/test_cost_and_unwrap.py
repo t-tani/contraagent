@@ -5,9 +5,10 @@ import json
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.contracts.contract import unwrap_json
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.testing import Reply, StubAgent, writes
 
 

@@ -26,7 +26,8 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, arrivals
+from contraagent import Pipeline, agent_task, arrivals
+from contraagent.config import PipelineConfig
 
 HERE = Path(__file__).parent / "remote" / "cooperating"
 
@@ -76,7 +77,7 @@ class Choice(BaseModel):
 
 
 def _run(
-    tmp_path: Path, cache: Path, place: str, kind: str, flow: Callable[[], Any], *, defaults: dict | None = None, **env: str
+    tmp_path: Path, cache: Path, place: str, kind: str, flow: Callable[[], Any], *, run: dict | None = None, **env: str
 ) -> tuple[Any, Path]:
     """Run `flow`, whose kind `kind` runs on a worker on this host (confined when `place` says
     so) with the agent's variables `env`; the report and the run's directory."""
@@ -93,7 +94,7 @@ def _run(
         {
             "workers": {"box": {"command": command, "timeout_grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:FAKE_KEY"}},
-            "defaults": defaults or {},
+            "run": run or {},
             "tasks": {kind: table},
         }
     )
@@ -208,7 +209,7 @@ def test_a_launch_on_a_worker_reserves_from_the_run_spend_cap_and_is_charged(tmp
     async def flow():
         await spender("a")
 
-    report, run_dir = _run(tmp_path, cache, place, "spender", flow, defaults={"max_run_spend_usd": 1.0}, FAKE_COST="0.01")
+    report, run_dir = _run(tmp_path, cache, place, "spender", flow, run={"max_run_spend_usd": 1.0}, FAKE_COST="0.01")
     assert report.ok, _why(report)
     rows = [json.loads(line) for line in (run_dir / "spend.jsonl").read_text().splitlines()]
     assert [r.get("reserved") for r in rows if "reserved" in r] == [0.5]

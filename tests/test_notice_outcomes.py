@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.platform import envvars
@@ -63,7 +63,7 @@ def wait_for(ready, timeout: float = 10.0) -> bool:
 
 def pipeline(tmp_path: Path, agent: StubAgent) -> Pipeline:
     return Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, retry_wait_s=0
+        {"run": {"retry_wait_s": 0}}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None
     )
 
 

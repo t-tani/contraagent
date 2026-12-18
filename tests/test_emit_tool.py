@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, Field, RootModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, PluginError, agent_task
+from contraagent import ConfigError, Pipeline, PluginError, agent_task
 from contraagent._internal.backends.agy.backend import server_name
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.contracts.calls import TOLD_CHARS, CallEmits, CallFile, SchemaRef, call_prompt, schema_ref_of, told_words
@@ -23,6 +23,7 @@ from contraagent._internal.platform import envvars
 from contraagent._internal.runs import emitted
 from contraagent._internal.runs.emitted import Emitted
 from contraagent.backends import AgyBackend, ClaudeBackend, CodexBackend, Launch, OmpBackend, OpencodeBackend, PiBackend
+from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent, fails, writes, writes_example, writes_nothing
 
@@ -338,6 +339,17 @@ def test_the_config_s_max_emitted_outranks_the_declaration_s_and_reaches_the_cal
     assert log.is_absolute() and log == emitted.path_of(log.parents[1], "survey-alpha")
     with pytest.raises(ConfigError, match="max_emitted"):
         PipelineConfig({"tasks": {"survey": {"max_emitted": True}}}).task_tables()
+    # `[defaults]` lies under the declaration's.
+    agent = StubAgent({"survey": {"count": 0}})
+    unset = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, table={"max_turns": 5, "timeout_s": 60})
+    for declared, cap in ((unset, 3), (survey, 5)):
+        defaults = PipelineConfig({"defaults": {"max_emitted": 3}})
+        assert (
+            Pipeline(defaults, runs_dir=tmp_path / str(cap), backends=agent.backends(), cwd=tmp_path)
+            .run(lambda declared=declared: declared("a"))
+            .ok
+        )
+        assert agent.launches[-1].call.emits is not None and agent.launches[-1].call.emits.max_emitted == cap
 
 
 def test_check_says_when_a_kind_cannot_emit_its_rows(tmp_path):

@@ -74,10 +74,11 @@ pytestmark = [
 
 from pydantic import BaseModel  # noqa: E402
 
-from contraagent import Pipeline, PipelineConfig, agent_task  # noqa: E402
+from contraagent import Pipeline, agent_task  # noqa: E402
 from contraagent._internal.backends.logins import LoginFile  # noqa: E402
 from contraagent._internal.backends.omp.login import OmpLogin  # noqa: E402
 from contraagent.backends import create_backend  # noqa: E402
+from contraagent.config import PipelineConfig  # noqa: E402
 from contraagent.plugins import new_plugin  # noqa: E402
 
 #: This host's logins: Claude Code's /login, Codex's ChatGPT login and omp's Anthropic login.

@@ -18,8 +18,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from contraagent import PerTask
 from contraagent._internal.routing.capacity import HostCapacity
+from contraagent.config import PerTask
 
 FILE = Path(__file__).with_name("capacity_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.

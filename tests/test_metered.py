@@ -13,11 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from contraagent import ConfigError, PipelineConfig, RoutingError
+from contraagent import ConfigError, RoutingError
 from contraagent._internal.backends.base import is_metered
 from contraagent._internal.backends.launch import Launch, LaunchResult
 from contraagent.backends import AgyBackend, Backend, ClaudeBackend, CodexBackend, OmpBackend, OpencodeBackend, PiBackend
-from contraagent.config import AMBIENT, Ambient, ApiKey, Bedrock, Gateway, Limits, OAuthToken, Subscription, Vertex
+from contraagent.config import AMBIENT, Ambient, ApiKey, Bedrock, Gateway, Limits, OAuthToken, PipelineConfig, Subscription, Vertex
 from contraagent.engine import RoutingPlan
 
 FIXTURES = Path(__file__).parent / "fixtures"

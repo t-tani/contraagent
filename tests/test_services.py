@@ -11,7 +11,9 @@ import time
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, ServiceFailed, agent_task, python_task, restart_service, service_address, service_stop_cause
+from contraagent import ConfigError, Pipeline, ServiceFailed, agent_task, python_task, restart_service, service_address, service_stop_cause
+from contraagent._internal.routing.config import RUN_KEYS
+from contraagent.config import PipelineConfig
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent
 
@@ -68,14 +70,15 @@ class Server:
 
 
 def pipeline(tmp_path, agent=None, **options) -> Pipeline:
+    """A pipeline whose `options` of the run table (`RUN_KEYS`) go into its config's `[run]`."""
     lines: list[str] = options.pop("lines", [])
+    run = {"retry_wait_s": 0, **{key: options.pop(key) for key in list(options) if key in RUN_KEYS}}
     return Pipeline(
-        None,
+        {"run": run},
         runs_dir=tmp_path / "runs",
         backends=(agent or StubAgent()).backends(),
         cwd=tmp_path,
         progress=lines.append,
-        retry_wait_s=options.pop("retry_wait_s", 0),
         **options,
     )
 
@@ -198,9 +201,9 @@ def test_within_its_cool_off_a_failed_start_fails_the_tasks_at_once(tmp_path):
 
 
 @pytest.mark.parametrize("cooloff", [-1, True, "60"])
-def test_a_cool_off_is_a_non_negative_number(tmp_path, cooloff):
-    with pytest.raises(ValueError, match="service_cooloff_s"):
-        pipeline(tmp_path, service_cooloff_s=cooloff)
+def test_a_cool_off_is_a_non_negative_number(cooloff):
+    with pytest.raises(ConfigError, match=r"\[run\]\.service_cooloff_s"):
+        PipelineConfig({"run": {"service_cooloff_s": cooloff}}).run_table()
 
 
 def test_a_stop_that_raises_is_recorded_and_the_service_counts_as_stopped(tmp_path):

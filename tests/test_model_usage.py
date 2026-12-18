@@ -158,7 +158,8 @@ def test_the_rounds_of_a_session_hold_its_spend_on_other_models():
 def test_the_monitor_s_plan_carries_the_models(tmp_path):
     from pydantic import BaseModel
 
-    from contraagent import Pipeline, PipelineConfig, agent_task
+    from contraagent import Pipeline, agent_task
+    from contraagent.config import PipelineConfig
     from contraagent.monitor import Monitor
     from contraagent.monitor.api import Plan
     from contraagent.testing import StubAgent, writes

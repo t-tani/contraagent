@@ -14,8 +14,9 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, Field
 
-from contraagent import InputFile, Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import InputFile, Pipeline, agent_task, python_task
 from contraagent.backends import CallFile, ClaudeBackend, CodexBackend, Launch, OpencodeBackend
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 
@@ -45,7 +46,7 @@ def pipeline(tmp_path: Path, agent: StubAgent | None = None, **options) -> Pipel
     agent = agent or StubAgent({"review": {"approved": True}, "note": "a note"})
     (tmp_path / "work").mkdir(exist_ok=True)
     options.setdefault("backends", agent.backends())
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path / "work", progress=lambda line: None, **options)
+    return Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path / "work", progress=lambda line: None, **options)
 
 
 def reviewing(path: str = "2026/x.csv", root: str | None = "data"):

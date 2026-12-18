@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ContraagentError, PipelineConfig, RunLocked, Task
+from contraagent import ContraagentError, RunLocked, Task
 from contraagent._internal.backends.omp import wire as omp_trace
 from contraagent._internal.platform import processes
 from contraagent._internal.runs import layout
 from contraagent.backends import Backend, Launch, LaunchResult, QuotaRefusal, Stop, register_normalizer
-from contraagent.config import Limits, Route
+from contraagent.config import Limits, PipelineConfig, Route
 from contraagent.engine import CursorStore, RetryingRunner, Router, RoutingPlan, Run, TaskAdapter
 from contraagent.monitor import Monitor
 

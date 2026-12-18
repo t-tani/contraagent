@@ -20,6 +20,7 @@ from contraagent import ContraagentError, Pipeline, RunReport, TaskDeferred, Tas
 from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.execution import journal as journal_module
 from contraagent._internal.execution.journal import Journal
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent._internal.runs import emitted
 from contraagent.backends import ClaudeBackend
 from contraagent.config import Limits
@@ -40,7 +41,8 @@ probe = agent_task("probe", instructions="Answer the question.", output=Answer, 
 
 
 def pipeline(tmp_path, agent, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def journal(report) -> list[dict]:
@@ -539,9 +541,7 @@ def test_a_running_cancel_unawaited_agent_task_has_its_launch_stopped_and_is_not
 
     backend = ClaudeBackend(base_env={"PATH": f"{bindir}{os.pathsep}/usr/bin:/bin", "HOME": str(tmp_path)})
     t0 = time.monotonic()
-    pipeline = Pipeline(
-        None, runs_dir=tmp_path / "runs", backends={"claude": backend}, cwd=work, preflight="off", progress=lambda line: None
-    )
+    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends={"claude": backend}, cwd=work, progress=lambda line: None)
     report = pipeline.run(flow)
     assert time.monotonic() - t0 < 60
     assert report.value == "closed"

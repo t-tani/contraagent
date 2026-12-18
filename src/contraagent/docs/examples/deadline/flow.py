@@ -8,7 +8,7 @@ of the two arrived first: a resume takes the same path, and does not start the c
 again.
 
 `reviews_until_the_deadline` reads several reviews and the run's own deadline
-(`contraagent.deadline()`, `Pipeline(deadline_s=)`) through one `Arrivals`. When the run's time
+(`contraagent.deadline()`, the run table's `deadline_s`) through one `Arrivals`. When the run's time
 is up first, it cancels the reviews still running and writes a summary of the verdicts that came:
 the summary's kind is one of the run's `finishing_kinds`, so it launches past the deadline.
 """
@@ -53,7 +53,7 @@ summary = agent_task(
 
 async def reviews_until_the_deadline(changes: list[str]) -> Summary:
     pending = [review.options(cancel_unawaited=True)(change) for change in changes]
-    end = contraagent.deadline()  # the run's deadline: Pipeline(deadline_s=)
+    end = contraagent.deadline()  # the run's deadline: [run] deadline_s
     verdicts: dict[str, Verdict] = {}
     async with contraagent.arrivals(*pending, end) as arrived:
         async for source, _ in arrived:

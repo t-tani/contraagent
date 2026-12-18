@@ -919,13 +919,13 @@ class RunInfo(RecordModel):
     started_at: str = Field(description="when the latest run start began")
     first_started_at: str | None = Field(
         None,
-        description='when the run\'s first run start began, kept by every later one (`Pipeline(deadline_from="first_start")` '
+        description='when the run\'s first run start began, kept by every later one (`[run] deadline_from = "first_start"` '
         "counts the run's deadline from it); absent in a run of an earlier release",
     )
     chain_started_at: str | None = Field(
         None,
         description="when the first run start of the run's chain of runs began, kept by every later one "
-        '(`Pipeline(deadline_from="chain_start")` counts the run\'s deadline from it): a run that resumes from another '
+        '(`[run] deadline_from = "chain_start"` counts the run\'s deadline from it): a run that resumes from another '
         "(`resumed_from`) begins with that run's, and a run that resumes from none with its own first start; absent in a "
         "run of an earlier release",
     )
@@ -950,7 +950,7 @@ class RunInfo(RecordModel):
     preflight: PreflightRecord | None = Field(None, description="what the run's preflight did")
     max_run_spend_usd: float | None = Field(
         None,
-        description="the run spend cap of its latest invocation (`Pipeline(max_run_spend_usd=)`, `[defaults] max_run_spend_usd`): "
+        description="the run spend cap of its latest invocation (`[run] max_run_spend_usd`): "
         "the most every launch of the run may cost together, in USD; null for none, absent in a run of an earlier release",
     )
 

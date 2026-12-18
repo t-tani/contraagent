@@ -11,12 +11,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from contraagent import ConfigError, PerTask, Pipeline, PipelineConfig, Task, TaskResult, python_task
+from contraagent import ConfigError, Pipeline, Task, TaskResult, python_task
 from contraagent._internal.backends import live_processes
 from contraagent._internal.execution import run as run_module
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.groups import groups
 from contraagent._internal.routing.capacity import HostCapacity, sized, task_usage_mb
+from contraagent.config import PerTask, PipelineConfig
 from contraagent.engine import WorkQueue
 from contraagent.testing import StubAgent
 
@@ -352,18 +353,16 @@ def test_per_task_takes_one_or_both_positive_numbers():
         PerTask(cores=1.5)  # type: ignore[arg-type]
 
 
-def test_the_config_holds_a_per_task_capacity_as_a_table(tmp_path):
-    config = PipelineConfig({"defaults": {"claim_capacity": {"index": {"memory_mb": 1500, "cores": 1}, "topic:*": 2}}})
-    assert config.claim_capacity() == {"index": PerTask(memory_mb=1500, cores=1), "topic:*": 2}
+def test_the_config_holds_a_per_task_capacity_as_a_table():
+    config = PipelineConfig({"run": {"claim_capacity": {"index": {"memory_mb": 1500, "cores": 1}, "topic:*": 2}}})
+    assert config.run_table()["claim_capacity"] == {"index": PerTask(memory_mb=1500, cores=1), "topic:*": 2}
     errors: list[str] = []
-    PipelineConfig({"defaults": {"claim_capacity": {"a": {"memory": 1}, "b": {}, "c": {"cores": 0}}}}).claim_capacity(errors)
+    capacity = {"a": {"memory": 1}, "b": {}, "c": {"cores": 0}, "d": 1.5}
+    assert PipelineConfig({"run": {"claim_capacity": capacity}}).run_table(errors)["claim_capacity"] == {}
     assert "'a' has unknown keys 'memory' (did you mean memory_mb?)" in errors[0]
     assert errors[1].endswith("'b': give memory_mb, cores, or both")
     assert errors[2].endswith("'c': cores = 0 is not a positive integer")
-    p = Pipeline(config, runs_dir=tmp_path, backends=StubAgent().backends(), claim_capacity={"index": PerTask(cores=2)})
-    assert p.queue_options["claim_capacity"]["index"] == PerTask(cores=2)
-    with pytest.raises(ConfigError, match=r"Pipeline\(claim_capacity=\) 'index' = 1.5"):
-        Pipeline(config, runs_dir=tmp_path, backends=StubAgent().backends(), claim_capacity={"index": 1.5})
+    assert errors[3].endswith("'d' = 1.5 is not a non-negative integer or a table of memory_mb and cores")
 
 
 @python_task(claims=["index"])
@@ -385,8 +384,10 @@ def test_a_run_sizes_a_per_task_capacity_by_the_host(tmp_path, monkeypatch):
     async def flow():
         return await asyncio.gather(*[serve(u) for u in "abcd"])
 
-    whole = PerTask(cores=processes.usable_cores())  # one task takes every core
-    p = Pipeline(None, runs_dir=tmp_path, backends=StubAgent().backends(), progress=lambda line: None, claim_capacity={"index": whole})
+    whole = {"cores": processes.usable_cores()}  # one task takes every core
+    p = Pipeline(
+        {"run": {"claim_capacity": {"index": whole}}}, runs_dir=tmp_path, backends=StubAgent().backends(), progress=lambda line: None
+    )
     assert p.run(flow).ok
     index = made[0]["index"]
     assert index.allowed(1) == 1  # one at a time

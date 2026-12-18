@@ -29,7 +29,7 @@ from typing import Any
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Pipeline, PipelineConfig, TaskDeferred, TaskFailed, agent_task, python_task
+from contraagent import Pipeline, TaskDeferred, TaskFailed, agent_task, python_task
 from contraagent.backends import Stop
 from contraagent.testing import StubAgent, asks, fails, writes
 
@@ -379,12 +379,10 @@ def run(sc: dict[str, Any], root: Path) -> None:
 
     def pipeline(cap: float | None) -> Pipeline:
         return Pipeline(
-            PipelineConfig({}),
+            {"run": {"max_concurrent": sc["maxConcurrent"], "max_run_spend_usd": cap}},
             backends=stub.backends(),
             runs_dir=root / "runs",
             cwd=root,
-            max_concurrent=sc["maxConcurrent"],
-            max_run_spend_usd=cap,
             progress=lambda line: None,
         )
 

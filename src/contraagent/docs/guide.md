@@ -229,9 +229,11 @@ hub's end-to-end tests run on Linux.
 ## The API
 
 The docstrings are the reference. A pipeline imports from the public modules only:
-`contraagent` (`agent_task`, `python_task`, `Pipeline`, `Pipeline.check`,
-validators, the task and result a callback is given, the errors), `contraagent.config`
-(credentials, routes, budgets), `contraagent.backends` (the coding agents, the call file),
+`contraagent` (what the author of a flow writes with: `agent_task`, `python_task`,
+`Pipeline`, `Pipeline.check`, validators, the task and result a callback is given, the
+errors), `contraagent.config` (what its operator gives: `PipelineConfig` and the run table,
+task tables, credentials, routes, budgets, `Overrides`, and the callbacks `QuotaRule`,
+`TaskScope`, `ResultEnricher` and `McpServers`), `contraagent.backends` (the coding agents, the call file),
 `contraagent.engine` (the runners, schedulers and contracts underneath a pipeline),
 `contraagent.plugins`, `contraagent.monitor` and `contraagent.testing`
 ([Compatibility](compatibility.md) says what is public). `help(<name>)` prints a

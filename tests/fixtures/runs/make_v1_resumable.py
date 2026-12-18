@@ -83,7 +83,9 @@ def main() -> None:
         work = Path(tmp).resolve()
         runs = work / "runs"
         for run_id, pairs in (("resumable", False), ("pairs", True)):
-            pipeline = Pipeline(None, runs_dir=runs, backends=stub(runs).backends(), cwd=work, retry_wait_s=0, progress=lambda line: None)
+            pipeline = Pipeline(
+                {"run": {"retry_wait_s": 0}}, runs_dir=runs, backends=stub(runs).backends(), cwd=work, progress=lambda line: None
+            )
             pipeline.run(flow, ["alpha", "beta"], pairs=pairs, run_id=run_id)
             out = HERE / "v1" / run_id
             shutil.rmtree(out, ignore_errors=True)

@@ -6,10 +6,10 @@ import sys
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, PreflightStopped, RoutingError, agent_task
+from contraagent import Pipeline, PreflightStopped, RoutingError, agent_task
 from contraagent._internal.cli import main
 from contraagent.backends import Backend, LaunchResult, QuotaRefusal, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, PipelineConfig, Route
 from contraagent.engine import Router, RoutingPlan
 from contraagent.monitor import Monitor
 from contraagent.monitor.api import DroppedRoute, KeptKind, Plan, Substitution
@@ -174,7 +174,7 @@ CONFIG = {"defaults": {"agent": "claude", "model": "listed"}, "tasks": {"check":
 
 def test_a_stopped_run_launches_nothing_and_records_why(tmp_path):
     stub = Listed({"write": {"text": "n"}, "check": {"text": "ok"}})
-    p = Pipeline(PipelineConfig(CONFIG), runs_dir=tmp_path, stub=stub, preflight="stop", progress=lambda line: None)
+    p = Pipeline({**CONFIG, "run": {"preflight": "stop"}}, runs_dir=tmp_path, stub=stub, progress=lambda line: None)
     with pytest.raises(PreflightStopped, match=r"check: claude/unlisted \(not in the claude model list\)"):
         p.run(flow, run_id="r")
     assert stub.launches == []
@@ -186,7 +186,7 @@ def test_a_stopped_run_launches_nothing_and_records_why(tmp_path):
 
 def test_a_substituted_run_records_where_each_kind_ran(tmp_path):
     stub = Listed({"write": {"text": "n"}, "check": {"text": "ok"}})
-    config = PipelineConfig({**CONFIG, "defaults": {**CONFIG["defaults"], "preflight": "substitute"}})
+    config = PipelineConfig({**CONFIG, "run": {"preflight": "substitute"}})
     report = Pipeline(config, runs_dir=tmp_path, stub=stub, progress=lambda line: None).run(flow, run_id="r")
     assert report.ok
     assert {launch.kind: launch.model for launch in stub.launches} == {"write": "listed", "check": "listed"}
@@ -203,11 +203,11 @@ def test_a_run_with_the_preflight_off_records_its_policy(tmp_path):
 
 
 def test_a_policy_that_is_not_one_is_refused_where_it_is_written():
-    with pytest.raises(ValueError, match="Pipeline: preflight = True is not one of substitute, stop, off"):
-        Pipeline(None, stub=StubAgent(), preflight=True)  # type: ignore[arg-type]
-    config = PipelineConfig({"defaults": {"preflight": "skip"}})
-    with pytest.raises(RoutingError, match=r"\[defaults\]\.preflight = 'skip' is not one of substitute, stop, off"):
+    config = PipelineConfig({"run": {"preflight": "skip"}})
+    with pytest.raises(RoutingError, match=r"\[run\]\.preflight = 'skip' is not one of substitute, stop, off"):
         RoutingPlan.build(config, ["write"], StubAgent().backends())
+    with pytest.raises(RoutingError, match=r"\[run\]\.preflight = True is not one of substitute, stop, off"):
+        Pipeline({"run": {"preflight": True}}, stub=StubAgent()).run(flow)
 
 
 def test_the_cli_stops_a_run_and_exits_non_zero(tmp_path, capsys, monkeypatch):

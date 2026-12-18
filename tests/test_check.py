@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, Field, field_validator
 
-from contraagent import CommandValidator, ConfigError, Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import CommandValidator, ConfigError, Pipeline, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.pipeline.reach import reachable
+from contraagent.config import PipelineConfig
 from contraagent.docs.examples.review import flow as example
 from contraagent.engine import RoutingPlan
 from contraagent.monitor.api import PreflightRecord
@@ -112,6 +113,9 @@ def test_what_a_run_would_find_one_launch_at_a_time_is_reported_at_once(plugin_d
         'set it in [tasks.review], or agent_task(\'review\', table={"max_turns": ..., "timeout_s": ...})'
     ]
     assert any("[tasks.sumarize] is not a kind of this run" in w for w in report.warnings)  # a typo, said out loud
+    # A budget of `[defaults]` is no built-in default: the kind names the other one only.
+    report = pipeline({"defaults": {"max_turns": 20}}).check(flow)
+    assert [d.split(":")[0] for d in report.defaults] == ["kind review runs on the default timeout_s = 600"]
 
 
 def test_parameters_are_validated_at_the_call(plugin_dir):
@@ -229,7 +233,7 @@ def test_every_routing_problem_is_reported_in_one_check(plugin_dir):
 
     errors = Pipeline(PipelineConfig(config)).check(flow).errors
     assert [e.split("; expected")[0].split("; claude takes")[0].split("; known:")[0] for e in errors] == [
-        "routing: <config>: [defaults] has unknown keys 'max_turnz' (max_turns is a [tasks.<kind>] key)",
+        "routing: <config>: [defaults] has unknown keys 'max_turnz' (did you mean max_turns?)",
         "routing: <config>: [tasks.summarize] has unknown keys 'max_turn' (did you mean max_turns?)",
         "routing: effort 'ultra' for kinds review, summarize on agent claude is not accepted",
         "routing: <config> [[tasks.review.fallbacks]]: block 1 (hop 2) names unknown agent 'clade' (did you mean claude?)",
@@ -256,7 +260,7 @@ def test_another_top_level_table_is_refused_with_where_a_pipeline_table_goes():
     PipelineConfig({"report": {"title": "x"}, "defualts": {}}).unknown_tables(errors)
     assert errors == [
         "<config>: the file has unknown keys 'defualts' (did you mean defaults?), 'report'; "
-        "expected credentials, defaults, pipeline, tasks, workers; a pipeline's own table goes under [pipeline.<name>]"
+        "expected credentials, defaults, pipeline, run, tasks, workers; a pipeline's own table goes under [pipeline.<name>]"
     ]
 
 
@@ -546,7 +550,11 @@ def test_the_preflight_probes_every_reachable_kind(tmp_path, monkeypatch):
     monkeypatch.setattr(RoutingPlan, "preflight", preflight)
     agent = StubAgent({"summarize": {"unit": "a", "points": ["p"]}, "review": {"approved": True, "note": ""}})
     p = Pipeline(
-        None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, preflight="substitute", progress=lambda line: None
+        {"run": {"preflight": "substitute"}},
+        runs_dir=tmp_path / "runs",
+        backends=agent.backends(),
+        cwd=tmp_path,
+        progress=lambda line: None,
     )
     assert p.run(example.docs, units=["a"]).ok
     assert probed == [["review", "revise", "summarize"]]  # revise never ran, and was probed

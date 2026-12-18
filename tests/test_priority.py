@@ -6,6 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from contraagent import Pipeline, agent_task, python_task
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent.testing import StubAgent
 
 
@@ -19,9 +20,11 @@ def written(launch):
 
 def run(tmp_path, flow, agent=None, **options):
     agent = agent or StubAgent()
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options).run(
-        flow
+    run = {key: options.pop(key) for key in list(options) if key in RUN_KEYS}
+    pipeline = Pipeline(
+        {"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options
     )
+    return pipeline.run(flow)
 
 
 def lines(report, name: str) -> list[dict]:

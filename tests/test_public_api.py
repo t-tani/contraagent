@@ -281,7 +281,8 @@ def test_a_callable_a_user_writes_is_a_protocol_with_its_call_documented():
     named type: a `Protocol` whose docstring states the call and whose `__call__` is the
     signature, so `help()` and a type checker both show it."""
     callables = {
-        "contraagent": ["QuotaRule", "TaskScope", "Validator"],
+        "contraagent": ["Validator"],
+        "contraagent.config": ["QuotaRule", "TaskScope"],
         "contraagent.engine": ["AccountOf", "Answer", "BetweenPasses", "FollowUp", "OnEvent", "OnFlowCall", "OnResult", "WaitsFor"],
         "contraagent.monitor": ["PanelFn", "TaskDetailFn", "TrendsPanelFn"],
         "contraagent.backends": ["Sink"],
@@ -295,7 +296,7 @@ def test_a_callable_a_user_writes_is_a_protocol_with_its_call_documented():
 
 
 def test_the_quota_rule_documents_its_arguments():
-    from contraagent import QuotaRule
+    from contraagent.config import QuotaRule
 
     doc = QuotaRule.__doc__ or ""
     assert "[credentials.<name>]" in doc and "QuotaReading" in doc and "None" in doc
@@ -414,16 +415,16 @@ def test_agent_task_takes_the_declaration_and_one_task_table():
 
 
 def test_the_scheduling_arguments_are_the_queues():
-    """`Pipeline`'s scheduling arguments, and `Run.queue`'s, are `WorkQueue`'s, with its
-    defaults; `Run.agent_runner`'s are `AgentRunner`'s and `Run.credential_rests`' are
+    """The run table's scheduling keys (`[run]`), and `Run.queue`'s arguments, are `WorkQueue`'s,
+    with its defaults; `Run.agent_runner`'s are `AgentRunner`'s and `Run.credential_rests`' are
     `CredentialRests`'."""
-    from contraagent import Pipeline
+    from contraagent._internal.routing.config import RUN_DEFAULTS
     from contraagent.engine import AgentRunner, CredentialRests, Run, WorkQueue
 
     queue = _keywords(WorkQueue, leave=("runner",))
-    pipeline = _keywords(Pipeline)
-    scheduling = {"deadline_s", "grace_s", "slack_s", "finishing_kinds", "overdue_s", "claim_capacity", "retry_wait_s", "throttle_s"}
-    assert {k: pipeline[k] for k in scheduling} == {k: queue[k] for k in scheduling}
+    scheduling = {"deadline_s", "grace_s", "slack_s", "finishing_kinds", "overdue_s", "retry_wait_s", "throttle_s"}
+    assert {k: RUN_DEFAULTS[k] for k in scheduling} == {k: queue[k] for k in scheduling}
+    assert {"max_concurrent", "claim_capacity"} <= set(queue) and {"max_concurrent", "claim_capacity"} <= set(RUN_DEFAULTS)
     run_queue = _keywords(Run.queue, leave=("runner", "resume"))
     assert set(run_queue) == set(queue) - {"on_event", "on_result", "between_passes"}  # `FlowDriver.attach` sets it
     assert [k for k in run_queue if run_queue[k] != queue[k]] == ["retry_on", "throttle_on"]  # a coding agent's stops

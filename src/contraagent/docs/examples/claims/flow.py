@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from contraagent import PerTask, agent_task
+from contraagent import agent_task
 
 
 class Written(BaseModel):
@@ -71,8 +71,8 @@ lookup = agent_task(
     table={"max_turns": 10, "timeout_s": 300},
 )
 
-#: `Pipeline(claim_capacity=CLAIM_CAPACITY)`: one lookup needs 1.5 GB and one core.
-CLAIM_CAPACITY = {"index": PerTask(memory_mb=1500, cores=1)}
+#: The run table's `claim_capacity` (`[run.claim_capacity]`): one lookup needs 1.5 GB and one core.
+CLAIM_CAPACITY = {"index": {"memory_mb": 1500, "cores": 1}}
 
 
 def topics(names: list[str]):

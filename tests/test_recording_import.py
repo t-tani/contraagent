@@ -8,9 +8,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Partial, Pipeline, PipelineConfig, RecordingError, agent_task, import_recording, python_task
+from contraagent import Partial, Pipeline, RecordingError, agent_task, import_recording, python_task
 from contraagent._internal.cli import main
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, fails, writes
 
 

@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.backends.base import SYSTEM_PATH, installed
 from contraagent._internal.backends.claude.backend import ClaudeBackend
 from contraagent._internal.backends.codex.backend import CodexBackend
@@ -28,6 +28,7 @@ from contraagent._internal.backends.launch import Confinement, Launch
 from contraagent._internal.backends.logins import LoginFile
 from contraagent._internal.backends.process import confined_in
 from contraagent._internal.remote import bwrap
+from contraagent.config import PipelineConfig
 from fake_cli import write_fake_cli
 from test_confined import needs_bwrap
 

@@ -16,6 +16,7 @@ import shutil
 import stat
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -35,7 +36,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 from contraagent import Pipeline, agent_task  # noqa: E402
 from contraagent._internal.plugins import hooks  # noqa: E402
 from contraagent.backends import AgyBackend, Launch, Stop  # noqa: E402
-from contraagent.config import Limits  # noqa: E402
+from contraagent.config import Limits, PipelineConfig  # noqa: E402
 from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import Plugin, new_plugin  # noqa: E402
 
@@ -101,7 +102,7 @@ def run_all():
         for unit in UNITS:
             handles[unit] = summarize(unit, Doc(path=f"in/{unit}.md"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=len(UNITS), progress=print).run(live)
+    report = Pipeline(_with_run(ws / "pipeline.toml", max_concurrent=len(UNITS)), runs_dir=ws / "runs", cwd=ws, progress=print).run(live)
     mon = Monitor(ws / "runs")
     rows = {r["key"]: r for r in mon.journal("live")[0]}
     return {"report": report, "rows": rows, "handles": handles, "monitor": mon}
@@ -270,3 +271,9 @@ def test_limits_reach_agy(tmp_path):
     r = AgyBackend().run(launch)
     print(f"\n  stop={r.stop.value} turns={r.num_turns} tools={r.tool_uses}")
     assert r.stop is Stop.MAX_TURNS and not r.ok and r.num_turns is not None and r.num_turns <= 2
+
+
+def _with_run(path: Path, **run: Any) -> PipelineConfig:
+    """The config file at `path` with the run table `run` (`[run]`)."""
+    config = PipelineConfig.load(path)
+    return PipelineConfig({**config.raw, "run": run}, config.path)

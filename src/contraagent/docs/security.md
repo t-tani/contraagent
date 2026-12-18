@@ -149,9 +149,10 @@ The coding agents' CLIs do not enforce the same things. The table in
   before anything launches.
 - `context_budget`: only Claude Code, opencode and agy launches are stopped by it.
 
-`timeout_s` and `max_turns` are required for every kind. `max_budget_usd`,
-`max_spend_usd`, `stall_s` and `context_budget` apply only when the config or the task
-sets them, and `max_run_spend_usd` only when the config or the pipeline sets it.
+`timeout_s` and `max_turns` bound every kind: 600 seconds and 50 turns a launch when no task
+table gives them. `max_budget_usd`, `max_spend_usd`, `stall_s` and `context_budget` apply
+only when the config or the task sets them, and `max_run_spend_usd` only when the run table
+sets it.
 
 ## Processes and files
 

@@ -22,7 +22,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, RootModel
 
 import contraagent
-from contraagent import ConfigError, EmitRefused, NoCurrentRun, Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import ConfigError, EmitRefused, NoCurrentRun, Pipeline, agent_task, python_task
 from contraagent._internal.backends import notice_hooks, plugin_files
 from contraagent._internal.backends.notice_hooks import notice as notice_hook
 from contraagent._internal.backends.process import stop_requested
@@ -34,6 +34,7 @@ from contraagent._internal.execution.run import Run
 from contraagent._internal.platform import envvars, sharing
 from contraagent._internal.runs import emitted, files, layout, notices
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, StubLaunch, fails, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}
@@ -161,7 +162,7 @@ def test_the_rows_of_a_task_that_waits_for_its_retry_reach_the_flow_only_once_it
 
     agent = StubAgent({"once": [fails(Stop.API_ERROR, emits=[Finding(id="a")]), writes(Report(count=1))]})
     report = Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lines.append, retry_wait_s=0
+        {"run": {"retry_wait_s": 0}}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lines.append
     ).run(flow, run_id="r")
     assert report.ok, report.failed
     assert report.value == ([("a", 2)], 1)  # given once the retry started, not while it waited
@@ -668,7 +669,8 @@ import sys
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Pipeline, PipelineConfig, python_task
+from contraagent import Pipeline, python_task
+from contraagent.config import PipelineConfig
 
 
 class D(BaseModel):
@@ -738,6 +740,9 @@ def test_a_python_task_s_emit_is_checked_and_capped_by_its_task_table(tmp_path):
 
     report = pipeline(tmp_path, StubAgent(), {"tasks": {"decide": {"max_emitted": 1}}}).run(flow, run_id="r")
     assert report.ok, report.failed
+    assert report.value == ([Decision(approve=True)], ["0", "full", "invalid"])
+    # `[defaults]` caps a kind whose own table gives no cap, a Python task's kind too.
+    report = pipeline(tmp_path / "d", StubAgent(), {"defaults": {"max_emitted": 1}}).run(flow, run_id="r")
     assert report.value == ([Decision(approve=True)], ["0", "full", "invalid"])
 
 

@@ -130,13 +130,12 @@ def bound(file: str, line: int) -> int | None:
 
 def max_passes[F: Callable[..., Any]](n: int, /) -> Callable[[F], F]:
     """A decorator: each `while` loop of the `async def` function it decorates may make `n`
-    passes, in every call of it, in place of the run's `max_passes` (`Pipeline(max_passes=)`,
-    `[defaults] max_passes`). A task call, or the creation of a child flow call, in a later
-    pass raises `TooManyPasses`. It returns the function itself. Loops with different bounds
-    go in functions of their own (`await helper()` runs one in the same flow call). An `n`
-    that is not a positive integer raises ValueError; a function that is not an `async def`
-    function, or has no `while` loop (a `for` loop ends with its iterable), raises
-    TypeError."""
+    passes, in every call of it, in place of the run's `max_passes` (`[run] max_passes`). A
+    task call, or the creation of a child flow call, in a later pass raises `TooManyPasses`.
+    It returns the function itself. Loops with different bounds go in functions of their own
+    (`await helper()` runs one in the same flow call). An `n` that is not a positive integer
+    raises ValueError; a function that is not an `async def` function, or has no `while` loop
+    (a `for` loop ends with its iterable), raises TypeError."""
     if isinstance(n, bool) or not isinstance(n, int) or n < 1:
         raise ValueError(f"max_passes({n!r}): the passes of a `while` loop are a positive integer")
 

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 import contraagent
 from contraagent import EarlierRunError, Pipeline, RunExists, agent_task
 from contraagent._internal.cli import main
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent._internal.runs import layout, notices
 from contraagent.testing import StubAgent, writes
 
@@ -45,7 +46,8 @@ class Agent(StubAgent):
 
 
 def pipeline(tmp_path, agent, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def passing_on(instructions: str = "Write."):

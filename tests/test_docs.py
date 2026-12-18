@@ -13,11 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from contraagent import CheckReport, PipelineConfig
+from contraagent import CheckReport
 from contraagent._internal import docs
 from contraagent._internal.cli import main
 from contraagent._internal.runs import layout
 from contraagent.backends import ClaudeBackend, OmpBackend
+from contraagent.config import PipelineConfig
 from contraagent.engine import RoutingPlan
 from contraagent.plugins import Plugin
 
@@ -527,7 +528,7 @@ def test_the_reference_config_writes_every_key_of_the_schema():
     def table_of(parts: list[str]) -> str | None:
         if parts[0] == "credentials":
             return types[config["credentials"][parts[1]]["type"]]
-        return {"defaults": "DefaultsTable", "tasks": "TaskTable", "workers": "WorkerTable"}.get(parts[0])
+        return {"run": "RunTable", "defaults": "DefaultsTable", "tasks": "TaskTable", "workers": "WorkerTable"}.get(parts[0])
 
     written: dict[str, set[str]] = {name: set() for name in defs}
     table = None
@@ -535,13 +536,13 @@ def test_the_reference_config_writes_every_key_of_the_schema():
         if header := re.match(r"^\[\[?([^\]]+)\]\]?", line):
             parts = header[1].replace('"', "").split(".")
             parent = table_of(parts)
-            sub = parts[-1] if len(parts) == (2 if parts[0] == "defaults" else 3) else None
-            if parent and sub:  # a sub-table: [defaults.claim_capacity], [[tasks.x.fallbacks]]
+            sub = parts[-1] if len(parts) == (2 if parts[0] in ("run", "defaults") else 3) else None
+            if parent and sub:  # a sub-table: [run.claim_capacity], [[tasks.x.fallbacks]]
                 written[parent].add(sub)
             table = {"fallbacks": "FallbackTable", "confinement": "ConfinementTable"}.get(sub) if sub else parent
         elif (key := re.match(r"^#?\s*(\w+)\s*=", line)) and table is not None:
             written[table].add(key[1])
-    for entry in config["defaults"]["claim_capacity"].values():
+    for entry in config["run"]["claim_capacity"].values():
         if isinstance(entry, dict):
             written["PerTaskTable"] |= set(entry)
 
@@ -623,11 +624,11 @@ def test_the_converge_loop_stops_flat_at_its_ceiling_or_its_time_box_and_resumes
     assert documents(boxed) == {"refine-alpha": {"open_issues": [], "why": "time box"}}
 
 
-def test_routing_names_every_key_defaults_takes():
-    from contraagent._internal.routing.config import DEFAULTS_KEYS
+def test_routing_names_every_key_of_the_run_table():
+    from contraagent._internal.routing.config import RUN_KEYS
 
-    precedence = docs.text("routing").split("## Precedence", 1)[1].split("\n## ", 1)[0]
-    assert [k for k in DEFAULTS_KEYS if f"`{k}`" not in precedence] == []
+    section = docs.text("routing").split("## The run table", 1)[1].split("\n## ", 1)[0]
+    assert [k for k in RUN_KEYS if f"`{k}`" not in section] == []
 
 
 def test_the_testing_module_lists_every_kind_of_reply():
@@ -1223,10 +1224,8 @@ def test_the_deadline_example_wraps_up_once_the_run_s_deadline_arrives(tmp_path)
         return {"approved": True, "note": ""}
 
     def run(agent, deadline_s, run_id):
-        pipeline = Pipeline(
-            runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None,
-            deadline_s=deadline_s, finishing_kinds=["summary"],
-        )  # fmt: skip
+        run = {"deadline_s": deadline_s, "finishing_kinds": ["summary"]}
+        pipeline = Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
         return pipeline.run(flow.reviews_until_the_deadline, ["c1", "c2"], run_id=run_id)
 
     agent = StubAgent({"review": review, "summary": {"text": "c1 may be merged; c2 was not reviewed in time."}})

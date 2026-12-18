@@ -11,11 +11,23 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from contraagent import PipelineConfig, Task
+from contraagent import Task
 from contraagent._internal.backends.claude.wire import StreamReader
 from contraagent._internal.backends.launch import ACCOUNT_SECRET, ACCOUNT_UUID, account_digest
 from contraagent.backends import Backend, ClaudeBackend, Launch, LaunchResult, OmpBackend, Stop
-from contraagent.config import AMBIENT, Bedrock, KindConfig, Limits, OAuthToken, QuotaReading, QuotaWindow, Route, Secret, Subscription
+from contraagent.config import (
+    AMBIENT,
+    Bedrock,
+    KindConfig,
+    Limits,
+    OAuthToken,
+    PipelineConfig,
+    QuotaReading,
+    QuotaWindow,
+    Route,
+    Secret,
+    Subscription,
+)
 from contraagent.engine import AgentRunner, CredentialRests, Router, TaskAdapter
 from fake_cli import write_fake_cli
 

@@ -1,7 +1,7 @@
 """The run's spend log: what each launch round of the run reserved of the run spend cap before
 it launched, and what it cost (`spend.jsonl`).
 
-A run with a run spend cap (`Pipeline(max_run_spend_usd=)`) holds what its launches may spend
+A run with a run spend cap (`[run] max_run_spend_usd`) holds what its launches may spend
 in escrow (`backends.launch.RunSpend`): each launch round first reserves what it may spend,
 then launches, then is charged what it cost, and its reservation is settled. The log records
 both, one row each:
