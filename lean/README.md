@@ -18,6 +18,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Notices.lean` | `runs/notices.py` | the notices of a task: which a person or flow code sends while it is queued or runs, which a cap refuses, which of them each session of its coding agent or its Python function is handed, at which point and in which of the task's lives, and whether flow code sent the current life a notice; the answers of flow code to the task's questions, one of each question in a life, which only the tool `ask` hands, to a session of the life that asked |
 | `Contraagent/Runs/Spend.lean` | `runs/spend.py` | the rows of a run's spend log, a reservation under the run spend cap and the charge of a launch round, marked when the round's cost was not known; what the rows charge, which reservations no charge settles, and what a resume appends of them; what launches cost together when some reported no cost (`CostTotal`) |
 | `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: how the lives of the task are numbered, the life each row names and its number in that life, when an emit is refused, how a life ends, the fingerprint a life began with, a life that begins as a carry of the one before it and the life each carried row came from, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
+| `Contraagent/Runs/Remembered.lean` | `runs/remembered.py` | the values a Python task remembers (`contraagent.remember`): the value found of a name for the task's fingerprint, when `fn` is called and when it is not, what is kept when it returns, when it raises and when the row cannot be appended, and the value kept first when another thread of the task kept the name while `fn` ran |
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number; the rows of the deadlines, each the time of a flow call's deadline, and the time a reader reads of them |
 | `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason and its cause, flow code's choice or a result that a resume redoes, the rows in force in an invocation, those of flow code's cancels of the invocations before it and every row it appended, one row of a key in force at most, and the reason a reader reads of a key |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
@@ -165,6 +166,13 @@ the log holds the `result` event of that result before it (`ResultFirst`), and o
 event, the `finished` event of its result. The queue reports a result as a task ends or as a
 cancel takes it out of the queue, before it finishes the result; a result it finishes with no
 `result` event is a skip, a deferral or a refused duplicate, and the latter two report no end.
+
+`Contraagent/Dispatch/Queue/Grace.lean` proves when the run's own time box, as the queue makes it
+from the start the deadline counts from and the clock's reading as the invocation begins
+(`runBox`), lets a task launch: its grace window ends a grace after the later of the deadline and
+that reading (`runBox_graceEnd`); until then it keeps no task of one of its finishing kinds from
+launching (`closed_finishing_open`), so an invocation that begins past the deadline still launches
+them; from then on it lets no task launch, whatever time boxes the task is in (`closed_bound`).
 
 `Contraagent/Dispatch/Queue/Told.lean` proves the converse for every result but a refused
 duplicate's (`Reachable.finished_told`): the log that tells of a result finished tells of its end
@@ -592,7 +600,17 @@ is up, before it starts it again as the latest started, and answers the address 
 gave (`restart_gave`), whether the service rested or not; a start that raises fails the
 restart and leaves the service down and resting (`restart_raised`); a name that stands for
 no service and a run that is ending change nothing (`restart_noService`, `restart_ending`);
-and the run's end stops the service a restart started (`Reachable.restart_ends_with_run`).
+and the run's end stops the service a restart started (`Reachable.restart_ends_with_run`). `Contraagent/Execution/Services/Told.lean` proves that the stop of a service reads the cause
+that `services.jsonl` records with it (`service_stop_cause`): in every state the run reaches,
+the causes the stops were given, with their services' names, are the recorded stops, in the
+same order (`Reachable.told_recorded`).
+
+`Contraagent/Execution/Run/Starts.lean` proves where the run's deadline counts from, as
+`deadline_from` chooses, over the starts each run start writes (`RunStarts.opened`): from the chain
+start, every run of a chain of runs counts from the first start of the chain's first run
+(`Chained.chainStart`); from the first start, each run counts from its own, through every resume of
+it, whatever run it resumes from (`Own.firstStart`); from the start, each invocation counts from its
+own (`countsFrom_start`).
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
 exactly when its key's last row is ok and not `partial`, holds the fingerprint the task
@@ -993,6 +1011,16 @@ a log reached, the current life began with the fingerprint `beganWith` gives
 of a traced log reached is the row of that number, attempt and session of a life no later than it,
 where a session emitted it, and both lives began with one fingerprint (`Traced.origin`,
 `Reachable.traced_origin`).
+
+`Contraagent/Runs/Remembered/Found.lean` proves what `contraagent.remember` promises a Python task.
+The log is only appended to (`remember_extends`, `after_extends`), so a value found stays the value
+found (`find_after`). A call that finds a value of its name and fingerprint returns it, leaves the log
+as it was and does not call `fn` (`remember_of_found`); the value a call returns is the one the log
+holds after it (`remember_value_found`). So after a call returned a value, every later call with the
+same name and fingerprint, after any calls between them, returns it unchanged and does not call `fn`
+(`remember_returns_remembered`). A call whose `fn` raised keeps nothing of its own
+(`remember_raised`), nor one whose row could not be appended (`remember_unwritten`), and the next
+call with the same name and fingerprint calls `fn` again (`remember_after_nothing`).
 
 `Contraagent/Pipeline/Pipeline/Carry.lean` proves what a run does when a task first starts in an
 invocation and its life of emitted rows begins as a carry of the cut life. A carry happens only when
@@ -1724,6 +1752,14 @@ runs, each of which resumes from the one before or is a resume of it. Another La
 these promises (`import Contraagent`), as
 [Compatibility](../src/contraagent/docs/compatibility.md#the-lean-specification) says.
 
+- The run's deadline reaches flow code as an item of an `Arrivals` (`run_deadline_item`): flow
+  code's call for it makes a deadline of its flow call at the run's deadline of the invocation,
+  whose time the run writes nowhere, given once, at or past its time or at its recorded place; in a
+  run with no deadline the call makes none. The run's deadline keeps no task of a finishing kind
+  from launching until a grace window after the later of the deadline and the start of the
+  invocation, and lets no task launch from then on (`finishing_launch_after_deadline`). It counts
+  from the start of each invocation, the run's own first start, or the first start of its chain of
+  runs, as `deadline_from` chooses (`deadline_counts_from`).
 - A run that resumes from another takes over its records, each as a resume of it reads it: the rows
   its journal reads, with each key's last row, its place and the keys whose attempts the end cut,
   whose markers it keeps; the notices logs, the emitted rows logs, the spend log, so that the run
@@ -2145,10 +2181,10 @@ in a few places on purpose. None of them changes a theorem:
   takes over (`resumed_from`) is left out: it is the monitor's, and every reader of the journal that
   a resume rests on passes over it for the row of the copy (`journal.resume_rows`). The copy of the
   earlier run's journal (`resumed_from.jsonl`) is described as the first rows of the new run's
-  journal, which is how every such reader reads the two files. The run's first start is not
-  described either: the configuration's time box (`cfg.queue.timeBox`) holds for every invocation
-  and every run of a chain, which is what the new run's taking the earlier run's first start
-  (`first_started_at`) makes true of a deadline counted from the first start.
+  journal, which is how every such reader reads the two files. The run's starts are described
+  apart (`Execution/Run.lean`'s `RunStarts`): the configuration of each invocation holds the run's
+  time box (`cfg.queue.timeBox`), and the run's deadline by the clock of the deadlines flow code
+  makes (`runDeadline`), each counted from the start that `deadline_from` names.
 
 `Contraagent/Remote/Connection/Safe.lean` proves, whatever frames the worker sends and
 whenever, that each launch number is sent once (`Reachable.ids_distinct`); that no two
@@ -2541,7 +2577,13 @@ the Python package:
   (`Conformance/Spend.lean`, `tests/lean/spend_scenarios.py`, 300 scenarios in
   `tests/lean/spend_scenarios.jsonl`). Each amount is a whole number of quarters of a
   USD, which a float holds exactly, as it holds every sum of them that a scenario
-  reaches, so the two sides are compared with no rounding. A scenario of the caps of money
+  reaches, so the two sides are compared with no rounding. A scenario of the values a Python
+  task remembers is the calls of `remember` that runs of one task make on one log: each with
+  its name, fingerprint and attempt, the value `fn` returns or none when it raises, rows other
+  threads append while `fn` runs, and whether the append reaches the log, else `OSError`. What
+  each call gives, whether it called `fn`, and the rows at the end are compared
+  (`Conformance/Remembered.lean`, `tests/lean/remembered_scenarios.py`, 300 scenarios in
+  `tests/lean/remembered_scenarios.jsonl`). A scenario of the caps of money
   is a kind's `max_spend_usd` and `max_budget_usd` and the run spend cap, each or none, whether
   the route's coding agent reports a cost, one to three credentials, the route's own or a pool's
   members, each metered or not and reporting a cost of 0 or not, as a backend of the player's

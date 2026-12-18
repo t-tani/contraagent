@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, get_args, get_origin
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 
 from contraagent import Pipeline, PipelineConfig, agent_task, python_task
 from contraagent._internal import docs
@@ -33,8 +33,8 @@ def test_the_committed_schemas_are_current():
 
 def test_every_log_and_the_run_documents_have_a_schema():
     assert set(file_schemas.RECORDS) == {*layout.LOGS, layout.RUN_INFO, layout.CURSOR}
-    assert set(file_schemas.TASK_LOGS) == {layout.EMITTED, layout.NOTICES}  # a log per task, one schema per folder
-    assert {"emitted.schema.json", "notices.schema.json"} <= set(file_schemas.schemas())
+    assert set(file_schemas.TASK_LOGS) == {layout.EMITTED, layout.NOTICES, layout.REMEMBERED}  # a log per task, one schema per folder
+    assert {"emitted.schema.json", "notices.schema.json", "remembered.schema.json"} <= set(file_schemas.schemas())
 
 
 def _aliases(model: type[BaseModel]) -> set[str]:
@@ -99,7 +99,8 @@ def _check_run(run_dir: Path) -> list[str]:
         for path in sorted((run_dir / folder).glob("*.jsonl")):
             for line in path.read_text().splitlines():
                 row = json.loads(line)
-                shape = type(model.model_validate(row).root)  # the one shape of the line
+                read = model.model_validate(row)
+                shape = type(read.root) if isinstance(read, RootModel) else model  # the one shape of the line
                 assert not _undeclared(shape, row, path.name), _undeclared(shape, row, path.name)
             checked.append(f"{folder}/{path.name}")
     for path in sorted((run_dir / layout.CALLS).glob("*.json")):
@@ -141,7 +142,7 @@ async def _flow(units: list[str]):
 
 
 def test_the_task_logs_schemas_take_every_line_their_writers_write(tmp_path):
-    from contraagent._internal.runs import emitted, notices
+    from contraagent._internal.runs import emitted, notices, remembered
 
     log = emitted.path_of(tmp_path, "survey-a")
     log.parent.mkdir()
@@ -155,15 +156,20 @@ def test_the_task_logs_schemas_take_every_line_their_writers_write(tmp_path):
     notices.send(told, "too long", sender="flow", max_length=3)
     notices.close(told)
     notices.reopen(told)
-    assert _check_run(tmp_path) == ["emitted/survey-a.jsonl", "notices/survey-a.jsonl"]
+    kept = remembered.path_of(tmp_path, "survey-a")
+    remembered.remember(kept, "token", "9f86d0", lambda: {"id": "t1"}, attempt=0, session="0.abc")
+    assert _check_run(tmp_path) == ["emitted/survey-a.jsonl", "notices/survey-a.jsonl", "remembered/survey-a.jsonl"]
     lines = {folder: (tmp_path / folder / "survey-a.jsonl").read_text().splitlines() for folder in file_schemas.TASK_LOGS}
-    shapes = {
-        folder: [type(model.model_validate(json.loads(line)).root).__name__ for line in lines[folder]]
-        for folder, model in file_schemas.TASK_LOGS.items()
-    }
+
+    def shape(model: type[BaseModel], line: str) -> str:
+        read = model.model_validate(json.loads(line))
+        return type(read.root).__name__ if isinstance(read, RootModel) else model.__name__
+
+    shapes = {folder: [shape(model, line) for line in lines[folder]] for folder, model in file_schemas.TASK_LOGS.items()}
     assert shapes == {
         layout.EMITTED: ["LifeBegan", "RowEmitted", "LifeEnded"],
         layout.NOTICES: ["NoticeSent", "NoticesHanded", "NoticeRefused", "NoticesClosed", "NoticesReopened"],
+        layout.REMEMBERED: ["RememberedLogRow"],
     }
 
 

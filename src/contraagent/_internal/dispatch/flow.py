@@ -213,7 +213,10 @@ Rules:
   passes, by the wall clock. Its time is that the record of an earlier invocation holds for the
   flow call's id and the deadline's number among those the flow call made, from 0 (`FlowRun.deadline_time`);
   else the clock's reading and the seconds, which the run records (`FlowRun.deadline`) before the
-  deadline exists: when that raises, flow code's call raises it and no deadline is made. The
+  deadline exists: when that raises, flow code's call raises it and no deadline is made. With no
+  seconds (`deadline()`), the deadline is the run's: its time is the run's deadline in this
+  invocation (`FlowRun.run_deadline`), whatever the record holds, and the run records nothing of
+  it; in a run with no deadline, flow code's call raises RuntimeError. The
   driver reads the clock as it lets the flow code run (`_tick`), and gives each deadline whose
   time passed that it did not give; the record of an `Arrivals` that follows its record gives the
   deadline it names at its place with its mark, without the clock (`_due_recorded`). Each give
@@ -400,7 +403,8 @@ class FlowRun(Protocol):
       of id `call` made in an earlier invocation; None when none. `deadline(call, number, time)`:
       record that the flow call makes its `number`-th deadline, which no earlier invocation made,
       to pass at `time`, before the deadline exists. `now()`: the wall clock, which the driver
-      reads to make deadlines and to give those whose time passed.
+      reads to make deadlines and to give those whose time passed. `run_deadline()`: the run's
+      deadline in this invocation, by the wall clock; None when the run has none.
     """
 
     def row_value(self, key: str, number: int, /) -> Any: ...
@@ -417,13 +421,14 @@ class FlowRun(Protocol):
     def deadline_time(self, call: str, number: int, /) -> datetime | None: ...
     def deadline(self, call: str, number: int, time: datetime, /) -> None: ...
     def now(self) -> datetime: ...
+    def run_deadline(self) -> datetime | None: ...
 
 
 class NoRun:
     """The `FlowRun` of a driver used without a run: rows and questions are their numbers, no
     task emits or asks any, an answer and a notice go nowhere and no outcome is ever known, a
-    cancel always holds, nothing is recorded and no record is read, and the clock is the run's
-    (`runs.times.now`)."""
+    cancel always holds, nothing is recorded and no record is read, the clock is the run's
+    (`runs.times.now`), and there is no run deadline."""
 
     def __init__(self) -> None:
         self._sent = 0
@@ -470,6 +475,9 @@ class NoRun:
 
     def now(self) -> datetime:
         return times.now()
+
+    def run_deadline(self) -> datetime | None:
+        return None
 
 
 class OnFlowCall(Protocol):
@@ -976,13 +984,15 @@ class FlowDriver:
         """The questions of `key` given to the flow code are at least `count`: when fewer were,
         they are `count`, each is given as an item too, in its order (`gave`), each open `Asks` of
         the key that waits gets the next, its callback caused by the key, and each `Arrivals` that
-        waits with a source of the task is woken (`_wake`). Whether one got it or woke."""
+        waits with a source of the task is woken (`_wake`). Whether one got it or woke. Each
+        question given is a step of the run (`steps`, `give`)."""
         given = self._asks_given_of(key)
         if count <= given:
             return False
-        self._asks_given[key] = count
         for number in range(given, count):
-            self._gave.setdefault(ArrivalItem(key, ask=number), len(self._gave))
+            with steps.noted("give", driver=self, key=key, row=None, result=None, question=number):
+                self._asks_given[key] = number + 1
+                self._gave.setdefault(ArrivalItem(key, ask=number), len(self._gave))
         fed = False
         with self._loop.caused_by(_Led((key,), frozenset((key,)))):
             for asks in self._asks_of.get(key, ()):
@@ -1486,14 +1496,16 @@ class FlowDriver:
         """Flow code answers the question of `number` of the task of `key` (`Ask.answer`), once:
         the run sends the answer (`FlowRun.answer`), and once it returned the question is noted
         answered. What sending it raises reaches flow code, and the question stays unanswered.
-        RuntimeError for a second answer, or one to a question the flow code was not given."""
-        if (key, number) in self._answered:
-            raise RuntimeError(f"{key}: question {number} has an answer already; a question is answered once")
-        if number >= self._asks_given_of(key):
-            raise RuntimeError(f"{key}: question {number} was not given to the flow code; answer the questions an Asks gives")
-        with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
-            self._run.answer(key, number, answer)
-        self._answered[(key, number)] = None
+        RuntimeError for a second answer, or one to a question the flow code was not given. A step
+        of the run (`steps`, `answer`)."""
+        with steps.noted("answer", driver=self, key=key, number=number, value=answer):
+            if (key, number) in self._answered:
+                raise RuntimeError(f"{key}: question {number} has an answer already; a question is answered once")
+            if number >= self._asks_given_of(key):
+                raise RuntimeError(f"{key}: question {number} was not given to the flow code; answer the questions an Asks gives")
+            with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
+                self._run.answer(key, number, answer)
+            self._answered[(key, number)] = None
 
     # --- arrivals ----------------------------------------------------------------
 
@@ -1881,28 +1893,38 @@ class FlowDriver:
 
     # --- deadlines -----------------------------------------------------------------
 
-    def deadline(self, seconds: float) -> Deadline:
+    def deadline(self, seconds: float | None = None) -> Deadline:
         """A new deadline of the flow call whose code runs, `seconds` from now by the wall clock
         (`contraagent.deadline`). On a resume, a deadline the same flow call made as its same
         number in an earlier invocation keeps the time recorded then. The run records the time of
         a new one before the deadline exists; when it cannot, the error reaches the flow code and
-        no deadline is made. RuntimeError outside the code of a flow call; ValueError for seconds
-        that are no finite number at least 0, before anything changes. A step of the run (`steps`,
-        `deadline`)."""
+        no deadline is made. With no seconds, the run's deadline: it passes at the run's deadline
+        in this invocation (`FlowRun.run_deadline`), and the run records nothing of it. RuntimeError
+        outside the code of a flow call, and for the run's deadline in a run with none; ValueError
+        for seconds that are no finite number at least 0, before anything changes. A step of the
+        run (`steps`, `deadline`)."""
         with steps.noted("deadline", driver=self, seconds=seconds) as note:
             note.answer = self._made_deadline(seconds)
             return note.answer
 
-    def _made_deadline(self, seconds: float) -> Deadline:
+    def _made_deadline(self, seconds: float | None) -> Deadline:
         """`deadline`, within its step."""
         call = _call.get()
         if call is None or self.calls.get(call.id) is not call:
             raise RuntimeError("contraagent.deadline() can be called only in the code of an async flow that a run drives")
-        if isinstance(seconds, bool) or not isinstance(seconds, int | float) or not math.isfinite(seconds) or seconds < 0:
+        if seconds is not None and (
+            isinstance(seconds, bool) or not isinstance(seconds, int | float) or not math.isfinite(seconds) or seconds < 0
+        ):
             raise ValueError(f"contraagent.deadline() takes the seconds until the deadline, a finite number at least 0, not {seconds!r}")
         number = len(call._deadlines)
-        time = self._run.deadline_time(call.id, number)
-        if time is None:
+        if seconds is None:  # the run's: its deadline in this invocation, recorded nowhere
+            time = self._run.run_deadline()
+            if time is None:
+                raise RuntimeError(
+                    "contraagent.deadline() with no seconds is the run's deadline, and this run has none: give it one "
+                    "(Pipeline(deadline_s=), [defaults] deadline_s, contraagent run --deadline-s)"
+                )
+        elif (time := self._run.deadline_time(call.id, number)) is None:
             time = self._now() + timedelta(seconds=seconds)
             with not_flow_code():  # contraagent's own work: the record on disk
                 self._run.deadline(call.id, number, time)
@@ -2946,12 +2968,17 @@ def arrivals(*sources: Any) -> Arrivals:
     return driver.arrivals(*sources)
 
 
-def deadline(seconds: float) -> Deadline:
+def deadline(seconds: float | None = None) -> Deadline:
     """A deadline `seconds` from now by the wall clock, as a source of an `Arrivals`: its one item
     arrives once its time passed (see `Deadline`). Call it in the code of an async flow that a run
     drives (RuntimeError elsewhere); ValueError for seconds that are no finite number at least 0.
     The run writes its time before it returns; when that write fails, it raises the `OSError`, and
     makes no deadline.
+
+    With no seconds, it is the run's deadline (`Pipeline(deadline_s=)`, counted from the start
+    `deadline_from` names): it arrives once the run's deadline in this invocation passed, and the
+    run writes nothing, so a resume makes it again at the run's deadline of its own invocation.
+    RuntimeError in a run with no deadline. A time box's deadline is not the run's.
 
         limit = contraagent.deadline(600)
         async with contraagent.arrivals(review, limit) as arrived:

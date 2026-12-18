@@ -381,7 +381,7 @@ class Pipeline
         record_max_file_mb: float | None = None,
         record_exclude: Sequence[str] = (),
         deadline_s: float | None = None,
-        deadline_from: Literal['start', 'first_start'] | None = None,
+        deadline_from: Literal['start', 'first_start', 'chain_start'] | None = None,
         grace_s: float = GRACE_S,
         slack_s: float | None = None,
         finishing_kinds: Sequence[str] = (),
@@ -1091,7 +1091,7 @@ def agent_task(
 
 def arrivals(*sources: Any) -> Arrivals
 
-def deadline(seconds: float) -> Deadline
+def deadline(seconds: float | None = None) -> Deadline
 
 def emit(row: BaseModel | Mapping[str, Any]) -> int
 
@@ -1108,6 +1108,8 @@ def import_recording(
 def log(name: str, row: Mapping[str, Any] | BaseModel) -> None
 
 def max_passes(n: int, /) -> Callable[[F], F]
+
+def milestone(name: str, facts: Mapping[str, Any] | None = None) -> None
 
 def notices() -> Iterator[str]
 
@@ -1153,11 +1155,15 @@ def python_task(
     max_notice_length: int | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]
 
+def remember(name: str, fn: Callable[[], T]) -> T
+
 def restart_service(name: str) -> str | None
 
 def save(name: str, value: Any) -> None
 
 def service_address(name: str) -> str | None
+
+def service_stop_cause() -> ServiceStopCause | None
 
 def time_box(
     flow: Coroutine[Any, Any, T],
@@ -2475,7 +2481,7 @@ class FlowDriver
     calls: dict[str, FlowCall]
     def cancel(self, key: str, reason: str) -> bool
     @property current: FlowCall | None
-    def deadline(self, seconds: float) -> Deadline
+    def deadline(self, seconds: float | None = None) -> Deadline
     done: dict[str, TaskResult]
     def driving(self) -> Generator[FlowDriver]
     async def finish(self) -> None
@@ -2724,7 +2730,7 @@ class Run
         cwd: str | Path | None = None,
         config: PipelineConfig | None = None,
         resumed_from: Mapping[str, str] | None = None,
-        first_started_at: str | None = None,
+        chain_started_at: str | None = None,
     )
     def agent_runner(
         self,
@@ -4464,16 +4470,26 @@ class RunStep(BaseModel)
     after: tuple[str, ...] = ()
     arrivals: int | None = None
     attempt: int | None = None
+    chain_started_at: str | None = None
+    config_path: str | None = None
+    config_sha256: str | None = None
     cut: bool | None = None
+    emitted: int | None = None
     error: str | None = None
+    facts: dict[str, Any] | None = None
+    first_started_at: str | None = None
     flow_call: str | None = None
     item: dict[str, Any] | None = None
     key: str | None = None
     kind: str | None = None
+    milestone: str | None = None
     model_config: ConfigDict = ConfigDict(frozen=True, extra='forbid')
     notice_id: str | None = None
     ok: bool | None = None
+    output: Any = None
+    params: dict[str, Any] | None = None
     place: int | None = None
+    question: int | None = None
     read: dict[str, Any] = Field(default_factory=dict)
     reason: str | None = None
     recorded: bool | None = None
@@ -4481,12 +4497,13 @@ class RunStep(BaseModel)
     row: int | None = None
     run_id: str
     seconds: float | None = None
-    step: Literal['resume', 'call', 'notify', 'cancel', 'deadline', 'give', 'arrival', 'end']
+    step: Literal['start', 'resume', 'call', 'notify', 'cancel', 'deadline', 'started', 'milestone', 'finished', 'give', 'arrival', 'end']
     stop: str | None = None
     text: str | None = None
     time: str | None = None
     unfinished: tuple[str, ...] = ()
     unit: str | None = None
+    value: Any = None
 
 class RunSteps
     def __init__(

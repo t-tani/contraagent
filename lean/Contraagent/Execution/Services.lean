@@ -9,9 +9,11 @@ that a Python task asks for does, and when and in which order the services stop.
 
 A function here is one method of the code. It takes what the method reads from outside:
 the clock's reading, whether a signal is stopping the run, and what the start or the stop of
-a service does. What the code writes to `services.jsonl` is part of the state (`log`). Left
+a service does. What the code writes to `services.jsonl` is part of the state (`log`), and so
+is the cause it gives each service's stop to read (`told`). Left
 out: the locks, the count of the tasks that hold a name, which decides nothing, how a running
-task reads its services' addresses, and the progress lines.
+task reads its services' addresses, the exit that undoes a start whose address is no string,
+which the start's error stands for and whose stop is given no cause, and the progress lines.
 -/
 
 namespace Contraagent
@@ -76,13 +78,15 @@ structure ServicesEnv where
   plays : Task → Bool
 
 /-- The services of one run (`Services`): each name's service, how many starts went well,
-whether the run's end stopped them (`closed`), and what was written to `services.jsonl`,
-the latest line first. -/
+whether the run's end stopped them (`closed`), what was written to `services.jsonl`, the
+latest line first, and the cause each service's stop was given to read
+(`service_stop_cause`), with the service's name, the latest first. -/
 structure ServicesState where
   states : List (String × ServiceState) := []
   starts : Nat := 0
   closed : Bool := false
   log : List ServiceEvent := []
+  told : List (String × ServiceStopCause) := []
   deriving Repr
 
 namespace ServicesEnv
@@ -181,14 +185,14 @@ end ServicesConfig
 
 namespace ServicesState
 
-/-- One service stops when it is up (`close`'s loop, `_stop`); `error` is what its stop
-raised. -/
+/-- One service stops when it is up (`close`'s loop, `_stop`): its stop is given the cause
+to read (`service_stop_cause`), and `stop` is what the stop raises then. -/
 def stopOne (cause : ServiceStopCause) (stop : String → Option String) (s : ServicesState)
     (name : String) : ServicesState :=
   let state := s.stateOf name
   if state.up then
     { s.setState name { state with up := false, address := none } with
-      log := .stop name cause (stop name) :: s.log }
+      log := .stop name cause (stop name) :: s.log, told := (name, cause) :: s.told }
   else s
 
 /-- The names in the order the run's end goes through them: the last started first. -/

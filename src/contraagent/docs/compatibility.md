@@ -112,6 +112,7 @@ through the monitor's API, which is public.
 | `deadlines.jsonl` | the time of each deadline flow code made, which a deadline made again on a resume takes | yes: `deadlines.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `emitted/<key>.jsonl` | the rows a task emitted while it ran and the questions it asked, by life | yes: `emitted.schema.json` |
+| `remembered/<key>.jsonl` | the values a Python task remembered (`contraagent.remember`), each with its name and the task's fingerprint | yes: `remembered.schema.json` |
 | `notices/<key>.jsonl` | the notices sent to a task, the answers to its questions among them, each handing of them to a session, and the refused notices and answers of flow code | yes: `notices.schema.json` |
 | `calls/<key>.json` | the call file an agent task's launch was given | yes: the model `contraagent.backends.CallFile` |
 | `out/` | the tasks' outputs, at the paths their kinds' `output_name` gives | yes: each one's schema is its task's output; for rows, each line's is the row's model |
@@ -152,11 +153,12 @@ last run.
 | the journal (`journal.jsonl`) | copied: the rows a resume of the earlier run reads, that run's own `resumed_from.jsonl` first, into `resumed_from.jsonl`, which every later run reads before the new run's `journal.jsonl`. A task the new run skips also gets a row in `journal.jsonl` (`resumed_from`) as flow code is given its result, the monitor's record, which a resume passes over for the copied row |
 | the in-flight markers (`inflight/`) | copied, without the process: the marker of each task an attempt of which the earlier run's end cut, so a later run runs it again until one finishes it |
 | the emitted rows (`emitted/`) | copied, the cut last line of each log ended |
+| the remembered values (`remembered/`) | copied, the cut last line of each log ended |
 | the notices (`notices/`) | copied, the cut last line of each log ended and its current life closed |
 | the arrivals (`arrivals.jsonl`) | copied, the cut last line ended |
 | the cancels (`cancels.jsonl`) | copied, the cut last line ended |
 | the deadlines (`deadlines.jsonl`) | copied, the cut last line ended |
-| the first start (`run.json` `first_started_at`) | copied: a deadline counted from the first start (`deadline_from="first_start"`) holds across the chain |
+| the first start of the chain of runs (`run.json` `chain_started_at`) | copied: a deadline counted from it (`deadline_from="chain_start"`) holds across the chain; the new run's own first start (`first_started_at`) is its own |
 | the outputs (`out/`), `pipeline/`, `definitions/` | copied |
 | `contracts/<key>.json`, `calls/<key>.json` | copied for each task the new run skips, as flow code is given its result |
 | the spend (`spend.jsonl`) | copied, the cut last line ended, and each reservation that the earlier run's end left with no charge charged at its amount, as a resume charges it: the new run's run spend cap counts what every run of the chain spent, under the new run's own `max_run_spend_usd` |
@@ -192,6 +194,7 @@ This release writes run format 2 and reads run formats 1 and 2. A `run.json` wit
 | `cursor.json` | `cursor.schema.json` |
 | `emitted/<key>.jsonl` | `emitted.schema.json` (one line) |
 | `notices/<key>.jsonl` | `notices.schema.json` (one line) |
+| `remembered/<key>.jsonl` | `remembered.schema.json` (one line) |
 | the config file (`pipeline.toml`) | `pipeline.schema.json` |
 
 - **What changes the run format**: a record or a field removed or renamed, a field
@@ -242,7 +245,7 @@ on"). A resume begins an invocation of the same run, or the first invocation of 
 resumes from it (`PipelineState.resume` with `taken`), so each promise holds on a chain of
 runs of any length, each of which resumes from the one before (`taken_over`,
 `taken_result_final`). The first build clones the repository, about 60 MB, and compiles the
-129 modules of the package's library that `Contraagent` imports, of its 180: about a minute
+131 modules of the package's library that `Contraagent` imports, of its 182: about a minute
 and a half on 12 cores, and about 150 MB of build files, which later builds reuse.
 
 These are the package's public names. The first is the module to import, and each other is
@@ -328,6 +331,9 @@ Contraagent.PipelineState.Promises.confined_apart_worker
 Contraagent.PipelineState.Promises.unconfined_refused
 Contraagent.PipelineState.Promises.answer_one_question
 Contraagent.PipelineState.Promises.no_wait_left
+Contraagent.PipelineState.Promises.run_deadline_item
+Contraagent.PipelineState.Promises.finishing_launch_after_deadline
+Contraagent.PipelineState.Promises.deadline_counts_from
 Contraagent.RunStep
 Contraagent.ObservedRun
 Contraagent.ObservedRun.reached

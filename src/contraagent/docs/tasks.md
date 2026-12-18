@@ -135,6 +135,36 @@ An agent task is partial when the runner stopped its launch for its time and wha
 it wrote passes its checks: `agent_task(partial_on=["timeout", "stalled"])`, in
 [Contracts](contracts.md#a-launch-stopped-for-its-time).
 
+### Work done once
+
+A Python task may run again: a fresh attempt after an exception of its `retry_on`, a
+resume after the run failed or was killed, and a run that resumes from the run. A piece
+of work it must not do twice, or a value it must not draw twice (an id, a time, a
+resource it created), goes into `contraagent.remember(name, fn)`. The first call calls
+`fn` and keeps the JSON value it returns in the run's records. Every later call of the
+same name, by a run of the task with the same fingerprint, returns that value without
+calling `fn`:
+
+::code{file="examples/remember/flow.py" from="@python_task" to="async def reports("}
+
+A value belongs to the task's key and fingerprint. A change of the task's params, its
+definition or its outside state gives it another fingerprint, and the next run calls
+`fn` again and keeps its own value. When `fn` raises, nothing is kept, and the next run
+calls it again. `fn` returns a JSON value (a dict with string keys, a list, a string, a
+number, a bool or None), and gets it back equal: a tuple or a model raises `TypeError`.
+The values are the task's own. Flow code never reads them, and they are not emitted
+rows: no cap applies to them, and they need no carry. A run that resumes from another
+copies them with the rest of its records.
+
+### Milestones
+
+A Python task names the phases of its own work with `contraagent.milestone(name,
+facts)`: `facts` is a JSON object of what holds at that point. A milestone writes
+nothing to the run. `contraagent.testing.RunSteps` notes it as a run step, so a test
+that replays a run on a model of its own aligns the model with the task's phases
+([Testing](testing.md#test-the-steps-of-a-run)). Each attempt reaches its milestones
+from the first: a retry does, and so does a resume that runs the task again.
+
 ## The flow
 
 A flow is a function, with no decorator. A flow that gives a task another task's
@@ -203,18 +233,43 @@ line. It recognises these calls of the standard library:
 
 The check looks at the flow and at each function of flow code that the flow reaches, as it
 finds the [reachable kinds](concepts.md) of an async flow: the functions that its code
-names, those of its closure and of its default arguments, the methods of its classes, and
-the code nested in each, such as lambdas, comprehensions and inner functions. It resolves each
-name as the code sees it, so `from time import monotonic as now` is found as `time.monotonic`.
-It knows the type of a value that exists as the check runs, such as a global, of a parameter
-whose annotation names a class, such as `path: Path` or `report: InputFile`, and of a field
-that a model annotates, and it resolves a method on that type. A call that it resolves to one
-of the calls above is an error. A read through contraagent's own types is none: an
-`InputFile` reads the content its hash pins. A value that the code computes, such as the
-result of `Path(name)`, has a type the check cannot tell, so a call of one of the methods of
-`pathlib.Path` above on it is taken by the method's name alone: `report.read_text()` is such a
-read, whatever `report` is. It is a warning, which says that it was matched by name; a
-parameter annotated with its type is resolved instead. The check does not look at:
+names, those of its closure and of its default arguments, the methods of its classes, the
+function that a decorator wraps (through `__wrapped__`, which `functools.wraps`,
+`functools.cache` and `contextlib.contextmanager` set), and the code nested in each, such as
+lambdas, comprehensions and inner functions. It also looks at each function of flow code that
+this code names but the flow does not reach otherwise, such as a function that it imports
+inside a function, or a method that it calls on a value of a known type.
+
+It resolves each name as the code sees it when the check runs, so `from time import monotonic
+as now` is found as `time.monotonic`. A name is a global, a builtin, a value of the closure, a
+name that the function imports itself (relative imports and the names that a package's
+`__init__.py` imports included), or a local name, which holds what the code last bound to it in
+the order of its lines (`clock = time` then `clock.time()`). A local name of a function, a
+comprehension or a class body hides the global of the same name. A call of a
+`functools.partial` is a call of the function it wraps. A global that the code binds again
+while the flow runs is resolved to the value that the module holds when the check runs.
+
+It knows the type of a value that exists as the check runs, such as a global or what a global
+instance holds, of a parameter whose annotation names a class, such as `path: Path` or `report:
+InputFile` (in an inner function too), of `self` and `cls` in a method of a class of flow
+code, and of a field or a class attribute that a class or its base annotates, such as a field
+of a dataclass or a pydantic model. It evaluates each annotation on its own: a string
+annotation, such as one under `from __future__ import annotations`, and a name that an `if
+TYPE_CHECKING:` block imports both evaluate, and one annotation that does not evaluate leaves
+the others known. `Optional[Path]`, `Path | None` and `Annotated[Path, ...]` are a `Path`. It
+resolves a method on the type, so a method of a subclass of `Path` that it inherits is a read,
+and one of a subclass of `InputFile` is none.
+
+A call that it resolves to one of the calls above is an error. A read through contraagent's
+own types is none: an `InputFile` reads the content its hash pins. The check cannot tell the
+type of these values: a value that the code computes, such as the result of `Path(name)` or an
+item of a list; an attribute that no class annotates, such as one that `__init__` sets; a
+parameter whose annotation names two classes or more, such as `Path | InputFile`, or does not
+evaluate; and `self` in a method of a class defined inside a function. A call of one of the
+methods of `pathlib.Path` above on such a value is taken by the method's name alone:
+`report.read_text()` is such a read, whatever `report` is. It is a warning, which says that it
+was matched by name; a parameter annotated with one class is resolved instead. The check does
+not look at, and reports nothing for:
 
 - a Python task's own function, and a task's `outside_state`, which run as part of a task:
   an inner function decorated with `@python_task`, and a lambda given as `outside_state=`,
@@ -222,7 +277,9 @@ parameter annotated with its type is resolved instead. The check does not look a
 - code of contraagent, of the standard library and of an installed package (under
   `site-packages`);
 - a function that the flow takes from a value it computes, such as a callback in a list it
-  builds as it runs;
+  builds as it runs, or that an object keeps, such as a decorator class that holds the
+  function it wraps without `functools.wraps`;
+- a name that a module gives only through its `__getattr__`, which the check does not run;
 - what another library reads for the flow, such as a file that `pandas.read_csv` opens.
 
 A read that decides nothing of the path, such as a time that goes only into a log line, is
@@ -1169,13 +1226,34 @@ the item appears.
 ## A deadline over part of a flow: time boxes
 
 `Pipeline(deadline_s=)` is a deadline over the whole run; `[defaults] deadline_s` in the
-config and `contraagent run --deadline-s` give it too. It counts from the start of
-each invocation, so a resume has the whole `deadline_s` again. With
-`deadline_from="first_start"` (`[defaults] deadline_from`, `--deadline-from`) it counts
-from the run's first start, which `run.json` keeps as `first_started_at`: the deadline
-then holds across resumes, and a resume that begins past it launches only the
-`finishing_kinds`, for what is left of `grace_s`. A run that resumes from another
-(`resume_from`, `--resume-from`) takes that run's first start as its own.
+config and `contraagent run --deadline-s` give it too. `deadline_from` (`[defaults]
+deadline_from`, `--deadline-from`) says which start it counts from, and `run.json` keeps
+each of them:
+
+| `deadline_from` | The deadline counts from | `run.json` |
+|---|---|---|
+| `"start"`, the default | the start of each invocation, so a resume has the whole `deadline_s` again | `started_at` |
+| `"first_start"` | the run's first start, so the deadline holds across the run's resumes; a run that resumes from another (`resume_from`, `--resume-from`) has a deadline of its own | `first_started_at` |
+| `"chain_start"` | the first start of the run's chain of runs: a run that resumes from another takes that run's, so the deadline holds across every run of the chain | `chain_started_at` |
+
+Past the deadline only the `finishing_kinds` launch, until `grace_s` after the later of the
+deadline and the start of the invocation. So an invocation that begins past the deadline,
+as a resume can when its deadline counts from an earlier start, still launches the tasks
+that do its clean-up, for a whole `grace_s`, and launches nothing from then on. A
+finishing task that the flow creates once the grace window ended is deferred, and a resume
+that begins later launches it in its own grace window. So the flow starts its clean-up as
+the deadline arrives, and cancels the work it no longer needs, so that the clean-up finds a
+free slot.
+
+The run's deadline reaches flow code as an item of an `Arrivals`: `contraagent.deadline()`,
+with no seconds, is a [deadline](#questions-and-deadlines) that arrives once the run's
+deadline in the invocation passed. A flow reads it in one order with the results, the rows
+and the questions of its tasks, and so knows the place where the time of the run was up:
+
+::code{file="examples/deadline/flow.py" from="async def reviews_until_the_deadline(" to="async def review_in_time("}
+
+Here `Pipeline(deadline_s=..., finishing_kinds=["summary"])` gives the run its deadline, and
+the summary launches past it.
 
 Flow code that awaits a task the deadline stopped receives `TaskDeferred`, before the
 grace window ends and after it, during the run or on a resume that begins past it. So a
@@ -1357,8 +1435,10 @@ is recorded with its exception, and the service counts as stopped.
 
 `services.jsonl` records each start (the task that started it, its address, how long
 it took, or the exception) and each stop (why: `run_end`, `interrupted` or `restart`),
-and the monitor shows each start of a service with its stop (`Plan.services`).
-`Pipeline.check` warns about a service that no task of the run claims, and fails
+and the monitor shows each start of a service with its stop (`Plan.services`). The
+service's stop reads the same cause through `contraagent.service_stop_cause()`, as
+[A helper that outlives each launch](#a-helper-that-outlives-each-launch-restarted-on-request)
+shows. `Pipeline.check` warns about a service that no task of the run claims, and fails
 a task that claims two services whose names give one variable.
 
 A service is a function, so it is not an argument of the command line: a pipeline
@@ -1409,6 +1489,17 @@ new one, and so is the answer round of the task that asked, in its
 the cause `restart`, then a start for the Python task that restarted it, and the monitor
 shows each start with its stop. The run's end stops the restarted service as it stops
 every other.
+
+A service's stop can read why it stops. `contraagent.service_stop_cause()`, called in the
+stop, which is the code after the `yield` of a `contextlib.contextmanager` service or the
+`__exit__` of a class, returns `restart` for a restart, `run_end` for the run's end, and
+`interrupted` for a run that a signal stops: the cause that `services.jsonl` records with
+that stop. A service can so keep its state for the start that follows a restart, and clean up
+at the run's end. The example's cache server keeps its log through a restart, so the
+restarted server writes after the lines of the one that failed, and removes the log at the
+run's end. `service_stop_cause()` returns None anywhere else, also in the exit that undoes a
+start whose address is not a string. Whatever the cause, the stop is the same call of
+`__exit__` with no exception, so a service that does not read the cause stops as before.
 
 When the start raises, `restart_service` raises `ServiceFailed`, and the Python task
 fails. The service is then down, and rests as after any start that raises: a task that
@@ -1853,6 +1944,14 @@ not closed as one that waits for what can never come: the run reads the clock, a
 arrives within a moment of its time. The run's own deadline bounds that wait: once nothing else is
 left, the run waits for flow code only until its grace window ends ([the run's
 deadline](#a-deadline-over-part-of-a-flow-time-boxes)).
+
+`contraagent.deadline()`, with no seconds, is the run's own deadline as a source: its item arrives
+once the run's deadline in the invocation passed, `deadline_s` after the start that `deadline_from`
+names. It is a deadline of the flow call like the others, numbered among them, and it arrives at
+its recorded place while an `Arrivals` follows its record. The run writes no row of its time, for
+its time is the run's deadline of each invocation: past the record, a resume gives it once the
+resume's own deadline passed. In a run with no deadline it raises `RuntimeError`. A time box's
+deadline is not the run's: flow code in a time box makes a deadline of the box's seconds itself.
 
 A flow that waits for a task for a limited time reads the task and a deadline through one
 `Arrivals`, and cancels the task when the deadline arrives first:

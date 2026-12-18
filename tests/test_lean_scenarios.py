@@ -49,6 +49,7 @@ NAMES = (
     "notices",
     "emitted",
     "spend",
+    "remembered",
     "connection",
     "mirror",
     "worker",

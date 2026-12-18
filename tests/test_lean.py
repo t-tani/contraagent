@@ -10,6 +10,7 @@ from typing import get_args
 
 import contraagent._internal.dispatch.task as task_module
 from contraagent._internal.backends.launch import Stop
+from contraagent._internal.routing.config import DEADLINE_FROM
 from contraagent._internal.runs import cancels, notices
 from contraagent._internal.testing.steps import RunStep
 
@@ -128,3 +129,12 @@ def test_no_launch_ends_with_a_stop_of_a_task_that_was_not_launched():
     not counted as attempted)."""
     not_launched = {task_module.STOP_DEFERRED, task_module.STOP_SKIPPED, task_module.STOP_CANCELLED, task_module.STOP_DUPLICATE_KEY}
     assert not not_launched & {stop.value for stop in Stop}
+
+
+def test_where_the_run_s_deadline_counts_from_is_what_config_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["deadlineFrom"] == list(DEADLINE_FROM), (
+        "the values of `deadline_from` in lean/Contraagent/Execution/Run.lean (`DeadlineFrom`) and `DEADLINE_FROM` of "
+        "routing/config.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
+        "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )

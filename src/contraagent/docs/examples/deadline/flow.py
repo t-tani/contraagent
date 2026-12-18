@@ -6,6 +6,11 @@ deadline arrives first, the flow cancels the review with the reason `deadline` a
 None. The run writes the deadline's time before the flow gets the deadline, and records which
 of the two arrived first: a resume takes the same path, and does not start the cancelled review
 again.
+
+`reviews_until_the_deadline` reads several reviews and the run's own deadline
+(`contraagent.deadline()`, `Pipeline(deadline_s=)`) through one `Arrivals`. When the run's time
+is up first, it cancels the reviews still running and writes a summary of the verdicts that came:
+the summary's kind is one of the run's `finishing_kinds`, so it launches past the deadline.
 """
 
 from __future__ import annotations
@@ -28,6 +33,40 @@ review = agent_task(
     max_turns=20,
     timeout_s=1800,
 )
+
+
+class Verdicts(BaseModel):
+    verdicts: dict[str, Verdict]
+
+
+class Summary(BaseModel):
+    text: str = Field(examples=["Two of three changes may be merged; c3 was not reviewed in time."])
+
+
+summary = agent_task(
+    "summary",
+    instructions="Summarize in one paragraph the verdicts of the reviews, and name the changes with none.",
+    params=Verdicts,
+    output=Summary,
+    max_turns=10,
+    timeout_s=600,
+)
+
+
+async def reviews_until_the_deadline(changes: list[str]) -> Summary:
+    pending = [review.options(cancellable=True)(change) for change in changes]
+    end = contraagent.deadline()  # the run's deadline: Pipeline(deadline_s=)
+    verdicts: dict[str, Verdict] = {}
+    async with contraagent.arrivals(*pending, end) as arrived:
+        async for source, _ in arrived:
+            if source is end:  # the run's time is up: wrap up with what came
+                for left in pending:
+                    left.cancel("the run's deadline")
+                break
+            verdicts[source.unit] = await source
+            if len(verdicts) == len(changes):
+                break
+    return await summary("all", Verdicts(verdicts=verdicts))
 
 
 async def review_in_time(change: str, seconds: float = 600) -> Verdict | None:

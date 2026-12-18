@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `remembered/<key>.jsonl`, the log of one task, in a run directory of run format 2.",
+  "description": "One line of `runs/<run>/remembered/<key>.jsonl`, a value the Python task of `<key>` remembered\n(`contraagent.remember(name, fn)`): what `fn` returned, which every later run of the task with\nthe same fingerprint gets back for the name, without calling `fn` (`<key>` as a file name:\n`runs.layout.file_name`). The first line of a name and a fingerprint is the value; a reader\npasses over a line of another shape.",
+  "properties": {
+    "name": {
+      "description": "the name the task's function remembered the value under",
+      "title": "Name",
+      "type": "string"
+    },
+    "fingerprint": {
+      "description": "the fingerprint of the task as it ran (`Task.fingerprint`)",
+      "title": "Fingerprint",
+      "type": "string"
+    },
+    "value": {
+      "description": "the value, as JSON: what `fn` returned",
+      "title": "Value"
+    },
+    "attempt": {
+      "description": "the attempt of the task that remembered it, from 0",
+      "minimum": 0,
+      "title": "Attempt",
+      "type": "integer"
+    },
+    "session": {
+      "description": "the session of the attempt that remembered it",
+      "title": "Session",
+      "type": "string"
+    },
+    "at": {
+      "description": "when the line was written, in ISO 8601",
+      "title": "At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "fingerprint",
+    "value",
+    "attempt",
+    "session",
+    "at"
+  ],
+  "title": "RememberedLogRow",
+  "type": "object"
+}

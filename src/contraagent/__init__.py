@@ -59,12 +59,23 @@ from contraagent._internal.dispatch.records import (
 from contraagent._internal.dispatch.task import Origin, Partial, Task, TaskResult, TimeBox
 from contraagent._internal.errors import ContraagentDeprecationWarning, ContraagentError
 from contraagent._internal.execution.adapter import McpServers
-from contraagent._internal.execution.pipeline_files import EmitRefused, NoCurrentRun, emit, emitted, log, notices, pipeline_table, save
+from contraagent._internal.execution.pipeline_files import (
+    EmitRefused,
+    NoCurrentRun,
+    emit,
+    emitted,
+    log,
+    milestone,
+    notices,
+    pipeline_table,
+    remember,
+    save,
+)
 from contraagent._internal.execution.recording import RecordingError
 from contraagent._internal.execution.recording_import import RecordingImport, import_recording
 from contraagent._internal.execution.resume_from import EarlierRunError
 from contraagent._internal.execution.run import RunExists, RunFormatError, RunLocked
-from contraagent._internal.execution.services import Service, ServiceFailed, restart_service, service_address
+from contraagent._internal.execution.services import Service, ServiceFailed, restart_service, service_address, service_stop_cause
 from contraagent._internal.pipeline.check import CheckReport
 from contraagent._internal.pipeline.graph import Pending, TooManyPasses
 from contraagent._internal.pipeline.loops import max_passes
@@ -151,12 +162,15 @@ __all__ = [
     "import_recording",
     "log",
     "max_passes",
+    "milestone",
     "notices",
     "pipeline_table",
     "python_task",
+    "remember",
     "restart_service",
     "save",
     "service_address",
+    "service_stop_cause",
     "time_box",
 ]
 

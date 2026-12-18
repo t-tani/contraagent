@@ -77,7 +77,7 @@ inductive RunStep where
       (error : Option GraphRefusal)
   | notify (key : Key) (text : String) (noticeId : Option String)
   | cancel (key : Key) (reason : String) (recorded : Bool)
-  | deadline (flowCall : FlowCallId) (seconds : Duration) (time : Option Time)
+  | deadline (flowCall : FlowCallId) (seconds : Option Duration) (time : Option Time)
   | give (key : Key) (row : Option Nat) (result : Option FlowResult)
   | arrival (flowCall : FlowCallId) (item : ArrivalItem)
   | «end» (cut : Bool)
@@ -130,14 +130,17 @@ def endSteps : Option Bool → List RunStep
 /-- The time of the deadline flow code makes in the flow call `call` (`PipelineState.deadline`): the
 recorded one, or `seconds` after the clock's reading; none outside a flow call and when its row's
 append fails. -/
-def PipelineState.deadlineMade (s : PipelineState) (env : PipelineEnv) (call : FlowCallPath)
-    (seconds : Duration) : Option Time :=
+def PipelineState.deadlineMade (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
+    (seconds : Option Duration) : Option Time :=
   match s.driver.callOf call with
   | none => none
   | some found =>
-    match deadlineOf s.deadlineRecords call.id found.deadlines with
-    | some time => some time
-    | none => if env.deadlineFails then none else some (env.now + seconds)
+    match seconds with
+    | none => cfg.runDeadline
+    | some seconds =>
+      match deadlineOf s.deadlineRecords call.id found.deadlines with
+      | some time => some time
+      | none => if env.deadlineFails then none else some (env.now + seconds)
 
 namespace PipelineState
 
@@ -280,9 +283,9 @@ inductive Observed (cfg : PipelineConfig) :
   | cancelTask {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (key : Key) (reason : String) {steps : List RunStep} :
       Observed cfg done began ids s steps → key ∈ s.graph.nodes.map (·.key) →
       Observed cfg done began ids (s.cancelTask cfg env key reason .flow).1 (steps ++ [.cancel key reason ((s.cancelTask cfg env key reason .flow).2 == .recorded)])
-  | deadline {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (call : FlowCallPath) (seconds : Duration) {steps : List RunStep} :
+  | deadline {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (call : FlowCallPath) (seconds : Option Duration) {steps : List RunStep} :
       Observed cfg done began ids s steps →
-      Observed cfg done began ids (s.deadline cfg env call seconds) (steps ++ [.deadline call.id seconds (s.deadlineMade env call seconds)])
+      Observed cfg done began ids (s.deadline cfg env call seconds) (steps ++ [.deadline call.id seconds (s.deadlineMade cfg env call seconds)])
   | clock {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) {steps : List RunStep} :
       Observed cfg done began ids s steps →
       Observed cfg done began ids (s.drive cfg env (s.driver.tick env.now)) steps

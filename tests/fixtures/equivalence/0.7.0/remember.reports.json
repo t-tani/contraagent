@@ -1,0 +1,39 @@
+{
+  "call": "examples/remember/flow.py:reports",
+  "config": false,
+  "flow": "remember.reports",
+  "kwargs": {
+    "titles": [
+      "alpha",
+      "beta"
+    ]
+  },
+  "outputs": {
+    "publish/alpha.json": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126",
+    "publish/beta.json": "12ae32cb1ec02d01eda3581b127c1fee3b0dc53572ed6baf239721a03d82e126"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "python:publish-alpha": {
+      "kind": "publish",
+      "stop": "completed",
+      "unit": "alpha"
+    },
+    "python:publish-beta": {
+      "kind": "publish",
+      "stop": "completed",
+      "unit": "beta"
+    }
+  },
+  "value": [
+    "",
+    ""
+  ]
+}

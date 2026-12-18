@@ -242,8 +242,21 @@
         }
       ],
       "default": null,
-      "description": "when the run's first run start began, kept by every later one (`Pipeline(deadline_from=\"first_start\")` counts the run's deadline from it); a run that resumes from another (`resumed_from`) begins with that run's; absent in a run of an earlier release",
+      "description": "when the run's first run start began, kept by every later one (`Pipeline(deadline_from=\"first_start\")` counts the run's deadline from it); absent in a run of an earlier release",
       "title": "First Started At"
+    },
+    "chain_started_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "when the first run start of the run's chain of runs began, kept by every later one (`Pipeline(deadline_from=\"chain_start\")` counts the run's deadline from it): a run that resumes from another (`resumed_from`) begins with that run's, and a run that resumes from none with its own first start; absent in a run of an earlier release",
+      "title": "Chain Started At"
     },
     "finished_at": {
       "anyOf": [

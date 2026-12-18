@@ -67,14 +67,17 @@ def failure : ServiceFailure → Json
   | .ending name => Json.mkObj [("why", "ending"), ("name", name)]
   | .noService name => Json.mkObj [("why", "no_service"), ("name", name)]
 
+def causeName : ServiceStopCause → String
+  | .runEnd => "run_end"
+  | .interrupted => "interrupted"
+  | .restart => "restart"
+
 def event : ServiceEvent → Json
   | .start name key address error =>
     Json.mkObj [("event", "start"), ("name", name), ("key", key), ("address", optional address),
       ("error", optional error)]
   | .stop name cause error =>
-    Json.mkObj [("event", "stop"), ("name", name),
-      ("cause", match cause with | .runEnd => "run_end" | .interrupted => "interrupted" | .restart => "restart"),
-      ("error", optional error)]
+    Json.mkObj [("event", "stop"), ("name", name), ("cause", causeName cause), ("error", optional error)]
 
 /-- What acquiring `name` reads from outside in a step. -/
 def outside (sc : Scenario) (step : Step) (name : String) : ServiceOutside :=
@@ -88,8 +91,8 @@ def restartOutside (sc : Scenario) (step : Step) (name : String) : RestartOutsid
   { refused := step.refused, stop := (step.stops.find? (·.name == name)).map (·.error),
     start := (outside sc step name).start }
 
-/-- Play a scenario from its JSON: what each step answers, and the lines of
-`services.jsonl`, the first written first. -/
+/-- Play a scenario from its JSON: what each step answers, the lines of `services.jsonl`, the
+first written first, and the cause each service's stop was given, the first given first. -/
 def runScenario (text : String) : Json :=
   match Json.parse text >>= fun json => (FromJson.fromJson? json : Except String Scenario) with
   | .error message => Json.mkObj [("error", message)]
@@ -117,6 +120,7 @@ def runScenario (text : String) : Json :=
           let stop := fun name => (step.stops.find? (·.name == name)).map (·.error)
           (acc.1.close cause stop, acc.2.push Json.null))
       ({}, #[])
-    Json.mkObj [("answers", Json.arr answers), ("events", Json.arr (s.log.reverse.map event).toArray)]
+    Json.mkObj [("answers", Json.arr answers), ("events", Json.arr (s.log.reverse.map event).toArray),
+      ("told", Json.arr (s.told.reverse.map fun (name, cause) => Json.arr #[name, causeName cause]).toArray)]
 
 end Conformance.Services

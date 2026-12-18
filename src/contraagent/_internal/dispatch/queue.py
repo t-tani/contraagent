@@ -52,7 +52,8 @@ other work takes the slot it would have had (below). The order:
 
 A deadline is a **time box** (`TimeBox`): the run's own (`deadline_s`, with
 `grace_s`, `slack_s` and `finishing_kinds`; counted from `started_at`, a reading of
-`time.time()`, or from when the queue is made without one), over every task, and a flow call's
+`time.time()`, or from when the queue is made without one; its grace window ends `grace_s`
+after the later of its deadline and when the queue is made), over every task, and a flow call's
 (`Task.time_boxes`), over the tasks it and its child flow calls created. A task
 is held to every box it is in. From a box's `deadline - slack_s` on, the
 objective for its tasks is the work finished by the deadline, not the makespan:
@@ -415,12 +416,16 @@ class WorkQueue:
         # Post-deadline grace: opener kinds stop launching, but the caller's
         # short finishing kinds (`finishing_kinds`, e.g. a report) still go;
         # otherwise the finishing work would be deferred with everything else.
+        # The window ends `grace_s` after the later of the deadline and the queue's start, so a
+        # queue made past its deadline (a resume) launches them for a whole `grace_s`
+        # (`Queue.lean`'s `runBox`).
         self.grace_s = grace_s
-        self.hard_stop_at: float | None = (self.deadline_at + grace_s) if self.deadline_at is not None else None
+        window = grace_s + max(0.0, since - deadline_s) if deadline_s else grace_s
+        self.hard_stop_at: float | None = (self.deadline_at + window) if self.deadline_at is not None else None
         self.finishing_kinds: tuple[str, ...] = tuple(finishing_kinds)
         #: The run's own time box, over every task; None without a deadline.
         self.time_box: TimeBox | None = (
-            TimeBox(self.deadline_at, float(deadline_s), grace_s, self.slack_s, frozenset(self.finishing_kinds))
+            TimeBox(self.deadline_at, float(deadline_s), window, self.slack_s, frozenset(self.finishing_kinds))
             if self.deadline_at is not None and deadline_s
             else None
         )
