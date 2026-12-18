@@ -466,6 +466,9 @@ def test_the_site_links_its_pages_relative_to_each_other(tmp_path, monkeypatch):
     links = [m for p in (tmp_path / "content").rglob("*.md*") for m in collect.LINK.findall(p.read_text(encoding="utf-8"))]
     assert any(link.startswith("../") for link in links)
     assert [link for link in links if link.startswith("/")] == []
+    # the Python package's last page: every public name's reference, as `contraagent docs <name>` prints it
+    reference = (tmp_path / "content" / "python" / "reference.md").read_text(encoding="utf-8")
+    assert reference.startswith('---\ntitle: "API reference"\n') and docs.reference("agent_task").strip() in reference
 
     source = docs.DIR / "tutorial.md"
     pages = {(docs.DIR / "guide.md").resolve(): {"url": "/python/guide/"}}

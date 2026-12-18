@@ -139,6 +139,33 @@ def reference(name: str) -> str:
     return "\n\n".join(found) + "\n"
 
 
+def reference_page() -> str:
+    """Every public name's reference as one Markdown page, for the documentation site: a
+    section for each module of `PUBLIC` (one whose extra is not installed is left out), and
+    under it each name of its `__all__`, its reference in a fenced block."""
+    out = [
+        "# API reference",
+        "",
+        "Each public name of the Python package, with its signature and its docstring, as",
+        "`contraagent docs <name>` prints it. The topics teach how to write a pipeline, and",
+        "these references hold the exact rules.",
+    ]
+    for module in PUBLIC:
+        try:
+            obj = importlib.import_module(module)
+        except ImportError:
+            continue
+        out += ["", f"## {module}", "", *_fenced(_doc(obj))]
+        for name in getattr(obj, "__all__", ()):
+            out += ["", f"### {name}", "", *_fenced(_render(f"{module}.{name}", getattr(obj, name)).splitlines())]
+    return "\n".join(out) + "\n"
+
+
+def _fenced(lines: list[str]) -> list[str]:
+    fence = "`" * max(3, 1 + max((len(run) for line in lines for run in re.findall(r"`+", line)), default=0))
+    return [f"{fence}text", *lines, fence]
+
+
 def _lookup(name: str) -> list[tuple[str, object]]:
     """Each public path `name` names, and its object."""
     first, _, rest = name.partition(".")
