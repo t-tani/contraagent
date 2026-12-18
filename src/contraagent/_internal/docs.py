@@ -244,17 +244,19 @@ def _annotation(annotation: object) -> str:
 
 def _members(cls: type) -> list[tuple[str, property | Callable[..., object]]]:
     """The public methods and properties that `cls` or a base of contraagent defines, in the
-    order they are defined, the class's own first."""
+    order they are defined, the class's own first; a special method (`__call__`,
+    `__aiter__`) when it has a docstring of its own."""
     seen: set[str] = set()
     out: list[tuple[str, property | Callable[..., object]]] = []
     for base in cls.__mro__:
         if not base.__module__.startswith("contraagent") or issubclass(base, enum.Enum) and base is not cls:
             continue
         for name, member in vars(base).items():
-            if name.startswith("_") or name in seen:
-                continue
             if isinstance(member, (classmethod, staticmethod)):
                 member = member.__func__
+            special = name.startswith("__") and name.endswith("__") and inspect.isfunction(member) and member.__doc__
+            if name in seen or name.startswith("_") and not special:
+                continue
             if isinstance(member, property) or inspect.isfunction(member):
                 seen.add(name)
                 out.append((name, member))
