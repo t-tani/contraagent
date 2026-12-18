@@ -544,23 +544,23 @@ def _at() -> Any:
 
 class LifeBegan(RecordModel):
     """The task's life began in its emitted rows log, as the task first started in an invocation
-    of the run: it is the current life until the next such line. It may begin as a carry of the
-    life before it, whose rows it holds first, copied, each with `from`."""
+    of the run: it is the current life until the next such line. As a resume starts the task
+    again, it may begin with a copy of each row of the life before it, each with `from`."""
 
     life: int = Field(ge=0, description="the life's number, as the task's notices log numbers it as the task starts (numbers may skip)")
     began: Literal[True]
     fingerprint: str | None = Field(
         None,
-        description="the task's fingerprint as it started the life; a later life carries this one's rows only when its "
-        "task starts with the same fingerprint (absent: none carries them)",
+        description="the task's fingerprint as it started the life; a later life copies this one's rows only when its "
+        "task starts with the same fingerprint (absent: none copies them)",
     )
     at: str = _at()
 
 
 class RowEmitted(RecordModel):
     """A row the task emitted into a life, checked against the model its kind declares
-    (`agent_task(emits=)`, `@python_task(emits=)`); final once written. A row a carry copied
-    into a new life from the life before it keeps the number, the attempt, the session and the
+    (`agent_task(emits=)`, `@python_task(emits=)`); final once written. A row copied
+    into a new life from the life before it, as a resume started the task again, keeps the number, the attempt, the session and the
     JSON it had there, and names that life (`from`)."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", serialize_by_alias=True)
@@ -575,7 +575,8 @@ class RowEmitted(RecordModel):
         ge=0,
         validation_alias=AliasChoices("from", "carried_from"),
         serialization_alias="from",
-        description="of a copy a carry made, the life it was copied from, where a session emitted it; absent: a session emitted it here",
+        description="of a row copied from an earlier life, the life it was copied from, where a session emitted it; "
+        "absent: a session emitted it here",
     )
     at: str = _at()
 

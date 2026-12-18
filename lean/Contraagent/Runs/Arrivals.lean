@@ -24,12 +24,13 @@ first place whose row is missing.
 A resume reads the log once as the invocation begins, after it ended the line with no end
 (`Log.endLine`).
 
-A deadline (`contraagent.deadline`) is named by the id of the flow call that made it and by its
-number among the deadlines that flow call made, from 0. As flow code makes one, the run writes its
-time by the wall clock to the deadlines log of the run (`deadlines.jsonl`, `DeadlineRow`) before the
-deadline exists, unless the log holds the time of that deadline; a resume reads the first row of each
-deadline (`deadlineOf`) and gives the deadline that time, so that a deadline made again in a resume
-passes when it passed before. The deadlines log is a log of its own, beside the arrivals log, so that
+The deadline of a time box (`contraagent.time_box`) is named by the id of the flow call that entered
+the box and by the box's number among the boxes that flow call entered, from 0. As flow code enters
+one, the run writes its deadline by the wall clock to the deadlines log of the run
+(`deadlines.jsonl`, `DeadlineRow`) before the box exists, unless the log holds the time of that
+deadline; a resume that keeps the deadlines (`deadline_from` of `run` or `chain`) reads the first
+row of each deadline (`deadlineOf`) and gives the box that time, so that a box entered again in the
+resume passes when it passed before. The deadlines log is a log of its own, beside the arrivals log, so that
 a reader of either reads rows of one shape.
 
 Left out: when a row was written, the JSON of its line, and the monitor's view of the record. A run

@@ -57,6 +57,30 @@ for another port).
     launches, the tool calls refused. Change one part, run the changed tasks again
     with `--resume-from`, and compare the two runs with `--against`. → [Improving](improving.md)
 
+## Concepts of a flow
+
+A flow's author learns the concepts below, each when the flow needs it. A first flow needs
+three of them: the tasks, the flow, and running it. A kind with no task table runs on the
+default budget, so the first flow needs no config. The next four come with most pipelines.
+The last six are for special cases, and [Tasks and flows](tasks.md) explains them in its
+second part.
+
+| Concept | What the author writes | Where it is explained |
+|---|---|---|
+| Tasks | `agent_task`, `@python_task`, the output model, `validators` | [Agent tasks](tasks.md#agent-tasks), [Python tasks](tasks.md#python-tasks) |
+| The flow | `Pending`, `await`, `TaskFailed`, `asyncio.gather`, `asyncio.TaskGroup`, `max_passes` | [The flow](tasks.md#the-flow), [Flows that depend on results](tasks.md#flows-that-depend-on-results) |
+| Running and resuming | `Pipeline`, `contraagent run`, `RunReport`, `outside_state`, `on_resume` | [Running a flow](tasks.md#running-a-flow), [What a resume does](tasks.md#what-a-resume-does) |
+| A task call's identity | `<kind>-<unit>~n`, `.options(key=)`, `after` | [Call options](tasks.md#call-options) |
+| Task tables and the run table | `[tasks.<kind>]`, `table=`, `[run]` | [Task tables and the run table](tasks.md#task-tables-and-the-run-table), [Routing](routing.md) |
+| A pipeline's own records | `contraagent.log`, `contraagent.save`, `contraagent.pipeline_table` | [A pipeline's own records](tasks.md#a-pipelines-own-records) |
+| Checking and testing | `contraagent check`, a stub run, `StubAgent` | [Checking and testing](testing.md) |
+| A running task's rows, questions and notices | `emits=`, `asks=`, `answers=`, `async for item in pending`, `ask.answer`, `pending.notify` | [Rows, questions, notices and answers](tasks.md#rows-questions-notices-and-answers) |
+| Arrival order | `contraagent.arrivals` | [Choosing by arrival order](tasks.md#choosing-by-arrival-order) |
+| Time boxes | `contraagent.time_box`, `shield=True`, `box.expired`, `TaskDeferred` | [Time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes) |
+| Cancelling | `pending.cancel`, `.options(cancel_unawaited=True)` | [Cancelling a task](tasks.md#cancelling-a-task) |
+| Checkpoints | `contraagent.checkpoint` | [Checkpoints](tasks.md#checkpoints) |
+| Claims and services | `claims=`, `Pipeline(services=)`, `service_address`, `restart_service`, `service_stop_cause` | [Claims](tasks.md#claims-one-task-at-a-time-on-a-name), [Services](tasks.md#services-a-server-that-the-tasks-of-a-claim-share) |
+
 ## Decisions
 
 | Decision | Choice |

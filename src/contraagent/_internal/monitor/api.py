@@ -1027,8 +1027,8 @@ class TaskIO(Closed):
 
 class EmittedRow(Closed):
     """A row the task emitted (`emitted/<key>.jsonl`): its number in its life, the attempt and
-    the session that emitted it, when, and its JSON; of a row a carry copied into its life, the
-    life a session emitted it in."""
+    the session that emitted it, when, and its JSON; of a row copied into its life from an earlier
+    one, the life a session emitted it in."""
 
     seq: int = Field(description="its number in its life, from 0, in the order emitted; a question is numbered apart (`TaskAsk.number`)")
     attempt: int = Field(description="the attempt of the task that emitted it, from 0")
@@ -1037,7 +1037,7 @@ class EmittedRow(Closed):
     row: Any = Field(description="the row's JSON, an instance of the model its kind declares")
     carried_from: int | None = Field(
         None,
-        description="of a row a carry copied into this life as the task started again, the life it came from; "
+        description="of a row copied into this life from an earlier one as the task started again, the life it came from; "
         "null for a row a session emitted into this life",
     )
 

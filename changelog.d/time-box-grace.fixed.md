@@ -1,1 +1,0 @@
-The documentation of time boxes says what a box does past its grace window: it launches nothing, and its flow still receives `TaskDeferred` at each `await`, so a flow that catches it goes on. It said that the box's flow call was closed.

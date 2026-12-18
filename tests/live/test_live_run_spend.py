@@ -1,4 +1,4 @@
-"""The run spend cap (`Pipeline(max_run_spend_usd=)`) against real coding agents.
+"""The run spend cap (`[run] max_run_spend_usd`) against real coding agents.
 
 A cap of money counts what a credential is charged. A metered credential (an API key, a
 gateway, `ambient` when the coding agent finds a key) is charged for each call, and a launch on

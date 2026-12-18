@@ -3,7 +3,7 @@ import Contraagent.Dispatch.Flow.Started
 /-!
 # The clock and the records give the deadlines
 
-A deadline (`contraagent.deadline`) is a source of an `Arrivals` whose one item the driver gives
+The deadline of a time box (`contraagent.time_box`) is a source of an `Arrivals` whose one item the driver gives
 once its time passes. The clock is an input: the run reads it (`tick`), and each deadline whose
 time passed at that reading and that was not given is given in that step (`tick_gives`), with the
 reading (`dueGiven`), and each `Arrivals` that waits with it as a source no longer waits
