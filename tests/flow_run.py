@@ -13,9 +13,10 @@ from contraagent._internal.runs.cancels import CancelCause
 
 class GivenRun(NoRun):
     """A run whose answers are those given: `row_value(key, number)`, the record of each
-    `Arrivals` (`records`) and the time of each deadline (`deadlines`) of an earlier invocation,
+    `Arrivals` (`records`) and the deadline of each time box (`deadlines`) of an earlier invocation,
     `on_arrival(row)`, `on_deadline(call, number, time)` and `on_cancel(key, reason, cause)` for
-    what the run records, `mark_of(item)`, `on_answer(key, number, answer)` and `clock()`. It holds
+    what the run records, `mark_of(item)`, `on_answer(key, number, answer)`, `clock()` and the run's
+    deadline (`run_deadline`). It holds
     each cancel it recorded, as a run does in its invocation: a second cancel of a key records
     nothing (`cancel_of`)."""
 
@@ -31,6 +32,7 @@ class GivenRun(NoRun):
         on_answer: Callable[[str, int, Any], None] | None = None,
         clock: Callable[[], datetime] | None = None,
         on_cancel: Callable[[str, str, str], None] | None = None,
+        run_deadline: datetime | None = None,
     ) -> None:
         super().__init__()
         self._row_value = row_value
@@ -43,6 +45,7 @@ class GivenRun(NoRun):
         self._clock = clock
         self._on_cancel = on_cancel
         self._cancels: dict[str, str] = {}
+        self._run_deadline = run_deadline
 
     def row_value(self, key: str, number: int, /) -> Any:
         return self._row_value(key, number) if self._row_value is not None else super().row_value(key, number)
@@ -80,6 +83,9 @@ class GivenRun(NoRun):
 
     def now(self) -> datetime:
         return self._clock() if self._clock is not None else super().now()
+
+    def run_deadline(self) -> datetime | None:
+        return self._run_deadline
 
 
 def driver_in(run: GivenRun, *, replay: Mapping[str, int] | None = None) -> FlowDriver:

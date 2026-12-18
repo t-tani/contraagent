@@ -46,9 +46,9 @@ async def audit(unit: str, enough: int = 2) -> list[bool]:
     """The first `enough` findings of the survey of `unit`, each verified as it comes."""
     surveying = survey(unit)
     surveying.notify("Look at the parser first.", id="parser")
-    contraagent.deadline(3600)  # when the audit should be done; the flow does not wait for it
     checks = []
-    async with contraagent.arrivals(surveying.emitted()) as arrived:
+    # The checks have an hour; the flow does not wait for the box's deadline.
+    async with contraagent.time_box(3600), contraagent.arrivals(surveying.emitted()) as arrived:
         async for _, finding in arrived:
             checks.append(verify(finding.id))
             if len(checks) == enough:
@@ -71,7 +71,9 @@ def agent() -> StubAgent:
 
 
 def pipeline(root: Path, stub: StubAgent) -> Pipeline:
-    return Pipeline(None, runs_dir=root / "runs", backends=stub.backends(), cwd=root, progress=lambda line: None)
+    """A pipeline whose time boxes keep the deadline of the run's first invocation."""
+    config = {"run": {"deadline_from": "run"}}
+    return Pipeline(config, runs_dir=root / "runs", backends=stub.backends(), cwd=root, progress=lambda line: None)
 
 
 def test_the_steps_of_a_run_and_its_resume_come_one_row_each_in_the_order_flow_code_saw_them(tmp_path):
@@ -126,9 +128,12 @@ def test_the_steps_of_a_run_and_its_resume_come_one_row_each_in_the_order_flow_c
         assert finished.attempt == 0 and finished.stop in (("completed", "cancelled") if key == "survey-alpha" else ("completed",))
     assert not [s for s in steps[end + 1 :] if s.step in ("started", "finished")]
 
-    # The resume gives the deadline the time the first invocation recorded, and the tasks it skips.
-    deadlines = [s.time for s in steps if s.step == "deadline"]
-    assert len(deadlines) == 2 and deadlines[0] == deadlines[1] and deadlines[0] is not None
+    # The resume gives the box the deadline the first invocation recorded (`deadline_from = "run"`),
+    # in no box with one, and the tasks it skips.
+    deadlines = [(s.seconds, s.within, s.time) for s in steps if s.step == "deadline"]
+    assert len(deadlines) == 2 and deadlines[0] == deadlines[1] and deadlines[0][2] is not None
+    assert deadlines[0][:2] == (3600, None)
+
     resumed = {s.key: s.stop for s in steps[end + 1 :] if s.step == "give" and s.row is None}
     assert resumed["verify-a"] == resumed["verify-b"] == resumed["python:tally-alpha"] == "skipped"
 

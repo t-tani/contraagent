@@ -188,7 +188,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 sources = []
                 for _ in range(rng.randint(1, 3)):
                     how = rng.choice(["rows", "result", "result", "notice", "asks", "deadline"])
-                    # A deadline some seconds from now; any other source, of a task.
+                    # A time box some seconds from now; any other source, of a task.
                     sources.append([how, rng.choice([0.0, 0.05, 0.3]) if how == "deadline" else task()])
                 out.append(["merge", sources, rng.choice(["all", "break"]), rng.randint(1, 3)])
             elif what == "notify":
@@ -285,8 +285,10 @@ def _flow(sc: dict[str, Any]) -> Any:
             elif what == "merge":
                 sources = []
                 for how, name in step[1]:
-                    if how == "deadline":
-                        sources.append(contraagent.deadline(name))
+                    if how == "deadline":  # a time box entered and left at once: its deadline arrives all the same
+                        async with contraagent.time_box(name) as box:
+                            pass
+                        sources.append(box)
                         continue
                     p = pending(name)
                     if how == "notice":  # the outcome of a notice it is sent now

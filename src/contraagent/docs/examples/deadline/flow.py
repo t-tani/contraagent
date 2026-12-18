@@ -1,16 +1,16 @@
 """A review with a time limit: the flow waits ten minutes at most for it.
 
-`review_in_time` reads the review's result and a deadline through one `Arrivals`, and takes
-the first that arrives. When the review ends first, the flow returns its verdict. When the
-deadline arrives first, the flow cancels the review with the reason `deadline` and returns
-None. The run writes the deadline's time before the flow gets the deadline, and records which
-of the two arrived first: a resume takes the same path, and does not start the cancelled review
-again.
+`review_in_time` reads the review's result and the deadline of a time box through one
+`Arrivals`, and takes the first that arrives. When the review ends first, the flow returns its
+verdict. When the deadline arrives first, the flow cancels the review with the reason `deadline`
+and returns None. The run writes the box's deadline before the box exists, and records which of
+the two arrived first: a resume takes the same path, and does not start the cancelled review
+again. The review is created before the box, so the box's deadline does not stop it.
 
-`reviews_until_the_deadline` reads several reviews and the run's own deadline
-(`contraagent.deadline()`, the run table's `deadline_s`) through one `Arrivals`. When the run's time
-is up first, it cancels the reviews still running and writes a summary of the verdicts that came:
-the summary's kind is one of the run's `finishing_kinds`, so it launches past the deadline.
+`reviews_until_the_deadline` reads several reviews and the run's box (`contraagent.time_box()`
+at the top level, the run table's `deadline_s`) through one `Arrivals`. When the run's time is up
+first, it cancels the reviews still running and writes a summary of the verdicts that came: the
+summary's kind is one of the run's `finishing_kinds`, so it launches past the deadline.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ summary = agent_task(
 
 async def reviews_until_the_deadline(changes: list[str]) -> Summary:
     pending = [review.options(cancel_unawaited=True)(change) for change in changes]
-    end = contraagent.deadline()  # the run's deadline: [run] deadline_s
+    end = contraagent.time_box()  # the run's box: [run] deadline_s
     verdicts: dict[str, Verdict] = {}
     async with contraagent.arrivals(*pending, end) as arrived:
         async for source, _ in arrived:
@@ -68,9 +68,8 @@ async def reviews_until_the_deadline(changes: list[str]) -> Summary:
 
 
 async def review_in_time(change: str, seconds: float = 600) -> Verdict | None:
-    pending = review(change)
-    limit = contraagent.deadline(seconds)
-    async with contraagent.arrivals(pending, limit) as arrived:
+    pending = review(change)  # created before the box: the box's deadline does not stop it
+    async with contraagent.time_box(seconds) as limit, contraagent.arrivals(pending, limit) as arrived:
         first, _ = await anext(arrived)
     if first is limit:  # the time passed before the review ended: it is no longer needed
         pending.cancel("deadline")

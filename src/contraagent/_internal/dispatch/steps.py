@@ -21,8 +21,9 @@ The points, and where the code makes them, in the words of `lean/Contraagent/Pip
                 answer the notice's handle
     cancel      a cancel of flow code (`FlowDriver.cancel`, `cancelTask`): `driver`, `key`,
                 `reason`; its answer whether the cancel holds
-    deadline    a deadline flow code makes (`FlowDriver.deadline`): `driver`, `seconds` (None for
-                the run's deadline); its answer the `Deadline`
+    deadline    a time box flow code enters (`FlowDriver._enter`) or the run's box it takes
+                (`FlowDriver.time_box`): `driver`, `seconds` (None for the run's box), `within`
+                (the deadline of the box the code is in, None for none); its answer the `TimeBox`
     give        the driver gives flow code its next row or result (`FlowDriver._give_next`):
                 `driver`, `key`, `row` (the row's number, or None), `result` (the result, or None);
                 or a question of a running task (`FlowDriver._raise_asks`), with `question` (its

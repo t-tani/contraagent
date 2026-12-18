@@ -13,10 +13,10 @@ a row a task emitted, by the task's key and the row's number among the rows the 
 from 0; the outcome of a notice flow code sent the task (`Pending.notify`), by the task's key and
 the notice's place among the notices flow code sent the task in the invocation, from 0 (`notice`),
 which flow code that runs again gives again; a question the task asked (`Pending.asks()`), by the
-task's key and the question's number among the questions of its life, from 0 (`ask`); a deadline
-(`contraagent.deadline`), by the id of the flow call that made it and its number among the
-deadlines that flow call made, from 0 (`deadline`), with the empty key, for a deadline is of no
-task; or the task's result (`row` is null, and the row has no `notice`, `ask` or `deadline`). A row
+task's key and the question's number among the questions of its life, from 0 (`ask`); the
+deadline of a time box (`contraagent.time_box`), by the id of the flow call of the box and its
+number among the boxes of that flow call, from 0 (`deadline`), with the empty key, for a box is of
+no task; or the task's result (`row` is null, and the row has no `notice`, `ask` or `deadline`). A row
 of the log says that the `Arrivals` gave the item at the place `place`, from 0, of the items it
 gave, and what the item is of (`mark`): of a result, the attempt, by the `attempt_id` of the
 journal row the run made of it (`Journal.attempt_of`, kept also when the row could not be written;
@@ -24,7 +24,7 @@ of a task a resume skipped, the id of its last journal row as the invocation beg
 taken over from another run copies); of a row or a question, the life of the task's emitted rows
 it is in (`runs.emitted`); of an outcome, the ticket of the notice (`runs.notices.Ticket`,
 `NoticeMark`): its number in the task's notices log (`{"notice": 4}`), or the refusal it got as it
-was sent (`{"notice": "ended"}`), which is its outcome; of a deadline, its number (`{"deadline": 0}`,
+was sent (`{"notice": "ended"}`), which is its outcome; of a box's deadline, the box's number (`{"deadline": 0}`,
 `DeadlineMark`); null when the run knows none:
 
     {"call": "0.1", "arrivals": 0, "place": 0, "key": "survey-b", "row": 3, "mark": 0, "at": "..."}
@@ -58,13 +58,14 @@ A resume reads the log once as the invocation begins, after it ended a last line
 cut (`files.end_line`). A line of another shape is passed over, and its number named
 (`Read.unread`).
 
-The time of each deadline is in a log of its own, the deadlines log (`deadlines.jsonl`), so that a
-reader of either log reads rows of one shape. As flow code makes a deadline, the run appends its
-time by the wall clock (`DeadlineRow`), on disk, before the deadline exists (`append_deadline`),
-unless the log holds the time of that deadline; an append that fails leaves the log as it was and
-raises, and flow code gets no deadline. A resume reads the log once as the invocation begins
-(`read_deadlines`) and gives a deadline made again the time of its first row (`deadline_of`), so
-that it passes when it passed before, at once when that time is past:
+The deadline of each time box is in a log of its own, the deadlines log (`deadlines.jsonl`), so
+that a reader of either log reads rows of one shape. As flow code enters a box, the run appends its
+deadline by the wall clock (`DeadlineRow`), on disk, before the box exists (`append_deadline`),
+unless a resume kept the deadline of that box; an append that fails leaves the log as it was and
+raises, and flow code gets no box. A resume that keeps the deadlines (`[run] deadline_from` is
+`"run"` or `"chain"`) reads the log once as the invocation begins (`read_deadlines`) and gives a
+box entered again the deadline of its first row (`deadline_of`), so that it passes when it passed
+before, at once when that time is past:
 
     {"call": "0.1", "number": 0, "time": "2026-12-16T10:47:50.123456+00:00", "at": "..."}
 
@@ -118,8 +119,8 @@ class NoticeMark(NamedTuple):
 
 
 class DeadlineMark(NamedTuple):
-    """The mark of a deadline (`ArrivalRow.mark`): its number among the deadlines its flow call
-    made, from 0."""
+    """The mark of a time box's deadline (`ArrivalRow.mark`): the box's number among the boxes of
+    its flow call, from 0."""
 
     number: int
 
@@ -320,8 +321,8 @@ def record_of(rows: Iterable[ArrivalRow], call: str, arrivals: int) -> list[Reco
 
 
 class DeadlineRow(NamedTuple):
-    """A row of the deadlines log: the flow call of id `call` made its `number`-th deadline (from
-    0), which passes at `time` by the wall clock."""
+    """A row of the deadlines log: the code of the flow call of id `call` entered its `number`-th
+    time box (from 0), whose deadline is `time` by the wall clock."""
 
     call: str
     number: int

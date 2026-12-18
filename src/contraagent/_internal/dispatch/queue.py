@@ -53,8 +53,8 @@ other work takes the slot it would have had (below). The order:
 A deadline is a **time box** (`TimeBox`): the run's own (`deadline_s`, with
 `grace_s`, `slack_s` and `finishing_kinds`; counted from `started_at`, a reading of
 `time.time()`, or from when the queue is made without one; its grace window ends `grace_s`
-after the later of its deadline and when the queue is made), over every task, and a flow call's
-(`Task.time_boxes`), over the tasks it and its child flow calls created. A task
+after the later of its deadline and when the queue is made), over every task, and the boxes of
+flow code (`Task.time_boxes`), each over the tasks created in its block. A task
 is held to every box it is in. From a box's `deadline - slack_s` on, the
 objective for its tasks is the work finished by the deadline, not the makespan:
 they come before the others, its `finishing_kinds` first, then the smallest
@@ -190,6 +190,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from contraagent._internal.dispatch.entry import run_sync
@@ -315,8 +316,8 @@ def _run_going_on(runner: TaskRunner, task: Task, waited: TaskResult | None) -> 
 
 
 def _named(reason: str, box: TimeBox) -> str:
-    """A deferral's reason, naming the flow call whose time box it is (none: the run's)."""
-    return f"{reason} (time box of flow call {box.flow_call})" if box.flow_call is not None else reason
+    """A deferral's reason, naming the time box (none: the run's)."""
+    return f"{reason} (time box {box.name})" if box.name is not None else reason
 
 
 class ClaimCapacity(Protocol):
@@ -425,7 +426,20 @@ class WorkQueue:
         self.finishing_kinds: tuple[str, ...] = tuple(finishing_kinds)
         #: The run's own time box, over every task; None without a deadline.
         self.time_box: TimeBox | None = (
-            TimeBox(self.deadline_at, float(deadline_s), window, self.slack_s, frozenset(self.finishing_kinds))
+            TimeBox._of(
+                # The wall clock's deadline, for flow code (`TimeBox.deadline`); the queue holds
+                # tasks to `deadline_at`, on its own clock.
+                deadline=(
+                    datetime.fromtimestamp(started_at + deadline_s, UTC)
+                    if started_at is not None
+                    else datetime.now(UTC) + timedelta(seconds=deadline_s)
+                ),
+                deadline_s=float(deadline_s),
+                deadline_at=self.deadline_at,
+                grace_s=window,
+                slack_s=self.slack_s,
+                finishing_kinds=frozenset(self.finishing_kinds),
+            )
             if self.deadline_at is not None and deadline_s
             else None
         )

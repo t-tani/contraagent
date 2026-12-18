@@ -114,7 +114,7 @@ class OnSlow(Protocol):
 def no_clock(what: str) -> TypeError:
     return TypeError(
         f"{what} needs a clock, and flow code has none: an async flow waits only for task calls and flow calls. "
-        f"Give a flow call a deadline with time_box(); put waiting, polling and I/O in a Python task {_TOPIC}"
+        f"Give part of a flow a deadline with `async with time_box(seconds)`; put waiting, polling and I/O in a Python task {_TOPIC}"
     )
 
 

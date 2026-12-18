@@ -298,8 +298,8 @@ def _deferral_cause(cause: object) -> dict[str, Any] | None:
 
 
 def _time_box(box: object) -> dict[str, Any] | None:
-    """A flow call's time box as `flow_calls.jsonl` records it (a `TimeBoxRecord`); None
-    for a flow call with none."""
+    """A time box a flow call entered, as `flow_calls.jsonl` records it (a `TimeBoxRecord`);
+    None for a row that holds none."""
     try:
         return TimeBoxRecord.model_validate(box).model_dump(mode="json") if box is not None else None
     except ValidationError:
@@ -1017,8 +1017,11 @@ class Monitor:
                     "raised_at": None,
                     "raised_by": None,
                     "unawaited": [],
-                    "time_box": _time_box(row.get("time_box")),
+                    "time_boxes": [],
                 }
+            elif row.get("event") == "time_box" and cid in calls:
+                if (box := _time_box(row.get("time_box"))) is not None:
+                    calls[cid]["time_boxes"].append(box)
             elif row.get("event") == "end" and cid in calls:
                 at = row.get("raised_at")
                 by = row.get("raised_by")

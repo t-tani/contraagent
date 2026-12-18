@@ -254,7 +254,7 @@ class Chain(Agent):
 
 
 def chained(reach: bool):
-    """A flow that leaves a record in every log a run takes over: a deadline, a cancel of flow
+    """A flow that leaves a record in every log a run takes over: a time box, a cancel of flow
     code, the rows a task emitted, the order of an `Arrivals`; and, when it reaches them, a
     `write` and the `check` given its output, which the run that resumes from the first does not."""
     write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
@@ -262,7 +262,8 @@ def chained(reach: bool):
     survey = agent_task("survey", instructions="Survey.", output=Doc, emits=Finding, table={"max_turns": 3, "timeout_s": 30})
 
     async def flow():
-        contraagent.deadline(3600)
+        async with contraagent.time_box(3600):  # its deadline: a row of the deadlines log
+            pass
         write("dropped").cancel("not needed")
         surveyed = survey("s")
         found = [finding.id async for finding in surveyed.emitted()]
@@ -285,12 +286,12 @@ def test_a_chain_of_three_runs_carries_each_record_the_compatibility_table_lists
     resumed from `b`, which does: each record that `compatibility.md` says a run takes over
     reaches `c`, and `c` skips what `a` finished, `b` reached it or not."""
     agent = Chain()
-    a = pipeline(tmp_path, agent).run(chained(True), run_id="a")
+    a = pipeline(tmp_path, agent, deadline_from="chain").run(chained(True), run_id="a")
     assert a.ok and {launch.key for launch in agent.launches} == {"survey-s", "write-x", "write-y", "write-u", "check-u"}
     notices.send(notices.path_of(a.run_dir, "write-u"), "Keep it short.", sender="person")
     agent.launches.clear()
-    b = pipeline(tmp_path, agent).run(chained(False), run_id="b", resume_from="a")
-    c = pipeline(tmp_path, agent).run(chained(True), run_id="c", resume_from="b")
+    b = pipeline(tmp_path, agent, deadline_from="chain").run(chained(False), run_id="b", resume_from="a")
+    c = pipeline(tmp_path, agent, deadline_from="chain").run(chained(True), run_id="c", resume_from="b")
     assert b.ok and c.ok and agent.launches == []
     # The journal: what `a` finished is skipped in `c`, `write-u` and `check-u` too, which `b` never reached.
     assert c.value == a.value and a.value[0] == ["x", "y"] and sorted(a.value[1]) == ["x", "y"]  # the arrival order a recorded
@@ -302,7 +303,8 @@ def test_a_chain_of_three_runs_carries_each_record_the_compatibility_table_lists
     taken = ("write-dropped", "survey-s", "write-x", "write-y", "write-u", "check-u")
     assert {r["key"]: r["resumed_from"] for r in rows(c)} == dict.fromkeys(taken, "b")
     # Copied, the cut last line of each ended: the emitted rows, the notices, the arrivals, the
-    # cancels, the deadlines and the spend; and the chain start.
+    # cancels, the deadlines (`deadline_from = "chain"`) and the spend; and the chain start.
+
     for name in ("emitted/survey-s.jsonl", "notices/write-u.jsonl", layout.ARRIVALS, layout.CANCELS, layout.DEADLINES, layout.SPEND):
         assert lines(a.run_dir, name) and lines(c.run_dir, name)[: len(lines(a.run_dir, name))] == lines(a.run_dir, name), name
     assert [json.loads(line)["key"] for line in lines(c.run_dir, layout.CANCELS)] == ["write-dropped"]

@@ -104,7 +104,7 @@ RUN_DEFAULTS: dict[str, Any] = {
     "max_passes": MAX_PASSES,
     "max_run_spend_usd": None,
     "deadline_s": None,
-    "deadline_from": "start",
+    "deadline_from": "invocation",
     "grace_s": GRACE_S,
     "slack_s": None,
     "finishing_kinds": (),
@@ -402,13 +402,13 @@ def _path_problem(path: str, *, pattern: bool) -> str:
 #: What a `context_warn_pct` that is not one says.
 WARN_PCT_RANGE = "is not a whole percent from 1 to 99"
 
-#: Where the run's deadline counts from (`[run] deadline_from`): the start of each
-#: invocation, the run's first start, or the first start of its chain of runs.
-DEADLINE_FROM = ("start", "first_start", "chain_start")
+#: How the deadlines are fixed (`[run] deadline_from`), the run's and every time box's: on
+#: each invocation, on the run's first invocation, or on the first invocation of its chain of runs.
+DEADLINE_FROM = ("invocation", "run", "chain")
 
 #: What a `deadline_s` or a `deadline_from` that is not one says.
 DEADLINE_S_RANGE = "is not a finite number of seconds above 0"
-DEADLINE_FROM_RANGE = 'is not "start", "first_start" or "chain_start"'
+DEADLINE_FROM_RANGE = 'is not "invocation", "run" or "chain"'
 
 
 CORRECTIONS_RANGE = (
@@ -610,14 +610,19 @@ class PipelineConfig:
         launch, until `grace_s` (900) seconds after the later of the deadline and the start of
         the invocation, so an invocation that begins past the deadline launches them for a
         whole `grace_s`; every other task is deferred, and flow code that awaits one receives
-        `TaskDeferred`, past the grace window too, so it can do its clean-up. Flow code reads
-        the deadline as an item of an `Arrivals` (`contraagent.deadline()`).
-        `deadline_from` (`"start"`): the start of each invocation, so a resume has the whole
-        `deadline_s` again (`run.json` `started_at`); `"first_start"`, the run's first start,
-        so the deadline holds across its resumes (`run.json` `first_started_at`);
-        `"chain_start"`, the first start of its chain of runs, which a run that resumes from
-        another (`resume_from`) takes from that run, so the deadline holds across every run of
-        the chain (`run.json` `chain_started_at`).
+        `TaskDeferred`, past the grace window too, so it can do its clean-up. The deadline is
+        the run's time box, the outermost box of every time box of flow code: flow code takes it
+        with `contraagent.time_box()` at the top level, and reads it as an item of an
+        `Arrivals`.
+        `deadline_from` (`"invocation"`): how the deadlines are fixed, the run's and that of
+        every time box of flow code. `"invocation"`: on each invocation, so a resume has the
+        whole `deadline_s` again, counted from its start (`run.json` `started_at`), and each box
+        counts again from when the resume enters it; `"run"`: on the run's first invocation, so
+        the deadlines hold across its resumes: the run's counts from its first start (`run.json`
+        `first_started_at`), and a box keeps the deadline it got as the first invocation entered
+        it (`deadlines.jsonl`); `"chain"`: on the first invocation of its chain of runs, which a
+        run that resumes from another (`resume_from`) takes from that run, so the deadlines hold
+        across every run of the chain (`run.json` `chain_started_at`).
         `slack_s` (a quarter of `deadline_s`): from `deadline_s - slack_s` on the tasks are
         ordered for the deadline: `finishing_kinds` first, then the shortest remaining work.
         `overdue_s` (600): how long a task that can start may wait before it comes first.
