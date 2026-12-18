@@ -2295,8 +2295,8 @@ class FlowDriver
     def finish_here(self) -> None
     def flow_errors(self) -> list[FlowCall]
     def follow_up(self, result: TaskResult) -> list[Task]
-    def iterate(self, item: Any) -> AsyncIterator[Any]
     def notify(self, task: Task, text: str, id: str | None = None) -> SentNotice
+    def read(self, item: Any) -> AsyncIterator[Any]
     def received(self, call: FlowCall | None) -> frozenset[str]
     def run(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]
     async def run_async(self, queue: WorkQueue, *flows: Coroutine[Any, Any, Any]) -> dict[str, Any]
