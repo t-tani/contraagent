@@ -298,8 +298,8 @@ def _deferral_cause(cause: object) -> dict[str, Any] | None:
 
 
 def _time_box(box: object) -> dict[str, Any] | None:
-    """A flow call's time box as `flow_calls.jsonl` records it (a `TimeBoxRecord`); None
-    for a flow call with none."""
+    """A time box a flow call entered, as `flow_calls.jsonl` records it (a `TimeBoxRecord`);
+    None for a row that holds none."""
     try:
         return TimeBoxRecord.model_validate(box).model_dump(mode="json") if box is not None else None
     except ValidationError:
@@ -746,11 +746,11 @@ class Monitor:
         or a failed one: it shows where a failure stopped the work. In a run that is
         alive (`live`, its processes), `asked` is a task that waits for the answer to a
         question it asked (`_awaiting_answers`, whose notices logs go to `watched`).
-        `cancelled` is a task the run cancelled for flow code's choice (`cancels.jsonl`, cause
-        `flow`, whatever its last attempt ended with: the flow got the cancel in every invocation
-        since), or one whose last attempt ended `cancelled`, as a cancel that a result a resume
-        redoes led to ends it (cause `redone`, which a resume runs again); its `cancelled` field holds the reason the
-        cancels log records, and `cancelled_cause` the cause.
+        `cancelled` is a task the run cancelled with a cancel that holds in every later invocation
+        (`cancels.jsonl`, cause `flow`, whatever its last attempt ended with: the flow got the
+        cancel in every invocation since), or one whose last attempt ended `cancelled`, as a cancel
+        that holds in its invocation only ends it (cause `redone`, which a resume runs again); its
+        `cancelled` field holds the reason the cancels log records, and `cancelled_cause` the cause.
 
         A run with no `plan.jsonl` (an older run, or one not made through
         `Run.queue`) falls back to the journal: finished tasks only, no edges.
@@ -1017,8 +1017,11 @@ class Monitor:
                     "raised_at": None,
                     "raised_by": None,
                     "unawaited": [],
-                    "time_box": _time_box(row.get("time_box")),
+                    "time_boxes": [],
                 }
+            elif row.get("event") == "time_box" and cid in calls:
+                if (box := _time_box(row.get("time_box"))) is not None:
+                    calls[cid]["time_boxes"].append(box)
             elif row.get("event") == "end" and cid in calls:
                 at = row.get("raised_at")
                 by = row.get("raised_by")

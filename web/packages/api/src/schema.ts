@@ -438,17 +438,17 @@ export type components = {
         };
         /**
          * ArrivalDeadline
-         * @description A deadline an `Arrivals` gave the flow code: the flow call that made it and its number there.
+         * @description A time box's deadline an `Arrivals` gave the flow code: the box by its flow call and its number there.
          */
         ArrivalDeadline: {
             /**
              * Call
-             * @description the id of the flow call that made the deadline (`contraagent.deadline`)
+             * @description the id of the flow call whose code entered the time box (`contraagent.time_box`), or took the run's box
              */
             call: string;
             /**
              * Number
-             * @description the number of the deadline among those that flow call made, from 0
+             * @description the number of the time box among the boxes of that flow call, from 0
              */
             number: number;
         };
@@ -477,12 +477,12 @@ export type components = {
         /**
          * ArrivalOrderItem
          * @description An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, a question
-         *     it asked, the outcome of a notice flow code sent the task, the task's result, or a deadline.
+         *     it asked, the outcome of a notice flow code sent the task, the task's result, or a time box's deadline.
          */
         ArrivalOrderItem: {
             /**
              * Key
-             * @description the key of the task the item is of; empty for a deadline, which is of no task
+             * @description the key of the task the item is of; empty for a time box's deadline, which is of no task
              */
             key: string;
             /**
@@ -500,11 +500,11 @@ export type components = {
              * @description of a question the task asked, its number among the questions of its life, from 0; null for any other item
              */
             ask?: number | null;
-            /** @description of a deadline (`contraagent.deadline`), which one; null for any other item */
+            /** @description of a time box's deadline (`contraagent.time_box`), which box; null for any other item */
             deadline?: components["schemas"]["ArrivalDeadline"] | null;
             /**
              * Mark
-             * @description what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a deadline, its number; null when the run knew none
+             * @description what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a time box's deadline, the box's number; null when the run knew none
              */
             mark?: string | number | null;
         };
@@ -952,10 +952,10 @@ export type components = {
              */
             left_s?: number | null;
             /**
-             * Flow Call
-             * @description `deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline
+             * Time Box
+             * @description `deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`); null for the run's
              */
-            flow_call?: string | null;
+            time_box?: string | null;
             /**
              * Rests
              * @description `rest`: each hop passed over and why its credential rests
@@ -1258,8 +1258,11 @@ export type components = {
              * @description for one that raised: the key of the failed task the exception is, the same in every flow call it passes through; null for an exception of flow code's own
              */
             raised_by?: string | null;
-            /** @description its own deadline, for a flow call started through `time_box`; else null */
-            time_box?: components["schemas"]["TimeBoxRecord"] | null;
+            /**
+             * Time Boxes
+             * @description the time boxes its code entered (`async with contraagent.time_box(seconds)`), in that order, each with its number and the deadline it fixed; empty for none
+             */
+            time_boxes?: components["schemas"]["TimeBoxRecord"][];
             /**
              * Unawaited
              * @description for a top flow call that ended: the keys of the tasks created in it or in the flow calls it started that nothing awaited, waited for with `after=` or returned; they ran all the same
@@ -2578,7 +2581,7 @@ export type components = {
             cancelled?: string;
             /**
              * Cancelled Cause
-             * @description the cause of that cancel (`cancels.jsonl`): `flow`, flow code chose it, and it holds in every later invocation; `redone`, a result that a resume redoes led to it (a deferral, a failure), it held in its invocation only, and a resume runs the task again; null when it was not cancelled
+             * @description the cause of that cancel (`cancels.jsonl`), what a resume does with it: `flow`, it holds in every later invocation; `redone`, its flow call had received a result that a resume redoes (a deferral, a failure) before it, so it held in its invocation only, and a resume runs the task again; null when it was not cancelled
              */
             cancelled_cause?: ("flow" | "redone") | null;
             /**
@@ -3873,17 +3876,23 @@ export type components = {
         };
         /**
          * TimeBoxRecord
-         * @description A flow call's own deadline (`time_box`, `TimeBox`), as `flow_calls.jsonl` records it.
+         * @description A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as
+         *     `flow_calls.jsonl` records it.
          */
         TimeBoxRecord: {
             /**
-             * Started At
-             * @description when the flow call started, where its deadline counts from (UTC ISO 8601)
+             * Number
+             * @description its number among the time boxes of its flow call, from 0
              */
-            started_at: string;
+            number: number;
+            /**
+             * Deadline
+             * @description when it passes, fixed as the flow call entered it (UTC ISO 8601)
+             */
+            deadline: string;
             /**
              * Deadline S
-             * @description seconds from `started_at` to the deadline
+             * @description the seconds it was made with
              */
             deadline_s: number;
             /**

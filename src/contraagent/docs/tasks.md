@@ -227,7 +227,7 @@ line. It recognises these calls of the standard library:
 
 | What the call reads | The calls | What flow code does instead |
 |---|---|---|
-| `clock` | `time.time`, `time.monotonic`, `time.perf_counter` and the other clocks of `time`, `time.localtime`, `time.gmtime`, `time.ctime`, `datetime.datetime.now`, `utcnow` and `today`, `datetime.date.today` | waits for a time through a deadline (`contraagent.deadline`) or a time box, and takes a time to record from a Python task |
+| `clock` | `time.time`, `time.monotonic`, `time.perf_counter` and the other clocks of `time`, `time.localtime`, `time.gmtime`, `time.ctime`, `datetime.datetime.now`, `utcnow` and `today`, `datetime.date.today` | waits for a time through a time box (`contraagent.time_box`), and takes a time to record from a Python task |
 | `file` | `open`, `io.open`, `os.open`, `os.listdir`, `os.scandir`, `os.walk`, `os.stat`, `os.lstat`, `os.access`, `os.readlink`, the tests and sizes and times of `os.path`, `glob.glob`, `glob.iglob`, and the methods of `pathlib.Path` that read: `read_text`, `read_bytes`, `open`, `exists`, `is_file`, `is_dir`, `iterdir`, `glob`, `rglob`, `stat` | reads the file in a Python task and awaits its output, or gives the file to a task as an `InputFile` |
 | `environment` | `os.environ`, `os.environb`, `os.getenv`, `os.getenvb` | reads it in a Python task, or takes it as an argument of the flow |
 | `randomness` | the functions of `random`, `random.SystemRandom`, `secrets`, `os.urandom`, `os.getrandom`, `uuid.uuid1`, `uuid.uuid4` | chooses in a Python task, or with `random.Random(seed)` of a seed the flow is given |
@@ -340,9 +340,10 @@ it, as a task nothing awaits does: its result is in the run and in the journal, 
 resume uses its output. A flow call is closed when a sibling in its
 `asyncio.TaskGroup` fails, when it waits for what can never come, when flow code cancels its asyncio Task, or when
 the run ends before it returns. A task called with `.options(cancel_unawaited=True)` is cancelled once the flow call that
-created it and every flow call that waited for it were closed and no flow call
-waits for it, for the reason `unawaited`, as a [cancel of flow code](#cancelling-a-task)
-is. A queued one is not launched. One that waits for an answer ends its attempt
+created it returned or was closed and no flow call waits for it, for the reason
+`unawaited`, as a [cancel of flow code](#cancelling-a-task) is. A flow call that raised
+cancels nothing it created: its error may be a bug of the flow code, and a resume after the
+fix then uses those tasks' results. A queued one is not launched. One that waits for an answer ends its attempt
 without a launch, as [Waiting for an answer](#waiting-for-an-answer) says. A running agent task has its launch
 stopped within a second, and no other hop, correction round or attempt of it
 launches; a backend that does not run its process through contraagent's
@@ -355,16 +356,18 @@ does not make the run fail: a run whose flow cancelled the losers of a race is o
 Flow code that awaits a cancelled task gets `TaskFailed`, and a top flow call that lets
 it pass ends with a flow error, which does make the run fail. The files a cancelled
 task created under its `changes` patterns are removed as those of a failed attempt
-are. A resume does not start it again, unless a result that a resume redoes led to the
-cancel, as [When a cancel holds](#when-a-cancel-holds) says. What the end of a run
-stops is no cancel: a task that no flow call waits for as the run ends is not
-cancelled, and a resume runs it.
+are. A resume does not start it again, unless the flow call that made the cancel had
+received a result that a resume redoes, as [What a resume runs again](#what-a-resume-runs-again)
+says. What the end of a run stops is no cancel: a task that no flow call waits for as the
+run ends is not cancelled, and a resume runs it.
 
 Cancellation is for work whose output is no longer needed when nobody waits for
 it: several probes of one change, of which the first blocking finding settles the
 review. Only a flow call that waits counts. One that holds the task's call and
-waits for it later does not: when the flow call that created the task is closed
-before that wait begins, the task is cancelled, and the wait raises `TaskFailed`.
+waits for it later does not: when the flow call that created the task returns or is
+closed before that wait begins, the task is cancelled, and the wait raises `TaskFailed`.
+So a task call that a flow call returns to its caller unawaited takes no
+`cancel_unawaited=True`.
 
 ::code{file="examples/cancel/flow.py" from="async def run_probe("}
 
@@ -468,6 +471,8 @@ whole output, or of one whole row of an output that is a list (a Rows). A copy o
 output counts as the output. A field or a text taken out of an output, or a value built
 from it, does not: the task's created from still shows which results it came after.
 
+### What a resume runs again
+
 A resume skips a task only when its output still reads under its output schema.
 An output file that no longer does (one edited by hand into another shape) runs
 its task again, and its journal row's `rerun` says so.
@@ -480,6 +485,25 @@ still there with no journal row since says the attempt did not finish. A marker 
 does not read still names its task, which then runs again. The marker stays until an
 attempt of the task finishes: a resume that defers the task, or that does not reach
 it, leaves the task to the next resume to run again.
+
+A resume runs again the work an invocation left unfinished: a task that failed, that
+was deferred or whose result was partial, an attempt the end of the invocation cut,
+and each task declared `on_resume="run_again"`. A cancel follows the same rule, whether
+flow code made it (`pending.cancel(reason)`) or the run did (`cancel_unawaited=True`). A
+cancel that a flow call made after it had received the result of such work holds in that
+invocation only, and a resume runs the cancelled task again; a task whose cancel a resume
+runs again counts as such work too. Every other cancel holds in every later invocation,
+and a resume gives flow code the same cancel. A flow call has received the results it
+awaited, those its parent had received when it created it, and those that had reached
+the flow calls whose end it awaited; a flow call that an `asyncio.TaskGroup` closes has
+received what made the group close. The flow call that makes a cancel of flow code is
+the one whose code calls `cancel`; those that make a `cancel_unawaited=True` cancel created
+the task or waited for it. So a time box that deferred a task, or a task that failed,
+makes every later cancel of the flow calls it reached one that a resume runs again: the
+next invocation may have the time, or the task may then end ok. `cancels.jsonl` records
+which of the two a cancel is (`cause`: `flow` holds, `redone` runs again), and the
+monitor shows a cancel that a resume runs again beside its reason
+(`PlanNode.cancelled_cause`).
 
 A task that fills in another task's file (`output_of`) left its own output in the
 file, so a resume cannot see in the file what the task found there. The journal
@@ -941,13 +965,15 @@ loop that never ends by mistake, and the pass after it raises `TooManyPasses`, a
 error that leaves the run not ok. A loop whose bound is part of its design takes a
 range, and `max_passes` stays the guard.
 
-The deadline is a time box: `improve` runs each `refine` in `time_box(...,
-deadline_s=)`, since flow code has no clock to read. Past the deadline, the next
-critique or revision is deferred, and `refine` receives `TaskDeferred` at its `await`,
-catches it and returns the draft it has. The box counts from its flow call's start in
-each run, so a resume gives the loop the whole `deadline_s` again: the passes an earlier
-run finished are skipped at once, and the time goes to the passes that are left. A
-loop that stopped on its time box may therefore go further on a resume.
+The deadline is a time box: `refine` runs its loop in `async with
+contraagent.time_box(seconds)`, since flow code has no clock to read. Past the deadline,
+the next critique or revision is deferred, and `refine` receives `TaskDeferred` at its
+`await`, catches it and returns the draft it has. With `deadline_from = "invocation"`, the
+default, the box counts again from when each invocation enters it, so a resume gives the
+loop the whole `seconds` again: the passes an earlier run finished are skipped at once,
+and the time goes to the passes that are left. A loop that stopped on its time box may
+therefore go further on a resume. With `"run"` or `"chain"`, the box keeps the deadline
+it got first, and a resume past it defers the next pass at once.
 
 The measures and why the loop stopped are kept with `contraagent.save` in the
 pipeline document `refine-<unit>` ([A pipeline's own records](#a-pipelines-own-records)), not with
@@ -1100,54 +1126,19 @@ the resume skips because it finished returns False: its result came from the ear
 a cancel of a task the resume skips because an earlier invocation cancelled it returns True. A cancel that cannot be
 written, as on a full disk, raises `OSError`: nothing is cancelled, and the task goes on.
 
-A cancel holds in every later invocation of the run, but for one that a result a resume redoes led
-to, which the next section describes. A resume does not start a cancelled task
-again: it gives flow code the rows the task emitted before its cancel, in their order, through
-`async for` or an `Arrivals`, as it gives those of a task it skips, and then the same cancel,
-with the recorded reason. So an `Arrivals` follows its record across the cancel. A run that resumes
-from another copies its cancels log, and keeps its cancels too.
+A cancel holds in every later invocation of the run, unless the flow call that made it had
+received a result that a resume redoes, as [What a resume runs again](#what-a-resume-runs-again)
+says. A resume does not start again a task whose cancel holds: it gives flow code the rows the
+task emitted before its cancel, in their order, through `async for` or an `Arrivals`, as it
+gives those of a task it skips, and then the same cancel, with the recorded reason. So an
+`Arrivals` follows its record across the cancel. A run that resumes from another copies its
+cancels log, and keeps its cancels too.
 
 The same holds when the run ended while a cancelled task still ran, as a Python task does until
 its end. Before it starts anything, the resume records that attempt in the journal as the cancel,
 and ends the life of the rows the task emitted in it; then it gives those rows and the cancel. When
 it cannot write them, as on a full disk, the resume stops with an error before it starts any task
 or runs flow code, and the next resume records them.
-
-### When a cancel holds
-
-Each row of the cancels log names the cause of the cancel (`cause`). A cancel that flow code
-chose is of cause `flow`: every `pending.cancel(reason)`, and the cancel of a task called with
-`.options(cancel_unawaited=True)` that flow code stopped waiting for, by closing the flow calls that
-waited for it or by leaving an `Arrivals`. Such a cancel holds in every
-later invocation.
-
-A cancel that a result a resume redoes led to is of cause `redone`, and holds in its invocation
-only. A resume redoes a result when it runs the task again: a deferred result, a failed one, a
-partial one, the result of a task declared `on_resume="run_again"`, and a cancel of cause `redone`. A
-task that a time box or the run's deadline defers gives `TaskDeferred` to the flow code that awaits
-it, and a task that fails gives `TaskFailed`. When that flow code lets the exception pass in an
-`asyncio.TaskGroup`, the group closes its other flow calls, and the run cancels the
-`cancel_unawaited` tasks that only they waited for. Running out of time, or a failure, in one invocation is no choice
-to drop that work: a resume runs the deferred or failed task again, and it may end otherwise. So a
-resume, and a run that resumes from another, does not cancel the task again and runs it as any
-other task: a later invocation whose time box has time, or whose failed task now ends ok, gives
-the flow code the output of each. A Python task that ran to its end after the cancel keeps its
-output, and the resume skips it as any task that finished.
-
-The run finds the cause from what reached the flow calls. When a result that a resume redoes
-reached a flow call that created the task or waited for it, the cancel is of cause `redone`; every
-deferral counts, such as one of a resting credential or of the run spend cap. This is the flow
-call's causal past: a result reaches a flow call when the flow call resumes after it, after a flow
-call that it reached ended, or as a flow call that it reached closes the flow call, as a group
-does. So a flow call that caught a deferral or a failure and went on makes cancels of cause
-`redone` from then on, and a resume runs those tasks again. To make a cancel that holds in every
-later invocation, call `pending.cancel(reason)`: its cause is `flow` whatever came before it. A
-second cancel of a task in one invocation records nothing, so a `pending.cancel` after a cancel of
-cause `redone` of the same task leaves that cause.
-
-The monitor shows the cause beside the reason (`PlanNode.cancelled_cause`). The state of a task
-whose cancel is of cause `redone` follows its journal: it is cancelled while its last attempt is
-the one the cancel ended, and shows the next attempt once a resume ran the task again.
 
 ## Failures: the run keeps going
 
@@ -1231,81 +1222,83 @@ the item appears.
 
 ## A deadline over part of a flow: time boxes
 
-`deadline_s` in the run table, `[run]`, is a deadline over the whole run;
-`contraagent run --deadline-s` gives it too. `deadline_from` (`[run] deadline_from`,
-`--deadline-from`) says which start it counts from, and `run.json` keeps each of them:
+A **time box** puts a deadline over a block of flow code. Enter it with `async with`:
 
-| `deadline_from` | The deadline counts from | `run.json` |
-|---|---|---|
-| `"start"`, the default | the start of each invocation, so a resume has the whole `deadline_s` again | `started_at` |
-| `"first_start"` | the run's first start, so the deadline holds across the run's resumes; a run that resumes from another (`resume_from`, `--resume-from`) has a deadline of its own | `first_started_at` |
-| `"chain_start"` | the first start of the run's chain of runs: a run that resumes from another takes that run's, so the deadline holds across every run of the chain | `chain_started_at` |
+::code{file="examples/converge/flow.py" from="    try:" to="    contraagent.save("}
 
-Past the deadline only the `finishing_kinds` of the run table launch, until its `grace_s`
-after the later of the deadline and the start of the invocation. So an invocation that begins past the deadline,
-as a resume can when its deadline counts from an earlier start, still launches the tasks
-that do its clean-up, for a whole `grace_s`, and launches nothing from then on. A
+The deadline is an instant by the wall clock, fixed once, as the block enters the box:
+`seconds` from then. Every task created in the block, and in the flow calls that the block
+starts, is held to the box: it does not launch past the deadline, and flow code that awaits
+it receives `TaskDeferred`, whose `cause.time_box` names the box. A task that runs at the
+deadline goes on to its end. A task created before the block, or after it, is not held to
+the box. So when one part of a flow must end in time, and the steps after it must run
+however it went, put that part in a box and write those steps after the block.
+
+The run's deadline is the outermost box, the **run's box**. `deadline_s` in the run table,
+`[run]`, gives it; `contraagent run --deadline-s` gives it too. Boxes nest: a task is held
+to every box it is in, the run's included, and the deadline of a box is never later than
+the deadline of the box it is in. So the earliest deadline counts. `contraagent.time_box()`,
+with no seconds, gives the box the code is in: the innermost box it entered, or, at the top
+level, the run's box.
+
+Inside a box, the queue orders for its deadline as for the run's: from `slack_s` before
+the deadline (default a quarter of `seconds`) its tasks go before the others, its
+`finishing_kinds` first, then the shortest remaining work. A task that is not of a
+finishing kind is late when its finish chance is below 0.35: the share of the past tasks
+with the same kind, flow path and loop passes whose own time and the work after them fit in
+the time left (`JournalEstimates.finish_chance`), asked again as tasks finish. A late task
+goes last. It still starts when a slot is free, since an idle slot finishes nothing; it is
+deferred only when other tasks take every slot. A task with no history and no `estimate_s`
+is never late. Past the deadline only the box's `finishing_kinds` launch, for its
+`grace_s`, and only while every box they are in still lets them.
+
+Past the run's deadline only the `finishing_kinds` of the run table launch, until its
+`grace_s` after the later of the deadline and the start of the invocation. So an invocation
+that begins past the deadline, as a resume can when the deadlines are kept, still launches
+the tasks that do its clean-up, for a whole `grace_s`, and launches nothing from then on. A
 finishing task that the flow creates once the grace window ended is deferred, and a resume
-that begins later launches it in its own grace window. So the flow starts its clean-up as
-the deadline arrives, and cancels the work it no longer needs, so that the clean-up finds a
-free slot.
+that begins later launches it in its own grace window.
 
-The run's deadline reaches flow code as an item of an `Arrivals`: `contraagent.deadline()`,
-with no seconds, is a [deadline](#deadlines) that arrives once the run's
-deadline in the invocation passed. A flow reads it in one order with the results, the rows
-and the questions of its tasks, and so knows the place where the time of the run was up:
+Flow code that awaits a deferred task receives `TaskDeferred`, before the grace window ends
+and after it, during the run or on a resume that begins past it. A flow that catches it can
+do its clean-up, such as writing the row that says the deadline passed, and return. The
+deferred tasks are in `RunReport.deferred`, not `failed`: a flow that caught the deferral and
+returned leaves the run ok, and `contraagent run` exits 0. The run ends once no task is
+queued or running and every flow call has ended. A flow call that still waits then for
+something other than a task, such as the deadline of a box, is closed once the grace window
+ends; a top flow call closed so did not return, so it is in `RunReport.flow_errors` and the
+run is not ok.
+
+A box is also a source of an `Arrivals`: its one item arrives once its deadline passed (see
+[Deadlines](#deadlines)). A flow that reads the run's box in one order with the results, the
+rows and the questions of its tasks knows the place where the time of the run was up:
 
 ::code{file="examples/deadline/flow.py" from="async def reviews_until_the_deadline(" to="async def review_in_time("}
 
 Here a run table of `deadline_s = ...` and `finishing_kinds = ["summary"]` gives the run its
-deadline, and the summary launches past it.
+deadline, and the summary launches past it. In a run with no `deadline_s` the run's box has no
+deadline (`box.deadline` is None): it gives nothing, and an `Arrivals` passes over it.
 
-Flow code that awaits a task the deadline stopped receives `TaskDeferred`, before the
-grace window ends and after it, during the run or on a resume that begins past it. So a
-flow that catches it can do its clean-up, such as writing the row that says the deadline
-passed, and return. The run ends once no task is queued or running and every flow call
-has ended. A flow call that still waits then for something other than a task, such as a
-[deadline](#deadlines) of its own, is closed once the grace window ends; a
-top flow call closed so did not return, so it is in `RunReport.flow_errors` and the run
-is not ok.
+### How the deadlines are fixed
 
-When only one part of a flow must end in time, and the steps after it must run
-however it went, put that part in a **time box**: give its coroutine to
-`time_box(...)` and await what it returns. The part runs as a flow call of its own;
-`time_box(...)` can also be an item of `asyncio.gather`. Its deadline counts from
-the moment that flow call starts, and holds over the tasks it and the flow calls it
-starts create; nothing outside it is held to it.
+The operator chooses once, in `[run] deadline_from` or with `--deadline-from`, how every
+deadline of a run is fixed: the run's, and the deadline of every box in its flows. Flow code
+does not choose it.
 
-::code{file="examples/time_box/flow.py" from="def topic_work("}
+| `deadline_from` | The deadlines are fixed | The run's deadline counts from (`run.json`) |
+|---|---|---|
+| `"invocation"`, the default | on each invocation: a resume has the whole `deadline_s` again, and each box counts again from when the resume enters it | `started_at` |
+| `"run"` | on the run's first invocation: each box keeps the deadline it got as the first invocation entered it, through every resume of the run; a run that resumes from another (`resume_from`, `--resume-from`) fixes its own | `first_started_at` |
+| `"chain"` | on the first invocation of the run's chain of runs: a run that resumes from another takes that run's deadlines, so they hold across every run of the chain | `chain_started_at` |
 
-Inside, the rules are the run's deadline's: from `deadline_s - slack_s` (default a
-quarter of `deadline_s`) its tasks go before the others, its `finishing_kinds`
-first, then the shortest remaining work. A task that is not of a finishing kind is
-late when its finish chance is below 0.35: the share of the past tasks with
-the same kind, flow path and loop passes whose own time and the work after them
-fit in the time left (`JournalEstimates.finish_chance`), asked again as tasks
-finish. A late task goes last. It still starts when a slot is free, since an idle
-slot finishes nothing; it is deferred only when other tasks take every slot. A
-task with no history and no `estimate_s` is never late. Past the deadline only
-its `finishing_kinds` launch, for `grace_s`; every other task it creates is
-deferred, and the flow receives `TaskDeferred` at its `await`. A box whose flow does not catch it raises it to the flow call that
-awaits the box, which may catch it and go on. Past its grace window a box launches
-nothing: every task it creates is deferred, and its flow still receives
-`TaskDeferred` at each `await`, so a flow that catches it goes on, as past the run's
-own grace window. The deferred
-tasks are in
-`RunReport.deferred`, not `failed`: a flow that caught the deferral and returned
-leaves the run ok, and `contraagent run` exits 0.
-
-A task is held to every time box it is in: the run's and each enclosing box. So
-the earliest deadline stops it, and a finishing kind launches past a deadline only
-while every box it is in still lets it (that box's grace window, or a later
-deadline). `deferred.jsonl` names the box (`cause.flow_call`), and the monitor shows
-a function whose flow calls have a deadline of their own, and when each one's falls.
-
-On resume (`resume=True`) a time box counts from its flow call's start in this
-run start: the tasks an earlier attempt finished are skipped at once, so the
-time goes to the work that is left.
+The run records the deadline of each box as the block enters it, before the box exists
+(`deadlines.jsonl`), by the id of the flow call that entered it and the box's number among
+the boxes of that flow call. Under `"run"` and `"chain"`, a resume gives a box that the same
+flow call enters again as the same number the recorded deadline, so a box whose time is past
+defers its tasks at once. A box's arrival in an `Arrivals` is something the flow read: a
+resume gives it at the place the run recorded, whatever `deadline_from` says.
+`deferred.jsonl` names the box that deferred a task (`cause.time_box`), `flow_calls.jsonl`
+records each box a flow call entered, and the monitor shows them.
 
 ## Claims: one task at a time on a name
 
@@ -2238,21 +2231,22 @@ as in the run that was recorded.
 ## Choosing by arrival order
 
 `contraagent.arrivals(*sources)` reads the rows, the questions and the results of several
-tasks, the outcomes of notices and deadlines in the order they reach the flow call: their
-arrival order. `async for source, item in arrived` gives each item of each source once:
+tasks, the outcomes of notices and the deadlines of time boxes in the order they reach the flow
+call: their arrival order. `async for source, item in arrived` gives each item of each source
+once:
 
 | Source | Its items |
 |---|---|
 | a `Pending` | its task's rows (`item` is the row) and questions (`item` is the `Ask`), in the order the task sent them, then its result: `item` is the `Pending` itself, done, so `item is source`, and `await item` gives its output at once, or raises `TaskFailed` or `TaskDeferred` |
 | a `SentNotice` (`pending.notify(text)`) | the notice's outcome, once: `item` is the `SentNotice` itself, and `await item` gives the outcome at once |
-| a `Deadline` (`contraagent.deadline()`) | the deadline, once its time passed: `item` is the `Deadline` itself, as [Deadlines](#deadlines) says |
+| a `TimeBox` (`contraagent.time_box()`) | its deadline, once it passed: `item` is the `TimeBox` itself, as [Deadlines](#deadlines) says |
 
 A `Pending` is a wait for its task until its result was given, and the task is queued when it is
 not, as an await queues it. While the `Arrivals` is open, it reads the task's questions, which
 wait for an answer, as [Answering a question](#answering-a-question) says. A `SentNotice` queues
 nothing. `arrived.add(source)` adds a source while the `Arrivals` is open, so that the work an
 item calls for comes in the same order. The iteration ends once every source ended: each
-`Pending` gave its result, each `SentNotice` its outcome, and each `Deadline` arrived.
+`Pending` gave its result, each `SentNotice` its outcome, and each `TimeBox` its deadline.
 
 Two uses need the order. A race starts the same work in several ways at once, takes the first
 that ends ok, and cancels the others. Here two attempts at one fix each work in a git worktree
@@ -2286,37 +2280,34 @@ The `Arrivals` is read in the flow call that created it: a read in another flow 
 `RuntimeError`. `contraagent.arrivals` raises `TypeError` for a value that is none of the three
 sources, before anything changes. A source it cannot take raises `ValueError` at
 `contraagent.arrivals` or `add`: a second `Pending` of one task, a second `SentNotice` of one
-notice, or a `Deadline` it has already. `add` raises `RuntimeError` once the `Arrivals` ended or
-was closed.
+notice, a `TimeBox` it has already, or a box that `async with` did not enter yet. `add` raises
+`RuntimeError` once the `Arrivals` ended or was closed.
 
 ### Deadlines
 
-`contraagent.deadline(seconds)` makes a deadline: a source whose one item arrives once the wall
-clock passes its time, `seconds` from the call, and arrives once. The source and the item are
-both the `Deadline`, and `deadline.time` is its time, in UTC. The run writes the time to
-`deadlines.jsonl` before `contraagent.deadline` returns; when that write fails, as on a full disk,
-the call raises the `OSError` and makes no deadline. A deadline is of no task: it queues nothing,
-and closing the `Arrivals` cancels nothing for it. A flow call that waits only for a deadline is
-not closed as one that waits for what can never come: the run reads the clock, and the deadline
-arrives within a moment of its time. The run's own deadline bounds that wait: once nothing else is
-left, the run waits for flow code only until its grace window ends ([the run's
-deadline](#a-deadline-over-part-of-a-flow-time-boxes)).
+A time box is a source whose one item arrives once its deadline passed, and arrives once
+([time boxes](#a-deadline-over-part-of-a-flow-time-boxes)). The source and the item are both the
+`TimeBox`, and `box.deadline` is its deadline, in UTC. A box is a source once `async with`
+entered it, which fixed its deadline; the run's box, `contraagent.time_box()` at the top level, is
+one from the start. A box is of no task: it queues nothing, and closing the `Arrivals` cancels
+nothing for it. A flow call that waits only for a box is not closed as one that waits for what
+can never come: the run reads the clock, and the box arrives within a moment of its deadline. The
+run's own deadline bounds that wait: once nothing else is left, the run waits for flow code only
+until its grace window ends.
 
-`contraagent.deadline()`, with no seconds, is the run's own deadline as a source: its item arrives
-once the run's deadline in the invocation passed, `deadline_s` after the start that `deadline_from`
-names. It is a deadline of the flow call like the others, numbered among them, and it arrives at
-its recorded place while an `Arrivals` follows its record. The run writes no row of its time, for
-its time is the run's deadline of each invocation: past the record, a resume gives it once the
-resume's own deadline passed. In a run with no deadline it raises `RuntimeError`. A time box's
-deadline is not the run's: flow code in a time box makes a deadline of the box's seconds itself.
+The run's box arrives once the run's deadline in the invocation passed. As a source, it is a box
+of the flow call that took it, numbered among the boxes of that flow call, and it arrives at its
+recorded place while an `Arrivals` follows its record. The run writes no row of its deadline, for
+that is the run's deadline of each invocation, as `deadline_from` fixes it.
 
-A flow that waits for a task for a limited time reads the task and a deadline through one
-`Arrivals`, and cancels the task when the deadline arrives first:
+A flow that waits for a task for a limited time reads the task and a box through one
+`Arrivals`, and cancels the task when the box arrives first:
 
 ::code{file="examples/deadline/flow.py" from="async def review_in_time("}
 
-The flow decides by a time only through a deadline, never by reading a clock: the run records
-the deadline's time and the place where it arrived, so a resume takes the same path, and does not
+The review is created before the block, so the box does not hold it: the box is only the time to
+wait. The flow decides by a time only through a box, never by reading a clock: the run records
+the box's deadline and the place where it arrived, so a resume takes the same path, and does not
 start the cancelled review again.
 
 ### What a resume does with the order
@@ -2324,9 +2315,9 @@ start the cancelled review again.
 The run records the arrival order of each `Arrivals` in `arrivals.jsonl`, by the id of its
 flow call and its number among the `Arrivals` that flow call created. Each line holds an item
 at its place: the task's key, the row's number, the result, the outcome of a notice, a question or
-a deadline, and the attempt the result is of (the `attempt_id` of the attempt's journal row), the
+a box's deadline, and the attempt the result is of (the `attempt_id` of the attempt's journal row), the
 life of the task the row or the question is in, the number of the notice in the
-task's notices log or the refusal it got as it was sent, or the deadline's number. It is on disk
+task's notices log or the refusal it got as it was sent, or the box's number. It is on disk
 before the item reaches the flow code. A resume reads the log once as
 it starts, and gives each `Arrivals` of the same flow call and number its record.
 
@@ -2345,13 +2336,12 @@ outcome itself. The run knows a
 refusal as soon as the notice gets it, so the outcome of a notice refused as the record names
 comes at its recorded place then, whatever order the other items arrive in on the resume.
 
-A deadline is named by the id of the flow call that made it and its number among the deadlines
-that flow call made, from 0. A resume reads `deadlines.jsonl` as it starts, and a deadline made
-again takes the time the run wrote for it, not the clock's reading and the seconds. While the
-`Arrivals` follows its record, the deadline arrives at its recorded place, whether its time passed
-or not. Past that place, it arrives once its recorded time passed, at once on a resume after that
-time. A `deadlines.jsonl` that cannot be read stops the resume, as its deadlines would pass at
-another time.
+A box is named by the id of the flow call that entered it and its number among the boxes of that
+flow call, from 0. While the `Arrivals` follows its record, the box arrives at its recorded place,
+whether its deadline passed or not. Past that place, it arrives once its deadline passed: under
+`deadline_from = "run"` or `"chain"` the deadline the run recorded, at once on a resume after
+that time; under `"invocation"` the deadline the resume fixed anew. A `deadlines.jsonl` that
+cannot be read stops a resume that reads it, as its boxes would pass at another time.
 
 From the first recorded item that cannot come so, the `Arrivals` chooses anew in the order the
 items arrive on the resume, and records each item from that place. An item cannot come from the
@@ -2377,8 +2367,8 @@ that place and chooses anew from there; only when the lost row was the first row
 wrote of that `Arrivals` is the record the one the invocation was given. A line of the log that
 does not read ends the record at its place in the same way. A log that cannot be read at all is
 said and counted the same way, and the run goes on with no record, so each `Arrivals` chooses in
-the order the items arrive. A run that resumes from another copies its `arrivals.jsonl` and its
-`deadlines.jsonl`, and follows them.
+the order the items arrive. A run that resumes from another copies its `arrivals.jsonl`, and its
+`deadlines.jsonl` under `deadline_from = "chain"`, and follows them.
 
 ### Flow code over an arrival order
 
@@ -2388,7 +2378,7 @@ which is one the run could have taken too. Two rules make the record useful:
 
 - Given the same items, the flow code adds the same sources in the same order, at the same
   items. It decides from the items, never from a clock, a file or the state of another flow
-  call, as all [flow code keeps to](#what-flow-code-keeps-to): a time it waits for is a deadline, whose arrival is an item too. An `Arrivals` that its own flow call reads, and whose sources are added as its items
+  call, as all [flow code keeps to](#what-flow-code-keeps-to): a time it waits for is a time box, whose arrival is an item too. An `Arrivals` that its own flow call reads, and whose sources are added as its items
   come, keeps to this.
 - What the flow code decides from the order goes into the params of the tasks it creates, as
   `fastest` gives the winning patch to `review`. A task whose params changed runs again on a

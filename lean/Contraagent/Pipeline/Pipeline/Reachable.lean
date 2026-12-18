@@ -20,10 +20,11 @@ which reserves under the run spend cap before the launch (`reserve`) or settles 
 (`settle`); a notice that a person sends, under no cap, or that flow code sends (`notify`); a wait
 of flow code for the outcome of a notice it sent (`awaitOutcome`), and the run's read of a notices
 log as the queue's poll reads it (`readNotices`); a cancel of flow code, for any reason, of a task the
-graph holds, through what its task call returned (`cancelTask`, `Pending.cancel`), whose row's append
-fails or not as the outside answers (`PipelineEnv.cancelFails`); the stop of the run (`stop`), after
-which the run records no cancel; a deadline flow code makes in a flow call, whose row's append fails
-or not as the outside answers (`deadline`, `PipelineEnv.deadlineFails`); a reading of the clock, at
+graph holds, through what its task call returned (`cancelTask`, `Pending.cancel`), of the cause and
+whose row's append fails or not as the outside answers (`PipelineEnv.cancelCause`,
+`PipelineEnv.cancelFails`); the stop of the run (`stop`), after
+which the run records no cancel; a time box flow code enters in a flow call, in a box of any
+deadline, whose row's append fails or not as the outside answers (`deadline`, `PipelineEnv.deadlineFails`); a reading of the clock, at
 any time the outside answers (`clock`, `PipelineEnv.now`), which gives every deadline whose time
 passed; the give of the deadlines the records of the `Arrivals` name at their places, which reads
 no clock (`dueRecorded`); or a resume, which begins an invocation that does not stop, of the same run
@@ -110,12 +111,12 @@ def Sourced (s : PipelineState) : ArrivalSource → Prop
   | .asks key => key ∈ s.graph.nodes.map (·.key)
   | .deadline _ _ => True
 
-/-- A deadline flow code makes changes nothing, or is a call of the driver (`FlowDriver.deadline`)
+/-- A time box flow code enters changes nothing, or is a call of the driver (`FlowDriver.deadline`)
 that the run follows as it follows any (`drive`). -/
 theorem deadline_cases (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath)
-    (seconds : Option Duration) :
-    s.deadline cfg env call seconds = s
-      ∨ ∃ time fresh, s.deadline cfg env call seconds = s.drive cfg env (s.driver.deadline call time fresh).1 := by
+    (seconds : Option Duration) (within : Option Time) :
+    s.deadline cfg env call seconds within = s
+      ∨ ∃ time fresh, s.deadline cfg env call seconds within = s.drive cfg env (s.driver.deadline call time fresh).1 := by
   unfold PipelineState.deadline
   split
   · exact .inl rfl
@@ -269,9 +270,10 @@ inductive Reachable (cfg : PipelineConfig) : PipelineState → List Task → Pip
       Reachable cfg began ids s → Reachable cfg began ids s.stop
   | cancelTask {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (key : Key)
       (reason : String) : Reachable cfg began ids s → key ∈ s.graph.nodes.map (·.key) →
-      Reachable cfg began ids (s.cancelTask cfg env key reason .flow).1
+      Reachable cfg began ids (s.cancelTask cfg env key reason (env.cancelCause key)).1
   | deadline {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) (call : FlowCallPath)
-      (seconds : Option Duration) : Reachable cfg began ids s → Reachable cfg began ids (s.deadline cfg env call seconds)
+      (seconds : Option Duration) (within : Option Time) :
+      Reachable cfg began ids s → Reachable cfg began ids (s.deadline cfg env call seconds within)
   | clock {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :
       Reachable cfg began ids s → Reachable cfg began ids (s.drive cfg env (s.driver.tick env.now))
   | dueRecorded {began : PipelineState} {ids : List Task} {s : PipelineState} (env : PipelineEnv) :

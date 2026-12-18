@@ -135,14 +135,15 @@ Contraagent.WorkerAsInstalled : Contraagent.Hello → Contraagent.Hello → Prop
                                 (Contraagent.PipelineState.resume cfg env ended appending).cancelsOf cfg ∧
                               (Contraagent.PipelineState.resume cfg env ended appending true).replays =
                                   (Contraagent.PipelineState.resume cfg env ended appending).replays ∧
-                                (Contraagent.PipelineState.resume cfg env ended appending true).deadlines =
-                                    (Contraagent.PipelineState.resume cfg env ended appending).deadlines ∧
-                                  (Contraagent.PipelineState.resume cfg env ended appending true).deadlineRecords =
-                                      (Contraagent.PipelineState.resume cfg env ended appending).deadlineRecords ∧
-                                    (Contraagent.PipelineState.resume cfg env ended appending true).spendOf cfg =
-                                        (Contraagent.PipelineState.resume cfg env ended appending).spendOf cfg ∧
-                                      (Contraagent.PipelineState.resume cfg env ended appending true).runSpend =
-                                        (Contraagent.PipelineState.resume cfg env ended appending).runSpend
+                                (cfg.deadlineFrom = Contraagent.DeadlineFrom.chain →
+                                    (Contraagent.PipelineState.resume cfg env ended appending true).deadlines =
+                                        (Contraagent.PipelineState.resume cfg env ended appending).deadlines ∧
+                                      (Contraagent.PipelineState.resume cfg env ended appending true).deadlineRecords =
+                                        (Contraagent.PipelineState.resume cfg env ended appending).deadlineRecords) ∧
+                                  (Contraagent.PipelineState.resume cfg env ended appending true).spendOf cfg =
+                                      (Contraagent.PipelineState.resume cfg env ended appending).spendOf cfg ∧
+                                    (Contraagent.PipelineState.resume cfg env ended appending true).runSpend =
+                                      (Contraagent.PipelineState.resume cfg env ended appending).runSpend
 @Contraagent.PipelineState.Promises.taken_result_final : ∀ {cfg : Contraagent.PipelineConfig}
   {done : List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState)}
   {began : Contraagent.PipelineState},
@@ -350,33 +351,6 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                 Contraagent.QueueEvent.start task attempt running slots ∈ s.queue.log → task.key ≠ key) ∧
               (∀ (e : Contraagent.QueueEntry), e ∈ s.queue.queued ++ s.queue.running → e.task.key ≠ key) ∧
                 ∀ (r : Contraagent.FlowResult), r ∈ s.driver.resultsOf key → r.reason = some reason
-@Contraagent.PipelineState.Promises.cancel_cause : ∀ {cause : Contraagent.CancelCause}
-  {cfg : Contraagent.PipelineConfig} {began : Contraagent.PipelineState} {ids : List Contraagent.Task}
-  {s : Contraagent.PipelineState},
-  Contraagent.PipelineState.Reachable cfg began ids s →
-    ∀ (env : Contraagent.PipelineEnv) (key : Contraagent.Key) (reason : String),
-      s.cancelOf cfg key = none →
-        (Contraagent.PipelineState.cancelTask cfg env s key reason cause).snd =
-            Contraagent.PipelineState.CancelReply.recorded →
-          Contraagent.Cancels.causeOf
-              ((Contraagent.PipelineState.cancelTask cfg env s key reason cause).fst.cancelsOf cfg) key =
-            some cause
-@Contraagent.PipelineState.Promises.cancel_flow_kept : ∀ {cfg : Contraagent.PipelineConfig}
-  {ended : Contraagent.PipelineState} {key : Contraagent.Key},
-  Contraagent.Cancels.causeOf (ended.cancelsOf cfg) key = some Contraagent.CancelCause.flow →
-    ∀ (env : Contraagent.PipelineEnv) (appending : Option Contraagent.TaskResult) (taken : Bool),
-      (Contraagent.PipelineState.resume cfg env ended appending taken).cancelOf cfg key = ended.cancelOf cfg key ∧
-        Contraagent.Cancels.causeOf ((Contraagent.PipelineState.resume cfg env ended appending taken).cancelsOf cfg)
-            key =
-          some Contraagent.CancelCause.flow
-@Contraagent.PipelineState.Promises.cancel_redone_lifted : ∀ {cfg : Contraagent.PipelineConfig}
-  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {ended : Contraagent.PipelineState},
-  Contraagent.PipelineState.Reachable cfg began ids ended →
-    ∀ {key : Contraagent.Key},
-      Contraagent.Cancels.causeOf (ended.cancelsOf cfg) key = some Contraagent.CancelCause.redone →
-        ∀ (env : Contraagent.PipelineEnv) (appending : Option Contraagent.TaskResult) (taken : Bool),
-          (Contraagent.PipelineState.resume cfg env ended appending taken).cancelOf cfg key = none ∧
-            (Contraagent.PipelineState.resume cfg env ended appending taken).cancelReplays cfg key = false
 @Contraagent.PipelineState.Promises.stopped_no_cancel : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s → s.stopping = true → s.cancels = s.cancelsAtStop
@@ -848,35 +822,6 @@ Contraagent.PipelineState.Promises.money_caps_refuse : ∀ (cfg : Contraagent.Pi
                             e.waits = false ∧
                               Contraagent.startable now (s.closeAsked cfg env ready now lost).queue e = true) ∧
             s.driver.closeStuck ready = (s.driver, false)
-@Contraagent.PipelineState.Promises.run_deadline_item : ∀ {cfg : Contraagent.PipelineConfig}
-  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
-  Contraagent.PipelineState.Reachable cfg began ids s →
-    ∀ (env : Contraagent.PipelineEnv) {call : Contraagent.FlowCallPath} {found : Contraagent.FlowCall},
-      s.driver.callOf call = some found →
-        (∀ (time : Contraagent.Time),
-            cfg.runDeadline = some time →
-              Contraagent.PipelineState.deadline cfg env s call none =
-                  Contraagent.PipelineState.drive cfg env s (s.driver.deadline call time false).fst ∧
-                (s.driver.deadline call time false).fst.deadlineRows = s.driver.deadlineRows ∧
-                  (s.driver.deadline call time false).fst.deadlines =
-                    s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := time }]) ∧
-          (cfg.runDeadline = none → Contraagent.PipelineState.deadline cfg env s call none = s) ∧
-            (List.filter (fun x => x.deadline.isSome) s.driver.gave).Nodup ∧
-              ∀ (item : Contraagent.ArrivalItem),
-                item ∈ s.driver.gave →
-                  item.deadline.isSome = true →
-                    ∃ e,
-                      e ∈ s.driver.dueGiven ∧
-                        e.fst.item = item ∧
-                          ((∃ now, e.snd = some now ∧ e.fst.time ≤ now) ∨
-                            e.snd = none ∧
-                              ∃ c number k,
-                                (Contraagent.recordOf (Contraagent.Log.rows cfg.arrivalsFormat began.arrivals) c
-                                        number)[k]? =
-                                    some item ∧
-                                  (Contraagent.marksOf (Contraagent.Log.rows cfg.arrivalsFormat began.arrivals) c
-                                          number)[k]?.join =
-                                    some (Contraagent.ArrivalMark.deadline e.fst.number))
 @Contraagent.PipelineState.Promises.finishing_launch_after_deadline : ∀ {cfg : Contraagent.PipelineConfig}
   {countsFrom began : Contraagent.Time} {deadlineS graceS slackS : Contraagent.Duration}
   {kinds : List Contraagent.Kind},
@@ -888,11 +833,29 @@ Contraagent.PipelineState.Promises.money_caps_refuse : ∀ (cfg : Contraagent.Pi
       ∀ (task : Contraagent.Task) (now : Contraagent.Time),
         max (countsFrom + deadlineS) began + graceS ≤ now → (Contraagent.closed cfg.queue now task).isSome = true
 Contraagent.PipelineState.Promises.deadline_counts_from : (∀ (t : Contraagent.Time) (s : Contraagent.RunStarts),
-    Contraagent.RunStarts.Chained t s → s.countsFrom Contraagent.DeadlineFrom.chainStart = t) ∧
+    Contraagent.RunStarts.Chained t s → s.countsFrom Contraagent.DeadlineFrom.chain = t) ∧
   (∀ (t : Contraagent.Time) (s : Contraagent.RunStarts),
-      Contraagent.RunStarts.Own t s → s.countsFrom Contraagent.DeadlineFrom.firstStart = t) ∧
-    ∀ (previous earlier : Option Contraagent.RunStarts) (now : Contraagent.Time),
-      (Contraagent.RunStarts.opened previous earlier now).countsFrom Contraagent.DeadlineFrom.start = now
+      Contraagent.RunStarts.Own t s → s.countsFrom Contraagent.DeadlineFrom.run = t) ∧
+    (∀ (previous earlier : Option Contraagent.RunStarts) (now : Contraagent.Time),
+        (Contraagent.RunStarts.opened previous earlier now).countsFrom Contraagent.DeadlineFrom.invocation = now) ∧
+      (∀ (cfg : Contraagent.PipelineConfig) (env : Contraagent.PipelineEnv) (s : Contraagent.PipelineState)
+          (appending : Option Contraagent.TaskResult) (taken : Bool),
+          (cfg.deadlineFrom = Contraagent.DeadlineFrom.invocation →
+              (Contraagent.PipelineState.resume cfg env s appending taken).deadlineRecords = []) ∧
+            (cfg.deadlineFrom = Contraagent.DeadlineFrom.run →
+                (Contraagent.PipelineState.resume cfg env s appending taken).deadlineRecords =
+                  if taken = true then [] else Contraagent.Log.rows cfg.deadlineFormat s.deadlines.endLine) ∧
+              (cfg.deadlineFrom = Contraagent.DeadlineFrom.chain →
+                (Contraagent.PipelineState.resume cfg env s appending taken).deadlineRecords =
+                  Contraagent.Log.rows cfg.deadlineFormat s.deadlines.endLine)) ∧
+        ∀ (cfg : Contraagent.PipelineConfig) (env : Contraagent.PipelineEnv) (s : Contraagent.PipelineState)
+          (call : Contraagent.FlowCallPath) (found : Contraagent.FlowCall) (seconds : Contraagent.Duration)
+          (within : Option Contraagent.Time) (time : Contraagent.Time),
+          s.driver.callOf call = some found →
+            Contraagent.deadlineOf s.deadlineRecords call.id found.deadlines = some time →
+              Contraagent.PipelineState.deadline cfg env s call (some seconds) within =
+                Contraagent.PipelineState.drive cfg env s
+                  (s.driver.deadline call (Contraagent.PipelineState.capped within time) false).fst
 Contraagent.RunStep : Type
 Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
 @Contraagent.ObservedRun.reached : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg),
@@ -930,7 +893,7 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
 @Contraagent.ObservedRun.cancelReason : {cfg : Contraagent.PipelineConfig} →
   Contraagent.ObservedRun cfg → Contraagent.Key → Option String
 @Contraagent.ObservedRun.cancelled : {cfg : Contraagent.PipelineConfig} →
-  Contraagent.ObservedRun cfg → Contraagent.Key → String → Contraagent.CancelCause → Prop
+  Contraagent.ObservedRun cfg → Contraagent.Key → String → Prop
 @Contraagent.ObservedRun.cancelledAtStart : {cfg : Contraagent.PipelineConfig} →
   Contraagent.ObservedRun cfg → Contraagent.Key → String → Prop
 @Contraagent.ObservedRun.crashed : {cfg : Contraagent.PipelineConfig} → Contraagent.ObservedRun cfg → Prop
@@ -980,16 +943,18 @@ Contraagent.RunStep.runStart : List Contraagent.RunStep → Option Contraagent.T
       run.cancelledAtStart key reason →
         run.cancelReason key = some reason ∧
           ¬run.started key ∧ ∀ (r : Contraagent.FlowResult), run.gets key r → r.reason = some reason
-@Contraagent.ObservedRun.cancel_flow_kept : ∀ {cfg : Contraagent.PipelineConfig}
+@Contraagent.ObservedRun.cancel_kept : ∀ {cfg : Contraagent.PipelineConfig} {run later : Contraagent.ObservedRun cfg},
+  run.Later later →
+    ∀ {key : Contraagent.Key} {reason : String},
+      Contraagent.RunStep.cancel key reason true true ∈ run.steps →
+        ∃ held,
+          run.cancelled key held ∧ later.cancelled key held ∧ (later.done ≠ run.done → later.cancelledAtStart key held)
+@Contraagent.ObservedRun.cancel_lifted : ∀ {cfg : Contraagent.PipelineConfig}
   {run earlier : Contraagent.ObservedRun cfg},
   run.follows earlier →
     ∀ {key : Contraagent.Key} {reason : String},
-      earlier.cancelled key reason Contraagent.CancelCause.flow → run.cancelledAtStart key reason
-@Contraagent.ObservedRun.cancel_flow_held : ∀ {cfg : Contraagent.PipelineConfig}
-  {run later : Contraagent.ObservedRun cfg},
-  run.Later later →
-    ∀ {key : Contraagent.Key} {reason : String},
-      run.cancelled key reason Contraagent.CancelCause.flow → later.cancelled key reason Contraagent.CancelCause.flow
+      Contraagent.RunStep.cancel key reason true false ∈ earlier.current →
+        ∀ (held : String), ¬run.cancelledAtStart key held
 @Contraagent.ObservedRun.result_once : ∀ {cfg : Contraagent.PipelineConfig} {run later : Contraagent.ObservedRun cfg},
   run.Within later →
     later.Apart → ∀ {key : Contraagent.Key} {r r' : Contraagent.FlowResult}, run.gets key r → later.gets key r' → r' = r
@@ -1013,20 +978,21 @@ Contraagent.RunStep.runStart : List Contraagent.RunStep → Option Contraagent.T
     fromRecord = false ∧
       Contraagent.RunStep.checkpointRows key run.steps =
         Contraagent.RunStep.checkpointRows key pre ++ Contraagent.RunStep.checkpointRows key post
-@Contraagent.ObservedRun.run_deadline_step : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
-  {call : Contraagent.FlowCallId} {time : Contraagent.Time},
-  Contraagent.RunStep.deadline call none (some time) ∈ run.steps → cfg.runDeadline = some time
+@Contraagent.ObservedRun.box_deadline_step : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
+  {call : Contraagent.FlowCallId} {seconds : Option Contraagent.Duration} {within : Option Contraagent.Time}
+  {time : Contraagent.Time},
+  Contraagent.RunStep.deadline call seconds within (some time) ∈ run.steps →
+    (seconds = none → cfg.runDeadline = some time) ∧
+      (seconds.isSome = true → ∀ (bound : Contraagent.Time), within = some bound → time ≤ bound)
 @Contraagent.ObservedRun.deadline_counts_from : ∀ {cfg : Contraagent.PipelineConfig}
   (run : Contraagent.ObservedRun cfg),
   ∃ starts,
     run.starts = some starts ∧
       (∃ first,
           run.steps.head? = some (Contraagent.RunStep.start first) ∧
-            starts.countsFrom Contraagent.DeadlineFrom.chainStart = first.started) ∧
-        (∃ t,
-            Contraagent.RunStep.runStart run.steps = some t ∧
-              starts.countsFrom Contraagent.DeadlineFrom.firstStart = t) ∧
-          starts.countsFrom Contraagent.DeadlineFrom.start = starts.started
+            starts.countsFrom Contraagent.DeadlineFrom.chain = first.started) ∧
+        (∃ t, Contraagent.RunStep.runStart run.steps = some t ∧ starts.countsFrom Contraagent.DeadlineFrom.run = t) ∧
+          starts.countsFrom Contraagent.DeadlineFrom.invocation = starts.started
 @Contraagent.ObservedRun.started_logged : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {key : Contraagent.Key} {attempt : Nat},
   Contraagent.RunStep.started key attempt ∈ run.current →

@@ -192,8 +192,8 @@ and adds what a pipeline of them needs.
   model, a coding agent and a credential, and each launch on a route is a hop. A
   safeguard refusal moves only the refused task to its next hop. A preflight checks
   every route before the first launch.
-- A function that the flow calls can have its own deadline (`time_box`), and a
-  deferred task is not a failure. Tasks that share a resource can claim its name
+- A block of flow code can have its own deadline (`async with time_box(seconds)`), and
+  a deferred task is not a failure. Tasks that share a resource can claim its name
   (`claims`) so that they run one at a time. A claim name can also stand for a
   service, such as a local server, that the first task to claim it starts and the
   run's end stops. Each kind also has its own limit of tasks that run at once.

@@ -1400,9 +1400,9 @@ theorem Reachable.awaitsApart {cfg : PipelineConfig} {began : PipelineState} {id
     intro apart post
     exact (ih apart (reached.logApart apart)).cancelTask reached.components.queue reached.logsEnded env key reason
       (List.suffix_refl _) post.1 post.2
-  | @deadline _ _ s env call seconds reached ih =>
+  | @deadline _ _ s env call seconds inside reached ih =>
     intro apart post
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at post ⊢
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at post ⊢
     · exact ih apart (reached.logApart apart)
     · exact (ih apart (reached.logApart apart)).drive reached.components.queue reached.logsEnded _ _ _
         (List.suffix_refl _) post.1 post.2

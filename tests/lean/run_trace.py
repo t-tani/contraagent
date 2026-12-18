@@ -126,7 +126,7 @@ def _box(box: Any) -> dict[str, Any]:
         "graceS": us(box.grace_s),
         "slackS": us(box.slack_s),
         "finishingKinds": sorted(box.finishing_kinds),
-        "flowCall": box.flow_call,
+        "name": box.name,
     }
 
 
@@ -158,7 +158,7 @@ def task_json(task: Task) -> dict[str, Any]:
 def cause_json(cause: Any) -> dict[str, Any] | None:
     if cause is None:
         return None
-    return {"cause": cause.cause, "needS": cause.need_s, "leftS": cause.left_s, "flowCall": cause.flow_call}
+    return {"cause": cause.cause, "needS": cause.need_s, "leftS": cause.left_s, "timeBox": cause.time_box}
 
 
 def outcome_json(result: TaskResult) -> dict[str, Any]:
@@ -901,7 +901,7 @@ def _event(name: str, task: Task, fields: dict[str, Any]) -> list[Any] | None:
         return ["throttle", task.id, fields["slots"]]
     if name == "deferred":
         c = fields.get("cause")
-        return ["deferred", task.id, *((c.cause, c.need_s, c.left_s, c.flow_call) if c is not None else (None, None, None, None))]
+        return ["deferred", task.id, *((c.cause, c.need_s, c.left_s, c.time_box) if c is not None else (None, None, None, None))]
     if name == "end":
         return ["end", task.id, fields["attempt"], fields["stop"], fields["ok"]]
     return None
@@ -1186,9 +1186,10 @@ def install(rec: Recorder) -> None:
 
     def wiring_cancel(self: Any, key: str, reason: str, cause: str) -> bool:
         """The run's record of a cancel, part of the step it is made in: one whose append fails is the
-        outside's answer of that step (`cancelFails`), and so is the cause of a cancel that a result a
-        resume redoes led to (`redoneCancels`, `unawaitedCause`), which the driver finds from what the
-        description leaves out."""
+        outside's answer of that step (`cancelFails`), and so is the cause `redone` of a cancel, flow
+        code's or the driver's, whose flow call had received a result that a resume redoes
+        (`redoneCancels`, `cancelCause`), which the driver finds from what the description leaves
+        out."""
         touched("cancels")
         step = rec.local_step()
         if step is not None and cause == cancels_log.REDONE:
@@ -1838,7 +1839,7 @@ def install_driver(rec: Recorder) -> None:
                 return {"rows": None, "result": None, "outcome": source.key, "place": source._place}
             if isinstance(source, flow_module.Asks):
                 return {"rows": None, "result": None, "asks": source.key}
-            if isinstance(source, flow_module.Deadline):
+            if isinstance(source, flow_module.TimeBox):
                 return {"rows": None, "result": None, "deadline": source._call_id, "place": source._number}
             return {"rows": None, "result": self._waits_for(source).key}
 
@@ -1964,18 +1965,19 @@ def install_driver(rec: Recorder) -> None:
             yield
 
     def on_deadline(note: step_points.Note) -> Iterator[None]:
-        """A deadline of flow code (`deadline`). The seconds and the clock's reading in
-        microseconds, so that the description's time, their sum, is the code's; null when no
-        deadline is made, as when its row is not written. Seconds that are no finite number at
-        least 0 are refused before anything changes: no step. No seconds, the run's deadline, are
-        null: its time is the configuration's (`runDeadline`)."""
-        driver, seconds = note.facts["driver"], note.facts["seconds"]
+        """A time box flow code enters (`deadline`). The seconds, the deadline of the box the code
+        is in and the clock's reading in microseconds, so that the description's deadline, their
+        sum no later than that bound, is the code's; null when no box is made, as when its row is
+        not written. No seconds, the run's box, are null: its deadline is the configuration's
+        (`runDeadline`)."""
+        driver, seconds, within = note.facts["driver"], note.facts["seconds"], note.facts["within"]
         try:
             length = None if seconds is None else timedelta(seconds=seconds) // timedelta(microseconds=1)
         except (TypeError, ValueError, OverflowError):
             yield
             return
-        with rec.step("deadline", "driver", call=call_id(driver), seconds=length) as step:
+        bound = wall(within) if within is not None else None
+        with rec.step("deadline", "driver", call=call_id(driver), seconds=length, within=bound) as step:
             driver._read = None
             try:
                 yield
@@ -1987,7 +1989,7 @@ def install_driver(rec: Recorder) -> None:
                 if step is not None and getattr(driver, "_read", None) is not None:
                     step.env["now"] = wall(driver._read)
             if step is not None:
-                step.answer = wall(note.answer.time)
+                step.answer = wall(note.answer.deadline) if note.answer.deadline is not None else None
 
     def on_arrival(note: step_points.Note) -> Iterator[None]:
         """Flow code asks an `Arrivals` for its next item (`nextArrival`)."""
@@ -2009,7 +2011,8 @@ def install_driver(rec: Recorder) -> None:
                     step.answer = item_json(made._taken[-1])
 
     def on_cancel(note: step_points.Note) -> Iterator[None]:
-        """A cancel of flow code (`cancel`): it answers `recorded`, `late`, `stopping` or `failed`."""
+        """A cancel of flow code (`cancel`): it answers `kept` (it holds in every later invocation),
+        `recorded` (it holds in its invocation only), `late`, `stopping` or `failed`."""
         key, reason = note.facts["key"], note.facts["reason"]
         with rec.step("cancel", "driver", key=key, reason=reason) as step:
             try:
@@ -2021,7 +2024,8 @@ def install_driver(rec: Recorder) -> None:
             if step is not None:
                 wiring = rec.current.wiring if rec.current is not None else None
                 late = wiring is not None and wiring.late(key)
-                step.answer = "recorded" if note.answer else "late" if late else "stopping"
+                kept = bool(note.answer) and note.facts["driver"]._cancel_kept(key)
+                step.answer = ("kept" if kept else "recorded") if note.answer else "late" if late else "stopping"
 
     rec._points.update(give=on_give, deadline=on_deadline, arrival=on_arrival, cancel=on_cancel)
 
@@ -2066,6 +2070,7 @@ def end_invocation(trace: RunTrace) -> None:
             "maxLength": [[k, c[1]] for k, c in trace.caps.items()],
             "maxRunSpend": usd(spend.cap),
             "runDeadline": wall(run_deadline) if run_deadline is not None else None,
+            "deadlineFrom": trace.wiring.deadline_from if trace.wiring is not None else "invocation",
         }
     )
     trace.queue, trace.driver, trace.graph = None, None, None

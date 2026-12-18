@@ -20,7 +20,7 @@ standard library and pydantic.
 * `Rest`, `SkippedHop`, `RestEvent`: a credential that rests on its quota, a hop an
   attempt passed over because of it, and a line of `rests.jsonl`.
 * `DeferralCause`: why a task was deferred, as data.
-* `TimeBoxRecord`: a flow call's time box as `flow_calls.jsonl` records it.
+* `TimeBoxRecord`: a time box a flow call entered, as `flow_calls.jsonl` records it.
 * `ServiceEvent`: a service's start or stop, a line of `services.jsonl`.
 """
 
@@ -497,9 +497,10 @@ class DeferralCause(RecordModel):
     cause: str
     need_s: float | None = Field(default=None, description="`cannot_finish`: the work it needed, in seconds")
     left_s: float | None = Field(default=None, description="`cannot_finish`: the time left before the deadline, in seconds")
-    flow_call: str | None = Field(
+    time_box: str | None = Field(
         default=None,
-        description="`deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline",
+        description="`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` "
+        "(`TimeBox.name`); null for the run's",
     )
     rests: tuple[SkippedHop, ...] = Field(default=(), description="`rest`: each hop passed over and why its credential rests")
     dependency: str | None = Field(
@@ -515,12 +516,14 @@ class DeferralCause(RecordModel):
 
 
 class TimeBoxRecord(RecordModel):
-    """A flow call's own deadline (`time_box`, `TimeBox`), as `flow_calls.jsonl` records it."""
+    """A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as
+    `flow_calls.jsonl` records it."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
-    started_at: str = Field(description="when the flow call started, where its deadline counts from (UTC ISO 8601)")
-    deadline_s: float = Field(description="seconds from `started_at` to the deadline")
+    number: int = Field(ge=0, description="its number among the time boxes of its flow call, from 0")
+    deadline: str = Field(description="when it passes, fixed as the flow call entered it (UTC ISO 8601)")
+    deadline_s: float = Field(description="the seconds it was made with")
     grace_s: float = Field(description="seconds past the deadline its `finishing_kinds` still launch")
     slack_s: float = Field(description="seconds before the deadline from which its tasks are ordered for it")
     finishing_kinds: tuple[str, ...] = Field(default=(), description="the kinds that still launch past the deadline")

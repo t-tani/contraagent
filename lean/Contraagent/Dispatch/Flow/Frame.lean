@@ -161,7 +161,7 @@ theorem endCall_frame (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
           running := s.running - 1, readers := closeReadersOf s.readers call,
           arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
         ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, closeReadersOf_ids _ _, rfl⟩
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_frame _ _)
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
 

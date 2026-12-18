@@ -224,8 +224,8 @@ theorem Reachable.cancelled_unheld {cfg : PipelineConfig} {began : PipelineState
   | resume _ _ _ _ _ _ => intro _ _ mem; cases mem
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason reached _ ih => exact ih.cancelTask reached.components.queue env key reason
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact ih.drive reached.components.queue env _ _
   | clock env reached ih => exact ih.drive reached.components.queue env _ _

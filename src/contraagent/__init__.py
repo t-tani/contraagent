@@ -30,12 +30,10 @@ from contraagent._internal.contracts.validators import CommandValidator, Validat
 from contraagent._internal.dispatch.flow import (
     Arrivals,
     Ask,
-    Deadline,
     SentNotice,
     TaskDeferred,
     TaskFailed,
     arrivals,
-    deadline,
     time_box,
 )
 from contraagent._internal.dispatch.records import (
@@ -93,7 +91,6 @@ __all__ = [
     "ContraagentDeprecationWarning",
     "ContraagentError",
     "CredentialError",
-    "Deadline",
     "DeferralCause",
     "EarlierRunError",
     "EmitRefused",
@@ -141,7 +138,6 @@ __all__ = [
     "agent_task",
     "arrivals",
     "checkpoint",
-    "deadline",
     "emit",
     "emitted",
     "import_recording",

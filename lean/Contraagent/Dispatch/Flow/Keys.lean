@@ -386,7 +386,7 @@ theorem cancelUnwaited_cases (s : FlowDriverState) (key : Key) :
   split
   · exact Or.inl rfl
   · rename_i creator found
-    by_cases kept : ((s.callOf creator).map (·.state) != some FlowCallState.closed || s.isDone key) = true
+    by_cases kept : (!((s.callOf creator).any (·.state.letsGo)) || s.isDone key) = true
     · exact Or.inl (by simp only [kept, ↓reduceIte])
     · by_cases waited : s.waitedFor key = true
       · exact Or.inl (by simp only [kept, waited, Bool.false_eq_true, ↓reduceIte])
@@ -434,7 +434,7 @@ theorem KeysOnce.endCall {s : FlowDriverState} (h : KeysOnce s) (call : FlowCall
           running := s.running - 1, readers := closeReadersOf s.readers call,
           arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
         h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]; exact base.cancelEach _
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
 
@@ -948,7 +948,7 @@ theorem endCall_grows (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
       have base : Grows s { (s.setCall call fun c => { c with state := state }) with
           running := s.running - 1, readers := closeReadersOf s.readers call,
           arrivalsMade := closeArrivalsOf s.arrivalsMade call } := Grows.same rfl rfl rfl
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_grows _ _)
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
 

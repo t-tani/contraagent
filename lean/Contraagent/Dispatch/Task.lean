@@ -55,17 +55,17 @@ def named : List Stop :=
 
 end Stop
 
-/-- A deadline over the tasks of one flow call and of the flow calls it starts (`TimeBox`).
-From `deadlineAt` on, only `finishingKinds` still launch, for `graceS`; from
-`deadlineAt - slackS` on, the queue orders its tasks for the deadline. `flowCall` is the
-flow call it bounds, `none` for the queue's own deadline over the whole run. -/
+/-- A time box (`TimeBox`): a deadline over the tasks created in a block of flow code and in the flow
+calls it starts. From `deadlineAt` on, only `finishingKinds` still launch, for `graceS`; from
+`deadlineAt - slackS` on, the queue orders its tasks for the deadline. `name` names the box, `none`
+for the run's box, the queue's own deadline over the whole run. -/
 structure TimeBox where
   deadlineAt : Time
   deadlineS : Duration
   graceS : Duration
   slackS : Duration := 0
   finishingKinds : List Kind := []
-  flowCall : Option FlowCallId := none
+  name : Option String := none
   deriving DecidableEq, Repr
 
 /-- Why a task is not launched (`Deferral`). -/

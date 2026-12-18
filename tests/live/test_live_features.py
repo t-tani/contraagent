@@ -684,9 +684,9 @@ def test_a_time_box_cuts_its_own_work_and_the_flow_goes_on_after_it(ws, agent):
         return done
 
     async def flow():
-        box = time_box(work([f"t{i}" for i in range(6)]), deadline_s=12, grace_s=120, finishing_kinds=[f"wrap_{agent}"])
-        done = await box
-        await after("next")  # outside the box: its deadline does not hold here
+        async with time_box(12, grace_s=120, finishing_kinds=[f"wrap_{agent}"]):
+            done = await work([f"t{i}" for i in range(6)])
+        await after("next")  # after the block, outside the box: its deadline does not hold here
         return done
 
     report = pipeline(ws).run(flow, run_id=f"time-box-{agent}")
@@ -697,11 +697,11 @@ def test_a_time_box_cuts_its_own_work_and_the_flow_goes_on_after_it(ws, agent):
     assert report.value and len(report.value) < 6  # some writes ran, the rest were cut
     # Deferred by the box: at its deadline, or before it when the queue's estimate says the
     # task cannot finish in the time left (faster sessions learn the estimate in time).
-    assert deferred and all(d["cause"]["cause"] in ("deadline", "cannot_finish") and d["cause"]["flow_call"] == "0.1" for d in deferred)
+    assert deferred and all(d["cause"]["cause"] in ("deadline", "cannot_finish") and d["cause"]["time_box"] == "0#0" for d in deferred)
     assert by_key[f"wrap_{agent}-all"]["ok"] and by_key[f"after_{agent}-next"]["ok"]
     calls = [json.loads(line) for line in (report.run_dir / "flow_calls.jsonl").read_text().splitlines()]
-    [boxed] = [c for c in calls if "time_box" in c]
-    assert boxed["id"] == "0.1" and boxed["time_box"]["deadline_s"] == 12
+    [boxed] = [c for c in calls if c["event"] == "time_box"]
+    assert boxed["id"] == "0" and boxed["time_box"]["number"] == 0 and boxed["time_box"]["deadline_s"] == 12
 
 
 # --- the account a reading is of ---------------------------------------------------------

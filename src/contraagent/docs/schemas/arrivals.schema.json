@@ -3,10 +3,10 @@
   "$comment": "One line of `arrivals.jsonl` in a run directory of run format 2.",
   "$defs": {
     "DeadlineMarked": {
-      "description": "The mark of a deadline in the arrivals log: its number.",
+      "description": "The mark of a time box's deadline in the arrivals log: the box's number.",
       "properties": {
         "deadline": {
-          "description": "the number of the deadline among those its flow call made, from 0",
+          "description": "the number of the time box among the boxes of its flow call, from 0",
           "minimum": 0,
           "title": "Deadline",
           "type": "integer"
@@ -19,16 +19,16 @@
       "type": "object"
     },
     "DeadlineNamed": {
-      "description": "A deadline in the arrivals log, by the flow call that made it and its number there.",
+      "description": "A time box's deadline in the arrivals log, by the flow call of the box and its number there.",
       "properties": {
         "call": {
-          "description": "the id of the flow call that made the deadline (`contraagent.deadline`)",
+          "description": "the id of the flow call whose code entered the time box (`contraagent.time_box`), or took the run's box (`contraagent.time_box()`)",
           "minLength": 1,
           "title": "Call",
           "type": "string"
         },
         "number": {
-          "description": "the number of the deadline among those that flow call made, from 0",
+          "description": "the number of the time box among the boxes of that flow call, from 0",
           "minimum": 0,
           "title": "Number",
           "type": "integer"
@@ -71,7 +71,7 @@
       "type": "object"
     }
   },
-  "description": "One line of `runs/<run>/arrivals.jsonl`, the run's arrivals log (`runs.arrivals`): the\n`Arrivals` that the flow call `call` created as its `arrivals`-th gave the flow code an item\nat the place `place` of the items it gave, while it did not follow its record. A reader\napplies the lines of one `Arrivals` in order, each cutting the record to its place and then\nappending its item; the record is what a resume follows. A line holds at most one of\n`notice`, `ask` and `deadline`, with a `row` that is null, and a deadline's has the empty key.\nA reader passes over a line of another shape.",
+  "description": "One line of `runs/<run>/arrivals.jsonl`, the run's arrivals log (`runs.arrivals`): the\n`Arrivals` that the flow call `call` created as its `arrivals`-th gave the flow code an item\nat the place `place` of the items it gave, while it did not follow its record. A reader\napplies the lines of one `Arrivals` in order, each cutting the record to its place and then\nappending its item; the record is what a resume follows. A line holds at most one of\n`notice`, `ask` and `deadline` (a time box's deadline), with a `row` that is null, and a\ndeadline's has the empty key.\nA reader passes over a line of another shape.",
   "properties": {
     "call": {
       "description": "the id of the flow call that created the `Arrivals`",
@@ -92,7 +92,7 @@
       "type": "integer"
     },
     "key": {
-      "description": "the key of the task the item is of; empty for a deadline, which is of no task",
+      "description": "the key of the task the item is of; empty for a time box's deadline, which is of no task",
       "title": "Key",
       "type": "string"
     },
@@ -147,7 +147,7 @@
         }
       ],
       "default": null,
-      "description": "of a deadline (`contraagent.deadline`), the flow call that made it and its number; absent for any other item"
+      "description": "of a time box's deadline (`contraagent.time_box`), the box by its flow call and its number; absent for any other item"
     },
     "mark": {
       "anyOf": [
@@ -168,7 +168,7 @@
           "type": "null"
         }
       ],
-      "description": "what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of a task a resume skipped, of its last journal row), a string; of a row or a question, the life of the task it is in, a number; of an outcome, the ticket of its notice: its number in the task's notices log, as `{\"notice\": n}`, or the refusal it got as it was sent, as `{\"notice\": \"ended\"}`; of a deadline, its number, as `{\"deadline\": n}`; null when the run knew none. A resume takes the item from the record only when the task it skips gives that attempt, or that life, an outcome once the run gave it and its notice has that ticket, and a deadline once the run gave it or as the record names it",
+      "description": "what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of a task a resume skipped, of its last journal row), a string; of a row or a question, the life of the task it is in, a number; of an outcome, the ticket of its notice: its number in the task's notices log, as `{\"notice\": n}`, or the refusal it got as it was sent, as `{\"notice\": \"ended\"}`; of a time box's deadline, the box's number, as `{\"deadline\": n}`; null when the run knew none. A resume takes the item from the record only when the task it skips gives that attempt, or that life, an outcome once the run gave it and its notice has that ticket, and a deadline once the run gave it or as the record names it",
       "title": "Mark"
     },
     "at": {

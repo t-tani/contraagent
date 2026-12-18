@@ -38,10 +38,13 @@ Do these steps in this order for a pipeline that runs in production.
 5. Move the numbers of each `Pipeline(...)` and the run's keys of `[defaults]` into
    [the run table](#the-run-table), and import the operator's classes from
    `contraagent.config`.
-6. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
+6. Give no `cancel_unawaited=True` to a task call that a flow call returns to its caller
+   unawaited: the run now
+   [cancels such a task as the flow call returns](#cancelled-and-failed-tasks-in-flow-code).
+7. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
    of [the monitor's API](#the-monitor).
-7. [Render again](#plugins-render-them-again) each plugin with hooks.
-8. [Check the upgrade](#check-the-upgrade).
+8. [Render again](#plugins-render-them-again) each plugin with hooks.
+9. [Check the upgrade](#check-the-upgrade).
 
 ## Run format 2
 
@@ -161,13 +164,18 @@ asks flow code to restart it, and a Python task restarts it with
 a cancelled one included, as it does for one whose output does not pass its checks.
 Read `.output` only of a task that ended ok, or catch the error.
 
-The cancel of a task called with `.options(cancel_unawaited=True)` that no flow call waits
-for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. When flow
-code chose it (the cause `flow`), a resume does not run such a task again: it gives flow
-code the same cancel. On 0.14 a resume ran it. When a result that a resume redoes led
-to it (the cause `redone`), as when a time box deferred a task, or a task failed, and an
-`asyncio.TaskGroup` then closed the flow call that waited for the cancelled one, a resume
-runs the task again, as on 0.14. See [When a cancel holds](tasks.md#when-a-cancel-holds).
+The run now cancels a task called with `.options(cancel_unawaited=True)` also when the flow
+call that created it returns and no flow call waits for the task. On 0.14 only the close of
+that flow call cancelled it. So when a flow call returns a task's call unawaited, and its
+caller awaits it later, the caller gets the cancel: give such a call no
+`cancel_unawaited=True`. A flow call that raises still cancels nothing it created.
+
+The cancel is now recorded in `cancels.jsonl`, with the reason `unawaited`, and a resume
+does not run such a task again: it gives flow code the same cancel. On 0.14 a resume ran
+it. When the flow call that made the cancel had received a result that a resume redoes,
+as when a time box deferred a task, or a task failed, and an `asyncio.TaskGroup` then
+closed the flow call that waited for the cancelled one, a resume runs the task again, as
+on 0.14. See [What a resume runs again](tasks.md#what-a-resume-runs-again).
 
 A cancelled task is counted on its own. `RunReport.summary` holds the keys of the
 cancelled tasks (`cancelled`), and its `ok` never counts one, also when its attempt
@@ -186,6 +194,27 @@ is not ok. A top flow call that still waits for something other than a task, suc
 deadline of its own, as the grace window ends is closed with an error, a flow error too.
 `FlowDriver(past_grace=)` is gone: no deferral closes a flow call
 ([the run's deadline](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)).
+
+## Time boxes
+
+A time box is now a block of flow code that `async with` enters, not a flow call of its
+own. Its deadline is fixed as the block enters it, holds over the tasks created in the block
+and in the flow calls it starts, and is never later than the deadline of the box it is in;
+the run's deadline is the outermost box
+([time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)). Move the code the
+coroutine ran into the block, and the steps that must run however it went after it. A box
+is also a source of an `Arrivals`.
+
+| 0.14 | 0.15 |
+|---|---|
+| `result = await time_box(sub(...), deadline_s=600, grace_s=, finishing_kinds=, slack_s=)` | `async with contraagent.time_box(600, grace_s=, finishing_kinds=, slack_s=) as box: result = await sub(...)` |
+| `TimeBox(...)`, built by hand | `contraagent.time_box(seconds)`; `contraagent.time_box()` gives the box the code is in, at the top level the run's |
+| `TimeBox.flow_call` | `TimeBox.name`, `<flow call>#<number>`; `TimeBox.deadline`, the instant it passes |
+| `DeferralCause.flow_call`, the flow call whose time box deferred a task (`deferred.jsonl` `cause.flow_call`) | `DeferralCause.time_box`, the box's name (`cause.time_box`) |
+| `FlowCall.time_box`, the flow call's own box | `FlowCall.time_boxes`, the boxes its code entered |
+| `FlowDriver.time_boxes(call)` | none: a task takes the boxes of the block that created it (`Task.time_boxes`) |
+| `flow_calls.jsonl` `time_box` on the `start` row, counted from `started_at` | a row of event `time_box` for each box the flow call entered, with its `number` and `deadline` |
+| monitor `FlowCallNode.time_box` | `FlowCallNode.time_boxes` |
 
 ## One key, one task
 
@@ -333,14 +362,15 @@ These need nothing from a pipeline of 0.14.
   paths of its host that a kind may name. Its paths may name `{unit}`, `{key}` and `{kind}`,
   and its `hide` leaves paths of the host out of what `read` shows. Claude Code, Codex and omp run
   confined, and a kind sees its coding agent's add-ons on the worker with `add_ons = true`.
-- `deadline_from = "first_start"` in the run table counts the run's deadline from its first
-  start, which `run.json` keeps as `first_started_at`, so the deadline holds across
-  resumes. `deadline_from = "chain_start"` counts it from the first start of the run's
-  chain of runs (`chain_started_at`), which a run that resumes from another takes from
-  that run. Past the deadline the finishing kinds launch until a grace window after
-  the later of the deadline and the start of the invocation, and flow code reads the
-  run's deadline as an item of an `Arrivals` (`contraagent.deadline()`).
-  `contraagent run --deadline-s` and `--deadline-from` give the run's deadline too.
+- `deadline_from` in the run table fixes every deadline of a run, the run's and that of
+  each time box, on each invocation (`"invocation"`, the default and the behavior of
+  0.14), on the run's first invocation (`"run"`), so they hold across its resumes, or on
+  the first invocation of its chain of runs (`"chain"`), which a run that resumes from
+  another takes from that run. `run.json` keeps the starts they count from
+  (`first_started_at`, `chain_started_at`). Past the deadline the finishing kinds launch
+  until a grace window after the later of the deadline and the start of the invocation,
+  and flow code reads the run's box as an item of an `Arrivals` (`contraagent.time_box()`).
+  `contraagent run --deadline-s` and `--deadline-from` give them too.
 
 ## Check the upgrade
 

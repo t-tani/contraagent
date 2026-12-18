@@ -56,12 +56,12 @@ export const arrivedItemText = (row: number | null | undefined, ask?: number | n
       ? msg('result', { desc: 'An item of an arrival order: the result of a task' })
       : msg(str`emitted row ${row + 1}`);
 
-/** An item of an arrival order that is of no task: a deadline (`contraagent.deadline`) that arrived. */
+/** An item of an arrival order that is of no task: the deadline of a time box (`contraagent.time_box`), which arrived. */
 export const arrivedDeadlineText = (): string =>
-  msg('deadline', { desc: 'An item of an arrival order: a deadline flow code made (contraagent.deadline), which arrived' });
+  msg('deadline', { desc: 'An item of an arrival order: the deadline of a time box of flow code (contraagent.time_box), which arrived' });
 
-/** The tooltip of a deadline in an arrival order: the API that makes one. */
-export const arrivedDeadlineTip = (): string => 'contraagent.deadline';
+/** The tooltip of a deadline in an arrival order: the API of a time box. */
+export const arrivedDeadlineTip = (): string => 'contraagent.time_box';
 
 /** The divider before the first item a resume chose anew: the items from there came in the resumed run's own order. */
 export const chosenAnewText = (): string => resumedRunText();

@@ -707,8 +707,8 @@ theorem Reachable.ticketsSent {cfg : PipelineConfig} {began : PipelineState} {id
   | nextAsk env _ _ reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | closeAsks env _ reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | awaitOutcome env _ _ _ reached _ _ ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact (NotesStep.drive env reached.logsEnded _ _).2 ih
   | clock env reached ih => exact (NotesStep.drive env reached.logsEnded _ _).2 ih
@@ -1188,8 +1188,8 @@ theorem Reachable.unplaced {cfg : PipelineConfig} {began : PipelineState} {ids :
   | nextAsk env _ _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | closeAsks env _ _ ih => exact ih.drive ‹Reachable cfg _ _ _›.logsEnded cfg env _ _
   | awaitOutcome env _ _ _ reached _ _ ih => exact ih.drive reached.logsEnded cfg env _ _
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact ih.drive reached.logsEnded cfg env _ _
   | clock env reached ih => exact ih.drive reached.logsEnded cfg env _ _
@@ -1397,8 +1397,8 @@ theorem Reachable.inOrder {cfg : PipelineConfig} {began : PipelineState} {ids : 
   | nextAsk env _ _ _ ih => exact ih.drive cfg env _ _
   | closeAsks env _ _ ih => exact ih.drive cfg env _ _
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive cfg env _ _
-  | @deadline _ _ s env call seconds _ ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside _ ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact ih.drive cfg env _ _
   | clock env _ ih => exact ih.drive cfg env _ _

@@ -66,15 +66,21 @@
       "type": "object"
     },
     "TimeBoxRecord": {
-      "description": "A flow call's own deadline (`time_box`, `TimeBox`), as `flow_calls.jsonl` records it.",
+      "description": "A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as\n`flow_calls.jsonl` records it.",
       "properties": {
-        "started_at": {
-          "description": "when the flow call started, where its deadline counts from (UTC ISO 8601)",
-          "title": "Started At",
+        "number": {
+          "description": "its number among the time boxes of its flow call, from 0",
+          "minimum": 0,
+          "title": "Number",
+          "type": "integer"
+        },
+        "deadline": {
+          "description": "when it passes, fixed as the flow call entered it (UTC ISO 8601)",
+          "title": "Deadline",
           "type": "string"
         },
         "deadline_s": {
-          "description": "seconds from `started_at` to the deadline",
+          "description": "the seconds it was made with",
           "title": "Deadline S",
           "type": "number"
         },
@@ -99,7 +105,8 @@
         }
       },
       "required": [
-        "started_at",
+        "number",
+        "deadline",
         "deadline_s",
         "grace_s",
         "slack_s"
@@ -108,7 +115,7 @@
       "type": "object"
     }
   },
-  "description": "One line of `runs/<run>/flow_calls.jsonl`. `event` `start`: `parent`, `function`,\n`flow` (the flow path where the parent created it; empty for a top flow call) and, for a\nflow call started through `time_box`, `time_box`; `end`: `state` (`returned`, `raised`,\n`closed`) and `error` (`\"<type>: <message>\"` or null), for one that `raised`,\n`raised_at` and `raised_by` when known, and for a top flow call `unawaited` when it\ncreated a task nothing used. A row holds only its event's fields.",
+  "description": "One line of `runs/<run>/flow_calls.jsonl`. `event` `start`: `parent`, `function` and\n`flow` (the flow path where the parent created it; empty for a top flow call); `time_box`:\n`time_box`, a time box the flow call's code entered, as it entered it (`contraagent.time_box`),\nso a flow call's rows of this event are its boxes in order; `end`: `state` (`returned`, `raised`,\n`closed`) and `error` (`\"<type>: <message>\"` or null), for one that `raised`,\n`raised_at` and `raised_by` when known, and for a top flow call `unawaited` when it\ncreated a task nothing used. A row holds only its event's fields.",
   "properties": {
     "ts": {
       "title": "Ts",
@@ -121,6 +128,7 @@
     "event": {
       "enum": [
         "start",
+        "time_box",
         "end"
       ],
       "title": "Event",

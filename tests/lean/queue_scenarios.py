@@ -69,7 +69,15 @@ def _task(spec: dict[str, Any]) -> Task:
         priority=spec["priority"],
         fingerprint_at_start=spec["fingerprintAtStart"],
         time_boxes=tuple(
-            TimeBox(b["deadlineAt"], b["deadlineS"], b["graceS"], b["slackS"], frozenset(b["finishingKinds"]), b["flowCall"])
+            TimeBox._of(
+                deadline=None,
+                deadline_s=b["deadlineS"],
+                deadline_at=b["deadlineAt"],
+                grace_s=b["graceS"],
+                slack_s=b["slackS"],
+                finishing_kinds=frozenset(b["finishingKinds"]),
+                name=b["name"],
+            )
             for b in spec["timeBoxes"]
         ),
     )
@@ -152,7 +160,7 @@ def _play(sc: dict[str, Any], clock: Clock) -> list[list[Any]]:
             if cause is None:
                 events.append(["deferred", task.id, None, None, None, None])
             else:
-                events.append(["deferred", task.id, cause.cause, number(cause.need_s), number(cause.left_s), cause.flow_call])
+                events.append(["deferred", task.id, cause.cause, number(cause.need_s), number(cause.left_s), cause.time_box])
         elif event == "end":
             events.append(["end", task.id, fields["attempt"], fields["stop"], fields["ok"]])
             retry_at.pop(task.id, None)
@@ -269,7 +277,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                     "graceS": rng.choice([0, 5]),
                     "slackS": rng.choice([0, 2, 30]),
                     "finishingKinds": rng.choice([[], ["report"]]),
-                    "flowCall": "0.1",
+                    "name": "0.1#0",
                 }
             )
         specs.append(
@@ -409,7 +417,7 @@ def scenes() -> list[dict[str, Any]]:
     starvation guard holding a task back for one that only a waiting task keeps back leaves the
     queue waiting for answers."""
     asked = [_outcome("asked", question=0)]
-    box = {"deadlineAt": START_AT + 2, "deadlineS": 2, "graceS": 0, "slackS": 0, "finishingKinds": [], "flowCall": "0.1"}
+    box = {"deadlineAt": START_AT + 2, "deadlineS": 2, "graceS": 0, "slackS": 0, "finishingKinds": [], "name": "0.1#0"}
     return [
         _scene([{"claims": ["x"]}, {"claims": ["x"]}], {"t0": asked}),
         _scene([{}, {}], {"t0": asked}, conflicts=[["k0", "k1"]]),

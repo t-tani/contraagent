@@ -38,7 +38,7 @@ theorem runBox_finishing_open {countsFrom began : Time} {deadlineS graceS slackS
 theorem runBox_bound {countsFrom began : Time} {deadlineS graceS slackS : Duration} {kinds : List Kind}
     (task : Task) {now : Time} (past : max (countsFrom + deadlineS) began + graceS ≤ now) :
     closedBy now task [runBox countsFrom began deadlineS graceS slackS kinds]
-      = some { cause := { cause := "grace_window", flowCall := none } } := by
+      = some { cause := { cause := "grace_window", timeBox := none } } := by
   have over : now ≥ (runBox countsFrom began deadlineS graceS slackS kinds).deadlineAt
       + (runBox countsFrom began deadlineS graceS slackS kinds).graceS := by
     rw [runBox_graceEnd]; simp only [Time, Duration] at *; omega

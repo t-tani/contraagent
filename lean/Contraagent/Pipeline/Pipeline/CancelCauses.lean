@@ -3,26 +3,30 @@ import Contraagent.Pipeline.Pipeline.Unstarted
 /-!
 # What a resume makes of a cancel, by its cause
 
-A row of the cancels log names the cause of its cancel (`CancelCause`). Flow code's cancel of a task
-through what its task call returned (`Pending.cancel(reason)`) is of cause `flow`, and the driver's
-cancel of a `Task.cancelUnawaited` task no flow call waits for any more is of the cause the outside
-answers (`PipelineEnv.unawaitedCause`): `redone` when a result that a resume redoes led to it, as
-when a time box deferred a task, or a task failed, and an `asyncio.TaskGroup` closed the flow call
-that waited for the cancelled one; else `flow` (`cancelTask_cause`).
+A row of the cancels log names the cause of its cancel (`CancelCause`), which follows from one rule of a
+resume: a cancel that a flow call made after it had received a result that a resume redoes is `redone`,
+and every other is `flow`. The rule holds alike of flow code's cancel of a task through what its task
+call returned (`Pending.cancel(reason)`) and of the driver's cancel of a `Task.cancelUnawaited` task no
+flow call waits for any more: the cause of each is the outside's answer (`PipelineEnv.cancelCause`),
+for the description leaves out what reached a flow call, and the row records it (`cancelTask_cause`).
+A resume redoes a deferred, failed or partial result, the result of a task declared
+`on_resume="run_again"`, and a cancel of cause `redone`: as when a time box deferred a task, or a task
+failed and flow code then cancelled another, or an `asyncio.TaskGroup` closed the flow call that
+waited for the cancelled one.
 
 The fate of a cancel at the next invocation follows from its cause alone, whatever else the run did:
 
 - A cancel of cause `flow` holds in the next invocation with its reason (`flow_cancel_kept`), and so
   in every later one (`Reachable.cause_kept` within an invocation, `flow_cause_kept` at each resume): with
   `Reachable.cancelled_unstarted` and `Reachable.cancel_wins`, the task never starts again, and flow
-  code gets the same cancel. A task cancelled by `Pending.cancel` does not run again.
+  code gets the same cancel.
 - A cancel of cause `redone` holds in the next invocation no more (`redone_cancel_lifted`): the run
   records no cancel of the key as that invocation begins, so it does not give the task from its
   record as cancelled (`cancelReplays`), it does not cancel it on the queue as it is queued (`drive`),
   and flow code gets no cancel of it (`Reachable.uncancelled`): a resume runs the task again, unless
   its own rule skips it (`resumeSkip`), as when its attempt ended ok. A task cancelled because its time
-  box closed, or because a failed sibling closed its group, runs again on a resume, which runs the
-  deferred or failed task again too.
+  box closed, because a failed sibling closed its group, or by flow code after a deferral or a failure
+  reached it, runs again on a resume, which runs the deferred or failed task again too.
 
 The next invocation is a resume of the run, or the first invocation of a new run that resumes from
 it (`resume_from`, `taken`), which copies the cancels log whole and begins as the resume does: each
@@ -57,9 +61,16 @@ end Cancels
 
 namespace PipelineState
 
-/-- A cancel that records its row records it with the cause it was made of: `flow` for flow code's
-(`Pending.cancel`, the step `cancelTask` of `Reachable`), the outside's answer for the driver's of a
-task no flow call waits for (`cancelOne`). The row is the key's first in force. -/
+/-- Whether the cancel in force of the task of `key` is kept (`FlowDriver._cancel_kept`): its row is of cause
+`flow`, so it holds in every later invocation. `false` when the cancel holds in its invocation only, or
+when none is in force. -/
+def cancelKept (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Bool :=
+  Cancels.causeOf (s.cancelsOf cfg) key == some .flow
+
+/-- A cancel that records its row records it with the cause it was made of, the outside's answer for
+flow code's (`Pending.cancel`, the step `cancelTask` of `Reachable`) and for the driver's of a task no
+flow call waits for (`cancelOne`) alike (`PipelineEnv.cancelCause`). The row is the key's first in
+force. -/
 theorem cancelTask_cause {cfg : PipelineConfig} {s : PipelineState} (log : CancelsOk cfg s) (env : PipelineEnv)
     (key : Key) (reason : String) (cause : CancelCause) (none_ : s.cancelOf cfg key = none)
     (recorded : (s.cancelTask cfg env key reason cause).2 = .recorded) :
@@ -97,7 +108,7 @@ theorem Reachable.cause_kept {cfg : PipelineConfig} {began : PipelineState} {ids
   rw [← is]
   exact Cancels.causeOf_append_some recorded more
 
-/-- A cancel flow code chose holds in every later invocation. Of a key whose first row in force is of
+/-- A cancel of cause `flow` holds in every later invocation. Of a key whose first row in force is of
 cause `flow`, the cancel the run records as the next invocation begins is that one, with its reason. -/
 theorem flow_cancel_kept {cfg : PipelineConfig} (s : PipelineState) {key : Key}
     (flow : Cancels.causeOf (s.cancelsOf cfg) key = some .flow) (env : PipelineEnv) (appending : Option TaskResult)
@@ -106,7 +117,7 @@ theorem flow_cancel_kept {cfg : PipelineConfig} (s : PipelineState) {key : Key}
   rw [Cancels.inForce_length]
   exact Cancels.reasonOf_kept_flow flow
 
-/-- A cancel flow code chose stays of cause `flow` as the next invocation begins: so it holds in that
+/-- A cancel of cause `flow` stays of that cause as the next invocation begins: so it holds in that
 invocation (`Reachable.cause_kept`), and again at the resume after it. -/
 theorem flow_cause_kept {cfg : PipelineConfig} (s : PipelineState) {key : Key}
     (flow : Cancels.causeOf (s.cancelsOf cfg) key = some .flow) (env : PipelineEnv) (appending : Option TaskResult)
@@ -115,7 +126,8 @@ theorem flow_cause_kept {cfg : PipelineConfig} (s : PipelineState) {key : Key}
   rw [Cancels.inForce_length]
   exact Cancels.causeOf_kept_flow flow
 
-/-- A cancel that a result a resume redoes led to holds in its invocation only. In every state an
+/-- A cancel that a flow call made after it had received a result that a resume redoes holds in its
+invocation only. In every state an
 invocation reaches, of a key whose first row in force is of cause `redone`, the run records no cancel
 as the next invocation begins, and the resume does not give the task from its record as cancelled:
 the task runs again, unless the resume's own rule skips it. -/

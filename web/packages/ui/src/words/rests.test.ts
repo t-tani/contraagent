@@ -49,14 +49,24 @@ describe('deferredText', () => {
     expect(c({ cause: 'dependency_deferred', dependency: 'review-zeta' })).toBe('An earlier task was not run');
     expect(c({ cause: 'run_spend' })).toBe('Run cost limit reached');
   });
-  it('names the function whose own deadline (a time box) it was', () => {
+  it('names the function whose time box it was', () => {
     const fn = 'flows.topic_work';
-    expect(deferredText({ cause: 'deadline', flow_call: '0.1' }, '', fn)).toBe('Past the deadline of topic_work');
-    expect(deferredText({ cause: 'grace_window', flow_call: '0.1' }, '', fn)).toBe(
+    expect(deferredText({ cause: 'deadline', time_box: '0.1#0' }, '', fn)).toBe('Past the deadline of topic_work');
+    expect(deferredText({ cause: 'grace_window', time_box: '0.1#0' }, '', fn)).toBe(
       'Past the deadline of topic_work and its finishing time',
     );
-    expect(deferredText({ cause: 'cannot_finish', need_s: 60, left_s: 10, flow_call: '0.1' }, '', fn)).toBe(
+    expect(deferredText({ cause: 'cannot_finish', need_s: 60, left_s: 10, time_box: '0.1#0' }, '', fn)).toBe(
       'Cannot finish before the deadline of topic_work, needs 1m 00s, 10s left',
+    );
+  });
+  it('numbers the box when its flow call entered more than one', () => {
+    const fn = 'flows.topic_work';
+    expect(deferredText({ cause: 'deadline', time_box: '0.1#1' }, '', fn, 2)).toBe('Past deadline 2 of topic_work');
+    expect(deferredText({ cause: 'grace_window', time_box: '0.1#1' }, '', fn, 2)).toBe(
+      'Past deadline 2 of topic_work and its finishing time',
+    );
+    expect(deferredText({ cause: 'cannot_finish', need_s: 60, left_s: 10, time_box: '0.1#1' }, '', fn, 2)).toBe(
+      'Cannot finish before deadline 2 of topic_work, needs 1m 00s, 10s left',
     );
   });
   it('names a paused identity once, and counts the others', () => {

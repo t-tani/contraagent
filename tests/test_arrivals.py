@@ -493,20 +493,26 @@ def test_closing_from_another_flow_call_ends_a_read_that_waits_and_cancels_its_t
     assert driver.calls["0"].value == ([], "closed") and board.cancels == ["survey"]
 
 
-def test_an_arrivals_left_by_a_break_closes_as_its_flow_call_ends_and_cancels_nothing():
+@pytest.mark.parametrize("returns", [True, False])
+def test_an_arrivals_left_by_a_break_closes_as_its_flow_call_ends_whose_end_alone_may_cancel(returns):
+    """A break leaves the `Arrivals` open, and it closes as its flow call ends, which cancels nothing
+    by itself. The end of the flow call that created `b` cancels it when the flow call returned, for
+    nothing waits for it; one that raised cancels nothing."""
     driver = FlowDriver()
+    made: list = []
 
     async def flow():
         a, b = t("a", cancel_unawaited=True), t("b", cancel_unawaited=True)
         driver.add(a)
         driver.add(b)
-        made = arrivals(a, b)
-        async for _ in made:
+        made.append(arrived := arrivals(a, b))
+        async for _ in arrived:
             break
-        return made
+        if not returns:
+            raise RuntimeError("a bug of flow code")
 
     board = drive(driver, flow(), lambda b: finished(driver, b, "a"))
-    assert driver.calls["0"].value.state == "closed" and board.cancels == []
+    assert made[0].state == "closed" and board.cancels == (["b"] if returns else [])
 
 
 # --- what is refused ------------------------------------------------------------------------------

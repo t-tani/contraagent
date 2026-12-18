@@ -322,8 +322,8 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | awaitOutcome _ _ _ _ _ _ _ ih => rw [drive_graph]; exact ih
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => rw [cancelTask_graph]; exact ih
-  | @deadline _ _ s env call seconds _ ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside _ ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · rw [drive_graph]; exact ih
   | clock _ _ ih => rw [drive_graph]; exact ih
@@ -1414,9 +1414,9 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       (FlowDriverState.OutcomesOnly.frame only).toSameRows
   | readNotices key _ ih => intro apart; exact (ih apart).readNotices key
   | cancelTask env key reason _ _ ih => intro apart; exact (ih apart).cancelTask env key reason
-  | @deadline _ _ s env call seconds _ ih =>
+  | @deadline _ _ s env call seconds inside _ ih =>
     intro apart
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih apart
     · have only := (FlowDriverState.deadline_only s.driver call time fresh).1
       exact (ih apart).driveSame env (by rw [only]) (by rw [only]) (FlowDriverState.Grows.same (by rw [only]) (by rw [only]) (by rw [only]))

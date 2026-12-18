@@ -389,11 +389,12 @@ def _run_arguments(run: argparse.ArgumentParser) -> None:
     )
     run.add_argument(
         "--deadline-from",
-        choices=("start", "first_start", "chain_start"),
+        choices=("invocation", "run", "chain"),
         default=None,
-        help="where the run's deadline counts from: start, the start of this invocation; first_start, the run's first "
-        "start, kept across its resumes; chain_start, the first start of its chain of runs, which a run that resumes "
-        "from another takes from that run (default: [run] deadline_from, else start)",
+        help="how the deadlines are fixed, the run's and every time box's: invocation, on this invocation, counted from "
+        "its start; run, on the run's first invocation, kept across its resumes; chain, on the first invocation of its "
+        "chain of runs, which a run that resumes from another takes from that run (default: [run] deadline_from, else "
+        "invocation)",
     )
     run.add_argument(
         "--stub",

@@ -82,11 +82,11 @@ from contraagent._internal.pipeline.spec import agent_task, python_task
 
 #: What a read reads, as an allowing comment names it, with what flow code does in its place.
 WHAT = {
-    "clock": "a time it waits for is a deadline (contraagent.deadline) or a time box, and a time it records comes from a Python task",
+    "clock": "a time it waits for is the deadline of a time box (contraagent.time_box), and a time it records comes from a Python task",
     "file": "read the file in a Python task and await its output, or give it to a task as an InputFile",
     "environment": "read it in a Python task, or give it to the flow as an argument",
     "randomness": "choose in a Python task, or with random.Random(seed) of a seed the flow is given",
-    "sleep": "wait for a deadline (contraagent.deadline) or give the work a time box",
+    "sleep": "wait for a time box (contraagent.time_box) as a source of contraagent.arrivals, or give the work a time box",
     "thread": "run the work in a Python task, which runs on a thread of the run's pool",
 }
 

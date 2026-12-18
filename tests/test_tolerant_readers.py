@@ -74,7 +74,12 @@ EXTRA_ROWS = {
             "parent": "0",
             "function": "__main__.boxed",
             "flow": [{"function": "__main__.flow", "file": "/work/flow/make_v2.py", "line": 60, "loops": [{"line": 58, "pass": 1}]}],
-            "time_box": {"started_at": "2026-10-15T10:47:45+00:00", "deadline_s": 60.0, "grace_s": 0.0, "slack_s": 0.0},
+        },
+        {
+            "ts": "2026-10-15T10:47:45+00:00",
+            "id": "0.1",
+            "event": "time_box",
+            "time_box": {"number": 0, "deadline": "2026-10-15T10:48:45+00:00", "deadline_s": 60.0, "grace_s": 0.0, "slack_s": 0.0},
         },
         {"ts": "2026-10-15T10:47:45+00:00", "id": "0.1", "event": "end", "state": "returned", "error": None},
     ],
@@ -94,7 +99,7 @@ EXTRA_ROWS = {
             "ts": "2026-10-15T10:47:45+00:00",
             "key": "review-epsilon",
             "reason": "deadline",
-            "cause": {"cause": "deadline", "flow_call": "0.1"},
+            "cause": {"cause": "deadline", "time_box": "0.1#0"},
         },
     ],
     layout.RESTS: [

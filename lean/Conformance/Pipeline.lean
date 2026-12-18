@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import Contraagent.Pipeline.Pipeline
 import Contraagent.Pipeline.Pipeline.Reachable
+import Contraagent.Pipeline.Pipeline.CancelCauses
 import Conformance.Queue
 import Conformance.Flow
 import Conformance.Notices
@@ -438,12 +439,12 @@ structure BoxSpec where
   graceS : Int
   slackS : Int
   finishingKinds : List String
-  flowCall : Option String
+  name : Option String
   deriving FromJson
 
 def BoxSpec.box (b : BoxSpec) : TimeBox :=
   { deadlineAt := b.deadlineAt, deadlineS := b.deadlineS, graceS := b.graceS, slackS := b.slackS,
-    finishingKinds := b.finishingKinds, flowCall := b.flowCall }
+    finishingKinds := b.finishingKinds, name := b.name }
 
 /-- The queue's configuration (`QueueConfig`). -/
 structure QueueSpec where
@@ -457,7 +458,8 @@ structure QueueSpec where
 
 /-- What an invocation of the run is built with (`PipelineConfig`): by key, the keys whose kind
 emits rows or asks questions, the caps of their emitted rows, of their questions and of the
-notices flow code sends them; the run spend cap; the run's deadline by the clock of deadlines. -/
+notices flow code sends them; the run spend cap; the run's deadline by the clock of deadlines, and how
+the deadlines are fixed (`deadlineFrom`, a value of `DEADLINE_FROM`, `invocation` when missing). -/
 structure ConfigSpec where
   queue : QueueSpec
   emits : List String
@@ -467,6 +469,7 @@ structure ConfigSpec where
   maxRunSpend : Option Int
   maxAsks : Option (List (String × Option Nat)) := none
   runDeadline : Option Int := none
+  deadlineFrom : Option String := none
   deriving FromJson
 
 def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
@@ -487,6 +490,7 @@ def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   maxLength key := (c.maxLength.lookup key).join
   maxRunSpend := c.maxRunSpend
   runDeadline := c.runDeadline
+  deadlineFrom := (DeadlineFrom.all.find? (·.name == c.deadlineFrom.getD "invocation")).getD .invocation
   maxAsks key := ((c.maxAsks.getD []).lookup key).join
 
 structure OriginSpec where
@@ -529,11 +533,11 @@ structure CauseSpec where
   cause : String
   needS : Option Int
   leftS : Option Int
-  flowCall : Option String
+  timeBox : Option String
   deriving FromJson
 
 def CauseSpec.cause' (c : CauseSpec) : DeferralCause :=
-  { cause := c.cause, needS := c.needS, leftS := c.leftS, flowCall := c.flowCall }
+  { cause := c.cause, needS := c.needS, leftS := c.leftS, timeBox := c.timeBox }
 
 /-- How a running task ended (`Outcome`), as its runner returned it. -/
 structure OutcomeSpec where
@@ -655,7 +659,7 @@ def EnvSpec.env (e : EnvSpec) (written : Nat) : PipelineEnv where
   placeFails key := e.placeFails.contains key
   cancelFails key := (e.cancelFails.getD []).contains key
   deadlineFails := e.deadlineFails.getD false
-  unawaitedCause key := if (e.redoneCancels.getD []).contains key then .redone else .flow
+  cancelCause key := if (e.redoneCancels.getD []).contains key then .redone else .flow
 
 /-- What a task call names of its kind (`Declaration`). -/
 structure DeclSpec where
@@ -871,8 +875,9 @@ questions (`iterateAsks` with `call` and `key`, `nextAsk` and `closeAsks` with `
 `Asks`, and `call` for a read), a cancel of flow code (`cancel`, with `key` and `reason`, `unawaited`
 when it is missing; it answers `recorded`, `late` or `failed`, and its row is not written when
 `env.cancelFails` names the key; `stopping` once the run stops), the stop of the run (`stop`), a
-deadline flow code makes (`deadline`, with `call` and `seconds`, null for the run's deadline, the clock reading `env.now`; it answers
-the deadline's time, or null when it made none, as when `env.deadlineFails`), a reading of the clock
+time box flow code enters (`deadline`, with `call`, `seconds`, null for the run's box, and `within`, the
+deadline of the box the code is in, the clock reading `env.now`; it answers the box's deadline, or null
+when it made none, as when `env.deadlineFails`), a reading of the clock
 (`clock`, at `env.now`), the give of the deadlines the records name (`dueRecorded`), or `resume` (with
 `config`, the configuration of the new invocation, and `appending`). -/
 structure StepSpec where
@@ -913,6 +918,7 @@ structure StepSpec where
   handle : Option Nat := none
   reason : Option String := none
   seconds : Option Int := none
+  within : Option Int := none
   params : Option String := none
   deriving FromJson
 
@@ -1126,7 +1132,7 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
         (if inGraph note.key then [] else ["a notice to a task the graph does not hold"])
   | "readNotices" => { state := s.readNotices cfg step.key }
   | "deadline" =>
-    let state := s.deadline cfg env (call.getD []) step.seconds
+    let state := s.deadline cfg env (call.getD []) step.seconds step.within
     { state := state,
       answer := if state.driver.deadlines.length > s.driver.deadlines.length then
         toJson ((state.driver.deadlines.getLast?).map (·.time)) else Json.null }
@@ -1180,10 +1186,11 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
   | "stop" => { state := s.stop }
   | "attach" => { state := s.attach cfg env }
   | "cancel" =>
-    let (state, reply) := s.cancelTask cfg env step.key (step.reason.getD unawaitedReason)
+    let (state, reply) := s.cancelTask cfg env step.key (step.reason.getD unawaitedReason) (env.cancelCause step.key)
     { state := state,
       answer := toJson (match reply with
-        | .recorded => "recorded" | .late => "late" | .stopping => "stopping" | .failed => "failed"),
+        | .recorded => if state.cancelKept cfg step.key then "kept" else "recorded"
+        | .late => "late" | .stopping => "stopping" | .failed => "failed"),
       premises := if inGraph step.key then [] else ["a cancel of a task the graph does not hold"] }
   | op => { state := s, premises := [s!"no step {op}"] }
 

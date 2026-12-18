@@ -101,15 +101,15 @@ through the monitor's API, which is public.
 | `resumed_from.jsonl` | of a run that resumes from another (`resume_from`), the rows of that run's journal as it read them, which a resume of this run and a run that resumes from it read before `journal.jsonl` | yes: `journal.schema.json` |
 | `launches.jsonl` | one row per launch of a coding agent | yes: `launches.schema.json` |
 | `plan.jsonl` | every task the flow created | yes: `plan.schema.json` |
-| `flow_calls.jsonl` | each flow call's start and end | yes: `flow_calls.schema.json` |
+| `flow_calls.jsonl` | each flow call's start, the time boxes its code entered, and its end | yes: `flow_calls.schema.json` |
 | `deferred.jsonl` | each deferred task and its cause | yes: `deferred.schema.json` |
 | `rests.jsonl` | each start and end of a credential's quota rest | yes: `rests.schema.json` |
 | `services.jsonl` | each start and stop of a service | yes: `services.schema.json` |
 | `spend.jsonl` | what each launch round reserved of the run spend cap before it launched, and what it cost, over every invocation of the run and every run it resumes from | yes: `spend.schema.json` |
 | `arrivals.jsonl` | the order in which each `Arrivals` of the flow code gave its items, which a resume follows | yes: `arrivals.schema.json` |
 | `workers.jsonl` | each worker's hello, once per connection: its host and its [canary](workers.md#check-a-worker) | yes: `workers.schema.json` |
-| `cancels.jsonl` | each task the run cancelled, with the reason and the cause: every later invocation keeps a cancel of flow code's cancelled, and runs a task again whose cancel a result that a resume redoes led to | yes: `cancels.schema.json` |
-| `deadlines.jsonl` | the time of each deadline flow code made, which a deadline made again on a resume takes | yes: `deadlines.schema.json` |
+| `cancels.jsonl` | each task the run cancelled, with the reason and the cause: every later invocation keeps a cancel of cause `flow`, and runs again a task whose cancel is of cause `redone`, one that a flow call made after it received a result that a resume redoes | yes: `cancels.schema.json` |
+| `deadlines.jsonl` | the deadline of each time box flow code entered, which a box entered again on a resume takes when `deadline_from` is `"run"` or `"chain"` | yes: `deadlines.schema.json` |
 | `cursor.json` | a resume cursor (`CursorStore`), when a pipeline keeps one | yes: `cursor.schema.json` |
 | `emitted/<key>.jsonl` | the rows a task emitted while it ran and the questions it asked, by life | yes: `emitted.schema.json` |
 | `checkpoints/<key>.jsonl` | the values of a Python task's checkpoints (`contraagent.checkpoint`), each with its name and the task's fingerprint | yes: `checkpoints.schema.json` |
@@ -157,8 +157,8 @@ last run.
 | the notices (`notices/`) | copied, the cut last line of each log ended and its current life closed |
 | the arrivals (`arrivals.jsonl`) | copied, the cut last line ended |
 | the cancels (`cancels.jsonl`) | copied, the cut last line ended |
-| the deadlines (`deadlines.jsonl`) | copied, the cut last line ended |
-| the first start of the chain of runs (`run.json` `chain_started_at`) | copied: a deadline counted from it (`deadline_from = "chain_start"`) holds across the chain; the new run's own first start (`first_started_at`) is its own |
+| the deadlines of the time boxes (`deadlines.jsonl`) | copied, the cut last line ended, when `deadline_from = "chain"`; else not copied, and the new run fixes its own |
+| the first start of the chain of runs (`run.json` `chain_started_at`) | copied: a deadline counted from it (`deadline_from = "chain"`) holds across the chain; the new run's own first start (`first_started_at`) is its own |
 | the outputs (`out/`), `pipeline/`, `definitions/` | copied |
 | `contracts/<key>.json`, `calls/<key>.json` | copied for each task the new run skips, as flow code is given its result |
 | the spend (`spend.jsonl`) | copied, the cut last line ended, and each reservation that the earlier run's end left with no charge charged at its amount, as a resume charges it: the new run's run spend cap counts what every run of the chain spent, under the new run's own `max_run_spend_usd` |
@@ -306,9 +306,6 @@ Contraagent.PipelineState.Promises.cancel_recorded_first
 Contraagent.PipelineState.Promises.cancel_wins
 Contraagent.PipelineState.Promises.cancel_stopped
 Contraagent.PipelineState.Promises.cancel_final
-Contraagent.PipelineState.Promises.cancel_cause
-Contraagent.PipelineState.Promises.cancel_flow_kept
-Contraagent.PipelineState.Promises.cancel_redone_lifted
 Contraagent.PipelineState.Promises.stopped_no_cancel
 Contraagent.PipelineState.Promises.arrivals_recorded
 Contraagent.PipelineState.Promises.resume_takes_record
@@ -335,7 +332,6 @@ Contraagent.PipelineState.Promises.confined_apart_worker
 Contraagent.PipelineState.Promises.unconfined_refused
 Contraagent.PipelineState.Promises.answer_one_question
 Contraagent.PipelineState.Promises.no_wait_left
-Contraagent.PipelineState.Promises.run_deadline_item
 Contraagent.PipelineState.Promises.finishing_launch_after_deadline
 Contraagent.PipelineState.Promises.deadline_counts_from
 Contraagent.RunStep
@@ -370,12 +366,12 @@ Contraagent.ObservedRun.one_live_attempt
 Contraagent.ObservedRun.cancel_wins
 Contraagent.ObservedRun.cancel_stopped
 Contraagent.ObservedRun.cancel_final
-Contraagent.ObservedRun.cancel_flow_kept
-Contraagent.ObservedRun.cancel_flow_held
+Contraagent.ObservedRun.cancel_kept
+Contraagent.ObservedRun.cancel_lifted
 Contraagent.ObservedRun.result_once
 Contraagent.ObservedRun.checkpoint_from_record
 Contraagent.ObservedRun.checkpoint_raised
-Contraagent.ObservedRun.run_deadline_step
+Contraagent.ObservedRun.box_deadline_step
 Contraagent.ObservedRun.deadline_counts_from
 Contraagent.ObservedRun.started_logged
 Contraagent.ObservedRun.called_before_started

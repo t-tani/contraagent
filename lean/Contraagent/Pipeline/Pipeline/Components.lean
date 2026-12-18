@@ -1389,8 +1389,8 @@ theorem Reachable.components {cfg : PipelineConfig} {began : PipelineState} {ids
   | nextArrival env call id _ ih => exact ih.drive env (ih.driver.nextArrival _ call id) _
   | closeArrivals env id _ ih => exact ih.drive env (ih.driver.closeArrivals id) _
   | started env key _ _ ih => exact ih.drive env (ih.driver.started key) _
-  | @deadline _ _ s env call seconds _ ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside _ ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact ih.drive env (ih.driver.deadline call time fresh) _
   | clock env _ ih => exact ih.drive env (ih.driver.tick env.now) _

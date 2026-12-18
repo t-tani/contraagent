@@ -2,7 +2,7 @@
 // fail, never start, or fail and then recover; and for a problem, which task
 // caused it. Folded from the journal (finished attempts) and the plan (every
 // queued task and what it waits for). Pure.
-import type { CancelCause, DeferralCause, JournalRow, Plan, PlanNode, TaskState } from './types.js';
+import type { CancelCause, DeferralCause, FlowCallNode, JournalRow, Plan, PlanNode, TaskState } from './types.js';
 
 /**
  * - `done`: its last attempt completed, first time.
@@ -43,18 +43,34 @@ export interface TaskOutcome {
   deferred: string;
   /** The same as data, for words of a reader's language; null when it was not deferred, or the run recorded no cause. */
   deferredCause: DeferralCause | null;
-  /** For a task deferred by a flow call's own deadline (`time_box`): that flow call's function (`module.qualname`); '' otherwise. */
+  /** For a task deferred by a time box of flow code (`cause.time_box`): the function (`module.qualname`) of the flow call that entered the box; '' otherwise. */
   deferredIn: string;
+  /** For a task deferred by a time box of flow code: the box's number among the boxes its flow call entered, from 1, when that flow call entered more than one; 0 otherwise. */
+  deferredBox: number;
   /** For a task the run cancelled: why, as the run recorded it (`PlanNode.cancelled`); '' when it was not. */
   cancelled: string;
   /** The cause of that cancel (`PlanNode.cancelled_cause`); null when it was not cancelled. */
   cancelledCause: CancelCause | null;
 }
 
-/** The function of the flow call whose own deadline (`time_box`) deferred a task (`cause.flow_call`); '' for the run's deadline or another cause. */
+/** The flow call id and the number of a time box by its name (`<flow call>#<number>`, `cause.time_box`); null for none or another shape. */
+export function boxOf(name: string | null | undefined): { call: string; number: number } | null {
+  const at = name ? name.lastIndexOf('#') : -1;
+  const number = at > 0 ? Number(name!.slice(at + 1)) : Number.NaN;
+  return Number.isInteger(number) && number >= 0 ? { call: name!.slice(0, at), number } : null;
+}
+
+/** The function of the flow call whose time box deferred a task (`cause.time_box`); '' for the run's deadline or another cause. */
 export function deferredIn(plan: Pick<Plan, 'flow_calls'> | null | undefined, cause: DeferralCause | null | undefined): string {
-  const id = cause?.flow_call;
-  return id ? (plan?.flow_calls?.find((c) => c.id === id)?.function ?? '') : '';
+  const box = boxOf(cause?.time_box);
+  return box ? (plan?.flow_calls?.find((c) => c.id === box.call)?.function ?? '') : '';
+}
+
+/** The number, from 1, of the time box that deferred a task among the boxes its flow call entered, when that flow call entered more than one; 0 otherwise. */
+export function deferredBox(plan: Pick<Plan, 'flow_calls'> | null | undefined, cause: DeferralCause | null | undefined): number {
+  const box = boxOf(cause?.time_box);
+  const boxes = box ? (plan?.flow_calls?.find((c) => c.id === box.call)?.time_boxes ?? []) : [];
+  return box && boxes.length > 1 ? box.number + 1 : 0;
 }
 
 const isOk = (r: JournalRow) => r.ok;
@@ -128,12 +144,16 @@ export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<st
   }
   const nodes = new Map(plan.nodes.map((n) => [n.key, n]));
   const keys = [...new Set([...plan.nodes.map((n) => n.key), ...rows.keys()])];
-  const fnOf = new Map<string, string>();
+  const callOf = new Map<string, FlowCallNode>();
   // The first flow call of an id, as `find` in `deferredIn` takes it.
-  for (const c of plan.flow_calls ?? []) if (!fnOf.has(c.id)) fnOf.set(c.id, c.function);
+  for (const c of plan.flow_calls ?? []) if (!callOf.has(c.id)) callOf.set(c.id, c);
   const deferredBy = (cause: DeferralCause | null | undefined): string => {
-    const id = cause?.flow_call;
-    return id ? (fnOf.get(id) ?? '') : '';
+    const box = boxOf(cause?.time_box);
+    return box ? (callOf.get(box.call)?.function ?? '') : '';
+  };
+  const boxNumber = (cause: DeferralCause | null | undefined): number => {
+    const box = boxOf(cause?.time_box);
+    return box && (callOf.get(box.call)?.time_boxes ?? []).length > 1 ? box.number + 1 : 0;
   };
   const out = new Map<string, TaskOutcome>();
   for (const key of keys) {
@@ -152,6 +172,7 @@ export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<st
       deferred: node?.deferred ?? '',
       deferredCause: node?.deferred_cause ?? null,
       deferredIn: deferredBy(node?.deferred_cause),
+      deferredBox: boxNumber(node?.deferred_cause),
       cancelled: node?.cancelled ?? '',
       cancelledCause: node?.cancelled_cause ?? null,
     });

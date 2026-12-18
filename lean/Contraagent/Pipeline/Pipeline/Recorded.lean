@@ -108,8 +108,8 @@ theorem Reachable.pinned {cfg : PipelineConfig} {began : PipelineState} {ids : L
   | @closeAsked _ _ s env ready now lost _ ih => exact (closeAsked_step cfg s env ready now lost).woken.pinned ih
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => exact pinned_cancelTask env ih key reason
-  | @deadline _ _ s env call seconds _ ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside _ ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact pinned_drive env ih _ _
   | resume _ _ _ _ _ _ => exact QueueState.pinned_empty
@@ -371,8 +371,8 @@ theorem Reachable.begunOk {cfg : PipelineConfig} {began : PipelineState} {ids : 
       fun _ mem => by rw [step.woken.log]; exact mem
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason reached _ ih => exact ((kept reached ih).cancelTask env key reason).1
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact ((kept reached ih).drive env _ _).1
   | resume _ _ _ _ _ _ => intro key noted; simp [PipelineState.resume] at noted
@@ -707,9 +707,9 @@ theorem Reachable.journalLives {cfg : PipelineConfig} {began : PipelineState} {i
     intro _ here start
     exact (ih reached here start).cancelTask env key reason fun e mem =>
       reached.entry_fits here e (List.mem_append_left _ mem)
-  | @deadline _ _ s env call seconds reached ih =>
+  | @deadline _ _ s env call seconds inside reached ih =>
     intro whole here start
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at whole ⊢
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at whole ⊢
     · exact ih reached here start
     · exact (ih reached here start).drive (reached.fitting here) env _ _ (whole.logOk here).keyed
   | resume _ _ _ _ _ _ => intro _ _ start; exact start

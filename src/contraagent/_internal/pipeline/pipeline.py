@@ -328,11 +328,12 @@ class _Wiring:
 
     * A cancel (`cancel`, `Pipeline.lean`'s `cancelTask`), flow code's (`Pending.cancel`) or the
       driver's of a `cancel_unawaited` task no flow call waits for any more (`runs.cancels.UNAWAITED`),
-      of a cause (`runs.cancels.CAUSES`): late, and nothing, once the driver was given the task's
-      result; else the run appends its row to the cancels log (`runs.cancels`), on disk, before
-      the driver tells the queue, and none for a key whose cancel is in force: one the log
-      records of this invocation, or of cause `flow` of an earlier one (`cancel_of`). A cancel that
-      a result a resume redoes led to (`redone`) holds in its invocation only. An append that fails leaves the
+      of the cause the driver gives it by the rule of a resume (`runs.cancels.CAUSES`): late, and
+      nothing, once the driver was given the task's result; else the run appends its row to the
+      cancels log (`runs.cancels`), on disk, before the driver tells the queue, and none for a key
+      whose cancel is in force: one the log records of this invocation, or of cause `flow` of an
+      earlier one (`cancel_of`). A cancel of cause `redone`, which a flow call made after it had
+      received a result that a resume redoes, holds in its invocation only. An append that fails leaves the
       log as it was and raises: nothing is cancelled. From the stop of the run (`stop`: a
       signal's teardown, or the end of the queue's run, before the driver ends its flow calls) to
       the end of the invocation, it records no cancel, so what the teardown stops is no cancel,
@@ -360,14 +361,18 @@ class _Wiring:
         records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
         deadlines: Mapping[tuple[str, int], datetime] | None = None,
         run_deadline: datetime | None = None,
+        deadline_from: str = "invocation",
     ) -> None:
         self._run, self._graph, self._config = run, graph, config
         # The run's deadline in this invocation, by the wall clock; None when it has none.
         self._run_deadline = run_deadline
-        # On a resume, the record of each `Arrivals` and the time of each deadline of an earlier
-        # invocation, by the id of its flow call and its number there, read once.
+        #: How the deadlines are fixed (`[run] deadline_from`): on each invocation, no time box
+        #: keeps the deadline an earlier invocation recorded.
+        self.deadline_from = deadline_from
+        # On a resume, the record of each `Arrivals` and the deadline of each time box of an
+        # earlier invocation, by the id of its flow call and its number there, read once.
         self._records: Mapping[tuple[str, int], Sequence[RecordedArrival]] = records or {}
-        self._deadline_times: Mapping[tuple[str, int], datetime] = deadlines or {}
+        self._deadline_times: Mapping[tuple[str, int], datetime] = deadlines if deadlines and deadline_from != "invocation" else {}
         # The reason of each cancel in force, by key: of cause `flow` as the invocation began, and
         # every one of this invocation; the keys of the first; whether the run stops.
         self._cancels: dict[str, str] = dict(cancelled)
@@ -755,8 +760,9 @@ class _Wiring:
         return self._records.get((call, number), ())
 
     def deadline_time(self, call: str, number: int) -> datetime | None:
-        """The time of the `number`-th deadline of the flow call `call` that an earlier invocation
-        recorded, read as the invocation began; None when none."""
+        """The deadline of the `number`-th time box of the flow call `call` that an earlier
+        invocation recorded, read as the invocation began; None when none, and always when
+        `deadline_from` fixes the deadlines on each invocation."""
         return self._deadline_times.get((call, number))
 
     def now(self) -> datetime:
@@ -769,10 +775,10 @@ class _Wiring:
         return self._run_deadline
 
     def deadline(self, call: str, number: int, time: datetime) -> None:
-        """Record the time of the `number`-th deadline of the flow call `call`, which no earlier
-        invocation made (`FlowRun.deadline`, `Pipeline.lean`'s `deadline`): its row is
-        appended to the deadlines log, on disk, before the deadline exists. `OSError` when it cannot
-        be written: the log is as it was, and flow code gets the error and no deadline."""
+        """Record the deadline of the `number`-th time box of the flow call `call`, which no
+        earlier invocation kept (`FlowRun.deadline`, `Pipeline.lean`'s `deadline`): its row is
+        appended to the deadlines log, on disk, before the box exists. `OSError` when it cannot
+        be written: the log is as it was, and flow code gets the error and no box."""
         arrivals.append_deadline(arrivals.deadlines_path_of(self._run.dir), DeadlineRow(call, number, time))
 
     def notify(self, task: Task, text: str, id: notices.NoticeId) -> int:
@@ -1437,7 +1443,8 @@ class Pipeline:
             raise
         with run:
             if earlier is not None:
-                earlier.copy_into(run.dir)  # what a resume finds in its own run directory
+                # what a resume finds in its own run directory
+                earlier.copy_into(run.dir, deadlines=self._run["deadline_from"] == "chain")
                 run.journal.recount()  # the copied journal's rows come before the run's own
                 run._unfinished = earlier.unfinished  # their copied markers stay as a resume's would
                 run._open_spend()  # the copied spend log: what the runs it resumes from spent
@@ -1499,9 +1506,15 @@ class Pipeline:
                     graph.check_passes(graph.flow_call_created(call), f"flow call {call.id} ({call.function})", call.id)
                 elif event == "start":  # on record: it did something the run shows
                     parent = call.parent.id if call.parent is not None else None
-                    box: dict[str, Any] = {"time_box": call.time_box, "started_at": call.started_at}
                     try:
-                        run.record_flow_call("start", call.id, parent=parent, function=call.function, flow=graph.flow_path(call), **box)
+                        run.record_flow_call(
+                            "start", call.id, parent=parent, function=call.function, flow=graph.flow_path(call), started_at=call.started_at
+                        )
+                    except Exception as exc:  # the monitor's record only: the flow goes on
+                        run._record_failed(layout.FLOW_CALLS, exc, f"flow call {call.id}")
+                elif event == "time_box":  # its code entered a time box: the last of its boxes
+                    try:
+                        run.record_flow_call("time_box", call.id, time_box=call.time_boxes[-1])
                     except Exception as exc:  # the monitor's record only: the flow goes on
                         run._record_failed(layout.FLOW_CALLS, exc, f"flow call {call.id}")
                 else:
@@ -1544,12 +1557,13 @@ class Pipeline:
             # run's copied into it.
             last = earlier.last_rows if earlier is not None else run.journal.last_rows() if resume else {}
             counts = emitted_counts(run.dir)
-            # The record of each `Arrivals` and the time of each deadline of an earlier invocation
-            # (the earlier run's, copied into this one).
+            # The record of each `Arrivals` and the deadline of each time box of an earlier
+            # invocation (the earlier run's, copied into this one), which a box takes again unless
+            # `deadline_from` fixes the deadlines on each invocation.
             resumes = resume or earlier is not None
             # The start the run's deadline counts from (`deadline_from`), and the deadline then, by
-            # the wall clock: the queue's and the one flow code reads (`contraagent.deadline()`).
-            starts = {"start": run._started, "first_start": run._first_started, "chain_start": run._chain_started}
+            # the wall clock: the queue's and the run's box flow code takes (`contraagent.time_box()`).
+            starts = {"invocation": run._started, "run": run._first_started, "chain": run._chain_started}
             counts_from = starts[self._run["deadline_from"]]
             deadline_s = self._run["deadline_s"]
             wiring = _Wiring(
@@ -1561,8 +1575,9 @@ class Pipeline:
                 asks_after(run.dir),
                 run._cancel_reasons(),
                 records=run._arrival_records() if resumes else None,
-                deadlines=run._deadline_times() if resumes else None,
+                deadlines=run._deadline_times() if resumes and self._run["deadline_from"] != "invocation" else None,
                 run_deadline=datetime.fromtimestamp(counts_from + deadline_s, tz=UTC) if deadline_s else None,
+                deadline_from=self._run["deadline_from"],
             )
             driver = FlowDriver(
                 waits_for=graph.waits_for,

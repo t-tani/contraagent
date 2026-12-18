@@ -574,8 +574,8 @@ theorem Reachable.outcomeWaits {cfg : PipelineConfig} {began : PipelineState} {i
     exact (Moves.driveQuiet env ih.within reached.logsEnded (FlowDriverState.AsksOnly.unawaited (FlowDriverState.closeAsks_only _ _)) _).waits ih
   | awaitOutcome env call i note reached held holds ih =>
     exact (Moves.drive env ih.within reached.logsEnded _ _ fun h => h.awaitOutcome env call held holds).waits ih
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact (Moves.driveQuiet env ih.within reached.logsEnded
         (FlowDriverState.DeadlineOnly.unawaited (FlowDriverState.deadline_only _ _ _ _)) _).waits ih
@@ -986,9 +986,9 @@ theorem Reachable.endsDecided {cfg : PipelineConfig} {began : PipelineState} {id
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | awaitOutcome env call i note reached _ _ ih =>
     intro apart; exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
-  | @deadline _ _ s env call seconds reached ih =>
+  | @deadline _ _ s env call seconds inside reached ih =>
     intro apart
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih apart
     · exact (ih apart).drive env reached.outcomeWaits.within reached.logsEnded reached.ticketsSent _ _
   | clock env reached ih =>

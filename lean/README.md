@@ -20,7 +20,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Runs/Emitted.lean` | `runs/emitted.py` | the rows a task emits while it runs: which life of the task's notices log each life of the log is, the life each row names and its number in that life, when an emit is refused, how a life ends, the fingerprint a life began with, a life that begins as a carry of the one before it and the life each carried row came from, what a new session of the task is told of them, and what a resume reads of a life; the questions its coding agent asks through the tool `ask`, numbered in each life apart from the rows and placed among them, when one is refused or waits for the answer to one the life holds, what a new session is told of them, and what a resume reads of them |
 | `Contraagent/Runs/Checkpoints.lean` | `runs/checkpoints.py` | the checkpoints of a Python task (`contraagent.checkpoint`): the value found of a name for the task's fingerprint, when `fn` is called and when it is not, what is recorded when it returns, when it raises and when the row cannot be appended, the value recorded first when another thread of the task recorded the name while `fn` ran, and whether the value came from the record |
 | `Contraagent/Runs/Arrivals.lean` | `runs/arrivals.py` | the rows of a run's arrivals log, each an item an `Arrivals` gave at its place, and the record a reader reads of them for the `Arrivals` of a flow call and a number; the rows of the deadlines, each the time of a flow call's deadline, and the time a reader reads of them |
-| `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason and its cause, flow code's choice or a result that a resume redoes, the rows in force in an invocation, those of flow code's cancels of the invocations before it and every row it appended, one row of a key in force at most, and the reason a reader reads of a key |
+| `Contraagent/Runs/Cancels.lean` | `runs/cancels.py` | the rows of a run's cancels log, a cancel of a task with its reason and its cause, `redone` when its flow call had received a result that a resume redoes and `flow` else, the rows in force in an invocation, those of cause `flow` of the invocations before it and every row it appended, one row of a key in force at most, and the reason a reader reads of a key |
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
@@ -398,8 +398,10 @@ hypothesis (`Reachable.closeStuck_arrivals`, below). Closing an `Arrivals` cance
 task source whose result it did not give, that has a creator and that nothing waits for any more,
 and nothing else, each once and each a task given to the queue; an outcome or a deadline source
 cancels nothing (`Reachable.closeArrivals_cancels`). The end of a flow call cancels nothing by
-closing its readers and its `Arrivals` (`endCall_cancels`). A flow call's id and a number name one
-`Arrivals` (`ArrivalsAgree.distinct`), for two flow calls of one id have one path
+closing its readers and its `Arrivals` (`endCall_cancels`). `Contraagent/Dispatch/Flow/LetsGo.lean`
+proves that a flow call that returns lets go of the `cancelUnawaited` tasks it created or waited for
+as one that is closed does: its end makes the same cancels (`endCall_returned`). A flow call's id and
+a number name one `Arrivals` (`ArrivalsAgree.distinct`), for two flow calls of one id have one path
 (`FlowCallPath.id_inj` in `Flow/Calls.lean`).
 
 `Contraagent/Dispatch/Flow/Deadlines.lean` proves how the deadlines arrive: the clock is an input
@@ -628,11 +630,11 @@ the causes the stops were given, with their services' names, are the recorded st
 same order (`Reachable.told_recorded`).
 
 `Contraagent/Execution/Run/Starts.lean` proves where the run's deadline counts from, as
-`deadline_from` chooses, over the starts each run start writes (`RunStarts.opened`): from the chain
-start, every run of a chain of runs counts from the first start of the chain's first run
-(`Chained.chainStart`); from the first start, each run counts from its own, through every resume of
-it, whatever run it resumes from (`Own.firstStart`); from the start, each invocation counts from its
-own (`countsFrom_start`).
+`deadline_from` chooses, over the starts each run start writes (`RunStarts.opened`): fixed on the
+chain's first invocation (`chain`), every run of a chain of runs counts from the first start of the
+chain's first run (`Chained.chain`); fixed on the run's (`run`), each run counts from its own, through
+every resume of it, whatever run it resumes from (`Own.run`); fixed on each invocation
+(`invocation`), each invocation counts from its own (`countsFrom_invocation`).
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
 exactly when its key's last row is ok and not `partial`, holds the fingerprint the task
@@ -1246,16 +1248,17 @@ the resume stops with an error before it starts any task or gives flow code anyt
 invocation a resume began, began after they were written (`Reachable.began_cut_written`).
 
 `Contraagent/Pipeline/Pipeline/CancelCauses.lean` proves what a resume makes of a cancel, by the cause its
-row names. Flow code's cancel (`Pending.cancel`) records the cause `flow`, and the driver's cancel of a
-task no flow call waits for any more the cause the outside answers (`cancelTask_cause`): the description
-of the driver leaves out what reached a flow call, which decides whether a result that a resume redoes,
-a deferral or a failure among them, led to the cancel.
+row names. Flow code's cancel (`Pending.cancel`) and the driver's cancel of a task no flow call waits for
+any more record the cause the outside answers (`cancelTask_cause`): the description of the driver leaves
+out what reached a flow call, which decides the cause by the rule of a resume. A cancel that a flow call
+made after it had received a result that a resume redoes, a deferral or a failure among them, is
+`redone`, and any other is `flow`.
 Of a key whose first row in force is of cause `flow`, the next invocation records the same cancel with
 the same reason (`flow_cancel_kept`), and an invocation keeps the cause of a cancel in force as it began
 (`Reachable.cause_kept`). Of a key whose first row in force is of cause `redone`, the next invocation
 records no cancel, and does not give the task from its record as cancelled (`redone_cancel_lifted`):
 the resume runs the task again, unless its own rule skips it. `Runs/Cancels/Once.lean` proves the
-reader's part: the rows in force as an invocation begins are flow code's (`inForce_length`), and of the
+reader's part: the rows in force as an invocation begins are those of cause `flow` (`inForce_length`), and of the
 first row in force of a key, one of cause `flow` stays in force and one of cause `redone` does not
 (`reasonOf_kept_flow`, `reasonOf_kept_redone`).
 
@@ -1654,13 +1657,15 @@ gave the flow code the outcome of each notice whose outcome it knows, in the ste
 it, its read of the notices log, which tells the driver (`Reachable.outcomes_given`,
 `FlowDriver._decided`): the outcome arrives as the run knows it, in the order of every item given,
 and its row reaches the arrivals log before the flow code reads it, as every row does
-(`Reachable.arrivalsKept`). So does a question, given as the poll finds it, and a deadline, given by
-the clock step or by the record (`Contraagent/Pipeline/Pipeline/Deadlines.lean`): as flow code makes a
-deadline whose time no row read as the invocation began holds, the run appends its row, every byte of
-it, to the deadlines log (`deadlines.jsonl`), in the step that makes it (`Reachable.deadline_written`;
-the log's last line is ended in every state, `ArrivalsKept.deadlinesEnded`), and makes none when the append fails
-(`deadline_fails`); a deadline made again in a resume takes the recorded time and writes nothing
-(`deadline_recorded`, `resume_deadlines`). The clock step at a reading gives only the deadlines whose
+(`Reachable.arrivalsKept`). So does a question, given as the poll finds it, and a time box's deadline,
+given by the clock step or by the record (`Contraagent/Pipeline/Pipeline/Deadlines.lean`): as flow code
+enters a box whose deadline no row read as the invocation began holds, the run appends its row, every
+byte of it, to the deadlines log (`deadlines.jsonl`), in the step that enters it
+(`Reachable.deadline_written`; the log's last line is ended in every state,
+`ArrivalsKept.deadlinesEnded`), and makes none when the append fails (`deadline_fails`); a box entered
+again in a resume takes the recorded deadline and writes nothing (`deadline_recorded`), and a resume
+reads the rows only when `deadline_from` is `run` or `chain` (`resume_deadlines`). Every box's
+deadline is no later than the deadline of the box it is in (`capped`). The clock step at a reading gives only the deadlines whose
 time passed (`clock_gives`) and wakes the `Arrivals` that wait for them (`clock_wakes`), and the give
 from the records reads no clock and gives only what a record names (`dueRecorded_gives`). In every
 state a run reaches, each deadline given in the invocation was given once, by a reading of the clock
@@ -1787,14 +1792,13 @@ runs, each of which resumes from the one before or is a resume of it. Another La
 these promises (`import Contraagent`), as
 [Compatibility](../src/contraagent/docs/compatibility.md#the-lean-specification) says.
 
-- The run's deadline reaches flow code as an item of an `Arrivals` (`run_deadline_item`): flow
-  code's call for it makes a deadline of its flow call at the run's deadline of the invocation,
-  whose time the run writes nowhere, given once, at or past its time or at its recorded place; in a
-  run with no deadline the call makes none. The run's deadline keeps no task of a finishing kind
-  from launching until a grace window after the later of the deadline and the start of the
-  invocation, and lets no task launch from then on (`finishing_launch_after_deadline`). It counts
-  from the start of each invocation, the run's own first start, or the first start of its chain of
-  runs, as `deadline_from` chooses (`deadline_counts_from`).
+- The run's deadline keeps no task of a finishing kind from launching until a grace window after the
+  later of the deadline and the start of the invocation, and lets no task launch from then on
+  (`finishing_launch_after_deadline`). It counts from the start of each invocation, the run's own
+  first start, or the first start of its chain of runs, as `deadline_from` chooses; a resume reads
+  the deadlines the time boxes of flow code got before only when `deadline_from` is `run` or `chain`,
+  and a box entered again takes the one it got, no later than the box it is in
+  (`deadline_counts_from`).
 - A run that resumes from another takes over its records, each as a resume of it reads it: the rows
   its journal reads, with each key's last row, its place and the keys whose attempts the end cut,
   whose markers it keeps; the notices logs, the emitted rows logs, the spend log, so that the run
@@ -1828,16 +1832,10 @@ these promises (`import Contraagent`), as
   reason (`cancel_wins`).
 - Flow code gets a task's result, the cancel included, only once the queue ended the task and, under
   `RunnerStops`, no process of it runs (`cancel_stopped`).
-- A cancel's row names the cause it was made of: `flow` for flow code's `Pending.cancel`, the
-  outside's answer for the cancel of a task no flow call waits for any more (`cancel_cause`).
 - A cancel in force as an invocation began keeps its reason, its task never starts, and flow code
-  gets the cancel (`cancel_final`).
-- A cancel of flow code's is in force, with its reason and its cause, as the next invocation begins,
-  a resume's or the first of a run that resumes from the run, and so in every later invocation of the
-  chain (`cancel_flow_kept`).
-- A cancel that a result a resume redoes led to is in force no more as the next invocation begins, a
-  resume's or the first of a run that resumes from the run, and the task is not given from its record
-  as cancelled (`cancel_redone_lifted`).
+  gets the cancel (`cancel_final`). Which cancels are in force as the next invocation begins, by the
+  rule of a resume, the promises of an observed run say (`ObservedRun.cancel_kept`,
+  `ObservedRun.cancel_lifted`, below).
 - While the run stops, the cancels log stays as the stop found it: the teardown records no cancel
   (`stopped_no_cancel`).
 - An `Arrivals` gives its items, of every kind, in the order the arrivals log records, and while it
@@ -1991,10 +1989,14 @@ These promises are stated in those words, each from the promise of `Promises.lea
   flow code gets a result only once no task of the key runs and no process of it is alive on the run's
   own host (`cancel_stopped`).
 - A cancel in force as an invocation began stays, with its reason, and no attempt of its key starts in
-  that invocation: no `started` step of the key comes in it (`cancel_final`); a cancel of flow code's
-  is in force as the next invocation begins (`cancel_flow_kept`), and holds at every later point
-  (`cancel_flow_held`).
-- The deadline flow code makes with no seconds passes at the run's deadline (`run_deadline_step`).
+  that invocation: no `started` step of the key comes in it (`cancel_final`).
+- A `cancel` step that holds and is kept (`RunStep.cancel key reason true true`) holds at every later
+  point, and every later invocation begins with it in force (`cancel_kept`). One that holds and is not
+  kept, as a cancel that its flow call made after it had received a result that a resume redoes, is in
+  force no more as the next invocation begins (`cancel_lifted`).
+- A time box flow code enters has a deadline no later than the deadline of the box it is in, so a
+  nested box takes the earliest deadline, and the run's box, as flow code takes it at the top level,
+  has the run's deadline (`box_deadline_step`).
 - The `start` and each `resume` step name the run's starts. The run's deadline counts from the chain
   start the first `start` names, from the first start of the current run that its `start`, or the
   `resume` of a run that resumes from another, names, or from the current invocation's own start, as

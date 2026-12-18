@@ -7,9 +7,13 @@ flow code is given and gets, the tasks that run, the cancels the run holds, an e
 flow's, a resume, and a later point of the same run (`ObservedRun.Later`). The promises of a
 finished result, of one live attempt of a key and of cancels are stated in these words too
 (`ObservedRun.result_final`, `ObservedRun.one_live_attempt`, `ObservedRun.cancel_wins`,
-`ObservedRun.cancel_stopped`, `ObservedRun.cancel_final`, `ObservedRun.cancel_flow_kept`), with
-four more: within one invocation, once flow code got a result of a key it gets no other
-(`ObservedRun.result_once`), a cancel of flow code's holds at every later point (`ObservedRun.cancel_flow_held`),
-the deadline flow code makes with no seconds is the run's (`ObservedRun.run_deadline_step`), and
+`ObservedRun.cancel_stopped`, `ObservedRun.cancel_final`), with more: within one invocation, once
+flow code got a result of a key it gets no other (`ObservedRun.result_once`), a `cancel` run step
+that holds and is kept holds at every later point and in every later invocation
+(`ObservedRun.cancel_kept`), one that is not kept, as one that its flow call made after it had
+received a result that a resume redoes, is in force no more as the next invocation begins
+(`ObservedRun.cancel_lifted`),
+a time box's deadline is no later than that of the box it is in, and the run's box has the run's
+deadline (`ObservedRun.box_deadline_step`), and
 every start of an attempt comes after the task call of its task (`ObservedRun.called_before_started`).
 `contraagent docs compatibility` lists the new names.

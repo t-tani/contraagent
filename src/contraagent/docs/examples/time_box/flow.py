@@ -1,18 +1,19 @@
 """A deadline over one part of a flow: the agent work has its time, the steps after it always run.
 
 `cycle` writes each topic, then publishes what it wrote. Writing is the part that
-can run long, so it runs in a time box: `topic_work` has `deadline_s` from its
-start. A `write` it creates past the deadline is not launched: the flow receives
-`TaskDeferred` and leaves the rest for the next cycle. `summarize` is a finishing
-kind: it still launches past the deadline, for `grace_s`. `publish`, created after
-the time box, is outside it, so the box's deadline never stops it.
+can run long, so it runs in a time box of `seconds`, counted from when the block
+enters it. A `write` created in the box past its deadline is not launched: the flow
+receives `TaskDeferred` and leaves the rest for the next cycle. `summarize` is a
+finishing kind: it still launches past the deadline, for `grace_s`. `publish`,
+created after the block, is outside the box, so its deadline never stops it.
 """
 
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from contraagent import TaskDeferred, agent_task, python_task, time_box
+import contraagent
+from contraagent import TaskDeferred, agent_task, python_task
 
 
 class Note(BaseModel):
@@ -62,7 +63,8 @@ async def topic_work(topics: list[str]):
     return notes
 
 
-async def cycle(topics: list[str], deadline_s: float = 45 * 60):
-    notes = await time_box(topic_work(topics), deadline_s=deadline_s, grace_s=15 * 60, finishing_kinds=["summarize"])
+async def cycle(topics: list[str], seconds: float = 45 * 60):
+    async with contraagent.time_box(seconds, grace_s=15 * 60, finishing_kinds=["summarize"]):
+        notes = await topic_work(topics)
     await publish(count=len(notes))
     return [n.topic for n in notes]

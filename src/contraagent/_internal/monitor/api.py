@@ -407,27 +407,27 @@ class JournalPage(Closed):
 #: `failed`: ran and failed. `partial`: its last result was `partial` (ok, its output a
 #: placeholder a resume makes again). `blocked`: did not start (refused for a missing or
 #: off-contract input, or waiting behind a failed or blocked task). `cancelled`: the run
-#: cancelled it for flow code's choice (`cancels.jsonl`, cause `flow`: flow code's
-#: `Pending.cancel`, or called with `.options(cancel_unawaited=True)` and waited for by no flow call
-#: any longer), whatever its last attempt ended with, or its last result was `cancelled`, as a
-#: cancel that a result a resume redoes led to ends it (cause `redone`). `asked`: in a live run, queued
+#: cancelled it, flow code's `Pending.cancel`, or called with `.options(cancel_unawaited=True)` and
+#: waited for by no flow call any longer, and the cancel holds in every later invocation
+#: (`cancels.jsonl`, cause `flow`), whatever its last attempt ended with; or its last result was
+#: `cancelled`, as a cancel that a resume runs again ends it (cause `redone`). `asked`: in a live run, queued
 #: and waiting for the answer to a question it asked (its run stopped `asked`): a question of
 #: its current life, asked after its last journal row, to which its notices log holds no answer.
 TaskState = Literal["pending", "running", "asked", "done", "partial", "failed", "skipped", "blocked", "cancelled"]
 
 
 class ArrivalDeadline(Closed):
-    """A deadline an `Arrivals` gave the flow code: the flow call that made it and its number there."""
+    """A time box's deadline an `Arrivals` gave the flow code: the box by its flow call and its number there."""
 
-    call: str = Field(description="the id of the flow call that made the deadline (`contraagent.deadline`)")
-    number: int = Field(description="the number of the deadline among those that flow call made, from 0")
+    call: str = Field(description="the id of the flow call whose code entered the time box (`contraagent.time_box`), or took the run's box")
+    number: int = Field(description="the number of the time box among the boxes of that flow call, from 0")
 
 
 class ArrivalOrderItem(Closed):
     """An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, a question
-    it asked, the outcome of a notice flow code sent the task, the task's result, or a deadline."""
+    it asked, the outcome of a notice flow code sent the task, the task's result, or a time box's deadline."""
 
-    key: str = Field(description="the key of the task the item is of; empty for a deadline, which is of no task")
+    key: str = Field(description="the key of the task the item is of; empty for a time box's deadline, which is of no task")
     row: int | None = Field(
         None, description="the number of the row the task emitted, from 0; null for the task's result and any other item"
     )
@@ -439,12 +439,14 @@ class ArrivalOrderItem(Closed):
     ask: int | None = Field(
         None, description="of a question the task asked, its number among the questions of its life, from 0; null for any other item"
     )
-    deadline: ArrivalDeadline | None = Field(None, description="of a deadline (`contraagent.deadline`), which one; null for any other item")
+    deadline: ArrivalDeadline | None = Field(
+        None, description="of a time box's deadline (`contraagent.time_box`), which box; null for any other item"
+    )
     mark: str | int | None = Field(
         None,
         description="what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the "
         "life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices "
-        "log, or the refusal it got as it was sent; of a deadline, its number; null when the run knew none",
+        "log, or the refusal it got as it was sent; of a time box's deadline, the box's number; null when the run knew none",
     )
 
 
@@ -483,7 +485,11 @@ class FlowCallNode(Closed):
         description="for one that raised: the key of the failed task the exception is, the same in every flow call "
         "it passes through; null for an exception of flow code's own",
     )
-    time_box: TimeBoxRecord | None = Field(None, description="its own deadline, for a flow call started through `time_box`; else null")
+    time_boxes: list[TimeBoxRecord] = Field(
+        default_factory=list,
+        description="the time boxes its code entered (`async with contraagent.time_box(seconds)`), in that order, each "
+        "with its number and the deadline it fixed; empty for none",
+    )
     unawaited: list[str] = Field(
         default_factory=list,
         description="for a top flow call that ended: the keys of the tasks created in it or in the flow calls it started "
@@ -522,9 +528,9 @@ class PlanNode(PlanRow):
     )
     cancelled_cause: CancelCause | None = Field(
         None,
-        description="the cause of that cancel (`cancels.jsonl`): `flow`, flow code chose it, and it holds in every later "
-        "invocation; `redone`, a result that a resume redoes led to it (a deferral, a failure), it held in its invocation only, "
-        "and a resume runs the task again; null when it was not cancelled",
+        description="the cause of that cancel (`cancels.jsonl`), what a resume does with it: `flow`, it holds in every later "
+        "invocation; `redone`, its flow call had received a result that a resume redoes (a deferral, a failure) before it, so "
+        "it held in its invocation only, and a resume runs the task again; null when it was not cancelled",
     )
     rerun: str = Field(
         "",

@@ -1,6 +1,7 @@
 // The top of `ca-task-view`: the task's name, how it ended and a line of facts;
 // then the rest about it (who ran it, what it spent, a chip per finished attempt).
 import {
+  deferredBox,
   deferredIn,
   isLaunched,
   runReadings,
@@ -116,7 +117,8 @@ function verdict(c: TaskContext): Verdict {
       return { head: msg('Waiting for an answer'), why: awaitedQuestion(c), tone: 'attention' };
     case 'waiting': {
       const node = c.plan?.nodes.find((n) => n.key === c.detail.key);
-      const why = node?.deferred ? deferredText(node.deferred_cause, node.deferred, deferredIn(c.plan, node.deferred_cause)) : '';
+      const cause = node?.deferred_cause;
+      const why = node?.deferred ? deferredText(cause, node.deferred, deferredIn(c.plan, cause), deferredBox(c.plan, cause)) : '';
       return why ? { head: msg('Not run'), why, tone: 'attention' } : { head: msg('Waiting'), why: '', tone: 'muted' };
     }
     case 'skipped':

@@ -223,19 +223,20 @@ monitor's, which no resume reads, and is left out. A chain of runs, each of whic
 one before, is so a chain of invocations (`Invocations`), and every theorem of an invocation holds
 in each run of the chain.
 
-Flow code makes a deadline in a flow call (`deadline`, `contraagent.deadline`): its time is that
-the rows of the deadlines read as the invocation began hold for the flow call and its number
-(`deadlineRecords`, `deadlineOf`), else the clock's reading and the seconds, and then the run appends
-its row before the deadline exists (`withDriver`), or makes none when the append fails
-(`PipelineEnv.deadlineFails`). The run's own deadline (`contraagent.deadline()`, no seconds) is a
-deadline of the flow call too, whose time is the run's deadline of the invocation (`runDeadline`),
-and of which the run writes no row. The run reads the clock at any time the outside answers
+Flow code enters a time box in a flow call (`deadline`, `async with contraagent.time_box(seconds)`):
+its deadline is the time the rows of the deadlines read as the invocation began hold for the flow
+call and the box's number (`deadlineRecords`, `deadlineOf`), which a resume reads only when
+`deadline_from` is `run` or `chain`, else the clock's reading and the seconds, and never later than
+the deadline of the box the code is in (`within`); the run appends its row before the box exists
+(`withDriver`), or makes none when the append fails (`PipelineEnv.deadlineFails`). The run's box
+(`contraagent.time_box()` at the top level, no seconds) is a box of the flow call too, whose deadline
+is the run's deadline of the invocation (`runDeadline`), and of which the run writes no row. The run reads the clock at any time the outside answers
 (`FlowDriver.tick`), and lets the records give the deadlines they name (`FlowDriver.dueRecorded`).
 
 A cancel is a fact the run records (`cancelTask`). Flow code cancels a task through what its task
-call returned (`Pending.cancel(reason)`), of cause `flow`, and the driver cancels a
-`Task.cancelUnawaited` task that no flow call waits for any more, for the reason `unawaited`, of the cause
-the outside answers (`cancelOne`, `PipelineEnv.unawaitedCause`); the run does both alike. It
+call returned (`Pending.cancel(reason)`), and the driver cancels a `Task.cancelUnawaited` task that no
+flow call waits for any more, for the reason `unawaited` (`cancelOne`); the run does both alike, each of
+the cause the outside answers (`PipelineEnv.cancelCause`), by the rule of a resume. It
 appends the cancel's row to the cancels log, every byte of it, before it tells the queue
 (`tellCancel`), and tells the queue nothing when the append fails (`PipelineEnv.cancelFails`): the run
 is then as it was, and flow code's call raises. A cancel of a task whose result the driver holds is
@@ -245,9 +246,9 @@ when it records one (`withCancel`): the flow code gets the cancel in place of th
 the queue reported after the row, an ok result of an attempt that ended as the cancel came included;
 the attempt's journal row records that result as it is. The cancels log stays across invocations,
 and the rows in force in an invocation (`cancelsOf`) are those of cause `flow` the log held as it
-began and every row it appended (`Cancels.inForce`, `CancelsLog`): a cancel that a result a resume
-redoes led to holds in its invocation only. A resume gives a task whose cancel of cause `flow` an earlier invocation
-recorded from its record (`cancelReplays`),
+began and every row it appended (`Cancels.inForce`, `CancelsLog`): a cancel that a flow call made
+after it had received a result that a resume redoes holds in its invocation only. A resume gives a
+task whose cancel of cause `flow` an earlier invocation recorded from its record (`cancelReplays`),
 when the key's last journal row records an attempt that ended ok or `cancelled`, no cut attempt came
 after it, and the rows of the life it names are counted: the queue skips the task as it skips one that
 finished before, so the driver gets those rows, in their order, then the result, which the flow code
@@ -312,6 +313,9 @@ most questions (`max_asks`). `maxNotices key`,
 `runDeadline`: the run's deadline in the invocation, by the clock of the deadlines flow code makes
 (`FlowRun.run_deadline`): `deadline_s` after the start that `deadline_from` names
 (`Execution/Run.lean`'s `RunStarts.countsFrom`); `none` for a run with no deadline.
+`deadlineFrom`: how the deadlines are fixed (`[run] deadline_from`): on each invocation, a resume
+reads no row of the deadlines log; on the run's first invocation, a run that resumes from another
+takes none of that run's rows; on the chain's first invocation, it takes them.
 `format`, `noticeFormat`, `emittedFormat`, `spendFormat`, `arrivalsFormat`, `cancelFormat`: how a row
 of the journal, of a notices log, of an emitted rows log, of the spend log, of the arrivals log and of
 the cancels log is written as a line of its log and read back (`RowFormat`). -/
@@ -331,6 +335,7 @@ structure PipelineConfig where
   maxLength : Key → Option Nat
   maxRunSpend : Option Cost
   runDeadline : Option Time := none
+  deadlineFrom : DeadlineFrom := .invocation
 
 /-- What the outside answers during one step. `queue`: the answers of the queue's callbacks;
 its `followUp` and `skip` are not read, for the run gives its own (`PipelineState.queueEnv`).
@@ -368,11 +373,13 @@ deadline's row fails (a full disk): the run makes no deadline, and flow code's c
 `cutCancelsFail`: as a resume begins, whether the rows it writes of the cut attempts of cancelled
 tasks, or the close of their lives, cannot be written (`cutCancels`); the resume then stops with an
 error, and no invocation begins (`CutWrites`).
-`unawaitedCause key`: the cause of the cancel the driver makes in the step of the task of `key`, which
-no flow call waits for any more (`FlowDriver._redone_led`): `redone` when a result that a resume redoes
-(a deferred, failed or partial result, the result of a task declared `on_resume="run_again"`, or a cancel of
-cause `redone`) had reached a flow call that created the task or waited for it, else `flow`. The description of the driver leaves out what reached a flow call
-(`Dispatch/Flow.lean`), so the cause is the outside's answer. -/
+`cancelCause key`: the cause of the cancel the run makes in the step of the task of `key`, flow code's
+(`Pending.cancel`) or the driver's of a task no flow call waits for any more (`FlowDriver._cause`), by
+the rule of a resume: `redone` when a result that a resume redoes (a deferred, failed or partial result,
+the result of a task declared `on_resume="run_again"`, or a cancel of cause `redone`) had reached the
+flow call that made it, the flow call whose code called `Pending.cancel` or a flow call that created
+the task or waited for it; else `flow`. The description of the driver leaves out what reached a flow
+call (`Dispatch/Flow.lean`), so the cause is the outside's answer. -/
 structure PipelineEnv where
   queue : QueueEnv
   now : Time
@@ -395,7 +402,7 @@ structure PipelineEnv where
   cancelFails : Key → Bool := fun _ => false
   deadlineFails : Bool := false
   cutCancelsFail : Bool := false
-  unawaitedCause : Key → CancelCause := fun _ => .flow
+  cancelCause : Key → CancelCause := fun _ => .flow
 
 /-- A notice flow code sent the task of `key` in the current invocation, as the run keeps it for
 flow code to await (`NoticeHandle`): its id and its text, and `ticket`, its number in the key's
@@ -1029,9 +1036,9 @@ def cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (k
 
 /-- The driver cancels the task of `key` on the queue (`queue.cancel`): a `Task.cancelUnawaited` task that no
 flow call waits for any more, which the run cancels for the reason `unawaited`, of the cause the outside
-answers (`PipelineEnv.unawaitedCause`), its row first (`cancelTask`). -/
+answers (`PipelineEnv.cancelCause`), its row first (`cancelTask`). -/
 def cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) : PipelineState :=
-  (s.cancelTask cfg env key unawaitedReason (env.unawaitedCause key)).1
+  (s.cancelTask cfg env key unawaitedReason (env.cancelCause key)).1
 
 /-- The rows of the arrivals log that a call of the driver took it to `driver` to record: the items
 `Arrivals` gave that the driver took to record (`arrivalRows`), but those of an `Arrivals` a row of
@@ -1077,17 +1084,25 @@ def drive (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (driver
   let s := s.withQueue cfg env (extend (s.queueEnv cfg env) s.queue (made.filter fun task => sent.contains task.key))
   cancels.foldl (cancelOne cfg env) s
 
-/-- Flow code in the flow call `call` makes a deadline of `seconds` (`contraagent.deadline`), as the
-clock reads `env.now`: the next deadline of the flow call. When the rows of the deadlines read as the
-invocation began hold its time (`deadlineOf`), it passes then, and the run writes nothing. Else it
-passes `seconds` after `env.now`, and the run appends its row before the deadline exists
-(`withDriver`); when the append fails (`PipelineEnv.deadlineFails`, a full disk), nothing changes:
-no deadline is made, and flow code's call raises. With no seconds (`none`, `contraagent.deadline()`),
-the deadline is the run's: it passes at the run's deadline in the invocation (`runDeadline`),
-whatever the rows hold, and the run writes nothing; in a run with no deadline nothing changes, and
+/-- A time no later than `within`, when there is one: the deadline of a box in another box. -/
+def capped (within : Option Time) (time : Time) : Time :=
+  match within with
+  | some bound => min time bound
+  | none => time
+
+/-- Flow code in the flow call `call` enters a time box of `seconds` (`async with
+contraagent.time_box(seconds)`), as the clock reads `env.now`, in a box whose deadline is `within`
+(the run's deadline at the top level; `none` in no box with one): the next box of the flow call. When
+the rows of the deadlines read as the invocation began hold its time (`deadlineOf`), its deadline is
+that time, and the run writes nothing. Else it is `seconds` after `env.now`, and the run appends its
+row before the box exists (`withDriver`); when the append fails (`PipelineEnv.deadlineFails`, a full
+disk), nothing changes: no box is made, and flow code's block raises. Either way the deadline is no
+later than `within` (`capped`). With no seconds (`none`, `contraagent.time_box()` at the top level),
+the box is the run's: its deadline is the run's deadline in the invocation (`runDeadline`), whatever
+the rows hold, and the run writes nothing; in a run with no deadline nothing changes, and
 flow code's call raises. Outside any flow call nothing changes. -/
 def deadline (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath)
-    (seconds : Option Duration) : PipelineState :=
+    (seconds : Option Duration) (within : Option Time) : PipelineState :=
   match s.driver.callOf call with
   | none => s
   | some found =>
@@ -1098,10 +1113,10 @@ def deadline (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (cal
       | none => s
     | some seconds =>
     match deadlineOf s.deadlineRecords call.id found.deadlines with
-    | some time => s.drive cfg env (s.driver.deadline call time false).1
+    | some time => s.drive cfg env (s.driver.deadline call (capped within time) false).1
     | none =>
       if env.deadlineFails then s
-      else s.drive cfg env (s.driver.deadline call (env.now + seconds) true).1
+      else s.drive cfg env (s.driver.deadline call (capped within (env.now + seconds)) true).1
 
 /-- What the graph does with a task call of flow code in the flow call `call` (`Graph.add`):
 the graph after it, and the task it holds for the call or why it refuses it. `asked`: the key of its
@@ -1347,6 +1362,18 @@ def cutRowOf (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (e :
 def resumedLog (cfg : PipelineConfig) (closes : Bool) (log : Log) : Log :=
   if closes then log.endLine.changeRows cfg.emittedFormat Emitted.finish else log.endLine
 
+/-- The deadlines log a new invocation begins with: the earlier one's, with its last line ended; empty
+for the first invocation of a run that resumes from another (`taken`) unless `deadline_from` is
+`chain`, for then the run takes none of that run's rows (`resume_from`). -/
+def deadlinesKept (s : PipelineState) (cfg : PipelineConfig) (taken : Bool) : Log :=
+  if taken && cfg.deadlineFrom != .chain then {} else s.deadlines.endLine
+
+/-- The rows of the deadlines log a new invocation reads, which give a box entered again the deadline
+it got before (`deadlineOf`): none when `deadline_from` is `invocation`, for each invocation fixes the
+deadlines anew; else the rows of the log it begins with (`deadlinesKept`). -/
+def deadlinesRead (s : PipelineState) (cfg : PipelineConfig) (taken : Bool) : List DeadlineRow :=
+  if cfg.deadlineFrom == .invocation then [] else (s.deadlinesKept cfg taken).rows cfg.deadlineFormat
+
 /-- A new invocation of the run (`resume=True`), after the earlier one ended; with `taken`, the first
 invocation of a new run that resumes from this one (`resume_from`), which begins as the resume
 does but for the cut attempts of cancelled tasks, of which it records no row. `appending`: the
@@ -1403,8 +1430,8 @@ def resume (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appen
     notes := []
     noticesRead := []
     stopping := false
-    deadlines := s.deadlines.endLine
-    deadlineRecords := s.deadlines.endLine.rows cfg.deadlineFormat
+    deadlines := s.deadlinesKept cfg taken
+    deadlineRecords := s.deadlinesRead cfg taken
     cancels := { s.cancels with began := (s.cancelRows cfg).length }
     replays := (Cancels.kept (s.cancelRows cfg)).map (·.key) }
 

@@ -619,7 +619,7 @@ def test_the_converge_loop_stops_flat_at_its_ceiling_or_its_time_box_and_resumes
     assert resumed.ok and len(agent.launches) == launched  # every task skipped
     assert documents(resumed) == saved
 
-    boxed = pipeline.run(flow.improve, units=["alpha"], deadline_s=1e-9, run_id="boxed")  # a deadline past at once
+    boxed = pipeline.run(flow.improve, units=["alpha"], seconds=1e-9, run_id="boxed")  # a deadline past at once
     assert boxed.ok and [r.task.key for r in boxed.deferred] == ["critique-alpha"]
     assert documents(boxed) == {"refine-alpha": {"open_issues": [], "why": "time box"}}
 
@@ -1138,10 +1138,11 @@ def test_the_race_example_takes_the_first_attempt_that_ends_ok_and_a_resume_take
 
 
 def test_the_deadline_example_cancels_a_review_the_deadline_beat_and_a_resume_takes_the_same_path(tmp_path):
-    """The tasks topic's deadline: the review runs past the deadline, which arrives first, and the
-    flow cancels the review with the reason `deadline`. The resume gives the deadline first again,
-    with its recorded time, and does not start the review: nothing new is written. A review that
-    ends in time gives its verdict."""
+    """The tasks topic's deadline: the review runs past the box's deadline, which arrives first, and
+    the flow cancels the review with the reason `deadline`. The resume gives the box first again,
+    at its recorded place, and does not start the review. Under `deadline_from = "invocation"`, the
+    default, the resume enters the box anew and writes its new deadline. A review that ends in
+    time gives its verdict."""
     from contraagent import Pipeline
     from contraagent._internal.backends.process import stop_requested
     from contraagent.docs.examples.deadline import flow
@@ -1161,13 +1162,15 @@ def test_the_deadline_example_cancels_a_review_the_deadline_beat_and_a_resume_ta
     assert (cancelled.stop, cancelled.reason) == ("cancelled", "deadline")
     recorded = _arrival_rows(report.run_dir)
     assert [(r["place"], r["key"], r.get("deadline")) for r in recorded] == [(0, "", {"call": "0", "number": 0})]
-    deadlines = (report.run_dir / "deadlines.jsonl").read_text(encoding="utf-8")
+    deadlines = (report.run_dir / "deadlines.jsonl").read_text(encoding="utf-8").splitlines()
 
     agent = StubAgent({"review": {"approved": True, "note": ""}})
     again = run(agent, 0.2, run_id="late", resume=True)
     assert again.ok and again.value is None and agent.launches == []
     assert _arrival_rows(again.run_dir) == recorded
-    assert (again.run_dir / "deadlines.jsonl").read_text(encoding="utf-8") == deadlines
+    rows = (again.run_dir / "deadlines.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(deadlines) == 1 and rows[:1] == deadlines and len(rows) == 2  # the box fixed anew
+    assert (json.loads(rows[1])["call"], json.loads(rows[1])["number"]) == ("0", 0)
 
     on_time = run(StubAgent({"review": {"approved": True, "note": "fine"}}), 600, run_id="on-time")
     assert on_time.ok and on_time.value is not None and on_time.value.note == "fine"

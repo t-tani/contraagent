@@ -4,20 +4,19 @@
 Flow code cancels a task through what its task call returned (`Pending.cancel(reason)`), and
 the flow driver cancels a task called with `.options(cancel_unawaited=True)` that no flow call waits
 for any more, with the reason `unawaited` (`UNAWAITED`). The run appends the cancel's row, on
-disk, before it tells the queue. The row names the cause of the cancel (`CAUSES`):
+disk, before it tells the queue. The row names the cause of the cancel (`CAUSES`), which the
+flow driver gives it by one rule of a resume, for both alike (`FlowDriver._cause`):
 
-* `flow` (`FLOW`): flow code chose it. Every cancel through `Pending.cancel` is one, and so is
-  an `unawaited` cancel to which no result that a resume redoes led. It is a fact of the run: it
-  holds in the invocation that made it and in every later one. A resume reads the log as the
-  invocation begins (`kept`), and cancels the task of each key such a row names as the task is
-  queued, so the task never starts again.
-* `redone` (`REDONE`): a result that a resume redoes led to it: the flow driver cancelled the
-  task as `unawaited` once such a result had reached a flow call that created the task or waited
-  for it (`FlowDriver.received`). A resume redoes a deferred, failed or partial result, the
-  result of a task declared `on_resume="run_again"`, and a cancel of this cause, for it runs the task
-  again: so the time box, the deadline, the failure or the cancel that led to this one may not
-  come again. Such a cancel holds in the invocation that made it only: a later invocation does
-  not read it as a cancel, and a resume runs the task again unless it skips it as any other.
+* `redone` (`REDONE`): the flow call that made the cancel had received a result that a resume
+  redoes: a deferred, failed or partial result, the result of a task declared
+  `on_resume="run_again"`, or a cancel of this cause. A resume runs that task again, so the time
+  box, the deadline or the failure that led to this cancel may not come again. Such a cancel holds
+  in the invocation that made it only: a later invocation does not read it as a cancel, and a
+  resume runs the task again unless it skips it as any other.
+* `flow` (`FLOW`): every other cancel. It is a fact of the run: it holds in the invocation that
+  made it and in every later one. A resume reads the log as the invocation begins (`kept`), and
+  cancels the task of each key such a row names as the task is queued, so the task never starts
+  again.
 
     {"key": "survey-b", "reason": "the review found enough", "cause": "flow", "at": "..."}
     {"key": "verify-c", "reason": "unawaited", "cause": "redone", "at": "..."}
@@ -54,10 +53,11 @@ UNAWAITED = "unawaited"
 
 #: The cause of a cancel, as a row of the cancels log names it.
 CancelCause = Literal["flow", "redone"]
-#: The cause of a cancel flow code chose: it holds in every later invocation of the run.
+#: The cause of a cancel that its flow call made with no result that a resume redoes received
+#: before it: it holds in every later invocation of the run.
 FLOW: CancelCause = "flow"
-#: The cause of a cancel a result that a resume redoes led to: it holds in the invocation that
-#: made it only.
+#: The cause of a cancel that its flow call made after it had received a result that a resume
+#: redoes: it holds in the invocation that made it only.
 REDONE: CancelCause = "redone"
 #: The causes a row of the cancels log names, in the order the documentation gives them.
 CAUSES: tuple[CancelCause, ...] = (FLOW, REDONE)
@@ -136,9 +136,9 @@ def parse(lines: Iterable[str]) -> Read:
 
 
 def kept(rows: Iterable[CancelRow]) -> dict[str, str]:
-    """The reason of each cancel of flow code's that `rows` give, by key: that of the key's first
-    row of cause `flow`. These are the cancels in force as an invocation begins, which hold in
-    every later invocation; a cancel of cause `redone` is not among them."""
+    """The reason of each cancel of cause `flow` that `rows` give, by key: that of the key's first
+    row of that cause. These are the cancels in force as an invocation begins, which hold in every
+    later invocation; a cancel of cause `redone` is not among them."""
     out: dict[str, str] = {}
     for row in rows:
         if row.cause == FLOW:

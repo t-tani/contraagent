@@ -1,11 +1,13 @@
-"""Questions and deadlines as sources of `contraagent.arrivals`, in the order they arrive
+"""Questions and time boxes as sources of `contraagent.arrivals`, in the order they arrive
 (`lean/Contraagent/Dispatch/Flow/Deadlines.lean`, `lean/Contraagent/Pipeline/Pipeline/Deadlines.lean`):
-a question is an item as the driver gives it to the flow code, and a deadline once the clock
-passes its time, or where the record of an `Arrivals` names it; the run writes a deadline's time
-before flow code gets it, and a resume gives it that time."""
+a question is an item as the driver gives it to the flow code, and a box's deadline once the clock
+passes it, or where the record of an `Arrivals` names it. A box's deadline is fixed as `async with`
+enters it, never later than the box around it; the run writes it before the box exists, and a
+resume gives the box that deadline when `[run] deadline_from` is `run` or `chain`."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from datetime import UTC, datetime, timedelta
@@ -16,7 +18,7 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Ask, ContraagentError, Deadline, Pipeline, Task, TaskResult, agent_task, python_task
+from contraagent import Ask, ContraagentError, Pipeline, Task, TaskResult, TimeBox, agent_task, python_task
 from contraagent._internal.routing.config import RUN_KEYS
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import files, layout, notices
@@ -84,47 +86,128 @@ def finished(driver: FlowDriver, board: Board, key: str, *, asked: int = 0, stop
 
 
 def named(item: Any) -> str:
-    """An item as the tests name it: a deadline, a question by its number, a result by its key."""
-    if isinstance(item, Deadline):
+    """An item as the tests name it: a time box's deadline, a question by its number, a result by its key."""
+    if isinstance(item, TimeBox):
         return "deadline"
     if isinstance(item, Ask):
         return f"{item.key} question {item.number}"
     return f"{item.key} result"
 
 
-# --- deadlines on the driver --------------------------------------------------------------------
+def at(clock: Clock, seconds: float) -> Any:
+    """A step that moves `clock` to `seconds`."""
+
+    def move(board: Board) -> None:
+        clock.now = seconds
+
+    return move
 
 
-def test_a_deadline_arrives_once_its_time_passed_never_before_and_once_only():
+# --- time boxes on the driver -------------------------------------------------------------------
+
+
+def test_a_box_s_deadline_arrives_once_it_passed_never_before_and_once_only():
     clock = Clock()
     seen: list[tuple[float, str]] = []
 
     async def flow():
-        limit = contraagent.deadline(10)
-        assert limit.time == EPOCH + timedelta(seconds=10)
-        async for source, item in contraagent.arrivals(limit, Task("step", key="a")):
-            seen.append((clock.now, named(item)))
-            assert source is item
-
-    def at(seconds: float) -> Any:
-        def move(board: Board) -> None:
-            clock.now = seconds
-
-        return move
+        async with contraagent.time_box(10) as limit:
+            assert limit.deadline == EPOCH + timedelta(seconds=10) and limit.name == "0#0" and limit.deadline_s == 10
+            async for source, item in contraagent.arrivals(limit, Task("step", key="a")):
+                seen.append((clock.now, named(item)))
+                assert source is item
 
     driver = driver_in(GivenRun(clock=clock))
-    drive(driver, flow(), at(5), at(9.999), at(10), at(30), lambda b: finished(driver, b, "a"), at(60))
+    drive(driver, flow(), at(clock, 5), at(clock, 9.999), at(clock, 10), at(clock, 30), lambda b: finished(driver, b, "a"), at(clock, 60))
     assert seen == [(10, "deadline"), (30, "a result")]
     assert driver.calls["0"].state == "returned"
 
 
-def test_a_flow_call_that_waits_only_for_a_deadline_is_woken_by_the_clock_and_not_closed_as_stuck():
+def test_a_box_s_deadline_is_fixed_as_it_is_entered_not_as_it_is_made():
+    clock = Clock()
+
+    async def flow():
+        box = contraagent.time_box(10)
+        assert box.deadline is None and box.name is None
+        clock.now = 5
+        async with box:
+            return box.deadline
+
+    driver = driver_in(GivenRun(clock=clock))
+    drive(driver, flow())
+    assert driver.calls["0"].value == EPOCH + timedelta(seconds=15)
+
+
+def test_nested_boxes_take_the_earliest_deadline_and_the_run_s_bounds_the_outermost():
+    """A box is never later than the box the code is in, and at the top level than the run's."""
+    clock = Clock()
+    got: dict[str, Any] = {}
+
+    async def flow():
+        async with contraagent.time_box(100) as outer:
+            async with contraagent.time_box(10) as short:
+                got["short"] = short.deadline
+                assert contraagent.time_box() is short  # the innermost box the code is in
+            async with contraagent.time_box(1000) as long:
+                got["long"] = long.deadline
+            assert contraagent.time_box() is outer
+        got["outer"] = outer.deadline
+        async with contraagent.time_box(9999) as late:
+            got["late"] = late.deadline
+        got["names"] = [outer.name, short.name, long.name, late.name]
+
+    driver = driver_in(GivenRun(clock=clock, run_deadline=EPOCH + timedelta(seconds=500)))
+    drive(driver, flow())
+    assert got["outer"] == EPOCH + timedelta(seconds=100) and got["short"] == EPOCH + timedelta(seconds=10)
+    assert got["long"] == EPOCH + timedelta(seconds=100)  # the outer box's
+    assert got["late"] == EPOCH + timedelta(seconds=500)  # the run's
+    assert got["names"] == ["0#0", "0#1", "0#2", "0#3"]
+
+
+def test_the_run_s_box_is_the_box_at_the_top_level_taken_once_by_each_flow_call():
+    clock = Clock()
+
+    async def child():
+        return contraagent.time_box()
+
+    async def flow():
+        run = contraagent.time_box()
+        assert contraagent.time_box() is run and run.name is None and run.deadline_s is None
+        async with contraagent.time_box(10) as box:
+            inner = await asyncio.create_task(child())  # a flow call started in the box is in it
+        other = await asyncio.create_task(child())
+        with pytest.raises(RuntimeError, match="entered already"):
+            async with run:
+                pass
+        return run, box, inner, other
+
+    driver = driver_in(GivenRun(clock=clock, run_deadline=EPOCH + timedelta(seconds=60)))
+    drive(driver, flow())
+    run, box, inner, other = driver.calls["0"].value
+    assert run.deadline == EPOCH + timedelta(seconds=60) and inner is box
+    assert other is not run and other.deadline == run.deadline  # the run's box as that flow call took it
+    assert box.name == "0#1"  # the run's box took number 0
+
+
+def test_the_run_s_box_in_a_run_with_no_deadline_has_none_and_an_arrivals_passes_over_it():
+    async def flow():
+        run = contraagent.time_box()
+        arrived = contraagent.arrivals(run, Task("step", key="a"))
+        return run.deadline, len(arrived._sources)
+
+    driver = driver_in(GivenRun(clock=Clock()))
+    drive(driver, flow(), lambda b: finished(driver, b, "a"))
+    assert driver.calls["0"].value == (None, 1) and driver._deadlines == []
+
+
+def test_a_flow_call_that_waits_only_for_a_box_is_woken_by_the_clock_and_not_closed_as_stuck():
     clock = Clock()
     driver = driver_in(GivenRun(clock=clock))
 
     async def flow():
-        async for _, item in contraagent.arrivals(contraagent.deadline(60)):
-            return named(item)
+        async with contraagent.time_box(60) as limit:
+            async for _, item in contraagent.arrivals(limit):
+                return named(item)
         return None
 
     with driver.driving():
@@ -141,10 +224,10 @@ def test_a_flow_call_that_waits_only_for_a_deadline_is_woken_by_the_clock_and_no
     assert driver.calls["0"].state == "returned" and driver.calls["0"].value == "deadline"
 
 
-def test_while_an_arrivals_follows_its_record_the_deadline_arrives_at_its_recorded_place_without_the_clock():
-    """A resume: the record names the deadline before the result of a task the resume skips. The
-    result is given first, but the `Arrivals` gives the deadline at its recorded place, an hour
-    before its time, and then the result: the same items in the same order. Nothing is recorded."""
+def test_while_an_arrivals_follows_its_record_the_box_arrives_at_its_recorded_place_without_the_clock():
+    """A resume: the record names the box before the result of a task the resume skips. The
+    result is given first, but the `Arrivals` gives the box at its recorded place, an hour
+    before its deadline, and then the result: the same items in the same order. Nothing is recorded."""
     clock = Clock()
     record = {("0", 0): [RecordedArrival(ArrivalItem("", deadline=("0", 0)), DeadlineMark(0)), RecordedArrival(ArrivalItem("a"), "at-1")]}
     times = {("0", 0): EPOCH + timedelta(hours=1)}
@@ -155,41 +238,37 @@ def test_while_an_arrivals_follows_its_record_the_deadline_arrives_at_its_record
         return DeadlineMark(item.deadline[1]) if item.deadline is not None else "at-1"
 
     async def flow():
-        limit = contraagent.deadline(5)
-        assert limit.time == EPOCH + timedelta(hours=1)  # the recorded time, not the clock's and the seconds
-        async for _, item in contraagent.arrivals(Task("step", key="a"), limit):
-            seen.append(named(item))
+        a = Task("step", key="a")
+        async with contraagent.time_box(5) as limit:
+            assert limit.deadline == EPOCH + timedelta(hours=1)  # the recorded deadline, not the clock's and the seconds
+            async for _, item in contraagent.arrivals(a, limit):
+                seen.append(named(item))
 
     driver = driver_in(GivenRun(clock=clock, records=record, deadlines=times, mark_of=mark_of, on_arrival=recorded.append), replay={"a": 0})
     drive(driver, flow(), lambda b: finished(driver, b, "a", stop="skipped"))
     assert seen == ["deadline", "a result"] and recorded == [] and clock.now == 0
 
 
-def test_past_the_record_a_deadline_arrives_once_its_recorded_time_passed():
-    """The record ends before the deadline: the `Arrivals` waits for it as one that chooses anew
-    does, until the clock passes the recorded time, and records it."""
+def test_past_the_record_a_box_arrives_once_its_recorded_deadline_passed():
+    """The record ends before the box: the `Arrivals` waits for it as one that chooses anew
+    does, until the clock passes the recorded deadline, and records it."""
     clock = Clock()
     times = {("0", 0): EPOCH + timedelta(seconds=30)}
     recorded: list[ArrivalRow] = []
     seen: list[tuple[float, str]] = []
 
     async def flow():
-        async for _, item in contraagent.arrivals(contraagent.deadline(5)):
-            seen.append((clock.now, named(item)))
-
-    def at(seconds: float) -> Any:
-        def move(board: Board) -> None:
-            clock.now = seconds
-
-        return move
+        async with contraagent.time_box(5) as limit:
+            async for _, item in contraagent.arrivals(limit):
+                seen.append((clock.now, named(item)))
 
     driver = driver_in(GivenRun(clock=clock, deadlines=times, mark_of=lambda item: DeadlineMark(0), on_arrival=recorded.append))
-    drive(driver, flow(), at(10), at(29), at(31))
+    drive(driver, flow(), at(clock, 10), at(clock, 29), at(clock, 31))
     assert seen == [(31, "deadline")]
     assert recorded == [ArrivalRow("0", 0, 0, ArrivalItem("", deadline=("0", 0)), DeadlineMark(0))]
 
 
-def test_a_deadline_whose_time_cannot_be_recorded_raises_and_makes_no_deadline():
+def test_a_box_whose_deadline_cannot_be_recorded_raises_and_makes_no_box():
     clock = Clock()
     written: list[tuple[str, int, datetime]] = []
     full = [True]
@@ -200,11 +279,14 @@ def test_a_deadline_whose_time_cannot_be_recorded_raises_and_makes_no_deadline()
         written.append((call, number, at))
 
     async def flow():
+        box = contraagent.time_box(5)
         with pytest.raises(OSError, match="No space"):
-            contraagent.deadline(5)
+            async with box:
+                pass
+        assert box.deadline is None and box.name is None
         full[0] = False
-        made = contraagent.deadline(5)  # the first deadline the flow call made: number 0
-        return made.time
+        async with contraagent.time_box(5) as made:  # the first box the flow call has: number 0
+            return made.deadline
 
     driver = driver_in(GivenRun(clock=clock, on_deadline=on_deadline))
     drive(driver, flow())
@@ -212,18 +294,21 @@ def test_a_deadline_whose_time_cannot_be_recorded_raises_and_makes_no_deadline()
     assert driver.calls["0"].value == EPOCH + timedelta(seconds=5) and len(driver._deadlines) == 1
 
 
-def test_a_deadline_is_made_in_a_flow_call_and_takes_seconds_at_least_0():
+def test_a_box_is_made_in_a_flow_call_and_takes_seconds_at_least_0():
     with pytest.raises(RuntimeError, match="async flow"):
-        contraagent.deadline(5)
+        contraagent.time_box(5)
     errors: list[str] = []
 
     async def flow():
         for seconds in (-1, float("inf"), float("nan"), True, "5"):
             try:
-                contraagent.deadline(seconds)  # pyright: ignore[reportArgumentType]
+                contraagent.time_box(seconds)  # pyright: ignore[reportArgumentType]
             except ValueError as exc:
                 errors.append(str(exc))
-        return len(contraagent.arrivals(contraagent.deadline(0))._sources)
+        with pytest.raises(ValueError, match="once `async with` entered it"):
+            contraagent.arrivals(contraagent.time_box(5))
+        async with contraagent.time_box(0) as box:
+            return len(contraagent.arrivals(box)._sources)
 
     driver = driver_in(GivenRun(clock=Clock()))
     drive(driver, flow())
@@ -231,18 +316,45 @@ def test_a_deadline_is_made_in_a_flow_call_and_takes_seconds_at_least_0():
     assert driver.calls["0"].value == 1 and len(driver._deadlines) == 1
 
 
-def test_a_deadline_is_a_source_once_and_of_no_task():
+def test_a_box_is_a_source_once_and_of_no_task():
     async def flow():
-        limit = contraagent.deadline(5)
-        with pytest.raises(ValueError, match="as a source already"):
-            contraagent.arrivals(limit, limit)
-        async with contraagent.arrivals(limit) as arrived:
-            pass
+        async with contraagent.time_box(5) as limit:
+            with pytest.raises(ValueError, match="as a source already"):
+                contraagent.arrivals(limit, limit)
+            async with contraagent.arrivals(limit) as arrived:
+                pass
         return arrived.state
 
     driver = driver_in(GivenRun(clock=Clock()))
     board = drive(driver, flow())
     assert driver.calls["0"].value == "closed" and board.tasks == {} and board.cancels == []
+
+
+def test_tasks_created_in_a_box_are_held_to_it_and_one_created_before_is_not():
+    """A task created in the block, or in a flow call started in it, carries the box, inside the
+    boxes around it; one created before the box does not, even when the block awaits it."""
+
+    async def sub():
+        return await driver.wait(Task("step", key="child"))
+
+    async def flow():
+        before = Task("step", key="before")
+        driver.add(before)
+        async with contraagent.time_box(60) as outer:
+            async with contraagent.time_box(30) as inner:
+                driver.add(Task("step", key="in"))
+                waited = asyncio.create_task(sub())
+                await driver.wait(before)
+            driver.add(Task("step", key="out"))
+        driver.add(Task("step", key="after"))
+        await waited
+        return outer, inner
+
+    driver = driver_in(GivenRun(clock=Clock()))
+    board = drive(driver, flow(), lambda b: finished(driver, b, "before"), lambda b: finished(driver, b, "child"))
+    outer, inner = driver.calls["0"].value
+    boxes = {key: task.time_boxes for key, task in board.tasks.items()}
+    assert boxes == {"before": (), "in": (outer, inner), "child": (outer, inner), "out": (outer,), "after": ()}
 
 
 def test_a_record_item_of_another_shape_is_no_item_of_any_source():
@@ -385,34 +497,41 @@ def log_rows(path: Path) -> list[dict]:
 
 
 async def race(seconds: float, wait: float) -> str:
-    """A Python task against a deadline: which came first."""
+    """A Python task against a time box: which came first. The task is created before the box, so
+    the box's deadline does not stop it."""
     pending = slow("x", seconds=wait)
-    limit = contraagent.deadline(seconds)
-    async with contraagent.arrivals(pending, limit) as arrived:
+    async with contraagent.time_box(seconds) as limit, contraagent.arrivals(pending, limit) as arrived:
         first, _ = await anext(arrived)
     winner = "deadline" if first is limit else "task"
     await pending
     return winner
 
 
-def test_a_deadline_is_in_the_log_before_flow_code_gets_it_and_its_item_before_flow_code_reads_it(tmp_path: Path):
+def test_a_box_is_in_the_logs_before_flow_code_gets_it_and_its_item_before_flow_code_reads_it(tmp_path: Path):
     run_dir = tmp_path / "runs" / "r"
     seen: list[tuple[int, int]] = []
 
     async def flow():
-        limit = contraagent.deadline(0.05)
-        seen.append((len(log_rows(run_dir / layout.DEADLINES)), 0))
-        async for _, _item in contraagent.arrivals(limit):
-            seen.append((len(log_rows(run_dir / layout.DEADLINES)), len(log_rows(run_dir / layout.ARRIVALS))))
+        async with contraagent.time_box(0.05) as limit:
+            seen.append((len(log_rows(run_dir / layout.DEADLINES)), 0))
+            async for _, _item in contraagent.arrivals(limit):
+                seen.append((len(log_rows(run_dir / layout.DEADLINES)), len(log_rows(run_dir / layout.ARRIVALS))))
+        assert limit.deadline is not None
+        return limit.deadline.isoformat(timespec="microseconds")
 
     report = pipeline(tmp_path).run(flow, run_id="r")
     assert report.ok, report.failed
     assert seen == [(1, 0), (1, 1)]
     [row] = log_rows(run_dir / layout.DEADLINES)
-    assert (row["call"], row["number"]) == ("0", 0) and datetime.fromisoformat(row["time"]).tzinfo is not None
+    assert (row["call"], row["number"], row["time"]) == ("0", 0, report.value)
     assert log_rows(run_dir / layout.ARRIVALS) == [
         {"call": "0", "arrivals": 0, "place": 0, "key": "", "row": None, "deadline": {"call": "0", "number": 0}, "mark": {"deadline": 0}}
     ]
+    # The monitor's record: the box the flow call entered, after the flow call's start.
+    events = [(row["event"], row.get("time_box")) for row in files.read_rows(run_dir / layout.FLOW_CALLS)]
+    assert [event for event, _ in events] == ["start", "time_box", "end"]
+    box = events[1][1]
+    assert (box["number"], box["deadline"], box["deadline_s"]) == (0, report.value, 0.05)
 
 
 @python_task
@@ -421,25 +540,26 @@ def wrap_up(unit: str) -> str:
 
 
 async def until_the_run_s_deadline(wait: float) -> list[str]:
-    """Reads a slow task and the run's deadline in one order: once the run's deadline came first, it
+    """Reads a slow task and the run's box in one order: once the run's deadline came first, it
     cancels the task and wraps up with a task of a finishing kind."""
     pending = slow.options(cancel_unawaited=True)("x", seconds=wait)
-    end = contraagent.deadline()
+    end = contraagent.time_box()
     seen: list[str] = []
     async with contraagent.arrivals(pending, end) as arrived:
         async for source, _ in arrived:
             if source is end:
                 pending.cancel("the run's deadline")
-                return [*seen, "deadline", end.time.isoformat(), await wrap_up("x")]
+                assert end.deadline is not None
+                return [*seen, "deadline", end.deadline.isoformat(), await wrap_up("x")]
             seen.append("task")
     return seen
 
 
-def test_the_run_s_deadline_arrives_in_its_place_and_a_resume_gives_it_there_again(tmp_path: Path):
-    """`contraagent.deadline()` is the run's deadline: it arrives once the run's deadline passed, in
-    its place among the items of the `Arrivals`, and the run writes no row of its time. The resume
-    counts its deadline from its own start, but its `Arrivals` follows the record: the deadline
-    arrives first again, and the wrap-up is skipped."""
+def test_the_run_s_box_arrives_in_its_place_and_a_resume_gives_it_there_again(tmp_path: Path):
+    """`contraagent.time_box()` at the top level is the run's box: it arrives once the run's
+    deadline passed, in its place among the items of the `Arrivals`, and the run writes no row of
+    it. The resume counts its deadline from its own start, but its `Arrivals` follows the record:
+    the box arrives first again, and the wrap-up is skipped."""
     runs = pipeline(tmp_path, deadline_s=0.3, finishing_kinds=("wrap_up",))
     first = runs.run(until_the_run_s_deadline, 1.0, run_id="r")
     assert first.ok and first.value[0] == "deadline" and first.value[2] == "wrapped x", first.flow_errors
@@ -458,20 +578,18 @@ def test_the_run_s_deadline_arrives_in_its_place_and_a_resume_gives_it_there_aga
     assert log_rows(again.run_dir / layout.ARRIVALS) == arrived and not (again.run_dir / layout.DEADLINES).exists()
 
 
-def test_the_run_s_deadline_in_a_run_with_none_raises_and_makes_no_deadline(tmp_path: Path):
+def test_the_run_s_box_in_a_run_with_none_has_no_deadline_and_takes_no_number(tmp_path: Path):
     async def flow():
-        try:
-            contraagent.deadline()
-        except RuntimeError as exc:
-            return str(exc), len(contraagent.deadline(5)._driver._deadlines)
-        return None
+        run = contraagent.time_box()
+        async with contraagent.time_box(5) as box:
+            pass
+        return run.deadline, box.name
 
     report = pipeline(tmp_path).run(flow, run_id="r")
-    assert report.ok and "this run has none" in report.value[0]
-    assert report.value[1] == 1  # the next deadline the flow call makes is its first
+    assert report.ok and report.value == (None, "0#0")  # the box the flow call enters is its first
 
 
-def test_a_deadline_whose_row_cannot_be_written_raises_to_flow_code_and_is_not_made(tmp_path: Path, monkeypatch):
+def test_a_box_whose_row_cannot_be_written_raises_to_flow_code_and_is_not_made(tmp_path: Path, monkeypatch):
     def refuse(log: Any, row: Any) -> None:
         raise OSError(28, "No space left on device")
 
@@ -479,7 +597,8 @@ def test_a_deadline_whose_row_cannot_be_written_raises_to_flow_code_and_is_not_m
 
     async def flow():
         try:
-            contraagent.deadline(1)
+            async with contraagent.time_box(1):
+                pass
         except OSError as exc:
             return str(exc)
         return None
@@ -489,26 +608,30 @@ def test_a_deadline_whose_row_cannot_be_written_raises_to_flow_code_and_is_not_m
     assert not (report.run_dir / layout.DEADLINES).exists()
 
 
-def test_a_resume_gives_the_deadline_its_recorded_time_and_takes_the_same_path(tmp_path: Path):
-    """The deadline came before the task; on the resume the task is skipped and ends at once, but
-    the record gives the deadline first again, with the time of the first invocation: nothing new
-    is written."""
-    first = pipeline(tmp_path).run(race, 0.05, 0.5, run_id="r")
+@pytest.mark.parametrize("deadline_from", ["invocation", "run"])
+def test_a_resume_takes_the_same_path_and_keeps_the_box_s_deadline_only_when_deadline_from_says(tmp_path: Path, deadline_from: str):
+    """The box came before the task; on the resume the task is skipped and ends at once, but the
+    record gives the box first again. Under `run` the box keeps the deadline of the first
+    invocation, and nothing new is written; under `invocation` the resume fixes it anew and writes
+    its row."""
+    first = pipeline(tmp_path, deadline_from=deadline_from).run(race, 0.05, 0.5, run_id="r")
     assert first.ok and first.value == "deadline"
     deadlines, arrived = log_rows(first.run_dir / layout.DEADLINES), log_rows(first.run_dir / layout.ARRIVALS)
     assert len(deadlines) == 1 and [row["place"] for row in arrived] == [0] and "deadline" in arrived[0]
 
-    again = pipeline(tmp_path).run(race, 0.05, 0.5, run_id="r", resume=True)
+    again = pipeline(tmp_path, deadline_from=deadline_from).run(race, 0.05, 0.5, run_id="r", resume=True)
     assert again.ok and again.value == "deadline" and again.results["python:slow-x"].stop == "skipped"
-    assert log_rows(again.run_dir / layout.DEADLINES) == deadlines and log_rows(again.run_dir / layout.ARRIVALS) == arrived
+    assert log_rows(again.run_dir / layout.ARRIVALS) == arrived
+    rows = log_rows(again.run_dir / layout.DEADLINES)
+    if deadline_from == "run":
+        assert rows == deadlines
+    else:
+        assert rows[0] == deadlines[0] and len(rows) == 2 and rows[1]["time"] > rows[0]["time"]
 
 
-def test_a_deadline_made_again_on_a_later_resume_arrives_at_once_when_its_time_is_past(tmp_path: Path, monkeypatch):
-    """The first invocation ends before the deadline passed (the flow raises). A resume an hour later,
-    as its clock reads, makes it again with its recorded time, which passed: it arrives at once."""
-
-    async def flow(fail: bool) -> float:
-        limit = contraagent.deadline(3600)
+async def entered_long_ago(fail: bool) -> float:
+    """Enters a box of an hour, and raises in the first invocation; else waits for the box."""
+    async with contraagent.time_box(3600) as limit:
         if fail:
             raise RuntimeError("the first invocation ends here")
         t0 = time.monotonic()
@@ -516,14 +639,45 @@ def test_a_deadline_made_again_on_a_later_resume_arrives_at_once_when_its_time_i
             pass
         return time.monotonic() - t0
 
+
+def test_a_box_entered_again_on_a_later_resume_arrives_at_once_when_its_kept_deadline_is_past(tmp_path: Path, monkeypatch):
+    """The first invocation ends before the box's deadline passed (the flow raises). A resume an
+    hour later, as its clock reads, under `deadline_from = "run"`, enters it again with its
+    recorded deadline, which passed: it arrives at once."""
     with pytest.raises(RuntimeError, match="first invocation ends here"):
-        pipeline(tmp_path).run(flow, True, run_id="r")
+        pipeline(tmp_path, deadline_from="run").run(entered_long_ago, True, run_id="r")
     [row] = log_rows(tmp_path / "runs" / "r" / layout.DEADLINES)
     later = datetime.fromisoformat(row["time"]) + timedelta(seconds=1)
     monkeypatch.setattr("contraagent._internal.runs.times.now", lambda: later)
-    again = pipeline(tmp_path).run(flow, False, run_id="r", resume=True)
+    again = pipeline(tmp_path, deadline_from="run").run(entered_long_ago, False, run_id="r", resume=True)
     assert again.ok and again.value < 5
     assert log_rows(again.run_dir / layout.DEADLINES) == [row]
+
+
+@pytest.mark.parametrize("deadline_from", ["invocation", "run", "chain"])
+def test_a_run_that_resumes_from_another_takes_its_box_deadlines_only_under_chain(tmp_path: Path, monkeypatch, deadline_from: str):
+    """Under `chain` the new run copies the earlier run's deadlines log, and its box keeps the
+    deadline it got there; under `run` and `invocation` it begins with no row, and fixes it anew."""
+    with pytest.raises(RuntimeError, match="first invocation ends here"):
+        pipeline(tmp_path, deadline_from=deadline_from).run(entered_long_ago, True, run_id="a")
+    [row] = log_rows(tmp_path / "runs" / "a" / layout.DEADLINES)
+    later = datetime.fromisoformat(row["time"]) + timedelta(seconds=1)
+    monkeypatch.setattr("contraagent._internal.runs.times.now", lambda: later)
+    if deadline_from == "chain":
+        report = pipeline(tmp_path, deadline_from=deadline_from).run(entered_long_ago, False, run_id="b", resume_from="a")
+        assert report.ok and report.value < 5  # the copied deadline had passed
+        assert log_rows(report.run_dir / layout.DEADLINES) == [row]
+        return
+
+    # Fixed anew, an hour from the new run's clock: the flow waits for it, so the run is stopped first.
+    async def enters() -> str:
+        async with contraagent.time_box(3600) as limit:
+            assert limit.deadline is not None
+            return limit.deadline.isoformat(timespec="microseconds")
+
+    report = pipeline(tmp_path, deadline_from=deadline_from).run(enters, run_id="b", resume_from="a")
+    assert report.ok and report.value > row["time"]
+    assert [r["time"] for r in log_rows(report.run_dir / layout.DEADLINES)] == [report.value]
 
 
 def test_a_resume_gives_the_questions_of_a_skipped_task_in_the_recorded_order(tmp_path: Path):
@@ -566,11 +720,12 @@ def test_a_resume_gives_the_questions_of_a_skipped_task_in_the_recorded_order(tm
 
 
 @pytest.mark.parametrize("seconds", [0.0, 0.2])
-def test_a_run_waits_for_a_deadline_and_ends(tmp_path: Path, seconds: float):
+def test_a_run_waits_for_a_box_and_ends(tmp_path: Path, seconds: float):
     async def flow():
         t0 = time.monotonic()
-        async for _ in contraagent.arrivals(contraagent.deadline(seconds)):
-            pass
+        async with contraagent.time_box(seconds) as limit:
+            async for _ in contraagent.arrivals(limit):
+                pass
         return time.monotonic() - t0
 
     report = pipeline(tmp_path).run(flow, run_id="r")
@@ -578,8 +733,9 @@ def test_a_run_waits_for_a_deadline_and_ends(tmp_path: Path, seconds: float):
 
 
 def test_a_resume_whose_deadlines_log_cannot_be_read_stops_before_anything_runs(tmp_path: Path, monkeypatch):
-    """The deadlines it records would pass at another time: the resume raises, and runs nothing."""
-    first = pipeline(tmp_path).run(race, 0.05, 0.2, run_id="r")
+    """Under `deadline_from = "run"` the deadlines it records would pass at another time: the
+    resume raises, and runs nothing."""
+    first = pipeline(tmp_path, deadline_from="run").run(race, 0.05, 0.2, run_id="r")
     assert first.ok and first.value == "deadline"
 
     def unreadable(log: Any) -> Any:
@@ -588,5 +744,6 @@ def test_a_resume_whose_deadlines_log_cannot_be_read_stops_before_anything_runs(
     monkeypatch.setattr(arrivals_log, "read_deadlines", unreadable)
     agent = StubAgent({})
     with pytest.raises(ContraagentError, match=r"cannot read .*deadlines\.jsonl"):
-        pipeline(tmp_path, agent).run(race, 0.05, 0.2, run_id="r", resume=True)
+        pipeline(tmp_path, agent, deadline_from="run").run(race, 0.05, 0.2, run_id="r", resume=True)
+
     assert agent.launches == []

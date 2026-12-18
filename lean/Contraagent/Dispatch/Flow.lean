@@ -128,6 +128,15 @@ inductive FlowCallState where
   | closed
   deriving DecidableEq, Repr
 
+/-- Whether a flow call that ended so lets go of the `cancelUnawaited` tasks it created
+(`_LETS_GO`): it returned, or was closed. The driver cancels each that no flow call waits for any
+more. One that raised keeps them, and they run to their end: the error may be one of flow code
+that a resume, the code mended, goes past, and then uses their results. -/
+def FlowCallState.letsGo : FlowCallState → Bool
+  | .returned => true
+  | .closed => true
+  | _ => false
+
 /-- One flow call (`FlowCall`), with what the driver decides by. `children`: how many Tasks
 its code created. `closing`: the driver cancels it, so it ends `closed` whatever it ends
 with. `cancelUnawaitedKeys`: the keys of the `cancelUnawaited` tasks it created or waited for. `arrivals`: how
@@ -529,7 +538,7 @@ def enqueue (s : FlowDriverState) (key : Key) : FlowDriverState :=
     if s.attached then { s with sent := key :: s.sent } else { s with outbox := s.outbox ++ [key] }
 
 /-- The flow call `call` counts the task of `key` among its own, to cancel it when the flow
-call is closed (`FlowCall._cancel_unawaited_keys`). -/
+call returns or is closed (`FlowCall._cancel_unawaited_keys`). -/
 def own (s : FlowDriverState) (call : FlowCallPath) (key : Key) : FlowDriverState :=
   s.setCall call fun c =>
     { c with cancelUnawaitedKeys := if c.cancelUnawaitedKeys.contains key then c.cancelUnawaitedKeys
@@ -728,14 +737,15 @@ def cancelTask (s : FlowDriverState) (key : Key) : FlowDriverState :=
   if s.attached then { s with creators := s.creators.filter (·.1 != key), cancels := key :: s.cancels }
   else { s with creators := s.creators.filter (·.1 != key), toCancel := s.toCancel ++ [key] }
 
-/-- Cancel the `cancelUnawaited` task of `key` when the flow call that created it is closed, no
-result of it was given and no flow call waits for it (`_cancel_unwaited`): no wait for it
-goes on, no reader of it is open and no open `Arrivals` waits for its result. -/
+/-- Cancel the `cancelUnawaited` task of `key` when the flow call that created it returned or was
+closed (`FlowCallState.letsGo`), no result of it was given and no flow call waits for it
+(`_cancel_unwaited`): no wait for it goes on, no reader of it is open and no open `Arrivals` waits
+for its result. -/
 def cancelUnwaited (s : FlowDriverState) (key : Key) : FlowDriverState :=
   match s.creators.lookup key with
   | none => s
   | some creator =>
-    if ((s.callOf creator).map (·.state)) != some .closed || s.isDone key then s
+    if !((s.callOf creator).any (·.state.letsGo)) || s.isDone key then s
     else if s.waitedFor key then s
     else s.cancelTask key
 
@@ -758,10 +768,10 @@ def closeArrivalsOf (made : List Arrivals) (call : FlowCallPath) : List Arrivals
 
 /-- A flow call ends in `state` (`_end`): one flow call fewer runs, and each open reader and each
 open `Arrivals` it created is closed (`closeReadersOf`, `closeArrivalsOf`), which cancels no task by
-itself. When
-the flow call is closed, each `cancelUnawaited` task it created or waited for is cancelled if
-nothing waits for it (`cancelUnwaited`), in the order of the keys. A flow call that had
-ended stays as it is. -/
+itself. When the flow call returns or is closed (`FlowCallState.letsGo`), each `cancelUnawaited` task
+it created or waited for is cancelled if nothing waits for it (`cancelUnwaited`), in the order of the
+keys: a flow call that returns and one that is closed cancel the same tasks (`endCall_returned`). One
+that raises cancels none. A flow call that had ended stays as it is. -/
 def endCall (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) : FlowDriverState :=
   match s.callOf call with
   | none => s
@@ -771,7 +781,7 @@ def endCall (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) 
       let s := { (s.setCall call fun c => { c with state := state }) with
         running := s.running - 1, readers := closeReadersOf s.readers call,
         arrivalsMade := closeArrivalsOf s.arrivalsMade call }
-      if state == .closed then
+      if state.letsGo then
         (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b)).foldl cancelUnwaited s
       else s
 

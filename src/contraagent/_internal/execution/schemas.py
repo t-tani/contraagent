@@ -472,9 +472,10 @@ class PlanRow(RecordModel):
 
 
 class FlowCallRow(RecordModel):
-    """One line of `runs/<run>/flow_calls.jsonl`. `event` `start`: `parent`, `function`,
-    `flow` (the flow path where the parent created it; empty for a top flow call) and, for a
-    flow call started through `time_box`, `time_box`; `end`: `state` (`returned`, `raised`,
+    """One line of `runs/<run>/flow_calls.jsonl`. `event` `start`: `parent`, `function` and
+    `flow` (the flow path where the parent created it; empty for a top flow call); `time_box`:
+    `time_box`, a time box the flow call's code entered, as it entered it (`contraagent.time_box`),
+    so a flow call's rows of this event are its boxes in order; `end`: `state` (`returned`, `raised`,
     `closed`) and `error` (`"<type>: <message>"` or null), for one that `raised`,
     `raised_at` and `raised_by` when known, and for a top flow call `unawaited` when it
     created a task nothing used. A row holds only its event's fields."""
@@ -483,7 +484,7 @@ class FlowCallRow(RecordModel):
 
     ts: str
     id: str
-    event: Literal["start", "end"]
+    event: Literal["start", "time_box", "end"]
     parent: str | None = None
     function: str = ""
     flow: list[Frame] = Field(default_factory=list)
@@ -801,11 +802,12 @@ class CancelsLogRow(RecordModel):
     key: str = Field(min_length=1, description="the key of the task cancelled")
     reason: str = Field(min_length=1, description="why: the reason flow code gave, or `unawaited`")
     cause: CancelCause = Field(
-        description="`flow`: flow code chose the cancel (every `Pending.cancel`, and an `unawaited` cancel that no result a "
-        "resume redoes led to); `redone`: a result that a resume redoes led to it, a deferred, failed or partial result, the result "
-        'of a task declared `on_resume="run_again"`, or the cancel of another task of this cause, having reached a '
-        "flow call that created the task or waited for it, as when a task that a time box deferred, or that failed, made an "
-        "`asyncio.TaskGroup` close the flow call that created it"
+        description="what a resume does with the cancel, by one rule for a `Pending.cancel` and an `unawaited` cancel alike: "
+        "`redone`, the flow call that made the cancel had received a result that a resume redoes, a deferred, failed or "
+        'partial result, the result of a task declared `on_resume="run_again"`, or the cancel of another task of this cause, '
+        "so the cancel holds in its invocation only and a resume runs the task again; `flow`, every other cancel, which holds "
+        "in every later invocation. The flow call that makes a `Pending.cancel` is the one whose code calls it; those that make "
+        "an `unawaited` cancel created the task or waited for it"
     )
     at: str = Field(description="when the line was written, in ISO 8601")
 
@@ -823,16 +825,20 @@ class NoticeMarked(RecordModel):
 
 
 class DeadlineMarked(RecordModel):
-    """The mark of a deadline in the arrivals log: its number."""
+    """The mark of a time box's deadline in the arrivals log: the box's number."""
 
-    deadline: int = Field(ge=0, description="the number of the deadline among those its flow call made, from 0")
+    deadline: int = Field(ge=0, description="the number of the time box among the boxes of its flow call, from 0")
 
 
 class DeadlineNamed(RecordModel):
-    """A deadline in the arrivals log, by the flow call that made it and its number there."""
+    """A time box's deadline in the arrivals log, by the flow call of the box and its number there."""
 
-    call: str = Field(min_length=1, description="the id of the flow call that made the deadline (`contraagent.deadline`)")
-    number: int = Field(ge=0, description="the number of the deadline among those that flow call made, from 0")
+    call: str = Field(
+        min_length=1,
+        description="the id of the flow call whose code entered the time box (`contraagent.time_box`), or took the run's "
+        "box (`contraagent.time_box()`)",
+    )
+    number: int = Field(ge=0, description="the number of the time box among the boxes of that flow call, from 0")
 
 
 class ArrivalsLogRow(RecordModel):
@@ -841,13 +847,14 @@ class ArrivalsLogRow(RecordModel):
     at the place `place` of the items it gave, while it did not follow its record. A reader
     applies the lines of one `Arrivals` in order, each cutting the record to its place and then
     appending its item; the record is what a resume follows. A line holds at most one of
-    `notice`, `ask` and `deadline`, with a `row` that is null, and a deadline's has the empty key.
+    `notice`, `ask` and `deadline` (a time box's deadline), with a `row` that is null, and a
+    deadline's has the empty key.
     A reader passes over a line of another shape."""
 
     call: str = Field(min_length=1, description="the id of the flow call that created the `Arrivals`")
     arrivals: int = Field(ge=0, description="the number of the `Arrivals` among those its flow call created, from 0")
     place: int = Field(ge=0, description="the place of the item among the items the `Arrivals` gave, from 0")
-    key: str = Field(description="the key of the task the item is of; empty for a deadline, which is of no task")
+    key: str = Field(description="the key of the task the item is of; empty for a time box's deadline, which is of no task")
     row: int | None = Field(
         ge=0,
         description="the number of the row the task emitted, from 0, for a row; null for the task's result, an outcome, a "
@@ -867,13 +874,14 @@ class ArrivalsLogRow(RecordModel):
         "absent for any other item",
     )
     deadline: DeadlineNamed | None = Field(
-        None, description="of a deadline (`contraagent.deadline`), the flow call that made it and its number; absent for any other item"
+        None,
+        description="of a time box's deadline (`contraagent.time_box`), the box by its flow call and its number; absent for any other item",
     )
     mark: str | Annotated[int, Field(ge=0)] | NoticeMarked | DeadlineMarked | None = Field(
         description="what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of "
         "a task a resume skipped, of its last journal row), a string; of a row or a question, the life of the task it "
         "is in, a number; of an outcome, the ticket of its notice: its number in the task's notices log, "
-        'as `{"notice": n}`, or the refusal it got as it was sent, as `{"notice": "ended"}`; of a deadline, its number, '
+        'as `{"notice": n}`, or the refusal it got as it was sent, as `{"notice": "ended"}`; of a time box\'s deadline, the box\'s number, '
         'as `{"deadline": n}`; null when the run knew none. A resume takes the item from the record only when the task it '
         "skips gives that attempt, or that life, an outcome once the run gave it and its notice has that ticket, and a "
         "deadline once the run gave it or as the record names it",
@@ -882,15 +890,17 @@ class ArrivalsLogRow(RecordModel):
 
 
 class DeadlinesLogRow(RecordModel):
-    """One line of `runs/<run>/deadlines.jsonl`, the run's deadlines log (`runs.arrivals`): the
-    flow call `call` made its `number`-th deadline (`contraagent.deadline`), which passes at `time`
-    by the wall clock. The run appends it before flow code gets the deadline, and none for a
-    deadline whose time the log holds; a reader takes the first line of a deadline, and a resume
-    gives a deadline made again that time. A reader passes over a line of another shape."""
+    """One line of `runs/<run>/deadlines.jsonl`, the run's deadlines log (`runs.arrivals`): the code
+    of the flow call `call` entered its `number`-th time box (`contraagent.time_box`), whose
+    deadline is `time` by the wall clock. The run appends it before the box exists, and none for a
+    box whose deadline a resume kept; a reader takes the first line of a box. A resume gives a box
+    entered again that deadline only when `[run] deadline_from` is `"run"` or `"chain"`, and a run
+    that resumes from another copies the log only when it is `"chain"`. A reader passes over a line
+    of another shape."""
 
-    call: str = Field(min_length=1, description="the id of the flow call that made the deadline")
-    number: int = Field(ge=0, description="the number of the deadline among those its flow call made, from 0")
-    time: str = Field(description="when the deadline passes, in ISO 8601 with microseconds, in UTC")
+    call: str = Field(min_length=1, description="the id of the flow call whose code entered the time box")
+    number: int = Field(ge=0, description="the number of the time box among the boxes of its flow call, from 0")
+    time: str = Field(description="the box's deadline, in ISO 8601 with microseconds, in UTC")
     at: str = Field(description="when the line was written, in ISO 8601")
 
 
@@ -925,13 +935,13 @@ class RunInfo(RecordModel):
     started_at: str = Field(description="when the latest run start began")
     first_started_at: str | None = Field(
         None,
-        description='when the run\'s first run start began, kept by every later one (`[run] deadline_from = "first_start"` '
+        description='when the run\'s first run start began, kept by every later one (`[run] deadline_from = "run"` '
         "counts the run's deadline from it); absent in a run of an earlier release",
     )
     chain_started_at: str | None = Field(
         None,
         description="when the first run start of the run's chain of runs began, kept by every later one "
-        '(`[run] deadline_from = "chain_start"` counts the run\'s deadline from it): a run that resumes from another '
+        '(`[run] deadline_from = "chain"` counts the run\'s deadline from it): a run that resumes from another '
         "(`resumed_from`) begins with that run's, and a run that resumes from none with its own first start; absent in a "
         "run of an earlier release",
     )

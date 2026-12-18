@@ -35,7 +35,7 @@
           "description": "`cannot_finish`: the time left before the deadline, in seconds",
           "title": "Left S"
         },
-        "flow_call": {
+        "time_box": {
           "anyOf": [
             {
               "type": "string"
@@ -45,8 +45,8 @@
             }
           ],
           "default": null,
-          "description": "`deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline",
-          "title": "Flow Call"
+          "description": "`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`); null for the run's",
+          "title": "Time Box"
         },
         "rests": {
           "default": [],
