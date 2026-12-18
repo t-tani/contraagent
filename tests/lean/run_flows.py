@@ -275,13 +275,10 @@ def _flow(sc: dict[str, Any]) -> Any:
                     await wait(step[1])
                     continue
                 got = 0
-                reading = p.emitted()
-                async for _ in reading:
+                async for _ in p:  # its rows, from the first; a reader it leaves stays open until its flow call ends
                     got += 1
                     if step[2] != "all" and got >= step[3]:
                         break
-                if step[2] == "close":
-                    await reading.aclose()
             elif what == "merge":
                 sources = []
                 for how, name in step[1]:
@@ -294,10 +291,7 @@ def _flow(sc: dict[str, Any]) -> Any:
                     if how == "notice":  # the outcome of a notice it is sent now
                         sources.append(p.notify("merged", id="m"))
                         continue
-                    if how == "asks" and tasks[name]["kind"] == "asking":  # its questions, each answered
-                        sources.append(p.asks())
-                        continue
-                    sources.append(p.emitted() if how == "rows" and tasks[name]["kind"] in ("rows", "pyrows") else p)
+                    sources.append(p)  # its rows and questions, then its result
                 try:
                     arrived = contraagent.arrivals(*sources)
                 except (ValueError, TypeError):  # a source it cannot take: the flow goes on
@@ -316,7 +310,7 @@ def _flow(sc: dict[str, Any]) -> Any:
             elif what == "notify":
                 sent = pending(step[1]).notify(step[2], id=step[3] if len(step) > 3 else None)
                 if len(step) > 4 and step[4] == "outcome":
-                    await sent.outcome()
+                    await sent
             elif what == "cancel":
                 pending(step[1]).cancel(step[2])
                 if step[3] == "wait":
@@ -326,7 +320,7 @@ def _flow(sc: dict[str, Any]) -> Any:
                 # first invocation ends. A resume gives the rows, then the cancel.
                 p = pending(step[1])
                 got = 0
-                async for _ in p.emitted():
+                async for _ in p:
                     got += 1
                     if got == tasks[step[1]]["count"]:
                         p.cancel(step[2])
@@ -336,10 +330,10 @@ def _flow(sc: dict[str, Any]) -> Any:
                 # through an `Arrivals`, or only await it.
                 p = pending(step[1])
                 if step[2] == "read":
-                    async for _ in p.emitted():
+                    async for _ in p:
                         pass
                 elif step[2] == "merge":
-                    async with contraagent.arrivals(p.emitted(), p) as arrived:
+                    async with contraagent.arrivals(p) as arrived:
                         async for _ in arrived:
                             pass
                 await wait(step[1])
@@ -350,14 +344,15 @@ def _flow(sc: dict[str, Any]) -> Any:
                 if tasks[step[1]]["kind"] != "asking" or step[2] == "unread":
                     await wait(step[1])
                     continue
-                async with p.asks() as questions:
+                async with contraagent.arrivals(p) as questions:  # a reader of its questions while open
                     if step[2] == "hold":
                         await wait(step[1])
-                    async for ask in questions:
-                        try:
-                            ask.answer(Answer(i=ask.question.i))
-                        except RuntimeError:  # the run answered it with no value
-                            pass
+                    async for _, ask in questions:
+                        if isinstance(ask, contraagent.Ask):
+                            try:
+                                ask.answer(Answer(i=ask.question.i))
+                            except RuntimeError:  # the run answered it with no value
+                                pass
                 await wait(step[1])
             else:
                 child = asyncio.create_task(run(step[1], made))

@@ -219,7 +219,7 @@ STEP_FIELDS: dict[str, Any] = {
     "stop": "",
     "how": "",
     "flag": False,
-    "rows": None,
+    "reader": None,
     "arrivals": None,
     "sources": [],
     "source": None,
@@ -263,17 +263,16 @@ def journal_row(row: dict[str, Any]) -> dict[str, Any]:
         "outputOfAfter": row.get("output_of_after", ""),
         "outputOfFile": row.get("output_of_file", ""),
         "notified": bool(row.get("notified")),
-        "emittedLife": life,
         "attemptId": row.get("attempt_id", ""),
-        "noticesLife": run_module.notices_life(row),
+        "life": life,
     }
 
 
 def notice_row(row: dict[str, Any]) -> list[Any]:
     """A row of a notices log as the player writes it (`Conformance.Notices.rowJson`): a row of a
-    notice with an id ends with `{"id": id}`."""
+    notice of flow code ends with `{"id": id}`, a name or a position."""
     bare = _notice_bare(row)
-    if ("sent" in row or "refused" in row) and isinstance(row.get("id"), str):
+    if ("sent" in row or "refused" in row) and isinstance(row.get("id"), (str, dict)):
         return [*bare, {"id": row["id"]}]
     return bare
 
@@ -616,7 +615,6 @@ class RunTrace:
         self.unmarkable: set[str] = set()
         self.wiring: Any = None
         self.max_emitted: dict[str, int | None] = {}
-        self.max_asks: dict[str, int | None] = {}
         self.caps: dict[str, tuple[int | None, int | None]] = {}
         self.complete = False
         self.outside: list[str] = []  # what the description does not describe, which the run met
@@ -1141,11 +1139,12 @@ def install(rec: Recorder) -> None:
         rec._patch(notices_log, name, changing)
 
     def on_notify(note: step_points.Note) -> Iterator[None]:
-        """A notice of flow code (`notify`): it answers its ticket when it has an id; one whose
-        append fails changes nothing (`notifyFailed`). One the code holds gets its ticket as the
-        queue reports its task's start or end (`place`)."""
+        """A notice of flow code (`notify`), with its id, a name or a position: it answers its
+        ticket; one whose append fails changes nothing (`notifyFailed`). One the code holds gets its
+        ticket as the queue reports its task's start or end (`place`)."""
         wiring, task, text, id = (note.facts[k] for k in ("wiring", "task", "text", "id"))
-        with rec.step("notify", "notice", key=task.key, text=text, id=id) as step:
+        notice_id = id if isinstance(id, str) else {"call": id.call, "number": id.number}
+        with rec.step("notify", "notice", key=task.key, text=text, noticeId=notice_id) as step:
             try:
                 yield
             except OSError:
@@ -1154,8 +1153,7 @@ def install(rec: Recorder) -> None:
                 raise
             trace = rec.current
             if step is not None and trace is not None:
-                ticket = wiring._notes[note.answer].ticket
-                step.answer = ticket if id is not None else None
+                step.answer = wiring._notes[note.answer].ticket
 
     rec._points["notify"] = on_notify
 
@@ -1241,16 +1239,16 @@ def install(rec: Recorder) -> None:
 
     real_ask = emitted_log.EmittedLog.ask
 
-    def ask(self: Any, question_json: Any, *, max_asks: Any, attempt: int, session: str) -> Any:
+    def ask(self: Any, question_json: Any, *, max_emitted: Any, attempt: int, session: str) -> Any:
         """A question of a running task (`question`): the outside's answer `same` is the question
         of the life that has its value, which the code answered without appending a row."""
         key = keyed(self.path, "emitted")
         trace = rec.current
         if trace is not None and key is not None:
-            trace.max_asks[key] = max_asks
+            trace.max_emitted[key] = max_emitted
         with rec.step("question", "task", key=key or "", attempt=attempt, session=session) as step:
             size = _size(self.path)
-            got = real_ask(self, question_json, max_asks=max_asks, attempt=attempt, session=session)
+            got = real_ask(self, question_json, max_emitted=max_emitted, attempt=attempt, session=session)
             if step is not None:
                 step.fields["same"] = [got] if isinstance(got, int) and _size(self.path) == size else []
             return got
@@ -1757,53 +1755,30 @@ def install_driver(rec: Recorder) -> None:
             with rec.step("poll", "task", key=key):
                 super()._emitted(key)
 
-        def iterate(self, item: Any) -> Any:
+        def read(self, item: Any) -> Any:
+            """A new reader of a task's rows and questions (`read`), numbered in the order the
+            driver made them, as the description numbers them."""
             task = self._waits_for(item)
-            with rec.step("iterate", "driver", call=call_id(self), key=task.key) as step:
-                rows = super().iterate(item)
+            with rec.step("read", "driver", call=call_id(self), key=task.key) as step:
+                reader = super().read(item)
+                readers = self.__dict__.setdefault("traced_readers", [])
                 if step is not None:
-                    step.answer = rows.id
-                return rows
+                    step.answer = len(readers)
+                readers.append(reader)
+                return reader
 
-        def _next_row(self, rows: Any) -> Any:
-            with rec.step("nextRow", "driver", call=call_id(self), rows=rows.id) as step:
+        def _next_item(self, reader: Any) -> Any:
+            number = self.__dict__.setdefault("traced_readers", []).index(reader)
+            with rec.step("nextItem", "driver", call=call_id(self), reader=number) as step:
                 try:
-                    got = super()._next_row(rows)
+                    got = super()._next_item(reader)
                 except RuntimeError:
                     if step is not None:
                         step.answer = "refused"
                     raise
                 if step is not None:
-                    step.answer = "ended" if got is None else got if isinstance(got, int) else "waits"
+                    step.answer = "ended" if got is None else "waits" if isinstance(got, asyncio.Future) else item_json(got)
                 return got
-
-        def _close_rows(self, rows: Any) -> None:
-            with rec.step("closeRows", "driver", rows=rows.id):
-                super()._close_rows(rows)
-
-        def iterate_asks(self, item: Any) -> Any:
-            task = self._waits_for(item)
-            with rec.step("iterateAsks", "driver", call=call_id(self), key=task.key) as step:
-                asks = super().iterate_asks(item)
-                if step is not None:
-                    step.answer = asks.id
-                return asks
-
-        def _next_ask(self, asks: Any) -> Any:
-            with rec.step("nextAsk", "driver", call=call_id(self), asks=asks.id) as step:
-                try:
-                    got = super()._next_ask(asks)
-                except RuntimeError:
-                    if step is not None:
-                        step.answer = "refused"
-                    raise
-                if step is not None:
-                    step.answer = "ended" if got is None else got if isinstance(got, int) else "waits"
-                return got
-
-        def _close_asks(self, asks: Any) -> None:
-            with rec.step("closeAsks", "driver", asks=asks.id):
-                super()._close_asks(asks)
 
         def _answer_question(self, key: str, number: int, answer: Any) -> None:
             """An answer of flow code (`answer`), with the text the run writes of it; one that the
@@ -1833,15 +1808,11 @@ def install_driver(rec: Recorder) -> None:
             return None
 
         def _source(self, source: Any) -> dict[str, Any]:
-            if isinstance(source, flow_module.EmittedRows):
-                return {"rows": source.id, "result": None}
             if isinstance(source, flow_module.SentNotice):
-                return {"rows": None, "result": None, "outcome": source.key, "place": source._place}
-            if isinstance(source, flow_module.Asks):
-                return {"rows": None, "result": None, "asks": source.key}
+                return {"outcome": source.key, "place": source._place}
             if isinstance(source, flow_module.TimeBox):
-                return {"rows": None, "result": None, "deadline": source._call_id, "place": source._number}
-            return {"rows": None, "result": self._waits_for(source).key}
+                return {"deadline": source._call_id, "place": source._number}
+            return {"task": self._waits_for(source).key}
 
         def _tick(self) -> bool:
             with rec.step("clock", "driver") as step:
@@ -2047,7 +2018,7 @@ def end_invocation(trace: RunTrace) -> None:
     if trace.driver is not None:
         state = {**state, "driver": driver_state(trace.driver, trace)}
         wiring = trace.wiring
-        if wiring is not None and any(note.id is not None for note in wiring._notes):
+        if wiring is not None and wiring._notes:
             state["driver"]["notes"] = notes_state(trace, wiring)
     spend = run._spend
     trace.states.append({**state, "spent": usd(spend.spent) or 0, "held": {k: usd(v) or 0 for k, v in spend.held.items()}})
@@ -2065,7 +2036,6 @@ def end_invocation(trace: RunTrace) -> None:
             },
             "emits": emits,
             "maxEmitted": [[k, v] for k, v in trace.max_emitted.items()],
-            "maxAsks": [[k, v] for k, v in trace.max_asks.items()],
             "maxNotices": [[k, c[0]] for k, c in trace.caps.items()],
             "maxLength": [[k, c[1]] for k, c in trace.caps.items()],
             "maxRunSpend": usd(spend.cap),
@@ -2080,14 +2050,16 @@ def end_invocation(trace: RunTrace) -> None:
 
 
 def notes_state(trace: RunTrace, wiring: Any) -> list[list[Any]]:
-    """Each notice flow code sent in the invocation, `[key, id, ticket, outcome]`, the outcome its
+    """Each notice flow code sent in the invocation, `[key, id, ticket, outcome]`, its id a name or a
+    position, and the outcome its
     ticket has in the whole of its key's notices log as it is (`outcomeOf`)."""
     out: list[list[Any]] = []
     for note in wiring._notes:
         outcome = None
         if note.ticket is not None:
             outcome = notices_log.read(notices_log.path_of(trace.run_dir, note.key)).outcome(note.ticket)
-        out.append([note.key, note.id, note.ticket, outcome])
+        id = note.id if isinstance(note.id, str) else {"call": note.id.call, "number": note.id.number}
+        out.append([note.key, id, note.ticket, outcome])
     return out
 
 
@@ -2104,12 +2076,15 @@ def driver_state(driver: Any, trace: RunTrace) -> dict[str, Any]:
         "given": [given_json(trace, k, r) for k, r in driver.done.items()],
         "rowsGiven": dict(driver._rows_given),
         "calls": [[c.id, c.state] for c in driver.calls.values()],
-        "rows": [[r.id, r.key, list(r.numbers), r.state] for r in driver._emitted_rows],
+        "readers": [
+            [i, r.key, [item_json(item) for item in driver._items.get(r.key, [])[: r.taken]], r.state, r.waits()]
+            for i, r in enumerate(driver.__dict__.get("traced_readers", []))
+        ],
         "arrivalsMade": [
             [m._id, m._call.id, m._number, [item_json(i) for i in m._taken], m._follows, m.state, m._waits()] for m in driver._arrivals
         ],
         "asksGiven": dict(driver._asks_given),
-        "asksMade": [[a._id, a.key, list(a.numbers), a.state, a._waits()] for a in driver._asks],
+        "asksTaken": dict(driver._asks_taken),
         "answered": [[key, number] for key, number in driver._answered],
     }
 
@@ -2411,10 +2386,10 @@ def _same_state(
             "given": (lean["given"], driver["given"]),
             "rowsGiven": (dict(lean["rowsGiven"]), driver["rowsGiven"]),
             "calls": (lean["calls"], driver["calls"]),
-            "rows": (lean["rows"], driver["rows"]),
+            "readers": (lean["readers"], driver["readers"]),
             "arrivalsMade": (lean["arrivalsMade"], driver["arrivalsMade"]),
             "asksGiven": (dict(lean["asksGiven"]), driver["asksGiven"]),
-            "asksMade": (lean["asksMade"], driver["asksMade"]),
+            "asksTaken": (dict(lean["asksTaken"]), driver["asksTaken"]),
             "answered": (lean["answered"], driver["answered"]),
             "notes": (lean.get("notes"), driver.get("notes")),
         }
