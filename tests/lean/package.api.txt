@@ -888,6 +888,9 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
 @Contraagent.ObservedRun.resumed : {cfg : Contraagent.PipelineConfig} → Contraagent.ObservedRun cfg → Prop
 @Contraagent.ObservedRun.follows : {cfg : Contraagent.PipelineConfig} →
   Contraagent.ObservedRun cfg → Contraagent.ObservedRun cfg → Prop
+@Contraagent.ObservedRun.starts : {cfg : Contraagent.PipelineConfig} →
+  Contraagent.ObservedRun cfg → Option Contraagent.RunStarts
+Contraagent.RunStep.runStart : List Contraagent.RunStep → Option Contraagent.Time
 @Contraagent.ObservedRun.delivered_gets : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {key : Contraagent.Key} {result : Contraagent.FlowResult},
   run.delivered key result →
@@ -944,6 +947,17 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
 @Contraagent.ObservedRun.run_deadline_step : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {call : Contraagent.FlowCallId} {time : Contraagent.Time},
   Contraagent.RunStep.deadline call none (some time) ∈ run.steps → cfg.runDeadline = some time
+@Contraagent.ObservedRun.deadline_counts_from : ∀ {cfg : Contraagent.PipelineConfig}
+  (run : Contraagent.ObservedRun cfg),
+  ∃ starts,
+    run.starts = some starts ∧
+      (∃ first,
+          run.steps.head? = some (Contraagent.RunStep.start first) ∧
+            starts.countsFrom Contraagent.DeadlineFrom.chainStart = first.started) ∧
+        (∃ t,
+            Contraagent.RunStep.runStart run.steps = some t ∧
+              starts.countsFrom Contraagent.DeadlineFrom.firstStart = t) ∧
+          starts.countsFrom Contraagent.DeadlineFrom.start = starts.started
 @Contraagent.ObservedRun.started_logged : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {key : Contraagent.Key} {attempt : Nat},
   Contraagent.RunStep.started key attempt ∈ run.current →

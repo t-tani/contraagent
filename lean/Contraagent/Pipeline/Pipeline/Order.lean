@@ -449,7 +449,7 @@ theorem ObservedStep.result_steps (step : ObservedStep cfg done began ids s step
 attempt's journal row, as the queue reports the attempt's result. -/
 theorem Observed.result_stepped (h : Observed cfg done began ids s steps) :
     ∀ r a, QueueEvent.result r a ∈ s.queue.log → RunStep.finished r.task.key a r.stop r.ok ∈ RunStep.current steps := by
-  unfold Observed at h
+  obtain ⟨_, h⟩ := h
   induction h with
   | refl => intro _ _ mem; simp [initial] at mem
   | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
@@ -473,7 +473,7 @@ theorem Observed.finished_first (h : Observed cfg done began ids s steps)
     (apart : IdsApart ids ∧ ∀ inv ∈ done, IdsApart inv.2.1) :
     ∀ pre post key r, RunStep.current steps = pre ++ RunStep.give key none none (some r) :: post →
       r.stop ≠ Stop.skipped → r.stop ≠ Stop.deferred → ∃ attempt ok, RunStep.finished key attempt r.stop ok ∈ pre := by
-  unfold Observed at h
+  obtain ⟨_, h⟩ := h
   induction h with
   | refl => intro pre post _ _ is; simp [RunStep.current, RunStep.begins] at is
   | @step done began ids s steps done' began' ids' s' steps' o step ih =>
@@ -500,7 +500,7 @@ theorem Observed.finished_first (h : Observed cfg done began ids s steps)
           simpa [QueueEvent.refused] using plain
         obtain ⟨a, recorded⟩ := reached.components.queue.finished_recorded told
           (by rintro (no | no | no) <;> simp_all)
-        have stepped := Observed.result_stepped o result a recorded
+        have stepped := Observed.result_stepped ⟨_, o⟩ result a recorded
         rw [its, stop] at stepped
         exact ⟨a, result.ok, pre_is ▸ List.mem_append_left _ stepped⟩
       · exact ih (step.apart apart) pre post' key r old skipped deferred

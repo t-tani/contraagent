@@ -23,8 +23,8 @@ another project speaks of a run in these words alone:
   (`ObservedRun.delivered`, `ObservedRun.gets`, `ObservedRun.delivered_gets`), the tasks that run
   (`ObservedRun.runningKeys`, `ObservedRun.running`), the cancels the run holds (`ObservedRun.cancelReason`,
   `ObservedRun.cancelled`, `ObservedRun.cancelledAtStart`), a resume after an end other than the flow's
-  (`ObservedRun.crashed`), a resume (`ObservedRun.resumed`), and the invocation after another
-  (`ObservedRun.follows`).
+  (`ObservedRun.crashed`), a resume (`ObservedRun.resumed`), the invocation after another
+  (`ObservedRun.follows`), and the run's starts its `start` and `resume` steps name (`ObservedRun.starts`).
 - The promises in these words, each a theorem of `ObservedRun` (`Steps.lean` lists them, and
   `Order.lean` adds the order of a task's `finished` and the `give` of its result), and the assumption
   that the ids of each invocation do not collide (`ObservedRun.Apart`).

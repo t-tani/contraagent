@@ -359,6 +359,8 @@ Contraagent.ObservedRun.cancelledAtStart
 Contraagent.ObservedRun.crashed
 Contraagent.ObservedRun.resumed
 Contraagent.ObservedRun.follows
+Contraagent.ObservedRun.starts
+Contraagent.RunStep.runStart
 Contraagent.ObservedRun.delivered_gets
 Contraagent.ObservedRun.result_final
 Contraagent.ObservedRun.one_live_attempt
@@ -369,6 +371,7 @@ Contraagent.ObservedRun.cancel_flow_kept
 Contraagent.ObservedRun.cancel_flow_held
 Contraagent.ObservedRun.result_once
 Contraagent.ObservedRun.run_deadline_step
+Contraagent.ObservedRun.deadline_counts_from
 Contraagent.ObservedRun.started_logged
 Contraagent.ObservedRun.called_before_started
 Contraagent.ObservedRun.finished_before_give
