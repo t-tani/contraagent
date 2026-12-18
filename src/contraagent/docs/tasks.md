@@ -340,9 +340,10 @@ it, as a task nothing awaits does: its result is in the run and in the journal, 
 resume uses its output. A flow call is closed when a sibling in its
 `asyncio.TaskGroup` fails, when it waits for what can never come, when flow code cancels its asyncio Task, or when
 the run ends before it returns. A task called with `.options(cancel_unawaited=True)` is cancelled once the flow call that
-created it and every flow call that waited for it were closed and no flow call
-waits for it, for the reason `unawaited`, as a [cancel of flow code](#cancelling-a-task)
-is. A queued one is not launched. One that waits for an answer ends its attempt
+created it returned or was closed and no flow call waits for it, for the reason
+`unawaited`, as a [cancel of flow code](#cancelling-a-task) is. A flow call that raised
+cancels nothing it created: its error may be a bug of the flow code, and a resume after the
+fix then uses those tasks' results. A queued one is not launched. One that waits for an answer ends its attempt
 without a launch, as [Waiting for an answer](#waiting-for-an-answer) says. A running agent task has its launch
 stopped within a second, and no other hop, correction round or attempt of it
 launches; a backend that does not run its process through contraagent's
@@ -355,16 +356,18 @@ does not make the run fail: a run whose flow cancelled the losers of a race is o
 Flow code that awaits a cancelled task gets `TaskFailed`, and a top flow call that lets
 it pass ends with a flow error, which does make the run fail. The files a cancelled
 task created under its `changes` patterns are removed as those of a failed attempt
-are. A resume does not start it again, unless a result that a resume redoes led to the
-cancel, as [When a cancel holds](#when-a-cancel-holds) says. What the end of a run
-stops is no cancel: a task that no flow call waits for as the run ends is not
-cancelled, and a resume runs it.
+are. A resume does not start it again, unless the flow call that made the cancel had
+received a result that a resume redoes, as [What a resume runs again](#what-a-resume-runs-again)
+says. What the end of a run stops is no cancel: a task that no flow call waits for as the
+run ends is not cancelled, and a resume runs it.
 
 Cancellation is for work whose output is no longer needed when nobody waits for
 it: several probes of one change, of which the first blocking finding settles the
 review. Only a flow call that waits counts. One that holds the task's call and
-waits for it later does not: when the flow call that created the task is closed
-before that wait begins, the task is cancelled, and the wait raises `TaskFailed`.
+waits for it later does not: when the flow call that created the task returns or is
+closed before that wait begins, the task is cancelled, and the wait raises `TaskFailed`.
+So a task call that a flow call returns to its caller unawaited takes no
+`cancel_unawaited=True`.
 
 ::code{file="examples/cancel/flow.py" from="async def run_probe("}
 
@@ -468,6 +471,8 @@ whole output, or of one whole row of an output that is a list (a Rows). A copy o
 output counts as the output. A field or a text taken out of an output, or a value built
 from it, does not: the task's created from still shows which results it came after.
 
+### What a resume runs again
+
 A resume skips a task only when its output still reads under its output schema.
 An output file that no longer does (one edited by hand into another shape) runs
 its task again, and its journal row's `rerun` says so.
@@ -480,6 +485,25 @@ still there with no journal row since says the attempt did not finish. A marker 
 does not read still names its task, which then runs again. The marker stays until an
 attempt of the task finishes: a resume that defers the task, or that does not reach
 it, leaves the task to the next resume to run again.
+
+A resume runs again the work an invocation left unfinished: a task that failed, that
+was deferred or whose result was partial, an attempt the end of the invocation cut,
+and each task declared `on_resume="run_again"`. A cancel follows the same rule, whether
+flow code made it (`pending.cancel(reason)`) or the run did (`cancel_unawaited=True`). A
+cancel that a flow call made after it had received the result of such work holds in that
+invocation only, and a resume runs the cancelled task again; a task whose cancel a resume
+runs again counts as such work too. Every other cancel holds in every later invocation,
+and a resume gives flow code the same cancel. A flow call has received the results it
+awaited, those its parent had received when it created it, and those that had reached
+the flow calls whose end it awaited; a flow call that an `asyncio.TaskGroup` closes has
+received what made the group close. The flow call that makes a cancel of flow code is
+the one whose code calls `cancel`; those that make a `cancel_unawaited=True` cancel created
+the task or waited for it. So a time box that deferred a task, or a task that failed,
+makes every later cancel of the flow calls it reached one that a resume runs again: the
+next invocation may have the time, or the task may then end ok. `cancels.jsonl` records
+which of the two a cancel is (`cause`: `flow` holds, `redone` runs again), and the
+monitor shows a cancel that a resume runs again beside its reason
+(`PlanNode.cancelled_cause`).
 
 A task that fills in another task's file (`output_of`) left its own output in the
 file, so a resume cannot see in the file what the task found there. The journal
@@ -1099,54 +1123,19 @@ the resume skips because it finished returns False: its result came from the ear
 a cancel of a task the resume skips because an earlier invocation cancelled it returns True. A cancel that cannot be
 written, as on a full disk, raises `OSError`: nothing is cancelled, and the task goes on.
 
-A cancel holds in every later invocation of the run, but for one that a result a resume redoes led
-to, which the next section describes. A resume does not start a cancelled task
-again: it gives flow code the rows the task emitted before its cancel, in their order, through
-`pending.emitted()` or an `Arrivals`, as it gives those of a task it skips, and then the same cancel,
-with the recorded reason. So an `Arrivals` follows its record across the cancel. A run that resumes
-from another copies its cancels log, and keeps its cancels too.
+A cancel holds in every later invocation of the run, unless the flow call that made it had
+received a result that a resume redoes, as [What a resume runs again](#what-a-resume-runs-again)
+says. A resume does not start again a task whose cancel holds: it gives flow code the rows the
+task emitted before its cancel, in their order, through `pending.emitted()` or an `Arrivals`, as
+it gives those of a task it skips, and then the same cancel, with the recorded reason. So an
+`Arrivals` follows its record across the cancel. A run that resumes from another copies its
+cancels log, and keeps its cancels too.
 
 The same holds when the run ended while a cancelled task still ran, as a Python task does until
 its end. Before it starts anything, the resume records that attempt in the journal as the cancel,
 and ends the life of the rows the task emitted in it; then it gives those rows and the cancel. When
 it cannot write them, as on a full disk, the resume stops with an error before it starts any task
 or runs flow code, and the next resume records them.
-
-### When a cancel holds
-
-Each row of the cancels log names the cause of the cancel (`cause`). A cancel that flow code
-chose is of cause `flow`: every `pending.cancel(reason)`, and the cancel of a task called with
-`.options(cancel_unawaited=True)` that flow code stopped waiting for, by closing the flow calls that
-waited for it or by leaving an `Arrivals` or `pending.emitted()`. Such a cancel holds in every
-later invocation.
-
-A cancel that a result a resume redoes led to is of cause `redone`, and holds in its invocation
-only. A resume redoes a result when it runs the task again: a deferred result, a failed one, a
-partial one, the result of a task declared `on_resume="run_again"`, and a cancel of cause `redone`. A
-task that a time box or the run's deadline defers gives `TaskDeferred` to the flow code that awaits
-it, and a task that fails gives `TaskFailed`. When that flow code lets the exception pass in an
-`asyncio.TaskGroup`, the group closes its other flow calls, and the run cancels the
-`cancel_unawaited` tasks that only they waited for. Running out of time, or a failure, in one invocation is no choice
-to drop that work: a resume runs the deferred or failed task again, and it may end otherwise. So a
-resume, and a run that resumes from another, does not cancel the task again and runs it as any
-other task: a later invocation whose time box has time, or whose failed task now ends ok, gives
-the flow code the output of each. A Python task that ran to its end after the cancel keeps its
-output, and the resume skips it as any task that finished.
-
-The run finds the cause from what reached the flow calls. When a result that a resume redoes
-reached a flow call that created the task or waited for it, the cancel is of cause `redone`; every
-deferral counts, such as one of a resting credential or of the run spend cap. This is the flow
-call's causal past: a result reaches a flow call when the flow call resumes after it, after a flow
-call that it reached ended, or as a flow call that it reached closes the flow call, as a group
-does. So a flow call that caught a deferral or a failure and went on makes cancels of cause
-`redone` from then on, and a resume runs those tasks again. To make a cancel that holds in every
-later invocation, call `pending.cancel(reason)`: its cause is `flow` whatever came before it. A
-second cancel of a task in one invocation records nothing, so a `pending.cancel` after a cancel of
-cause `redone` of the same task leaves that cause.
-
-The monitor shows the cause beside the reason (`PlanNode.cancelled_cause`). The state of a task
-whose cancel is of cause `redone` follows its journal: it is cancelled while its last attempt is
-the one the cancel ended, and shows the next attempt once a resume ran the task again.
 
 ## Failures: the run keeps going
 
