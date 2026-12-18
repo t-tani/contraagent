@@ -12,11 +12,12 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Partial, Pipeline, PipelineConfig, RecordingError, agent_task, python_task
+from contraagent import Partial, Pipeline, RecordingError, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.execution.recording import Recorder, base_key
 from contraagent._internal.runs import layout
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, writes
 

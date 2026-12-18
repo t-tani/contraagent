@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, SafetyStop, Task, agent_task
+from contraagent import ConfigError, Pipeline, SafetyStop, Task, agent_task
 from contraagent._internal.backends.claude.wire import StreamReader, normalize_event
 from contraagent._internal.backends.launch import Launch, Limits
 from contraagent.backends import Backend, LaunchResult, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, PipelineConfig, Route
 from contraagent.engine import AgentRunner, Router, TaskAdapter
 from contraagent.monitor import Monitor, Period
 from contraagent.testing import StubAgent, writes

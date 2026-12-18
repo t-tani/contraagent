@@ -26,7 +26,8 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, arrivals
+from contraagent import Pipeline, agent_task, arrivals
+from contraagent.config import PipelineConfig
 
 HERE = Path(__file__).parent / "remote" / "cooperating"
 

@@ -9,9 +9,10 @@ from typing import Annotated, Literal
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.contracts.contract import example
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, StubTask, fails, writes_example, writes_nothing
 
 

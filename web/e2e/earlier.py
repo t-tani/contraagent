@@ -7,7 +7,8 @@ demo's `analyse` run, which starts after this one finished, is expected to have 
 fourth bundle's tasks and has not: its forecast shows them.
 """
 
-from contraagent import Overrides, Pipeline
+from contraagent import Pipeline
+from contraagent.config import Overrides
 from contraagent.docs.examples.analysis.flow import analyse
 from contraagent.docs.examples.demo.run import DemoAgent
 

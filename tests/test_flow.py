@@ -9,13 +9,14 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, Field
 
-from contraagent import CommandValidator, ConfigError, Overrides, Pipeline, PipelineConfig, TaskFailed, agent_task, python_task
+from contraagent import CommandValidator, ConfigError, Pipeline, TaskFailed, agent_task, python_task
 from contraagent._internal.backends import notice_hooks
 from contraagent._internal.cli import _spent
 from contraagent._internal.contracts.calls import validate_call
 from contraagent._internal.platform import envvars
 from contraagent._internal.plugins import hooks
 from contraagent.backends import CallFile, Stop
+from contraagent.config import Overrides, PipelineConfig
 from contraagent.plugins import Plugin, new_plugin
 from contraagent.testing import StubAgent, fails, writes_nothing
 

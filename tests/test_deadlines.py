@@ -16,10 +16,11 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Ask, ContraagentError, Deadline, Pipeline, PipelineConfig, Task, TaskResult, agent_task, python_task
+from contraagent import Ask, ContraagentError, Deadline, Pipeline, Task, TaskResult, agent_task, python_task
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import files, layout, notices
 from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, NoticeMark, RecordedArrival
+from contraagent.config import PipelineConfig
 from contraagent.engine import FlowDriver
 from contraagent.testing import StubAgent, asks, writes
 from flow_run import GivenRun, driver_in

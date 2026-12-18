@@ -9,8 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from contraagent import Pipeline, PipelineConfig, Task, TaskDeferred, TaskResult, python_task, time_box
+from contraagent import Pipeline, Task, TaskDeferred, TaskResult, python_task, time_box
 from contraagent._internal.dispatch import result_or_raise
+from contraagent.config import PipelineConfig
 from contraagent.engine import FlowDriver, WorkQueue
 from contraagent.monitor import Monitor
 

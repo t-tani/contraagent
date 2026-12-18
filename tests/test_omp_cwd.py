@@ -13,11 +13,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import Pipeline, RoutingError, agent_task
 from contraagent._internal.backends import opencode_key
 from contraagent._internal.routing.preflight import catalogue_check
 from contraagent.backends import LaunchResult, OmpBackend, Stop
-from contraagent.config import KindConfig, Route, Subscription
+from contraagent.config import KindConfig, PipelineConfig, Route, Subscription
 from contraagent.engine import RoutingPlan
 from fake_cli import write_fake_cli
 

@@ -21,7 +21,7 @@ from typing import Any, cast
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, RunExists, agent_task, import_recording, python_task
+from contraagent import Pipeline, RunExists, agent_task, import_recording, python_task
 from contraagent._internal.backends.omp.rpc import OmpRpcBackend
 from contraagent._internal.backends.process import run_process
 from contraagent._internal.backends.transcript import Transcript
@@ -34,7 +34,7 @@ from contraagent._internal.execution.resume_from import EarlierRunError
 from contraagent._internal.platform import sharing
 from contraagent._internal.runs import emitted, failures, files, layout
 from contraagent.backends import Launch
-from contraagent.config import Limits
+from contraagent.config import Limits, PipelineConfig
 from contraagent.engine import CursorStore, Run
 from contraagent.testing import StubAgent, writes_example
 

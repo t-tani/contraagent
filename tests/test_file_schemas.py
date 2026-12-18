@@ -12,13 +12,14 @@ from typing import Any, get_args, get_origin
 import pytest
 from pydantic import BaseModel, RootModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
 from contraagent._internal import docs
 from contraagent._internal.contracts.calls import CallFile
 from contraagent._internal.execution import file_schemas
 from contraagent._internal.routing import config as config_module
 from contraagent._internal.routing.config_schema import DefaultsTable, PipelineFile, TaskTable
 from contraagent._internal.runs import layout
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, fails, writes_example
 
 FIXTURE = Path(__file__).parent / "fixtures" / "runs" / "v2" / "review"

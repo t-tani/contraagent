@@ -8,10 +8,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import ConfigError, Pipeline, RoutingError, agent_task
 from contraagent._internal.platform import envvars
 from contraagent.backends import Backend, CallFile, ClaudeBackend, CredentialBinding, Launch, LaunchResult, OmpBackend, Stop
-from contraagent.config import AMBIENT, ApiKey, Limits, QuotaReading, Subscription
+from contraagent.config import AMBIENT, ApiKey, Limits, PipelineConfig, QuotaReading, Subscription
 from contraagent.engine import RoutingPlan
 from contraagent.plugins import new_plugin
 from fake_cli import write_fake_cli

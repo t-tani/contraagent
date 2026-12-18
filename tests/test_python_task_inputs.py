@@ -8,7 +8,8 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
+from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent
 

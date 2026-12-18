@@ -6,7 +6,8 @@ import json
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, agent_task
+from contraagent import ConfigError, Pipeline, agent_task
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 

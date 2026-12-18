@@ -22,7 +22,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, RootModel
 
 import contraagent
-from contraagent import ConfigError, EmitRefused, NoCurrentRun, Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import ConfigError, EmitRefused, NoCurrentRun, Pipeline, agent_task, python_task
 from contraagent._internal.backends import notice_hooks, plugin_files
 from contraagent._internal.backends.notice_hooks import notice as notice_hook
 from contraagent._internal.backends.process import stop_requested
@@ -34,6 +34,7 @@ from contraagent._internal.execution.run import Run
 from contraagent._internal.platform import envvars, sharing
 from contraagent._internal.runs import emitted, files, layout, notices
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, StubLaunch, fails, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}
@@ -668,7 +669,8 @@ import sys
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Pipeline, PipelineConfig, python_task
+from contraagent import Pipeline, python_task
+from contraagent.config import PipelineConfig
 
 
 class D(BaseModel):

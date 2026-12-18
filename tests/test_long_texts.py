@@ -15,10 +15,10 @@ import sys
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.backends.process import command_line_size, via_stdin
 from contraagent.backends import ClaudeBackend, CodexBackend, Launch, OmpBackend, OmpRpcBackend, OpencodeBackend, PiBackend
-from contraagent.config import Limits
+from contraagent.config import Limits, PipelineConfig
 from fake_cli import write_fake_cli
 
 #: About 300 KB in UTF-8: more than twice what Linux takes for one argument.

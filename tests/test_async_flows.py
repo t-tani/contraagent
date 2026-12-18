@@ -15,17 +15,9 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import (
-    Pipeline,
-    PipelineConfig,
-    RoutingError,
-    TaskDeferred,
-    TaskFailed,
-    TooManyPasses,
-    agent_task,
-    python_task,
-)
+from contraagent import Pipeline, RoutingError, TaskDeferred, TaskFailed, TooManyPasses, agent_task, python_task
 from contraagent._internal.cli import main
+from contraagent.config import PipelineConfig
 from contraagent.docs.examples.review import flow as example
 from contraagent.testing import StubAgent, fails, writes_nothing
 

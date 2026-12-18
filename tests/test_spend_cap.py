@@ -7,10 +7,10 @@ import json
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import ConfigError, Pipeline, RoutingError, agent_task
 from contraagent._internal.backends.launch import Spend
 from contraagent.backends import ClaudeBackend, CodexBackend, OmpBackend, Stop
-from contraagent.config import AMBIENT, Limits
+from contraagent.config import AMBIENT, Limits, PipelineConfig
 from contraagent.engine import RoutingPlan
 from contraagent.testing import StubAgent, writes
 from test_opencode_backend import ZERO_COST, priced_by_login

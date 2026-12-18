@@ -23,7 +23,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, fails, writes_example
 
 HERE = Path(__file__).resolve().parent

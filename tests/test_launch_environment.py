@@ -13,8 +13,9 @@ import sys
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent.backends import ClaudeBackend, OmpBackend
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 from fake_cli import write_fake_cli
 

@@ -8,14 +8,14 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, agent_task
+from contraagent import ConfigError, Pipeline, agent_task
 from contraagent._internal.backends.base import window_of
 from contraagent._internal.backends.omp.catalogue import parse_models as omp_models
 from contraagent._internal.backends.opencode.catalogue import parse_models as opencode_models
 from contraagent._internal.backends.pi import agent_dir
 from contraagent._internal.contracts.contract import fold_spend
 from contraagent.backends import Backend, CallUsage, EventFold, Launch, LaunchResult, OmpBackend, OpencodeBackend, PiBackend, Stop, Usage
-from contraagent.config import Limits
+from contraagent.config import Limits, PipelineConfig
 from contraagent.testing import StubAgent, writes
 
 

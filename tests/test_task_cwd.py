@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import CommandValidator, InputFile, Pipeline, PipelineConfig, Task, agent_task, import_recording, python_task
+from contraagent import CommandValidator, InputFile, Pipeline, Task, agent_task, import_recording, python_task
 from contraagent.backends import ClaudeBackend, CodexBackend, Launch, OpencodeBackend
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 

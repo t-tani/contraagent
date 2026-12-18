@@ -8,13 +8,14 @@ from dataclasses import replace
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
 from contraagent._internal.backends.launch import LaunchResult
 from contraagent._internal.dispatch.python_task import make_python_task
 from contraagent._internal.dispatch.records import Rest
 from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.journal import Journal
 from contraagent._internal.execution.run import Run
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, writes_example
 
 

@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from contraagent import ConfigError, PipelineConfig, RoutingError, agent_task
+from contraagent import ConfigError, RoutingError, agent_task
 from contraagent.backends import ClaudeBackend, CodexBackend, Launch, OmpBackend, OmpRpcBackend, OpencodeBackend, PiBackend
-from contraagent.config import Limits
+from contraagent.config import Limits, PipelineConfig
 from contraagent.engine import RoutingPlan
 
 DENIED = ("Bash(rm:*)", "WebFetch")

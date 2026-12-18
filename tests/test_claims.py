@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, RoutingError, Task, TaskResult, agent_task, python_task
+from contraagent import ConfigError, Pipeline, RoutingError, Task, TaskResult, agent_task, python_task
+from contraagent.config import PipelineConfig
 from contraagent.engine import WorkQueue
 from contraagent.testing import StubAgent
 

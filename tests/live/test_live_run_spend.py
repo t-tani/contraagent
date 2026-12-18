@@ -63,11 +63,12 @@ pytestmark = [
 
 from pydantic import BaseModel  # noqa: E402
 
-from contraagent import Pipeline, PipelineConfig, RoutingError, TaskDeferred, TaskFailed, agent_task  # noqa: E402
+from contraagent import Pipeline, RoutingError, TaskDeferred, TaskFailed, agent_task  # noqa: E402
 from contraagent._internal.contracts.calls import cost_words  # noqa: E402
 from contraagent._internal.plugins import hooks  # noqa: E402
 from contraagent._internal.runs import layout  # noqa: E402
 from contraagent.backends import create_backend  # noqa: E402
+from contraagent.config import PipelineConfig  # noqa: E402
 from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import Plugin, new_plugin  # noqa: E402
 

@@ -6,10 +6,10 @@ import sys
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, PreflightStopped, RoutingError, agent_task
+from contraagent import Pipeline, PreflightStopped, RoutingError, agent_task
 from contraagent._internal.cli import main
 from contraagent.backends import Backend, LaunchResult, QuotaRefusal, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, PipelineConfig, Route
 from contraagent.engine import Router, RoutingPlan
 from contraagent.monitor import Monitor
 from contraagent.monitor.api import DroppedRoute, KeptKind, Plan, Substitution

@@ -16,7 +16,8 @@ import asyncio
 import time
 from pathlib import Path
 
-from contraagent import Pipeline, PipelineConfig, python_task
+from contraagent import Pipeline, python_task
+from contraagent.config import PipelineConfig
 from contraagent.docs.examples.ask.flow import Outcome, Review, RunTests, review
 from contraagent.testing import StubAgent, StubLaunch, asks
 

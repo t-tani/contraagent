@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel, Field
 
-from contraagent import Ask, ConfigError, Pipeline, PipelineConfig, Task, TaskResult, agent_task, python_task
+from contraagent import Ask, ConfigError, Pipeline, Task, TaskResult, agent_task, python_task
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.notice_hooks import notice as notice_hook
 from contraagent._internal.contracts import mcp_server
@@ -39,6 +39,7 @@ from contraagent._internal.platform import envvars
 from contraagent._internal.runs import emitted, files, layout, notices
 from contraagent._internal.runs import spend as spend_log
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, StubLaunch, asks, fails, rate_limited, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 30}

@@ -7,10 +7,10 @@ import threading
 
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, Task, agent_task
+from contraagent import Pipeline, Task, agent_task
 from contraagent._internal.monitor import api
 from contraagent.backends import Backend, LaunchResult, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, PipelineConfig, Route
 from contraagent.engine import AgentRunner, CredentialRests, Router, TaskAdapter
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails

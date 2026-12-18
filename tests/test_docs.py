@@ -13,11 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from contraagent import CheckReport, PipelineConfig
+from contraagent import CheckReport
 from contraagent._internal import docs
 from contraagent._internal.cli import main
 from contraagent._internal.runs import layout
 from contraagent.backends import ClaudeBackend, OmpBackend
+from contraagent.config import PipelineConfig
 from contraagent.engine import RoutingPlan
 from contraagent.plugins import Plugin
 

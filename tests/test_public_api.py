@@ -281,7 +281,8 @@ def test_a_callable_a_user_writes_is_a_protocol_with_its_call_documented():
     named type: a `Protocol` whose docstring states the call and whose `__call__` is the
     signature, so `help()` and a type checker both show it."""
     callables = {
-        "contraagent": ["QuotaRule", "TaskScope", "Validator"],
+        "contraagent": ["Validator"],
+        "contraagent.config": ["QuotaRule", "TaskScope"],
         "contraagent.engine": ["AccountOf", "Answer", "BetweenPasses", "FollowUp", "OnEvent", "OnFlowCall", "OnResult", "WaitsFor"],
         "contraagent.monitor": ["PanelFn", "TaskDetailFn", "TrendsPanelFn"],
         "contraagent.backends": ["Sink"],
@@ -295,7 +296,7 @@ def test_a_callable_a_user_writes_is_a_protocol_with_its_call_documented():
 
 
 def test_the_quota_rule_documents_its_arguments():
-    from contraagent import QuotaRule
+    from contraagent.config import QuotaRule
 
     doc = QuotaRule.__doc__ or ""
     assert "[credentials.<name>]" in doc and "QuotaReading" in doc and "None" in doc

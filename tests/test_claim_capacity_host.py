@@ -11,12 +11,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from contraagent import ConfigError, PerTask, Pipeline, PipelineConfig, Task, TaskResult, python_task
+from contraagent import ConfigError, Pipeline, Task, TaskResult, python_task
 from contraagent._internal.backends import live_processes
 from contraagent._internal.execution import run as run_module
 from contraagent._internal.platform import processes
 from contraagent._internal.platform.groups import groups
 from contraagent._internal.routing.capacity import HostCapacity, sized, task_usage_mb
+from contraagent.config import PerTask, PipelineConfig
 from contraagent.engine import WorkQueue
 from contraagent.testing import StubAgent
 

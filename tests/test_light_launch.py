@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import Pipeline, RoutingError, agent_task
 from contraagent._internal.cli import main
 from contraagent.backends import Backend, CallUsage, ClaudeBackend, Launch, LaunchResult, OmpBackend, Stop, Usage
+from contraagent.config import PipelineConfig
 from contraagent.engine import RoutingPlan
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent

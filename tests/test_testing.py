@@ -7,8 +7,9 @@ import sys
 import pytest
 from pydantic import BaseModel
 
-from contraagent import CommandValidator, Pipeline, PipelineConfig, agent_task
+from contraagent import CommandValidator, Pipeline, agent_task
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent, fails, writes, writes_nothing
 

@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Confinement, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import Pipeline, RoutingError, agent_task
 from contraagent._internal.backends.base import url_names
 from contraagent._internal.backends.claude import ClaudeBackend
 from contraagent._internal.backends.launch import Launch, Limits, Needs, Stop, fill_confinement, fill_path, fillable, holes_of
@@ -28,6 +28,7 @@ from contraagent._internal.remote.client import WorkerClient
 from contraagent._internal.routing.config import ConfigError
 from contraagent._internal.routing.plan import RoutingPlan
 from contraagent._internal.testing.stub import StubAgent
+from contraagent.config import Confinement, PipelineConfig
 
 HERE = Path(__file__).parent / "remote"
 

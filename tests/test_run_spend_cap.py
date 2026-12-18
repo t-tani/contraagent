@@ -14,7 +14,16 @@ import time
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, ContraagentError, Pipeline, PipelineConfig, RoutingError, Task, TaskDeferred, agent_task, python_task
+from contraagent import (
+    ConfigError,
+    ContraagentError,
+    Pipeline,
+    RoutingError,
+    Task,
+    TaskDeferred,
+    agent_task,
+    python_task,
+)
 from contraagent._internal.backends import live_processes, process
 from contraagent._internal.backends.launch import Launch, RunSpend, Spend, spending
 from contraagent._internal.contracts.calls import cost_words
@@ -26,7 +35,7 @@ from contraagent._internal.runs import notices
 from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.spend import CostTotal
 from contraagent.backends import Backend, ClaudeBackend, CodexBackend, LaunchResult, OmpBackend, Stop
-from contraagent.config import KindConfig, Limits, Route
+from contraagent.config import KindConfig, Limits, PipelineConfig, Route
 from contraagent.engine import AgentRunner, RetryingRunner, Router, RoutingPlan, TaskAdapter
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, writes

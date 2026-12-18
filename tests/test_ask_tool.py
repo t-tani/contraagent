@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, PluginError, agent_task
+from contraagent import Pipeline, PluginError, agent_task
 from contraagent._internal.backends.agy.backend import server_name
 from contraagent._internal.contracts.calls import (
     TOLD_ASKS_HEADING,
@@ -28,6 +28,7 @@ from contraagent._internal.contracts.mcp_server import ASK, ASK_TOOL, EMIT_TOOL,
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import emitted, files, layout, notices
 from contraagent.backends import AgyBackend, ClaudeBackend, CodexBackend, OmpBackend, OpencodeBackend, PiBackend
+from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent, StubLaunch, asks
 

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, Field, RootModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, PluginError, agent_task
+from contraagent import ConfigError, Pipeline, PluginError, agent_task
 from contraagent._internal.backends.agy.backend import server_name
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.contracts.calls import TOLD_CHARS, CallEmits, CallFile, SchemaRef, call_prompt, schema_ref_of, told_words
@@ -23,6 +23,7 @@ from contraagent._internal.platform import envvars
 from contraagent._internal.runs import emitted
 from contraagent._internal.runs.emitted import Emitted
 from contraagent.backends import AgyBackend, ClaudeBackend, CodexBackend, Launch, OmpBackend, OpencodeBackend, PiBackend
+from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent, fails, writes, writes_example, writes_nothing
 

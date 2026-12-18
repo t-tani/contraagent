@@ -12,11 +12,12 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, agent_task
+from contraagent import ConfigError, Pipeline, agent_task
 from contraagent._internal.dispatch.python_task import make_python_task
 from contraagent._internal.dispatch.task import TaskResult
 from contraagent._internal.execution.changes import ChangesEnricher, compare, scan
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent, fails
 

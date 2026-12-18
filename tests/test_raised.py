@@ -7,7 +7,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
+from contraagent.config import PipelineConfig
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent
 

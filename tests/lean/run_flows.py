@@ -29,8 +29,9 @@ from typing import Any
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Pipeline, PipelineConfig, TaskDeferred, TaskFailed, agent_task, python_task
+from contraagent import Pipeline, TaskDeferred, TaskFailed, agent_task, python_task
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, asks, fails, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}

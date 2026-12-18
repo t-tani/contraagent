@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, Field, field_validator
 
-from contraagent import CommandValidator, ConfigError, Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import CommandValidator, ConfigError, Pipeline, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.pipeline.reach import reachable
+from contraagent.config import PipelineConfig
 from contraagent.docs.examples.review import flow as example
 from contraagent.engine import RoutingPlan
 from contraagent.monitor.api import PreflightRecord

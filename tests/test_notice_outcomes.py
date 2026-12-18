@@ -15,12 +15,13 @@ import pytest
 from pydantic import BaseModel
 
 import contraagent
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.contracts import mcp_server
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import arrivals, files, layout, notices
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, StubLaunch, fails, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}

@@ -16,7 +16,8 @@ import logging
 import shutil
 from pathlib import Path
 
-from contraagent import Overrides, Pipeline
+from contraagent import Pipeline
+from contraagent.config import Overrides
 from contraagent.docs.examples.analysis.flow import analyse
 from contraagent.docs.examples.demo.run import HERE, DemoAgent
 from contraagent.docs.examples.demo.tasks import docs

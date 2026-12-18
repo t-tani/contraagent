@@ -12,8 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from contraagent import Pipeline, PipelineConfig
+from contraagent import Pipeline
 from contraagent._internal.runs import notices
+from contraagent.config import PipelineConfig
 from contraagent.docs.examples.emitted.flow import Coverage, Finding, Verdict, steer
 from contraagent.testing import StubAgent, writes
 

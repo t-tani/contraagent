@@ -6,9 +6,9 @@ import threading
 
 import pytest
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, Task, agent_task
+from contraagent import ConfigError, Pipeline, Task, agent_task
 from contraagent.backends import Backend, LaunchResult, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, PipelineConfig, Route
 from contraagent.engine import AgentRunner, RetryingRunner, Router, TaskAdapter
 from contraagent.testing import StubAgent
 

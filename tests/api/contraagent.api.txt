@@ -171,24 +171,6 @@ class CommandValidator
 
 class ConfigError(ContraagentError, ValueError)
 
-@dataclass(frozen=True)
-class Confinement
-    def __init__(
-        self,
-        read: tuple[str, ...] = (),
-        write: tuple[str, ...] = (),
-        network: tuple[str, ...] = (),
-        mount: Mapping[str, str] = dict(),
-        hide: tuple[str, ...] = (),
-        add_ons: bool = False,
-    ) -> None
-    add_ons: bool = False
-    hide: tuple[str, ...] = ()
-    mount: Mapping[str, str] = field(default_factory=dict)
-    network: tuple[str, ...] = ()
-    read: tuple[str, ...] = ()
-    write: tuple[str, ...] = ()
-
 class ContraagentDeprecationWarning(DeprecationWarning)
 
 class ContraagentError(Exception)
@@ -280,15 +262,6 @@ class Loop(RecordModel)
     model_config: ConfigDict = ConfigDict(frozen=True, serialize_by_alias=True)
     pass_: int | None = Field(validation_alias=AliasChoices('pass', 'pass_'), serialization_alias='pass', description='one iteration of this loop, numbered from 1 since the loop was last entered in that frame; null when not counted')
 
-class McpServers(Protocol)
-    def __call__(
-        self,
-        task: Task,
-        params: dict[str, Any],
-        servers: dict[str, dict[str, Any]],
-        /,
-    ) -> Mapping[str, Mapping[str, Any]] | None
-
 class NoCurrentRun(ContraagentError)
 
 @dataclass(frozen=True)
@@ -318,15 +291,6 @@ class OutsideState(Protocol)
     def __call__(self, unit: str, params: dict[str, Any], /) -> Any
 
 @dataclass(frozen=True)
-class Overrides
-    def __init__(self, agent: str = '', model: str = '', effort: str = '', credential: str = '') -> None
-    agent: str = ''
-    credential: str = ''
-    effort: str = ''
-    model: str = ''
-    def run_defaults(self, defaults: Mapping[str, Any]) -> tuple[str, str, str]
-
-@dataclass(frozen=True)
 class Partial[Out]
     def __init__(self, value: Out, reason: str) -> None
     reason: str
@@ -346,12 +310,6 @@ class Pending[Out]
     @property path: Path | None
     @property result: TaskResult | None
     @property unit: str
-
-@dataclass(frozen=True)
-class PerTask
-    def __init__(self, memory_mb: int | None = None, cores: int | None = None) -> None
-    cores: int | None = None
-    memory_mb: int | None = None
 
 class Pipeline
     def __init__(
@@ -442,23 +400,6 @@ class Pipeline
     services: dict[str, Service]
     stub
 
-@dataclass(frozen=True)
-class PipelineConfig
-    def __init__(self, raw: dict[str, Any] = dict(), path: Path | None = None) -> None
-    def claim_capacity(self, errors: list[str] | None = None) -> dict[str, int | PerTask]
-    def credentials(self) -> dict[str, Any]
-    def defaults(self, errors: list[str] | None = None) -> dict[str, Any]
-    def fallbacks(self) -> list[dict[str, Any]]
-    @classmethod
-    def load(cls, path: str | Path) -> PipelineConfig
-    path: Path | None = None
-    raw: dict[str, Any] = field(default_factory=dict)
-    @property source: str
-    def table(self, name: str) -> dict[str, Any]
-    def task_tables(self, errors: list[str] | None = None) -> dict[str, dict[str, Any]]
-    def unknown_tables(self, errors: list[str] | None = None) -> None
-    def workers(self) -> dict[str, WorkerSpec]
-
 class Played(RecordModel)
     fingerprint: str = ''
     key: str
@@ -529,9 +470,6 @@ class PythonTask[**P, Out]
     retry_on: tuple[type[Exception], ...] = ()
     validators: tuple[Validator, ...]
 
-class QuotaRule(Protocol)
-    def __call__(self, credential: str, reading: QuotaReading, /) -> str | tuple[str, datetime] | None
-
 class Raised(RecordModel)
     file: str = ''
     line: int | None = None
@@ -563,10 +501,6 @@ class RefusedRequest(RecordModel)
     name: str
     port: int
     why: Literal['method', 'name', 'unresolved', 'address'] = Field(description='not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses')
-
-class ResultEnricher(Protocol)
-    def enrich(self, task: Task, before: Any, result: TaskResult) -> TaskResult | None
-    def snapshot(self, task: Task) -> Any
 
 class RoutingError(ContraagentError, ValueError)
     def __init__(self, *errors: str) -> None
@@ -754,9 +688,6 @@ class TaskResult
     def summary(self) -> dict[str, Any]
     task: Task
     wall_s: float = 0.0
-
-class TaskScope(Protocol)
-    def __call__(self, task: Task, /) -> AbstractContextManager[None]
 
 @dataclass(frozen=True)
 class TimeBox
@@ -1037,6 +968,24 @@ class Bedrock(Credential)
     region: str
     type: Literal['bedrock'] = 'bedrock'
 
+@dataclass(frozen=True)
+class Confinement
+    def __init__(
+        self,
+        read: tuple[str, ...] = (),
+        write: tuple[str, ...] = (),
+        network: tuple[str, ...] = (),
+        mount: Mapping[str, str] = dict(),
+        hide: tuple[str, ...] = (),
+        add_ons: bool = False,
+    ) -> None
+    add_ons: bool = False
+    hide: tuple[str, ...] = ()
+    mount: Mapping[str, str] = field(default_factory=dict)
+    network: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()
+    write: tuple[str, ...] = ()
+
 class Credential(BaseModel)
     billing: Literal['metered', 'flat-rate'] | None = None
     def describe(self) -> dict[str, Any]
@@ -1158,10 +1107,51 @@ class Limits
     stall_s: float | None = None
     timeout_s: float = 600.0
 
+class McpServers(Protocol)
+    def __call__(
+        self,
+        task: Task,
+        params: dict[str, Any],
+        servers: dict[str, dict[str, Any]],
+        /,
+    ) -> Mapping[str, Mapping[str, Any]] | None
+
 class OAuthToken(Credential)
     provider: str = 'anthropic'
     token: SecretField
     type: Literal['oauth_token'] = 'oauth_token'
+
+@dataclass(frozen=True)
+class Overrides
+    def __init__(self, agent: str = '', model: str = '', effort: str = '', credential: str = '') -> None
+    agent: str = ''
+    credential: str = ''
+    effort: str = ''
+    model: str = ''
+    def run_defaults(self, defaults: Mapping[str, Any]) -> tuple[str, str, str]
+
+@dataclass(frozen=True)
+class PerTask
+    def __init__(self, memory_mb: int | None = None, cores: int | None = None) -> None
+    cores: int | None = None
+    memory_mb: int | None = None
+
+@dataclass(frozen=True)
+class PipelineConfig
+    def __init__(self, raw: dict[str, Any] = dict(), path: Path | None = None) -> None
+    def claim_capacity(self, errors: list[str] | None = None) -> dict[str, int | PerTask]
+    def credentials(self) -> dict[str, Any]
+    def defaults(self, errors: list[str] | None = None) -> dict[str, Any]
+    def fallbacks(self) -> list[dict[str, Any]]
+    @classmethod
+    def load(cls, path: str | Path) -> PipelineConfig
+    path: Path | None = None
+    raw: dict[str, Any] = field(default_factory=dict)
+    @property source: str
+    def table(self, name: str) -> dict[str, Any]
+    def task_tables(self, errors: list[str] | None = None) -> dict[str, dict[str, Any]]
+    def unknown_tables(self, errors: list[str] | None = None) -> None
+    def workers(self) -> dict[str, WorkerSpec]
 
 class Pool(Credential)
     cooldown_s: float = 900.0
@@ -1190,10 +1180,17 @@ class QuotaReading(RecordModel)
     using_overage: bool | None = None
     windows: dict[str, QuotaWindow] = Field(default_factory=dict)
 
+class QuotaRule(Protocol)
+    def __call__(self, credential: str, reading: QuotaReading, /) -> str | tuple[str, datetime] | None
+
 class QuotaWindow(RecordModel)
     model_config: ConfigDict = ConfigDict(extra='allow', frozen=True)
     pct: float | None = None
     resets_at: str | None = None
+
+class ResultEnricher(Protocol)
+    def enrich(self, task: Task, before: Any, result: TaskResult) -> TaskResult | None
+    def snapshot(self, task: Task) -> Any
 
 @dataclass(frozen=True)
 class Route
@@ -1217,6 +1214,9 @@ class Subscription(Credential)
     profile: str | None = None
     provider: str = 'anthropic'
     type: Literal['subscription'] = 'subscription'
+
+class TaskScope(Protocol)
+    def __call__(self, task: Task, /) -> AbstractContextManager[None]
 
 class TaskTable(TypedDict)
     agent: str

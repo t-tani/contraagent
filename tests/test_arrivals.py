@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import AgentTask, Arrivals, Pipeline, PipelineConfig, Task, TaskFailed, TaskResult, agent_task, arrivals
+from contraagent import AgentTask, Arrivals, Pipeline, Task, TaskFailed, TaskResult, agent_task, arrivals
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.contracts import mcp_server
@@ -24,6 +24,7 @@ from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import emitted, files, layout
 from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, RecordedArrival
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.engine import FlowDriver, RetryingRunner
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, writes

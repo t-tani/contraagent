@@ -176,7 +176,7 @@ The function takes the task, its params as its call file holds them, and its
 plugin's servers by name, and returns the servers the coding agent gets, which
 replace the plugin's. To add a server, return the plugin's servers with it; to
 keep the plugin's as they are, return None; to give none, return `{}`. The
-docstring of `contraagent.McpServers` states the form of a server.
+docstring of `contraagent.config.McpServers` states the form of a server.
 
 ::code{file="examples/mcp/flow.py" from="research = agent_task(" to="def research_all("}
 

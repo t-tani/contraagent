@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, Rows, agent_task, python_task
+from contraagent import ConfigError, Pipeline, Rows, agent_task, python_task
 from contraagent._internal.contracts.calls import CallFile, validate_call
 from contraagent._internal.contracts.contract import InputContract, check_file, check_input
 from contraagent._internal.contracts.rows import rows_file
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.docs.examples.rows import flow as example
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, writes, writes_example

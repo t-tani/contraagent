@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from contraagent import PerTask, agent_task
+from contraagent import agent_task
+from contraagent.config import PerTask
 
 
 class Written(BaseModel):

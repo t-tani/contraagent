@@ -87,8 +87,9 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 import contraagent
-from contraagent import Overrides, Pipeline, TaskDeferred, agent_task, python_task, time_box
+from contraagent import Pipeline, TaskDeferred, agent_task, python_task, time_box
 from contraagent.backends import CallFile, Launch, LaunchResult
+from contraagent.config import Overrides
 from contraagent.testing import StubAgent, StubLaunch, writes_example
 
 #: Real seconds per minute of simulated agent work.

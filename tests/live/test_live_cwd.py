@@ -23,8 +23,9 @@ pytestmark = [
 
 from pydantic import BaseModel, Field  # noqa: E402
 
-from contraagent import Pipeline, PipelineConfig, agent_task  # noqa: E402
+from contraagent import Pipeline, agent_task  # noqa: E402
 from contraagent.backends import ClaudeBackend, OpencodeBackend  # noqa: E402
+from contraagent.config import PipelineConfig  # noqa: E402
 
 #: The model opencode runs on: any `provider/model` its logins reach.
 OPENCODE_MODEL = os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "openai/gpt-5.6-luna")
