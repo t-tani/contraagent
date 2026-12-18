@@ -230,9 +230,13 @@ In a `lakefile.lean`, the same line is
 `require contraagent from git "https://github.com/t-tani/contraagent" @ "0.15.0" / "lean"`.
 The project's `lean-toolchain` names the Lean that `lean/lean-toolchain` names at that tag:
 Lake builds a dependency with the project's own Lean, and the proofs are checked with that
-Lean only. A theorem of the project imports one module, `Contraagent`, and takes a state that
-an invocation of a run reaches (`PipelineState.Reachable`), and the assumptions that the
-promises it uses name:
+Lean only. A theorem of the project imports one module, `Contraagent`, and takes a run up to
+some point as flow code observed it (`ObservedRun`), and the assumptions that the promises it uses
+name. It speaks of the run through the run steps flow code observed (`ObservedRun.steps`, each a
+`RunStep`, the steps that `contraagent.testing.RunSteps` notes, under the same names) and the
+predicates of `ObservedRun`, such as what flow code gets of a task, the start and the finish of an
+attempt, the cancels the run holds and a later point of the same run (`ObservedRun.Later`), so it
+names no part of the state of the description, which a release may change:
 
 ::code{file="examples/lean/Downstream.lean"}
 
@@ -242,7 +246,7 @@ on"). A resume begins an invocation of the same run, or the first invocation of 
 resumes from it (`PipelineState.resume` with `taken`), so each promise holds on a chain of
 runs of any length, each of which resumes from the one before (`taken_over`,
 `taken_result_final`). The first build clones the repository, about 60 MB, and compiles the
-130 modules of the package's library that `Contraagent` imports, of its 181: about a minute
+131 modules of the package's library that `Contraagent` imports, of its 182: about a minute
 and a half on 12 cores, and about 150 MB of build files, which later builds reuse.
 
 These are the package's public names. The first is the module to import, and each other is
@@ -331,6 +335,46 @@ Contraagent.PipelineState.Promises.no_wait_left
 Contraagent.PipelineState.Promises.run_deadline_item
 Contraagent.PipelineState.Promises.finishing_launch_after_deadline
 Contraagent.PipelineState.Promises.deadline_counts_from
+Contraagent.RunStep
+Contraagent.ObservedRun
+Contraagent.ObservedRun.reached
+Contraagent.ObservedRun.invocations
+Contraagent.ObservedRun.of_reachable
+Contraagent.ObservedRun.Later
+Contraagent.ObservedRun.Within
+Contraagent.ObservedRun.Later.apart
+Contraagent.ObservedRun.Later.prefix
+Contraagent.ObservedRun.current
+Contraagent.ObservedRun.Apart
+Contraagent.ObservedRun.delivered
+Contraagent.ObservedRun.gets
+Contraagent.ObservedRun.started
+Contraagent.ObservedRun.ended
+Contraagent.ObservedRun.skipped
+Contraagent.ObservedRun.runningKeys
+Contraagent.ObservedRun.running
+Contraagent.ObservedRun.cancelReason
+Contraagent.ObservedRun.cancelled
+Contraagent.ObservedRun.cancelledAtStart
+Contraagent.ObservedRun.crashed
+Contraagent.ObservedRun.resumed
+Contraagent.ObservedRun.follows
+Contraagent.ObservedRun.delivered_gets
+Contraagent.ObservedRun.result_final
+Contraagent.ObservedRun.one_live_attempt
+Contraagent.ObservedRun.cancel_wins
+Contraagent.ObservedRun.cancel_stopped
+Contraagent.ObservedRun.cancel_final
+Contraagent.ObservedRun.cancel_flow_kept
+Contraagent.ObservedRun.cancel_flow_held
+Contraagent.ObservedRun.result_once
+Contraagent.ObservedRun.run_deadline_step
+Contraagent.ObservedRun.started_logged
+Contraagent.ObservedRun.called_before_started
+Contraagent.PipelineState.ObservedStep
+Contraagent.PipelineState.ObservedFrom
+Contraagent.PipelineState.Observed
+Contraagent.PipelineState.Reachable.observed
 ```
 
 A theorem's statement and an assumption's definition name other definitions of the package,

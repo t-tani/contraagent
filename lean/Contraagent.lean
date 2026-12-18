@@ -1,13 +1,32 @@
-import Contraagent.Pipeline.Pipeline.Promises
+import Contraagent.Pipeline.Pipeline.Steps
 
 /-!
 # What flow code may rely on, for another Lake project
 
 The module a Lake project imports to state its own theorems on what a run of contraagent promises
-flow code (`import Contraagent`). It imports `Contraagent/Pipeline/Pipeline/Promises.lean` and, with
-it, every definition its theorems name. It adds nothing of its own.
+flow code (`import Contraagent`). It imports `Contraagent/Pipeline/Pipeline/Steps.lean`, and with it
+`Contraagent/Pipeline/Pipeline/Promises.lean` and every definition their theorems name. It adds
+nothing of its own.
 
-What flow code sees of a run, and what the promises speak of, is in the namespace `Contraagent`:
+What flow code observes of a run is in the namespace `Contraagent` (`Steps.lean`), and a theorem of
+another project speaks of a run in these words alone:
+
+- A run up to some point (`ObservedRun cfg`), with the run steps flow code observed (`ObservedRun.steps`, of
+  type `RunStep`, the steps `RunSteps` of `contraagent.testing` notes, by the same names), and those of
+  its current invocation (`ObservedRun.current`). Every state an invocation reaches is the point of one
+  (`ObservedRun.of_reachable`), and a point reached from another is a later point of the same run
+  (`ObservedRun.Later`), of the same invocation or not (`ObservedRun.Within`).
+- The start and the finish of an attempt in the current invocation (`ObservedRun.started`,
+  `ObservedRun.ended`), a task a resume skipped (`ObservedRun.skipped`), what flow code is given and gets
+  (`ObservedRun.delivered`, `ObservedRun.gets`, `ObservedRun.delivered_gets`), the tasks that run
+  (`ObservedRun.runningKeys`, `ObservedRun.running`), the cancels the run holds (`ObservedRun.cancelReason`,
+  `ObservedRun.cancelled`, `ObservedRun.cancelledAtStart`), a resume after an end other than the flow's
+  (`ObservedRun.crashed`), a resume (`ObservedRun.resumed`), and the invocation after another
+  (`ObservedRun.follows`).
+- The promises in these words, each a theorem of `ObservedRun` (`Steps.lean` lists them), and the
+  assumption that the ids of each invocation do not collide (`ObservedRun.Apart`).
+
+The description of a run itself, which those words are defined by, is in the same namespace:
 
 - A run: its configuration (`PipelineConfig`), what the outside answers in a step (`PipelineEnv`) and
   its state (`PipelineState`). The states of a run are those an invocation reaches

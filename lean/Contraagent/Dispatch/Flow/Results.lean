@@ -381,6 +381,74 @@ theorem Reachable.done_given {replay : List (Key × Nat)} {s : FlowDriverState} 
   | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
   | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
 
+/-- The driver gave flow code one result of each key at most: the keys of the results it gave hold no
+key twice, for a result given takes the place of any of its key (`got`). -/
+theorem Reachable.done_once {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :
+    (s.done.map (·.key)).Nodup := by
+  have kept : ∀ {s t : FlowDriverState}, (s.done.map (·.key)).Nodup → t.done = s.done → t.given = s.given →
+      (t.done.map (·.key)).Nodup :=
+    fun ih done _ => done ▸ ih
+  have same : ∀ {s t : FlowDriverState}, (s.done.map (·.key)).Nodup → SameRows s t → (t.done.map (·.key)).Nodup :=
+    fun ih frame => kept ih frame.done frame.given
+  induction h with
+  | start => exact List.nodup_nil
+  | createTop _ ih => exact same ih (create_frame _ none).toSameRows
+  | create up _ _ ih => exact same ih (create_frame _ _).toSameRows
+  | add call key cancellable _ ih => exact same ih (add_frame _ call key cancellable).toSameRows
+  | wait call key _ ih => exact same ih (wait_frame _ call key).toSameRows
+  | @followUp s result _ ih =>
+    obtain ⟨done, given, _⟩ := followUp_frame replay s result
+    exact kept ih done given
+  | @give s _ ih =>
+    rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    · rw [eq]
+      exact kept (s := s) ih (giveRow_frame _ key).1 (giveRow_frame _ key).2.1
+    · rw [eq]
+      exact ih
+    · rw [eq]
+      exact kept ih (giveRow_frame _ _).1 (giveRow_frame _ _).2.1
+    · rw [eq]
+      obtain ⟨takenDone, takenGiven, _⟩ := takeNext_frame s
+      obtain ⟨_, done⟩ := got_cases s.takeNext result
+      rcases done with ⟨_, done⟩ | ⟨_, done⟩ <;> rw [done, takenDone]
+      · exact ih
+      · rw [List.map_append, List.nodup_append]
+        refine ⟨(List.Sublist.map (fun r : FlowResult => r.key) List.filter_sublist).nodup ih, by simp, fun a mem b other => ?_⟩
+        simp only [List.map_cons, List.map_nil, List.mem_singleton] at other
+        subst other
+        obtain ⟨found, kept, rfl⟩ := List.mem_map.1 mem
+        have := (List.mem_filter.1 kept).2
+        simpa using this
+  | cancelled call _ ih => exact same ih (cancelled_frame _ call).toSameRows
+  | ended call how _ ih => exact same ih (ended_frame _ call how).toSameRows
+  | attach _ ih => exact ih
+  | closeStuck ready _ ih => exact same ih (closeStuck_frame _ ready).toSameRows
+  | endStuck ready _ ih => exact same ih (endStuck_frame _ ready).toSameRows
+  | cancelRest _ ih => exact ih
+  | closeRest _ ih => exact same ih (closeEach_frame _ _).toSameRows
+  | @emitted s key _ ih =>
+    have frame := (emitted_frame s key).2
+    exact kept ih frame.done frame.given
+  | @iterate s call key _ ih => exact same ih (iterate_frame s call key).1
+  | nextRow call id _ ih => exact same ih (nextRow_frame _ call id).toSameRows
+  | closeRows id _ ih => exact same ih (closeRows_frame _ id).toSameRows
+  | arrivals call oracle marks sources _ ih => exact same ih (arrivals_frame _ call oracle marks sources).toSameRows
+  | addSource id source _ ih => exact same ih (addSource_frame _ id source).toSameRows
+  | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
+  | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
+  | started key _ ih => exact same ih (started_frame _ key).toSameRows
+  | asked key _ ih => exact same ih (AskedOnly.frame (asked_only _ key)).toSameRows
+  | iterateAsks call key _ ih => exact same ih (AsksOnly.frame (iterateAsks_only _ call key)).toSameRows
+  | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
+  | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
+  | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
+  | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
+  | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
+  | deadline call time fresh _ ih => exact same ih (DeadlineOnly.frame (deadline_only _ call time fresh)).toSameRows
+  | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
+  | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
+
+
 /-- In every record the driver reaches whose `resultKeys` hold no key twice, every result
 given counts no row that was not given, and of each key the driver keeps at most one result
 of its own, and none once the key is done. -/
@@ -709,6 +777,47 @@ theorem resultsOf_unique {s : FlowDriverState} (once : s.resultKeys.Nodup) {key 
     obtain ⟨e, eHeld, rfl⟩ := List.mem_map.mp a
     exact apart _ (List.mem_append_right _ (List.mem_map_of_mem b)) _ (List.mem_map_of_mem (f := (·.2.2.key)) eHeld) same.symm
   · exact eq_of_nodup_map (·.key) replayedKeys a b same
+
+/-- Two results of a list whose keys are apart are one when their keys are. -/
+theorem eq_of_key {l : List FlowResult} (once : (l.map (·.key)).Nodup) {a b : FlowResult} (ha : a ∈ l)
+    (hb : b ∈ l) (same : a.key = b.key) : a = b := by
+  induction l with
+  | nil => cases ha
+  | cons x rest ih =>
+    rw [List.map_cons, List.nodup_cons] at once
+    rcases List.mem_cons.1 ha with rfl | ha' <;> rcases List.mem_cons.1 hb with rfl | hb'
+    · rfl
+    · exact absurd (by rw [same]; exact List.mem_map_of_mem hb') once.1
+    · exact absurd (by rw [← same]; exact List.mem_map_of_mem ha') once.1
+    · exact ih once.2 ha' hb'
+
+/-- The results of a key the driver keeps or gave are one at most, when the keys of the results hold
+no key twice, the key of each result given is among the keys given, and no key is given twice. -/
+theorem resultsOf_one {s : FlowDriverState} (once : s.resultKeys.Nodup) (doneGiven : ∀ r ∈ s.done, r.key ∈ s.given)
+    (doneOnce : (s.done.map (·.key)).Nodup) {key : Key} {r r' : FlowResult} (held : r ∈ s.resultsOf key)
+    (held' : r' ∈ s.resultsOf key) : r = r' := by
+  cases undone : s.isDone key with
+  | false => exact resultsOf_unique once undone r held r' held'
+  | true =>
+    obtain ⟨first, firstDone, firstKey⟩ := List.any_eq_true.1 undone
+    have given : key ∈ s.given := by
+      have := doneGiven first firstDone
+      simp only [beq_iff_eq] at firstKey
+      rwa [firstKey] at this
+    have inDone : ∀ x ∈ s.resultsOf key, x ∈ s.done := by
+      intro x mem
+      obtain ⟨place, its⟩ := mem_resultsOf.mp mem
+      unfold resultKeys at once
+      rw [List.nodup_append, List.nodup_append] at once
+      obtain ⟨⟨_, _, apart₁⟩, _, apart₂⟩ := once
+      rcases place with old | old | old
+      · exact absurd its.symm (apart₁ key given x.key (List.mem_map_of_mem old))
+      · obtain ⟨entry, entryIn, rfl⟩ := List.mem_map.1 old
+        exact absurd its.symm (apart₂ key (List.mem_append_left _ given) _ (List.mem_map_of_mem entryIn))
+      · exact old
+    have k₁ := (mem_resultsOf.mp held).2
+    have k₂ := (mem_resultsOf.mp held').2
+    exact eq_of_key doneOnce (inDone r held) (inDone r' held') (k₁.trans k₂.symm)
 
 end FlowDriverState
 

@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import Contraagent.Dispatch.Task
 import Contraagent.Backends.Launch
+import Contraagent.Pipeline.Pipeline.Steps
 import Conformance.Queue
 import Conformance.Router
 import Conformance.Run
@@ -43,7 +44,8 @@ def vocabulary : Lean.Json :=
       ("noticeOutcomes", Lean.toJson Conformance.Notices.outcomeNames),
       ("cancelReasons", Lean.toJson [Contraagent.unawaitedReason]),
       ("cancelCauses", Lean.toJson (Contraagent.CancelCause.all.map Contraagent.CancelCause.name)),
-      ("deadlineFrom", Lean.toJson (Contraagent.DeadlineFrom.all.map Contraagent.DeadlineFrom.name))]
+      ("deadlineFrom", Lean.toJson (Contraagent.DeadlineFrom.all.map Contraagent.DeadlineFrom.name)),
+      ("runSteps", Lean.toJson Contraagent.RunStep.names)]
 
 /-- Play each line of the standard input, a scenario, and print what the specification
 answers, one line for each. -/

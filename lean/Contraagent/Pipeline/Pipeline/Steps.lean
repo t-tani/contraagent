@@ -1,0 +1,1789 @@
+import Contraagent.Pipeline.Pipeline.Promises
+import Contraagent.Dispatch.Flow.Order
+
+/-!
+# What flow code observes of a run, and what it may rely on in those words
+
+Flow code meets a run at a few points: it calls a task, sends a notice or an answer, cancels a task,
+makes a deadline, is given a row, a question or a result, takes an item of an `Arrivals`, and an
+invocation ends, cut or not, and a resume begins the next. Beside these, the run makes a step of the
+start and of the finish of each attempt of a task, and a Python task's function makes one of each
+milestone it reaches. Each is a run step (`RunStep`), the step that `RunSteps` of
+`contraagent.testing` notes as a row of the same name, with the same fields where the description
+holds them. The other steps of `PipelineState.Reachable` are the run's own, which flow code does not
+observe: the queue's, the sessions', the spend cap's and the driver's waits.
+
+`PipelineState.ObservedStep` is a step of `Reachable` with the run steps it makes, from one point of a
+run (the invocations before the current one, the state the current one began with and the tasks its
+task calls made, the state, and the run steps made) to the next, and the milestone a Python task
+reaches while an attempt of it runs, which changes no state. Flow code's own step comes first; then
+come the run steps the run makes as it handles the queue's events the step brought (`handledSteps`):
+`started` as it writes an attempt's in-flight marker, `finished` as it appends the attempt's journal
+row, and the questions of a task given with its result. A cancel's own step comes after them, as the
+code notes it once the queue's cancel returned. `PipelineState.ObservedFrom` is the points a run
+reaches from a point, step by step, and `PipelineState.Observed` those it reaches from its start,
+whose first run step is `start`. They add no state and no step: a state is reached exactly when it
+is observed with some steps (`Observed.reachable`, `Reachable.observed`). A resume appends the end of
+the invocation before it, as the code notes it, and the resume: an end at the flow's end, one an
+interrupt, a signal or an error cut, or none for an invocation killed outright (`endSteps`), as the
+outside answers. The description does not tell these ends apart: it takes each, and every promise
+holds after each. The last invocation's own end is not a step: a state is any point of a run, and the
+steps are those made before it.
+
+`ObservedRun cfg` is a run up to some point as flow code sees it: the steps it observed (`steps`),
+with the run they are of. A theorem of another Lake project takes one, and the assumptions the
+promises it uses name, and speaks of the run through the predicates of this file:
+
+- the run steps of the current invocation (`current`);
+- the start and the finish of an attempt in the current invocation (`started`, `ended`), and a task a
+  resume skipped (`skipped`);
+- what flow code gets of a task: a result it is given (`delivered`, a `give` step), and the result it
+  gets or got in the current invocation (`gets`), which is the same result (`delivered_gets`);
+- a cancel the run holds, with its reason and its cause (`cancelReason`, `cancelled`), and one in
+  force as the invocation began (`cancelledAtStart`);
+- the keys of the tasks that run (`runningKeys`, `running`);
+- a resume after an end other than the flow's (`crashed`), and a resume (`resumed`);
+- a later point of the run (`Later`), and one of the same invocation (`Within`); the invocation after
+  another (`follows`).
+
+Every promise of `Promises.lean` holds of an `ObservedRun`, for its state is one an invocation reaches
+(`ObservedRun.reached`, `ObservedRun.invocations`). This file states some in these words, each from
+the promise of `Promises.lean`: a finished result is final (`result_final`), also on a chain of runs
+that resume from one another, which an `ObservedRun` spans; one attempt of a key is alive at a time
+(`one_live_attempt`); the cancel wins (`cancel_wins`), flow code gets a result only once its task
+stopped (`cancel_stopped`), a cancel in force as an invocation began is final, and no attempt of its
+task starts (`cancel_final`), a cancel of flow code's holds in the next invocation
+(`cancel_flow_kept`) and at every later point (`cancel_flow_held`), the run's deadline is the time of
+the deadline flow code makes with no seconds (`run_deadline_step`), every `started` step comes after
+the `call` of its task (`called_before_started`), and within one invocation, once flow code got a
+result of a key, it gets no other (`result_once`).
+
+A run step holds what the description decides. `RunStep` of `contraagent.testing` holds more: the run
+it is of (`run_id`); of `start` and `resume`, the run's first start, its chain's and its config file;
+the flow call of a notice, a cancel and an arrival; a task call's params; the seconds' time as text;
+the `Arrivals`' number among its flow call's and the item's place; the value of a row, a question or
+an answer, and the output and the attempt of a given result; a milestone's facts; the reason of a
+finished attempt; the error of a step that raised other than a refused task call; and what the
+readers read. The description holds none of them, so its steps leave them out. A give of the result
+of a key whose cancel the run holds is, in the code's row, the stop `cancelled` with the cancel's
+reason; here it is the result, whose `reason` is the cancel's (`cancel_wins`). An attempt that a
+fresh attempt follows within its task's runner, which the code notes as a `finished` and a `started`,
+is no step here: the description's queue sees the attempts of a task's runner as one. The description
+makes no milestone of its own: the step `milestone` may come wherever an attempt of the task runs,
+with any name.
+-/
+
+namespace Contraagent
+
+/-- One step of a run that flow code observes, or that the run makes beside them of a task's attempts
+and of a Python task's work (`RunStep` of `contraagent.testing`, by its `step`):
+- `start`: the first invocation of a run that resumes from none begins.
+- `resume`: a resume, of the same run, or of a run that resumes from another (`resumedFrom`); the
+  keys whose attempt the end of the invocation before cut, which it runs again (`unfinished`).
+- `call`: a task call of flow code in the flow call `flowCall` (`"0"` outside one): the task's key, or
+  the key its call options give when the graph refused it, its kind, its unit and the keys of the
+  tasks it comes after; `error`, why the graph refused it.
+- `notify`: a notice of flow code to the task of `key`, its text and its id; or an answer of flow code
+  to the task's question `question`, its text the answer.
+- `cancel`: a cancel of flow code of the task of `key` for `reason`, and whether it holds: the run
+  recorded it, now or before (`recorded`).
+- `deadline`: a deadline flow code makes in the flow call `flowCall`, `seconds` from the clock's
+  reading, or the run's deadline (`none`), and its time, none when none was made.
+- `started`: an attempt of the task of `key` starts, numbered as the queue numbers it (`attempt`):
+  the run wrote its in-flight marker.
+- `milestone`: a Python task's function, in the attempt `attempt` of the task of `key`, reaches the
+  milestone `name`; `emitted`, of a kind that emits rows, how many rows the task's life held then.
+- `finished`: an attempt of the task of `key` finished with `stop`, `ok` or not: the run appended
+  its journal row, written whole or not.
+- `give`: the driver gives flow code the next row of the task of `key`, by its number among the rows
+  the task emitted (`row`), its next question, by its number (`question`), or its result (`result`).
+- `arrival`: an `Arrivals` of the flow call `flowCall` gives flow code an item (`item`).
+- `end`: an invocation ends; `cut` when an interrupt, a signal or an error ended it, not its flow.
+  An invocation killed outright notes no end. -/
+inductive RunStep where
+  | start
+  | resume (resumedFrom : Bool) (unfinished : List Key)
+  | call (flowCall : FlowCallId) (key : Option Key) (kind : Kind) (unit : String) (after : List Key)
+      (error : Option GraphRefusal)
+  | notify (key : Key) (text : String) (noticeId : Option String) (question : Option Nat)
+  | cancel (key : Key) (reason : String) (recorded : Bool)
+  | deadline (flowCall : FlowCallId) (seconds : Option Duration) (time : Option Time)
+  | started (key : Key) (attempt : Nat)
+  | milestone (key : Key) (attempt : Nat) (name : String) (emitted : Option Nat)
+  | finished (key : Key) (attempt : Nat) (stop : Stop) (ok : Bool)
+  | give (key : Key) (row : Option Nat) (question : Option Nat) (result : Option FlowResult)
+  | arrival (flowCall : FlowCallId) (item : ArrivalItem)
+  | «end» (cut : Bool)
+  deriving Repr
+
+/-- The run steps of the questions the driver gave flow code as it went from `d` to `d'`: each
+question among the items `d'` gave after those `d` gave (`FlowDriverState.gave`, `raiseAsks`), in
+order. -/
+def questionsGiven (d d' : FlowDriverState) : List RunStep :=
+  (d'.gave.drop d.gave.length).filterMap fun item => item.ask.map fun n => RunStep.give item.key none (some n) none
+
+/-- A run step the run makes as it handles the queue's events: the start of an attempt, its finish, or
+a question given with a result. -/
+def RunStep.ofQueue (step : RunStep) : Prop :=
+  (∃ key attempt, step = .started key attempt) ∨ (∃ key attempt stop ok, step = .finished key attempt stop ok)
+    ∨ ∃ key n, step = .give key none (some n) none
+
+/-- The name of a run step, as the `step` of the code's row holds it. -/
+def RunStep.name : RunStep → String
+  | .start => "start"
+  | .resume .. => "resume"
+  | .call .. => "call"
+  | .notify .. => "notify"
+  | .cancel .. => "cancel"
+  | .deadline .. => "deadline"
+  | .started .. => "started"
+  | .milestone .. => "milestone"
+  | .finished .. => "finished"
+  | .give .. => "give"
+  | .arrival .. => "arrival"
+  | .«end» .. => "end"
+
+/-- The names of the run steps, in the order `RunStep` declares them (`tests/lean/vocabulary.json`). -/
+def RunStep.names : List String :=
+  ["start", "resume", "call", "notify", "cancel", "deadline", "started", "milestone", "finished", "give", "arrival",
+    "end"]
+
+/-- Every run step's name is one of `RunStep.names`. -/
+theorem RunStep.name_mem (step : RunStep) : step.name ∈ RunStep.names := by
+  cases step <;> simp [RunStep.name, RunStep.names]
+
+/-- Whether a run step begins an invocation: `start` or `resume`. -/
+def RunStep.begins : RunStep → Bool
+  | .start => true
+  | .resume .. => true
+  | _ => false
+
+/-- The run steps of the current invocation: those after the last that began one (`begins`). -/
+def RunStep.current (steps : List RunStep) : List RunStep :=
+  (steps.reverse.takeWhile fun step => !step.begins).reverse
+
+theorem RunStep.current_append (steps more : List RunStep) (none_ : ∀ step ∈ more, step.begins = false) :
+    RunStep.current (steps ++ more) = RunStep.current steps ++ more := by
+  unfold RunStep.current
+  rw [List.reverse_append, List.takeWhile_append_of_pos (fun step mem => by simp [none_ step (List.mem_reverse.1 mem)]),
+    List.reverse_append, List.reverse_reverse]
+
+theorem RunStep.current_begins (steps : List RunStep) (step : RunStep) (begins : step.begins = true) :
+    RunStep.current (steps ++ [step]) = [] := by
+  unfold RunStep.current
+  simp [begins]
+
+/-- The run step of the driver's give (`FlowDriverState.give`): the next row of a key, or the next
+result; none when it gives nothing. -/
+def FlowDriverState.givenSteps (s : FlowDriverState) : List RunStep :=
+  match s.emittedKept with
+  | key :: _ => [.give key (some (s.rowsGiven key)) none none]
+  | [] =>
+    match s.next with
+    | none => []
+    | some result =>
+      if !s.isDone result.key && s.rowsGiven result.key < result.emitted then
+        [.give result.key (some (s.rowsGiven result.key)) none none]
+      else [.give result.key none none (some result)]
+
+/-- The run step of a read of an `Arrivals` of the flow call `call`: the item it gave, none when it
+waits, ended or refused the read. -/
+def arrivalSteps (call : FlowCallPath) : NextArrival → List RunStep
+  | .item item => [.arrival call.id item]
+  | _ => []
+
+/-- The end of an invocation as the code notes it: `cut` or not, or nothing for an invocation killed
+outright. -/
+def endSteps : Option Bool → List RunStep
+  | some cut => [.«end» cut]
+  | none => []
+
+/-- The time of the deadline flow code makes in the flow call `call` (`PipelineState.deadline`): the
+recorded one, or `seconds` after the clock's reading; with no seconds, the run's deadline in the
+invocation (`PipelineConfig.runDeadline`); none outside a flow call, in a run with no deadline, and
+when its row's append fails. -/
+def PipelineState.deadlineMade (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
+    (seconds : Option Duration) : Option Time :=
+  match s.driver.callOf call with
+  | none => none
+  | some found =>
+    match seconds with
+    | none => cfg.runDeadline
+    | some seconds =>
+      match deadlineOf s.deadlineRecords call.id found.deadlines with
+      | some time => some time
+      | none => if env.deadlineFails then none else some (env.now + seconds)
+
+theorem RunStep.ofQueue.begins {step : RunStep} (h : step.ofQueue) : step.begins = false := by
+  rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+
+/-- A run step of flow code's own step: no start of an invocation, and no start of an attempt. -/
+def RunStep.own (step : RunStep) : Prop :=
+  step.begins = false ∧ ∀ key attempt, step ≠ .started key attempt
+
+theorem single_plain {step : RunStep} (begins : step.begins = false) (started : ∀ key attempt, step ≠ .started key attempt) :
+    ∀ x ∈ [step], x.own := by
+  intro x mem
+  rw [List.mem_singleton] at mem
+  subst mem
+  exact ⟨begins, started⟩
+
+theorem givenSteps_plain (d : FlowDriverState) : ∀ step ∈ d.givenSteps, step.own := by
+  intro step mem
+  unfold FlowDriverState.givenSteps at mem
+  repeat (first | (split at mem) | (rw [List.mem_singleton] at mem; subst mem; exact ⟨rfl, fun _ _ no => by cases no⟩) | exact absurd mem (by simp))
+
+theorem arrivalSteps_plain (call : FlowCallPath) (next : NextArrival) : ∀ step ∈ arrivalSteps call next, step.own := by
+  intro step mem
+  unfold arrivalSteps at mem
+  split at mem
+  · rw [List.mem_singleton] at mem; subst mem; exact ⟨rfl, fun _ _ no => by cases no⟩
+  · exact absurd mem (by simp)
+
+namespace PipelineState
+
+/-- How many rows the life of the emitted rows of `key` holds, of a kind that emits rows: what a
+milestone its task reaches names (`emitted`). -/
+def milestoneRows (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Option Nat :=
+  if cfg.emits key then some (lifeRows (s.emittedOf cfg key)) else none
+
+/-- The run steps the run makes as it handles the event `event` of the queue in `s` (`handle`): of a
+`start` whose task's in-flight marker it writes (`_mark_started`), `started`; of a `result`, whose
+journal row it appends, written whole or not (`_journal_attempt`), `finished`; of a `finished`, the
+questions of the task not given yet, which the driver gives flow code with its result. -/
+def handledSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) : QueueEvent → List RunStep
+  | .start task attempt _ _ =>
+    if s.unbegun cfg task.key && env.beginFails task.key then [] else [.started task.key attempt]
+  | .result result attempt => [.finished result.task.key attempt result.stop result.ok]
+  | .finished result =>
+    questionsGiven s.driver (FlowDriverState.followUp s.replay s.driver (s.withCancel cfg (s.resultOf cfg env result)))
+  | _ => []
+
+/-- The run steps the run makes as it handles `events` from `s`, one by one. -/
+def handledAll (cfg : PipelineConfig) (env : PipelineEnv) : PipelineState → List QueueEvent → List RunStep
+  | _, [] => []
+  | s, event :: rest => s.handledSteps cfg env event ++ handledAll cfg env (handle cfg env s event) rest
+
+/-- The run steps the run makes as it takes the queue `q` (`withQueue`). -/
+def queueSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (q : QueueState) : List RunStep :=
+  handledAll cfg env { s with queue := q } (addedEvents s.queue q)
+
+/-- The run steps the run makes as it tells the queue to cancel the task of `key` (`tellCancel`). -/
+def tellCancelSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (key : Key) : List RunStep :=
+  s.queueSteps cfg env (cancel (s.queueEnv cfg env) s.queue key).1
+
+/-- The run steps the run makes as it cancels the task of `key` (`cancelTask`). -/
+def cancelTaskSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (key : Key) (reason : String)
+    (cause : CancelCause) : List RunStep :=
+  if (s.cancelOf cfg key).isSome then s.tellCancelSteps cfg env key
+  else if s.late cfg env key then []
+  else if s.stopping then []
+  else if env.cancelFails key then []
+  else ({ s with cancels := s.cancels.add cfg key reason cause } : PipelineState).tellCancelSteps cfg env key
+
+/-- The run steps the run makes as it cancels the tasks of `keys` that flow code no longer awaits, one
+by one (`cancelOne`). -/
+def cancelEachSteps (cfg : PipelineConfig) (env : PipelineEnv) : PipelineState → List Key → List RunStep
+  | _, [] => []
+  | s, key :: rest =>
+    s.cancelTaskSteps cfg env key unawaitedReason (env.unawaitedCause key) ++ cancelEachSteps cfg env (s.cancelOne cfg env key) rest
+
+/-- The run steps the run makes as it follows a call of the driver (`drive`). -/
+def driveSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (driver : FlowDriverState)
+    (made : List Task := []) : List RunStep :=
+  let sent := newer s.driver.sent driver.sent
+  let cancels := sent.filter (fun key => (s.cancelOf cfg key).isSome) ++ newer s.driver.cancels driver.cancels
+    ++ driver.toCancel.drop s.driver.toCancel.length
+  let t := s.withDriver cfg env driver
+  let q := extend (t.queueEnv cfg env) t.queue (made.filter fun task => sent.contains task.key)
+  t.queueSteps cfg env q ++ cancelEachSteps cfg env (t.withQueue cfg env q) cancels
+
+/-- The run steps the run makes as flow code calls a task (`taskCall`). -/
+def taskCallSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : Option FlowCallPath)
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) : List RunStep :=
+  match (s.graphCall call decl unit asked after).2 with
+  | .error _ => []
+  | .ok node =>
+    ({ s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } : PipelineState).driveSteps
+      cfg env (s.driver.add call node.key env.task.cancellable) [env.task]
+
+/-- The run steps the run makes as flow code makes a deadline (`deadline`). -/
+def deadlineSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
+    (seconds : Option Duration) : List RunStep :=
+  match s.driver.callOf call with
+  | none => []
+  | some found =>
+    match seconds with
+    | none =>
+      match cfg.runDeadline with
+      | some time => s.driveSteps cfg env (s.driver.deadline call time false).1
+      | none => []
+    | some seconds =>
+      match deadlineOf s.deadlineRecords call.id found.deadlines with
+      | some time => s.driveSteps cfg env (s.driver.deadline call time false).1
+      | none => if env.deadlineFails then [] else s.driveSteps cfg env (s.driver.deadline call (env.now + seconds) true).1
+
+/-! ### What the run steps of the queue are -/
+
+theorem questionsGiven_give (d d' : FlowDriverState) :
+    ∀ step ∈ questionsGiven d d', ∃ key n, step = .give key none (some n) none := by
+  intro step mem
+  unfold questionsGiven at mem
+  obtain ⟨item, _, made⟩ := List.mem_filterMap.1 mem
+  obtain ⟨n, _, rfl⟩ := Option.map_eq_some_iff.1 made
+  exact ⟨_, _, rfl⟩
+
+theorem questionsGiven_ofQueue (d d' : FlowDriverState) : ∀ step ∈ questionsGiven d d', step.ofQueue :=
+  fun step mem => .inr (.inr (questionsGiven_give d d' step mem))
+
+theorem handledSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (event : QueueEvent) :
+    ∀ step ∈ s.handledSteps cfg env event, step.ofQueue := by
+  intro step mem
+  cases event with
+  | start task attempt running slots =>
+    simp only [handledSteps] at mem
+    split at mem
+    · exact absurd mem (by simp)
+    · rw [List.mem_singleton] at mem; exact .inl ⟨_, _, mem⟩
+  | result result attempt =>
+    simp only [handledSteps, List.mem_singleton] at mem; exact .inr (.inl ⟨_, _, _, _, mem⟩)
+  | finished result => exact questionsGiven_ofQueue _ _ step mem
+  | _ => exact absurd mem (by simp [handledSteps])
+
+theorem handledAll_ofQueue (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (events : List QueueEvent) (s : PipelineState), ∀ step ∈ handledAll cfg env s events, step.ofQueue := by
+  intro events
+  induction events with
+  | nil => intro _ _ mem; exact absurd mem (by simp [handledAll])
+  | cons event rest ih =>
+    intro s step mem
+    rcases List.mem_append.1 mem with here | later
+    · exact handledSteps_ofQueue s cfg env event step here
+    · exact ih _ step later
+
+theorem queueSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (q : QueueState) :
+    ∀ step ∈ s.queueSteps cfg env q, step.ofQueue :=
+  handledAll_ofQueue cfg env _ _
+
+theorem cancelTaskSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (key : Key)
+    (reason : String) (cause : CancelCause) : ∀ step ∈ s.cancelTaskSteps cfg env key reason cause, step.ofQueue := by
+  intro step mem
+  unfold cancelTaskSteps at mem
+  split at mem
+  · exact queueSteps_ofQueue _ _ _ _ step mem
+  · split at mem
+    · exact absurd mem (by simp)
+    · split at mem
+      · exact absurd mem (by simp)
+      · split at mem
+        · exact absurd mem (by simp)
+        · exact queueSteps_ofQueue _ _ _ _ step mem
+
+theorem cancelEachSteps_ofQueue (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (keys : List Key) (s : PipelineState), ∀ step ∈ cancelEachSteps cfg env s keys, step.ofQueue := by
+  intro keys
+  induction keys with
+  | nil => intro _ _ mem; exact absurd mem (by simp [cancelEachSteps])
+  | cons key rest ih =>
+    intro s step mem
+    rcases List.mem_append.1 mem with here | later
+    · exact cancelTaskSteps_ofQueue _ _ _ _ _ _ step here
+    · exact ih _ step later
+
+theorem driveSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (driver : FlowDriverState)
+    (made : List Task) : ∀ step ∈ s.driveSteps cfg env driver made, step.ofQueue := by
+  intro step mem
+  unfold driveSteps at mem
+  rcases List.mem_append.1 mem with here | later
+  · exact queueSteps_ofQueue _ _ _ _ step here
+  · exact cancelEachSteps_ofQueue _ _ _ _ step later
+
+theorem taskCallSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : Option FlowCallPath)
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
+    ∀ step ∈ s.taskCallSteps cfg env call decl unit asked after, step.ofQueue := by
+  intro step mem
+  unfold taskCallSteps at mem
+  split at mem
+  · exact absurd mem (by simp)
+  · exact driveSteps_ofQueue _ _ _ _ _ step mem
+
+theorem deadlineSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
+    (seconds : Option Duration) : ∀ step ∈ s.deadlineSteps cfg env call seconds, step.ofQueue := by
+  intro step mem
+  unfold deadlineSteps at mem
+  repeat (first | (split at mem) | exact driveSteps_ofQueue _ _ _ _ _ step mem | exact absurd mem (by simp))
+
+/-! ### Each start of an attempt among them is one the queue's log tells of -/
+
+/-- The queue's log `log` tells of a start of an attempt `attempt` of the task of `key`. -/
+def StartLogged (log : List QueueEvent) (key : Key) (attempt : Nat) : Prop :=
+  ∃ task running slots, QueueEvent.start task attempt running slots ∈ log ∧ task.key = key
+
+theorem StartLogged.mono {log log' : List QueueEvent} (grew : log <:+ log') {key : Key} {attempt : Nat}
+    (h : StartLogged log key attempt) : StartLogged log' key attempt :=
+  let ⟨task, running, slots, mem, its⟩ := h
+  ⟨task, running, slots, grew.subset mem, its⟩
+
+theorem handledAll_started (cfg : PipelineConfig) (env : PipelineEnv) {key : Key} {attempt : Nat} :
+    ∀ (events : List QueueEvent) (s : PipelineState), RunStep.started key attempt ∈ handledAll cfg env s events →
+      StartLogged events key attempt := by
+  intro events
+  induction events with
+  | nil => intro _ mem; exact absurd mem (by simp [handledAll])
+  | cons event rest ih =>
+    intro s mem
+    rcases List.mem_append.1 mem with here | later
+    · cases event with
+      | start task a running slots =>
+        simp only [handledSteps] at here
+        split at here
+        · cases here
+        · simp only [List.mem_singleton, RunStep.started.injEq] at here
+          obtain ⟨rfl, rfl⟩ := here
+          exact ⟨task, running, slots, List.mem_cons_self, rfl⟩
+      | result result a =>
+        simp [handledSteps] at here
+      | finished result =>
+        obtain ⟨_, _, no⟩ := questionsGiven_give _ _ _ here
+        cases no
+      | _ => cases here
+    · obtain ⟨task, running, slots, mem, its⟩ := ih _ later
+      exact ⟨task, running, slots, List.mem_cons_of_mem _ mem, its⟩
+
+theorem queueSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (q : QueueState)
+    {key : Key} {attempt : Nat} (mem : RunStep.started key attempt ∈ s.queueSteps cfg env q) :
+    StartLogged (s.withQueue cfg env q).queue.log key attempt := by
+  obtain ⟨task, running, slots, held, its⟩ := handledAll_started cfg env _ _ mem
+  rw [withQueue_log]
+  exact ⟨task, running, slots, List.mem_of_mem_take (List.mem_reverse.1 held), its⟩
+
+theorem tellCancel_queue_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) :
+    (s.tellCancel cfg env key).queue.log = (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1).queue.log := by
+  unfold PipelineState.tellCancel
+  dsimp only
+  split <;> rfl
+
+theorem cancelTaskSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (key : Key)
+    (reason : String) (cause : CancelCause) {k : Key} {attempt : Nat}
+    (mem : RunStep.started k attempt ∈ s.cancelTaskSteps cfg env key reason cause) :
+    StartLogged (s.cancelTask cfg env key reason cause).1.queue.log k attempt := by
+  unfold cancelTaskSteps at mem
+  unfold PipelineState.cancelTask
+  split
+  · rename_i c; rw [ite_eq_left c] at mem
+    rw [tellCancel_queue_log]; exact queueSteps_started _ _ _ _ mem
+  · rename_i c; rw [ite_eq_right c] at mem
+    split
+    · rename_i d; rw [ite_eq_left d] at mem; exact absurd mem (by simp)
+    · rename_i d; rw [ite_eq_right d] at mem
+      split
+      · rename_i e; rw [ite_eq_left e] at mem; exact absurd mem (by simp)
+      · rename_i e; rw [ite_eq_right e] at mem
+        split
+        · rename_i f; rw [ite_eq_left f] at mem; exact absurd mem (by simp)
+        · rename_i f; rw [ite_eq_right f] at mem
+          rw [tellCancel_queue_log]; exact queueSteps_started _ _ _ _ mem
+
+theorem cancelEachSteps_started (cfg : PipelineConfig) (env : PipelineEnv) {k : Key} {attempt : Nat} :
+    ∀ (keys : List Key) (s : PipelineState), RunStep.started k attempt ∈ cancelEachSteps cfg env s keys →
+      StartLogged (keys.foldl (cancelOne cfg env) s).queue.log k attempt := by
+  intro keys
+  induction keys with
+  | nil => intro _ mem; exact absurd mem (by simp [cancelEachSteps])
+  | cons key rest ih =>
+    intro s mem
+    rcases List.mem_append.1 mem with here | later
+    · exact (cancelTaskSteps_started _ _ _ _ _ _ here).mono (cancelEach_suffix cfg env rest _)
+    · exact ih _ later
+
+theorem driveSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (driver : FlowDriverState)
+    (made : List Task) {k : Key} {attempt : Nat} (mem : RunStep.started k attempt ∈ s.driveSteps cfg env driver made) :
+    StartLogged (s.drive cfg env driver made).queue.log k attempt := by
+  unfold driveSteps at mem
+  unfold PipelineState.drive
+  dsimp only at mem ⊢
+  rcases List.mem_append.1 mem with here | later
+  · exact (queueSteps_started _ _ _ _ here).mono (cancelEach_suffix cfg env _ _)
+  · exact cancelEachSteps_started cfg env _ _ later
+
+theorem taskCallSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : Option FlowCallPath)
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) {k : Key} {attempt : Nat}
+    (mem : RunStep.started k attempt ∈ s.taskCallSteps cfg env call decl unit asked after) :
+    StartLogged (s.taskCall cfg env call decl unit asked after).queue.log k attempt := by
+  unfold taskCallSteps at mem
+  split at mem
+  · exact absurd mem (by simp)
+  · rename_i node made
+    rw [taskCall_called made]
+    exact driveSteps_started _ _ _ _ _ mem
+
+theorem deadlineSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
+    (seconds : Option Duration) {k : Key} {attempt : Nat} (mem : RunStep.started k attempt ∈ s.deadlineSteps cfg env call seconds) :
+    StartLogged (s.deadline cfg env call seconds).queue.log k attempt := by
+  unfold deadlineSteps at mem
+  unfold PipelineState.deadline
+  cases h : s.driver.callOf call with
+  | none => simp only [h] at mem; exact absurd mem (by simp)
+  | some found =>
+    simp only [h] at mem ⊢
+    cases seconds with
+    | none =>
+      cases r : cfg.runDeadline with
+      | none => simp only [r] at mem; exact absurd mem (by simp)
+      | some time => simp only [r] at mem ⊢; exact driveSteps_started _ _ _ _ _ mem
+    | some seconds =>
+      simp only at mem ⊢
+      cases d : deadlineOf s.deadlineRecords call.id found.deadlines with
+      | some time => simp only [d] at mem ⊢; exact driveSteps_started _ _ _ _ _ mem
+      | none =>
+        simp only [d] at mem ⊢
+        split
+        · rw [ite_eq_left ‹_›] at mem; exact absurd mem (by simp)
+        · rw [ite_eq_right ‹_›] at mem; exact driveSteps_started _ _ _ _ _ mem
+
+/-- One step of a run, from a point (the invocations before the current one, the state the current
+one began with and the tasks its task calls made, the state, and the run steps made) to the next:
+each step of `Reachable` of its name, with the run steps it makes appended, and the milestone a
+Python task reaches as an attempt of it runs, which changes no state. Within a step, the run steps
+flow code's own step makes come first, and then those the run noted as it handled the queue's events
+(`handledSteps`); but a cancel's own step comes after them, as the code notes it once the queue's cancel
+returned. A resume appends the end of the invocation before it, as the code notes it (`endSteps`), and
+itself. -/
+inductive ObservedStep (cfg : PipelineConfig) :
+    List (PipelineState × List Task × PipelineState) → PipelineState → List Task → PipelineState → List RunStep →
+      List (PipelineState × List Task × PipelineState) → PipelineState → List Task → PipelineState → List RunStep →
+        Prop
+  | called {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (node : GraphNode) :
+      (s.graphCall call decl unit asked after).2 = .ok node → env.task.graphPart = node.task env.task.id → ObservedStep cfg done began ids s steps done began (env.task :: ids) (s.taskCall cfg env call decl unit asked after) (steps ++ [.call (callIdOf call) (some node.key) decl.kind unit after none] ++ (s.taskCallSteps cfg env call decl unit asked after))
+  | refused {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (why : GraphRefusal) :
+      (s.graphCall call decl unit asked after).2 = .error why → ObservedStep cfg done began ids s steps done began ids (s.taskCall cfg env call decl unit asked after) (steps ++ [.call (callIdOf call) asked decl.kind unit after (some why)] ++ (s.taskCallSteps cfg env call decl unit asked after))
+  | createTop {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.create none).1) (steps ++ (s.driveSteps cfg env (s.driver.create none).1))
+  | create {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (up : FlowCallPath) :
+      (s.driver.callOf up).isSome = true → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.create (some up)).1) (steps ++ (s.driveSteps cfg env (s.driver.create (some up)).1))
+  | wait {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (key : Key) :
+      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.wait call key).1) (steps ++ (s.driveSteps cfg env (s.driver.wait call key).1))
+  | give {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env s.driver.give.1) (steps ++ s.driver.givenSteps ++ (s.driveSteps cfg env s.driver.give.1))
+  | cancelled {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.cancelled call)) (steps ++ (s.driveSteps cfg env (s.driver.cancelled call)))
+  | ended {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (how : TaskEnd) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.ended call how).1) (steps ++ (s.driveSteps cfg env (s.driver.ended call how).1))
+  | closeStuck {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (ready : Bool) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.closeStuck ready).1) (steps ++ (s.driveSteps cfg env (s.driver.closeStuck ready).1))
+  | attach {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.attach cfg env) (steps ++ (s.driveSteps cfg env s.driver.attach s.made.reverse))
+  | endStuck {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (ready : Bool) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.endStuck ready)) (steps ++ (s.driveSteps cfg env (s.driver.endStuck ready)))
+  | cancelRest {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env s.driver.cancelRest) (steps ++ (s.driveSteps cfg env s.driver.cancelRest))
+  | closeRest {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env s.driver.closeRest) (steps ++ (s.driveSteps cfg env s.driver.closeRest))
+  | iterate {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (key : Key) :
+      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.iterate call key).1) (steps ++ (s.driveSteps cfg env (s.driver.iterate call key).1))
+  | nextRow {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (id : Nat) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.nextRow call id).1) (steps ++ (s.driveSteps cfg env (s.driver.nextRow call id).1))
+  | closeRows {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (id : Nat) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.closeRows id)) (steps ++ (s.driveSteps cfg env (s.driver.closeRows id)))
+  | arrivals {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (sources : List ArrivalSource) :
+      (∀ source ∈ sources, s.Sourced source) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.arrivals call (s.recordFor call) (s.marksFor call) sources).1) (steps ++ (s.driveSteps cfg env (s.driver.arrivals call (s.recordFor call) (s.marksFor call) sources).1))
+  | addSource {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (id : Nat) (source : ArrivalSource) :
+      s.Sourced source → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.addSource id source)) (steps ++ (s.driveSteps cfg env (s.driver.addSource id source)))
+  | nextArrival {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (id : Nat) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.nextArrival (s.arrivalsEnv cfg) call id).1) (steps ++ arrivalSteps call (s.driver.nextArrival (s.arrivalsEnv cfg) call id).2 ++ (s.driveSteps cfg env (s.driver.nextArrival (s.arrivalsEnv cfg) call id).1))
+  | closeArrivals {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (id : Nat) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.closeArrivals id)) (steps ++ (s.driveSteps cfg env (s.driver.closeArrivals id)))
+  | started {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (key : Key) :
+      startedOf s.queue.log key = true → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.started key)) (steps ++ (s.driveSteps cfg env (s.driver.started key)))
+  | pass {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.withQueue cfg env (Contraagent.pass cfg.queue (s.queueEnv cfg env) env.now s.queue)) (steps ++ (s.queueSteps cfg env (Contraagent.pass cfg.queue (s.queueEnv cfg env) env.now s.queue)))
+  | done {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (id : String) (outcome : Outcome) (waitS : Duration) :
+      outcome.stop ≠ Stop.duplicateKey → outcome.stop ≠ Stop.skipped → (outcome.ok = true ∨ outcome.stop = Stop.cancelled → cfg.queue.retryOn.contains outcome.stop = false) → (∀ e ∈ s.queue.running, e.task.id = id → s.unbegun cfg e.task.key = true → outcome = { ok := false, stop := Stop.launchFailed }) → (∀ e ∈ s.queue.running, e.task.id = id → e.task.key ∉ s.runSpend.held.map (·.1)) → (∀ e ∈ s.queue.running, e.task.id = id → outcome.stop = Stop.asked → s.StopsAsked cfg e.task.key outcome.question) → ObservedStep cfg done began ids s steps done began ids (s.withQueue cfg env (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS)) (steps ++ (s.queueSteps cfg env (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS)))
+  | giveUp {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.withQueue cfg env (Contraagent.giveUp (s.queueEnv cfg env) s.queue)) (steps ++ (s.queueSteps cfg env (Contraagent.giveUp (s.queueEnv cfg env) s.queue)))
+  | take {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (session : String) (point : NoticePoint) :
+      s.runs key = true → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.withNotices cfg key fun log => (Notices.take session point log).1) steps
+  | ask {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (session : String) :
+      s.runs key = true → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.withNotices cfg key fun log => (Notices.ask session log).1) steps
+  | emit {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (attempt : Nat) (session : String) :
+      s.runs key = true → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.withEmitted cfg key fun log => (Emitted.emit (cfg.maxEmitted key) attempt session log).1) steps
+  | poll {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) :
+      (s.runs key = true ∨ s.goesOn key = true) → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.poll cfg key) steps
+  | reserve {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (need : Option Cost) :
+      s.Reserves cfg key need → ObservedStep cfg done began ids s steps done began ids (s.reserve cfg key need) steps
+  | settle {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (reported : Option Cost) :
+      s.Settles cfg key reported → ObservedStep cfg done began ids s steps done began ids (s.settle cfg key reported) steps
+  | personNotice {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (text : String) :
+      ObservedStep cfg done began ids s steps done began ids (s.withNotices cfg key fun log => (Notices.send .person text none none log).1) steps
+  | notify {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (id : Option String) (text : String) :
+      ObservedStep cfg done began ids s steps done began ids (s.notify cfg key id text) (steps ++ [.notify key text id none])
+  | question {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (attempt : Nat) (session : String) (same : Nat → Bool) :
+      s.runs key = true → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.withEmitted cfg key fun log => (Emitted.ask (cfg.maxAsks key) attempt session same log).1) steps
+  | pollAsk {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (written : Bool) :
+      (s.runs key = true ∨ s.goesOn key = true) → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.pollAsk cfg key written) (steps ++ questionsGiven s.driver (s.pollAsk cfg key written).driver)
+  | handAnswer {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (session : String) (life number : Nat) :
+      s.runs key = true → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.withNotices cfg key fun log => (Notices.handAnswer session life number log).1) steps
+  | answer {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (number : Nat) (text : String) :
+      ObservedStep cfg done began ids s steps done began ids (s.answer cfg key number text) (steps ++ [.notify key text none (some number)])
+  | closeAsked {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (ready : Bool) (now : Time) (lost : List Key) :
+      ObservedStep cfg done began ids s steps done began ids (s.closeAsked cfg env ready now lost) steps
+  | iterateAsks {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (key : Key) :
+      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.iterateAsks call key).1) (steps ++ (s.driveSteps cfg env (s.driver.iterateAsks call key).1))
+  | nextAsk {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (id : Nat) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.nextAsk call id).1) (steps ++ (s.driveSteps cfg env (s.driver.nextAsk call id).1))
+  | closeAsks {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (id : Nat) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.closeAsks id)) (steps ++ (s.driveSteps cfg env (s.driver.closeAsks id)))
+  | awaitOutcome {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (i : Nat) (note : FlowNotice) :
+      s.notes[i]? = some note → note.key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.awaitOutcome call i note.key (s.knownOutcome cfg i).isSome).1) (steps ++ (s.driveSteps cfg env (s.driver.awaitOutcome call i note.key (s.knownOutcome cfg i).isSome).1))
+  | readNotices {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) :
+      ObservedStep cfg done began ids s steps done began ids (s.readNotices cfg key) steps
+  | stop {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} :
+      ObservedStep cfg done began ids s steps done began ids s.stop steps
+  | cancelTask {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (key : Key) (reason : String) :
+      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.cancelTask cfg env key reason .flow).1 (steps ++ (s.cancelTaskSteps cfg env key reason .flow) ++ [.cancel key reason ((s.cancelTask cfg env key reason .flow).2 == .recorded)])
+  | deadline {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (seconds : Option Duration) :
+      ObservedStep cfg done began ids s steps done began ids (s.deadline cfg env call seconds) (steps ++ [.deadline call.id seconds (s.deadlineMade cfg env call seconds)] ++ (s.deadlineSteps cfg env call seconds))
+  | clock {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.tick env.now)) (steps ++ (s.driveSteps cfg env (s.driver.tick env.now)))
+  | dueRecorded {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env s.driver.dueRecorded) (steps ++ (s.driveSteps cfg env s.driver.dueRecorded))
+  | resume {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} {taken : Bool} (env : PipelineEnv) (appending : Option TaskResult) (ended : Option Bool) :
+      (∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task) → s.CutWrites cfg env appending → ObservedStep cfg done began ids s steps ((began, ids, s) :: done) (s.resume cfg env appending taken) [] (s.resume cfg env appending taken) (steps ++ endSteps ended ++ [.resume taken (s.resume cfg env appending taken).unfinished])
+  | milestone {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (attempt : Nat) (name : String) :
+      (∃ e ∈ s.queue.running, e.task.key = key ∧ e.attempt = attempt) → s.unbegun cfg key = false →
+      ObservedStep cfg done began ids s steps done began ids s (steps ++ [.milestone key attempt name (s.milestoneRows cfg key)])
+
+/-- The points a run reaches from a point, step by step (`ObservedStep`). -/
+inductive ObservedFrom (cfg : PipelineConfig) (done₀ : List (PipelineState × List Task × PipelineState))
+    (began₀ : PipelineState) (ids₀ : List Task) (s₀ : PipelineState) (steps₀ : List RunStep) :
+    List (PipelineState × List Task × PipelineState) → PipelineState → List Task → PipelineState → List RunStep → Prop
+  | refl : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done₀ began₀ ids₀ s₀ steps₀
+  | step {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task}
+      {s : PipelineState} {steps : List RunStep} {done' : List (PipelineState × List Task × PipelineState)}
+      {began' : PipelineState} {ids' : List Task} {s' : PipelineState} {steps' : List RunStep} :
+      ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps →
+      ObservedStep cfg done began ids s steps done' began' ids' s' steps' →
+      ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done' began' ids' s' steps'
+
+/-- The points a run reaches with the run steps flow code observed on the way (`steps`), the
+invocations before the current one (`done`, the latest first, as `Invocations` holds them), and, as
+`Reachable` names them, the state the current invocation began with and the tasks its task calls made:
+from the run's start, whose first run step is `start`, every invocation of the run and of each run
+that resumes from it in order. -/
+def Observed (cfg : PipelineConfig) (done : List (PipelineState × List Task × PipelineState)) (began : PipelineState)
+    (ids : List Task) (s : PipelineState) (steps : List RunStep) : Prop :=
+  ObservedFrom cfg [] (initial cfg) [] (initial cfg) [.start] done began ids s steps
+
+variable {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
+  {ids : List Task} {s : PipelineState} {steps : List RunStep}
+  {done' : List (PipelineState × List Task × PipelineState)} {began' : PipelineState} {ids' : List Task}
+  {s' : PipelineState} {steps' : List RunStep}
+  {done₀ : List (PipelineState × List Task × PipelineState)} {began₀ : PipelineState} {ids₀ : List Task}
+  {s₀ : PipelineState} {steps₀ : List RunStep}
+
+/-- Points reached from a point reached from another are reached from that other. -/
+theorem ObservedFrom.trans {done₁ : List (PipelineState × List Task × PipelineState)} {began₁ : PipelineState}
+    {ids₁ : List Task} {s₁ : PipelineState} {steps₁ : List RunStep}
+    (first : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done₁ began₁ ids₁ s₁ steps₁)
+    (second : ObservedFrom cfg done₁ began₁ ids₁ s₁ steps₁ done began ids s steps) :
+    ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps := by
+  induction second with
+  | refl => exact first
+  | step _ step ih => exact .step ih step
+
+/-- A step leads from a state the run reaches to one it reaches. -/
+theorem ObservedStep.reachable (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (h : Reachable cfg began ids s) : Reachable cfg began' ids' s' := by
+  cases step with
+  | called env call decl unit asked after node p1 p2 => exact .called env call decl unit asked after node h p1 p2
+  | refused env call decl unit asked after why p1 => exact .refused env call decl unit asked after why h p1
+  | createTop env  => exact .createTop env h 
+  | create env up p1 => exact .create env up h p1
+  | wait env call key p1 => exact .wait env call key h p1
+  | give env  => exact .give env h 
+  | cancelled env call  => exact .cancelled env call h 
+  | ended env call how  => exact .ended env call how h 
+  | closeStuck env ready  => exact .closeStuck env ready h 
+  | attach env  => exact .attach env h 
+  | endStuck env ready  => exact .endStuck env ready h 
+  | cancelRest env  => exact .cancelRest env h 
+  | closeRest env  => exact .closeRest env h 
+  | iterate env call key p1 => exact .iterate env call key h p1
+  | nextRow env call id  => exact .nextRow env call id h 
+  | closeRows env id  => exact .closeRows env id h 
+  | arrivals env call sources p1 => exact .arrivals env call sources h p1
+  | addSource env id source p1 => exact .addSource env id source h p1
+  | nextArrival env call id  => exact .nextArrival env call id h 
+  | closeArrivals env id  => exact .closeArrivals env id h 
+  | started env key p1 => exact .started env key h p1
+  | pass env  => exact .pass env h 
+  | done env id outcome waitS p1 p2 p3 p4 p5 p6 => exact .done env id outcome waitS h p1 p2 p3 p4 p5 p6
+  | giveUp env  => exact .giveUp env h 
+  | take key session point p1 p2 => exact .take key session point h p1 p2
+  | ask key session p1 p2 => exact .ask key session h p1 p2
+  | emit key attempt session p1 p2 => exact .emit key attempt session h p1 p2
+  | poll key p1 p2 => exact .poll key h p1 p2
+  | reserve key need p1 => exact .reserve key need h p1
+  | settle key reported p1 => exact .settle key reported h p1
+  | personNotice key text  => exact .personNotice key text h 
+  | notify key id text  => exact .notify key id text h 
+  | question key attempt session same p1 p2 => exact .question key attempt session same h p1 p2
+  | pollAsk key written p1 p2 => exact .pollAsk key written h p1 p2
+  | handAnswer key session life number p1 p2 => exact .handAnswer key session life number h p1 p2
+  | answer key number text  => exact .answer key number text h 
+  | closeAsked env ready now lost  => exact .closeAsked env ready now lost h 
+  | iterateAsks env call key p1 => exact .iterateAsks env call key h p1
+  | nextAsk env call id  => exact .nextAsk env call id h 
+  | closeAsks env id  => exact .closeAsks env id h 
+  | awaitOutcome env call i note p1 p2 => exact .awaitOutcome env call i note h p1 p2
+  | readNotices key  => exact .readNotices key h 
+  | stop   => exact .stop  h 
+  | cancelTask env key reason p1 => exact .cancelTask env key reason h p1
+  | deadline env call seconds  => exact .deadline env call seconds h 
+  | clock env  => exact .clock env h 
+  | dueRecorded env  => exact .dueRecorded env h 
+  | resume env appending ended p1 p2 => exact .resume env appending h p1 p2
+  | milestone => exact h
+
+theorem ObservedFrom.reachable (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
+    (base : Reachable cfg began₀ ids₀ s₀) : Reachable cfg began ids s := by
+  induction h with
+  | refl => exact base
+  | step _ step ih => exact step.reachable ih
+
+/-- A state observed with some steps is one the run reaches. -/
+theorem Observed.reachable (h : Observed cfg done began ids s steps) : Reachable cfg began ids s :=
+  ObservedFrom.reachable h .start
+
+/-- Every state the run reaches is observed, with the invocations before it and the run steps made on
+the way. -/
+theorem Reachable.observed (h : Reachable cfg began ids s) : ∃ done steps, Observed cfg done began ids s steps := by
+  induction h with
+  | start => exact ⟨_, _, .refl⟩
+  | called env call decl unit asked after node _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.called env call decl unit asked after node p1 p2)⟩
+  | refused env call decl unit asked after why _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.refused env call decl unit asked after why p1)⟩
+  | createTop env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.createTop env )⟩
+  | create env up _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.create env up p1)⟩
+  | wait env call key _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.wait env call key p1)⟩
+  | give env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.give env )⟩
+  | cancelled env call _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.cancelled env call )⟩
+  | ended env call how _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.ended env call how )⟩
+  | closeStuck env ready _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.closeStuck env ready )⟩
+  | attach env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.attach env )⟩
+  | endStuck env ready _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.endStuck env ready )⟩
+  | cancelRest env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.cancelRest env )⟩
+  | closeRest env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.closeRest env )⟩
+  | iterate env call key _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.iterate env call key p1)⟩
+  | nextRow env call id _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.nextRow env call id )⟩
+  | closeRows env id _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.closeRows env id )⟩
+  | arrivals env call sources _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.arrivals env call sources p1)⟩
+  | addSource env id source _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.addSource env id source p1)⟩
+  | nextArrival env call id _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.nextArrival env call id )⟩
+  | closeArrivals env id _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.closeArrivals env id )⟩
+  | started env key _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.started env key p1)⟩
+  | pass env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.pass env )⟩
+  | done env id outcome waitS _ p1 p2 p3 p4 p5 p6 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.done env id outcome waitS p1 p2 p3 p4 p5 p6)⟩
+  | giveUp env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.giveUp env )⟩
+  | take key session point _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.take key session point p1 p2)⟩
+  | ask key session _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.ask key session p1 p2)⟩
+  | emit key attempt session _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.emit key attempt session p1 p2)⟩
+  | poll key _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.poll key p1 p2)⟩
+  | reserve key need _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.reserve key need p1)⟩
+  | settle key reported _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.settle key reported p1)⟩
+  | personNotice key text _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.personNotice key text )⟩
+  | notify key id text _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.notify key id text )⟩
+  | question key attempt session same _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.question key attempt session same p1 p2)⟩
+  | pollAsk key written _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.pollAsk key written p1 p2)⟩
+  | handAnswer key session life number _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.handAnswer key session life number p1 p2)⟩
+  | answer key number text _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.answer key number text )⟩
+  | closeAsked env ready now lost _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.closeAsked env ready now lost )⟩
+  | iterateAsks env call key _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.iterateAsks env call key p1)⟩
+  | nextAsk env call id _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.nextAsk env call id )⟩
+  | closeAsks env id _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.closeAsks env id )⟩
+  | awaitOutcome env call i note _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.awaitOutcome env call i note p1 p2)⟩
+  | readNotices key _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.readNotices key )⟩
+  | stop  _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.stop  )⟩
+  | cancelTask env key reason _ p1 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.cancelTask env key reason p1)⟩
+  | deadline env call seconds _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.deadline env call seconds )⟩
+  | clock env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.clock env )⟩
+  | dueRecorded env _  ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.dueRecorded env )⟩
+  | resume env appending _ p1 p2 ih =>
+    obtain ⟨_, _, o⟩ := ih
+    exact ⟨_, _, o.step (.resume env appending none p1 p2)⟩
+
+/-- A step after the invocations of a run leads to a point after the invocations of the run. -/
+theorem ObservedStep.invocations (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (inv : Invocations cfg done began) (h : Reachable cfg began ids s) : Invocations cfg done' began' := by
+  cases step with
+  | resume env appending _ running cut => exact .resumed env appending inv h running cut
+  | _ => exact inv
+
+theorem ObservedFrom.invocations (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
+    (inv : Invocations cfg done₀ began₀) (base : Reachable cfg began₀ ids₀ s₀) : Invocations cfg done began := by
+  induction h with
+  | refl => exact inv
+  | step o step ih => exact step.invocations ih (o.reachable base)
+
+/-- The invocations an observed state comes after are those of the run. -/
+theorem Observed.invocations (h : Observed cfg done began ids s steps) : Invocations cfg done began :=
+  ObservedFrom.invocations h .first .start
+
+/-- The state an invocation that comes after another began with is one a resume made of the state the
+other reached. -/
+theorem ObservedStep.began_resumed (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (ih : ∀ b i e rest, done = (b, i, e) :: rest → ∃ env appending taken, began = e.resume cfg env appending taken) :
+    ∀ b i e rest, done' = (b, i, e) :: rest → ∃ env appending taken, began' = e.resume cfg env appending taken := by
+  cases step with
+  | @resume taken env appending _ _ _ =>
+    intro _ _ _ _ same
+    cases same
+    exact ⟨env, appending, taken, rfl⟩
+  | _ => exact ih
+
+theorem Observed.began_resumed (h : Observed cfg done began ids s steps) :
+    ∀ b i e rest, done = (b, i, e) :: rest → ∃ env appending taken, began = e.resume cfg env appending taken := by
+  unfold Observed at h
+  induction h with
+  | refl => intro _ _ _ _ none; cases none
+  | step _ step ih => exact step.began_resumed ih
+
+/-- The ids `uuid4` made in each invocation do not collide at a point when they do not at a later one. -/
+theorem ObservedStep.apart (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (later : IdsApart ids' ∧ ∀ inv ∈ done', IdsApart inv.2.1) : IdsApart ids ∧ ∀ inv ∈ done, IdsApart inv.2.1 := by
+  cases step with
+  | called =>
+    obtain ⟨now, rest⟩ := later
+    exact ⟨(List.nodup_cons.1 (by simpa [IdsApart] using now)).2, rest⟩
+  | resume =>
+    obtain ⟨_, rest⟩ := later
+    exact ⟨rest _ List.mem_cons_self, fun inv mem => rest inv (List.mem_cons_of_mem _ mem)⟩
+  | _ => exact later
+
+theorem ObservedFrom.apart (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
+    (later : IdsApart ids ∧ ∀ inv ∈ done, IdsApart inv.2.1) : IdsApart ids₀ ∧ ∀ inv ∈ done₀, IdsApart inv.2.1 := by
+  induction h with
+  | refl => exact later
+  | step _ step ih => exact ih (step.apart later)
+
+/-- The run steps of a point are the first of those of every point reached from it. -/
+theorem ObservedStep.prefix (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps') :
+    steps <+: steps' := by
+  cases step <;> first | exact List.prefix_refl _ | exact List.prefix_append _ _ | exact ⟨_, (List.append_assoc _ _ _).symm⟩
+
+theorem ObservedFrom.prefix (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps) :
+    steps₀ <+: steps := by
+  induction h with
+  | refl => exact List.prefix_refl _
+  | step _ step ih => exact ih.trans step.prefix
+
+/-- A step keeps the invocations before the current one, or is a resume, which adds the one that ended. -/
+theorem ObservedStep.done_cases (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps') :
+    done' = done ∨ done' = (began, ids, s) :: done := by
+  cases step with
+  | resume => exact .inr rfl
+  | _ => exact .inl rfl
+
+theorem ObservedFrom.done_suffix (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps) :
+    done₀ <:+ done := by
+  induction h with
+  | refl => exact List.suffix_refl _
+  | step _ step ih =>
+    rcases step.done_cases with same | more
+    · rw [same]; exact ih
+    · rw [more]; exact ih.trans (List.suffix_cons _ _)
+
+/-- Within one invocation, a point's state began with the state the invocation began with: a step
+that keeps the invocations before keeps that state, and the tasks the task calls made grow. -/
+theorem ObservedStep.within (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (same : done' = done) : began' = began := by
+  cases step with
+  | resume => exact absurd same (by simp)
+  | _ => rfl
+
+/-! ### What a step within an invocation appends -/
+
+theorem givenSteps_result {d : FlowDriverState} {key : Key} {result : FlowResult}
+    (given : RunStep.give key none none (some result) ∈ d.givenSteps) : result ∈ d.resultsOf key := by
+  unfold FlowDriverState.givenSteps at given
+  split at given
+  · simp at given
+  · split at given
+    · simp at given
+    · rename_i next
+      split at given
+      · simp at given
+      · simp only [List.mem_singleton, RunStep.give.injEq, Option.some.injEq, true_and] at given
+        obtain ⟨same, rfl⟩ := given
+        refine FlowDriverState.mem_resultsOf.2 ⟨?_, same.symm⟩
+        by_cases kept : d.replayed = []
+        · rw [FlowDriverState.next_oldest d kept] at next
+          exact .inl (List.mem_of_mem_head? next)
+        · obtain ⟨best, mem, chosen, _⟩ := FlowDriverState.next_least d kept
+          rw [chosen] at next
+          cases next
+          exact .inr (.inl (List.mem_map_of_mem mem))
+
+/-- What a step from `s` appends, the queue's log then `log`: no start of an invocation, a start of an
+attempt only of one the log tells of, a result given only of one the driver of `s` holds, and a
+deadline with no seconds only at the run's deadline. -/
+def Appended (cfg : PipelineConfig) (s : PipelineState) (log : List QueueEvent) (step : RunStep) : Prop :=
+  step.begins = false ∧ (∀ key attempt, step = .started key attempt → StartLogged log key attempt)
+    ∧ (∀ key r, step = .give key none none (some r) → r ∈ s.driver.resultsOf key)
+    ∧ ∀ call time, step = .deadline call none (some time) → cfg.runDeadline = some time
+
+theorem own_only {cfg : PipelineConfig} {s : PipelineState} {own : List RunStep} {log : List QueueEvent}
+    (plain : ∀ step ∈ own, step.own)
+    (given : ∀ key r, RunStep.give key none none (some r) ∈ own → r ∈ s.driver.resultsOf key)
+    (made : ∀ call time, RunStep.deadline call none (some time) ∈ own → cfg.runDeadline = some time) :
+    ∀ step ∈ own, Appended cfg s log step :=
+  fun step mem => ⟨(plain step mem).1, fun key attempt is => absurd is ((plain step mem).2 key attempt),
+    fun key r is => given key r (is ▸ mem), fun call time is => made call time (is ▸ mem)⟩
+
+theorem appendedQ {cfg : PipelineConfig} {s : PipelineState} {queued : List RunStep} {log : List QueueEvent}
+    (fromQueue : ∀ step ∈ queued, step.ofQueue)
+    (started : ∀ key attempt, RunStep.started key attempt ∈ queued → StartLogged log key attempt) :
+    ∀ step ∈ queued, Appended cfg s log step := by
+  intro step mem
+  refine ⟨(fromQueue step mem).begins, fun key attempt is => started key attempt (is ▸ mem), fun key r is => ?_,
+    fun call time is => ?_⟩
+  · rcases fromQueue step mem with ⟨_, _, no⟩ | ⟨_, _, _, _, no⟩ | ⟨_, _, no⟩ <;> rw [is] at no <;> cases no
+  · rcases fromQueue step mem with ⟨_, _, no⟩ | ⟨_, _, _, _, no⟩ | ⟨_, _, no⟩ <;> rw [is] at no <;> cases no
+
+theorem appended {cfg : PipelineConfig} {s : PipelineState} {own queued : List RunStep} {log : List QueueEvent}
+    (plain : ∀ step ∈ own, step.own)
+    (given : ∀ key r, RunStep.give key none none (some r) ∈ own → r ∈ s.driver.resultsOf key)
+    (made : ∀ call time, RunStep.deadline call none (some time) ∈ own → cfg.runDeadline = some time)
+    (fromQueue : ∀ step ∈ queued, step.ofQueue)
+    (started : ∀ key attempt, RunStep.started key attempt ∈ queued → StartLogged log key attempt) :
+    ∀ step ∈ own ++ queued, Appended cfg s log step :=
+  fun step mem => (List.mem_append.1 mem).elim (own_only plain given made step) (appendedQ fromQueue started step)
+
+theorem appendedFirst {cfg : PipelineConfig} {s : PipelineState} {own queued : List RunStep} {log : List QueueEvent}
+    (plain : ∀ step ∈ own, step.own)
+    (given : ∀ key r, RunStep.give key none none (some r) ∈ own → r ∈ s.driver.resultsOf key)
+    (made : ∀ call time, RunStep.deadline call none (some time) ∈ own → cfg.runDeadline = some time)
+    (fromQueue : ∀ step ∈ queued, step.ofQueue)
+    (started : ∀ key attempt, RunStep.started key attempt ∈ queued → StartLogged log key attempt) :
+    ∀ step ∈ queued ++ own, Appended cfg s log step :=
+  fun step mem => (List.mem_append.1 mem).elim (appendedQ fromQueue started step) (own_only plain given made step)
+
+/-- The deadline flow code makes with no seconds is made at the run's deadline, or not at all. -/
+theorem deadlineMade_none (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
+    {time : Time} (made : s.deadlineMade cfg env call none = some time) : cfg.runDeadline = some time := by
+  unfold deadlineMade at made
+  split at made
+  · cases made
+  · exact made
+
+/-- A step within an invocation: the queue's log grows, and the run steps it appends begin no
+invocation, each start of an attempt among them is one the queue's log tells of, and each result
+given one the driver held (`Appended`). -/
+theorem ObservedStep.within_steps (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (same : done' = done) :
+    s.queue.log <:+ s'.queue.log ∧ ∃ more, steps' = steps ++ more ∧ ∀ st ∈ more, Appended cfg s s'.queue.log st := by
+  cases step with
+  | createTop => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | create => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | wait => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | cancelled => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | ended => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | closeStuck => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | endStuck => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | cancelRest => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | closeRest => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | iterate => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | nextRow => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | closeRows => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | arrivals => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | addSource => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | closeArrivals => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | started => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | iterateAsks => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | nextAsk => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | closeAsks => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | awaitOutcome => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | clock => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | dueRecorded => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | attach => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | give => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (givenSteps_plain _) (fun _ _ m => givenSteps_result m) (fun _ _ m => by unfold FlowDriverState.givenSteps at m; repeat (first | (split at m) | simp at m)) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | nextArrival => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (arrivalSteps_plain _ _) (fun _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (fun _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | called env call decl unit asked after node made _ => exact ⟨by rw [taskCall_called made]; exact drive_log cfg env { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ m⟩
+  | refused env call decl unit asked after why refused => exact ⟨by rw [taskCall_refused refused]; exact List.suffix_refl _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ m⟩
+  | pass => exact ⟨by rw [withQueue_log]; exact pass_suffix _ _ _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
+  | done => exact ⟨by rw [withQueue_log]; exact done_suffix _ _ _ _ _ _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
+  | giveUp => exact ⟨by rw [withQueue_log]; exact giveUp_suffix _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
+  | take => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | ask => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | emit => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | reserve => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | settle => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | personNotice => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | question => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | handAnswer => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | readNotices => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | stop => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | poll key _ _ => exact ⟨by unfold PipelineState.poll; split <;> (try split) <;> exact List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | closeAsked env ready now lost => exact ⟨by rw [(closeAsked_step cfg s env ready now lost).shape]; exact List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
+  | notify key id text => exact ⟨by rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
+  | answer key number text => exact ⟨by rw [(answer_step cfg s key number text).shape]; exact List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
+  | pollAsk key written _ _ => exact ⟨by rw [(pollAsk_step cfg s key written).shape]; exact List.suffix_refl _, _, rfl, appendedQ (questionsGiven_ofQueue _ _) fun _ _ m => by obtain ⟨_, _, no⟩ := questionsGiven_give _ _ _ m; cases no⟩
+  | cancelTask env key reason _ => exact ⟨cancelTask_suffix cfg env s key reason, _, List.append_assoc _ _ _, appendedFirst (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (cancelTaskSteps_ofQueue _ _ _ _ _ _) fun _ _ m => cancelTaskSteps_started _ _ _ _ _ _ m⟩
+  | deadline env call seconds => exact ⟨by rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact List.suffix_refl _ | exact drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp only [List.mem_singleton, RunStep.deadline.injEq] at m; obtain ⟨_, rfl, made⟩ := m; exact deadlineMade_none s cfg env call made.symm) (deadlineSteps_ofQueue _ _ _ _ _) fun _ _ m => deadlineSteps_started _ _ _ _ _ m⟩
+  | milestone => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
+  | resume => exact absurd same (by simp)
+
+/-- A resume leaves no run step of the current invocation: its own begins it. -/
+theorem ObservedStep.current_resumed (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (other : done' ≠ done) : RunStep.current steps' = [] := by
+  cases step with
+  | resume => exact RunStep.current_begins _ _ rfl
+  | _ => exact absurd rfl other
+
+/-- At every point of a run, each start of an attempt among the run steps of the current invocation is
+one the queue's log tells of. -/
+theorem Observed.started_logged (h : Observed cfg done began ids s steps) :
+    ∀ key attempt, RunStep.started key attempt ∈ RunStep.current steps → StartLogged s.queue.log key attempt := by
+  unfold Observed at h
+  induction h with
+  | refl => intro _ _ mem; simp [RunStep.current, RunStep.begins] at mem
+  | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
+    by_cases same : done' = done
+    · obtain ⟨grew, more, is, fresh⟩ := step.within_steps same
+      intro key attempt mem
+      rw [is, RunStep.current_append _ _ fun st m => (fresh st m).1] at mem
+      rcases List.mem_append.1 mem with old | new
+      · exact (ih key attempt old).mono grew
+      · exact (fresh _ new).2.1 key attempt rfl
+    · intro _ _ mem
+      rw [step.current_resumed same] at mem
+      cases mem
+
+/-- Flow code is given a result only at a point where the driver holds it: each `give` of a result
+was made at an earlier point, from which the run reached this one, whose driver keeps or gave it; when
+the `give` is one of the current invocation, so is that point. -/
+theorem Observed.given_held (h : Observed cfg done began ids s steps) :
+    ∀ key result, RunStep.give key none none (some result) ∈ steps →
+      ∃ done' began' ids' s' steps', Observed cfg done' began' ids' s' steps'
+        ∧ ObservedFrom cfg done' began' ids' s' steps' done began ids s steps ∧ steps' <+: steps
+        ∧ result ∈ s'.driver.resultsOf key
+        ∧ (RunStep.give key none none (some result) ∈ RunStep.current steps → done' = done) := by
+  unfold Observed at h
+  induction h with
+  | refl => intro _ _ mem; simp at mem
+  | @step done began ids s steps done' began' ids' s' steps' o step ih =>
+    intro key result mem
+    by_cases same : done' = done
+    · obtain ⟨_, more, is, fresh⟩ := step.within_steps same
+      by_cases new : RunStep.give key none none (some result) ∈ more
+      · exact ⟨done, began, ids, s, steps, o, .step .refl step, step.prefix, (fresh _ new).2.2.1 key result rfl,
+          fun _ => same.symm⟩
+      · have old : RunStep.give key none none (some result) ∈ steps := by
+          rw [is] at mem; exact (List.mem_append.1 mem).resolve_right new
+        obtain ⟨d, b, i, t, st, o', from_, pre, held, current⟩ := ih key result old
+        refine ⟨d, b, i, t, st, o', from_.step step, pre.trans step.prefix, held, fun now => ?_⟩
+        rw [is, RunStep.current_append _ _ fun st m => (fresh st m).1] at now
+        exact (current ((List.mem_append.1 now).resolve_right new)).trans same.symm
+    · rcases ih key result (by
+          cases step with
+          | resume =>
+            simp only [List.mem_append] at mem
+            rcases mem with (old | ended) | resumed
+            · exact old
+            · unfold endSteps at ended; split at ended <;> simp at ended
+            · simp at resumed
+          | _ => exact absurd rfl same) with ⟨d, b, i, t, st, o', from_, pre, held, _⟩
+      exact ⟨d, b, i, t, st, o', from_.step step, pre.trans step.prefix, held, fun now => by
+        rw [step.current_resumed same] at now; cases now⟩
+
+/-- A step within an invocation only appends to the cancels log's rows in force (`Reachable.cancels_grow`). -/
+theorem ObservedStep.cancels_grow (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (same : done' = done) (h : Reachable cfg began ids s) : s.cancelsOf cfg <+: s'.cancelsOf cfg := by
+  cases step with
+  | called env call decl unit asked after node made _ =>
+    rw [taskCall_called made]
+    exact drive_grows (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env
+      (h.cancelsOk.same rfl) _ _
+  | refused env call decl unit asked after why refused => rw [taskCall_refused refused]; exact grown_same (List.prefix_refl _) rfl
+  | pass => exact grown_same (List.prefix_refl _) (withQueue_cancels cfg _ _ _)
+  | done => exact grown_same (List.prefix_refl _) (withQueue_cancels cfg _ _ _)
+  | giveUp => exact grown_same (List.prefix_refl _) (withQueue_cancels cfg _ _ _)
+  | take => exact List.prefix_refl _
+  | ask => exact List.prefix_refl _
+  | emit => exact List.prefix_refl _
+  | poll key => exact grown_same (List.prefix_refl _) (poll_cancels s key)
+  | reserve => exact List.prefix_refl _
+  | settle => exact List.prefix_refl _
+  | stop => exact List.prefix_refl _
+  | personNotice => exact List.prefix_refl _
+  | notify key id text => exact grown_same (List.prefix_refl _) (notify_cancels cfg s key id text)
+  | question => exact List.prefix_refl _
+  | pollAsk key written => exact grown_same (List.prefix_refl _) (by rw [(pollAsk_step cfg s key written).shape])
+  | handAnswer => exact List.prefix_refl _
+  | answer key number text => exact grown_same (List.prefix_refl _) (by rw [(answer_step cfg s key number text).shape])
+  | closeAsked env ready now lost =>
+    exact grown_same (List.prefix_refl _) (by rw [(closeAsked_step cfg s env ready now lost).shape])
+  | readNotices => exact grown_same (List.prefix_refl _) rfl
+  | cancelTask env key reason _ => exact cancelTask_grows env h.cancelsOk key reason
+  | deadline env call seconds =>
+    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    · exact List.prefix_refl _
+    · exact drive_grows _ h.cancelsOk _ _
+  | milestone => exact List.prefix_refl _
+  | resume => exact absurd same (by simp)
+  | _ => exact drive_grows _ h.cancelsOk _ _
+
+/-- A cancel of cause `flow` that the run holds at a point it holds at every point reached from it:
+within an invocation the run only appends to its cancels log, and a resume, of the run or the first
+invocation of a run that resumes from it, keeps such a cancel in force (`Promises.cancel_flow_kept`). -/
+theorem ObservedFrom.flow_kept (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
+    (base : Reachable cfg began₀ ids₀ s₀) {key : Key} {reason : String} (held : s₀.cancelOf cfg key = some reason)
+    (flow : Cancels.causeOf (s₀.cancelsOf cfg) key = some .flow) :
+    s.cancelOf cfg key = some reason ∧ Cancels.causeOf (s.cancelsOf cfg) key = some .flow := by
+  induction h with
+  | refl => exact ⟨held, flow⟩
+  | @step done began ids s steps done' began' ids' s' steps' o step ih =>
+    obtain ⟨reason', flow'⟩ := ih
+    by_cases same : done' = done
+    · obtain ⟨more, is⟩ := step.cancels_grow same (o.reachable base)
+      unfold cancelOf at reason' ⊢
+      rw [← is]
+      exact ⟨Cancels.reasonOf_append_some reason' more, Cancels.causeOf_append_some flow' more⟩
+    · cases step with
+      | resume env appending _ _ _ =>
+        obtain ⟨kept, cause⟩ := Promises.cancel_flow_kept flow' env appending _
+        exact ⟨kept.trans reason', cause⟩
+      | _ => exact absurd rfl same
+
+/-- Every deadline flow code made with no seconds that made one, at any point of the run, was made at
+the run's deadline (`PipelineConfig.runDeadline`). -/
+theorem Observed.run_deadline (h : Observed cfg done began ids s steps) :
+    ∀ call time, RunStep.deadline call none (some time) ∈ steps → cfg.runDeadline = some time := by
+  unfold Observed at h
+  induction h with
+  | refl => intro _ _ mem; simp at mem
+  | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
+    intro call time mem
+    by_cases same : done' = done
+    · obtain ⟨_, more, is, fresh⟩ := step.within_steps same
+      rw [is] at mem
+      rcases List.mem_append.1 mem with old | new
+      · exact ih call time old
+      · exact (fresh _ new).2.2.2 call time rfl
+    · cases step with
+      | resume =>
+        simp only [List.mem_append] at mem
+        rcases mem with (old | ended) | resumed
+        · exact ih call time old
+        · unfold endSteps at ended; split at ended <;> simp at ended
+        · simp at resumed
+      | _ => exact absurd rfl same
+
+/-! ### A task call comes before every start of an attempt of its task -/
+
+theorem resume_graph (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult)
+    (taken : Bool) : (s.resume cfg env appending taken).graph = {} :=
+  rfl
+
+/-- A step within an invocation keeps the graph's tasks, or is a task call the graph took, which adds
+its task and appends its `call` first. -/
+theorem ObservedStep.graph_kept (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (same : done' = done) :
+    s'.graph.nodes = s.graph.nodes
+      ∨ ∃ c kind unit after node more, steps' = steps ++ RunStep.call c (some node.key) kind unit after none :: more
+        ∧ s'.graph.nodes = s.graph.nodes ++ [node] := by
+  cases step with
+  | called env call decl unit asked after node made _ =>
+    refine .inr ⟨_, _, _, _, node, _, List.append_assoc _ _ _, ?_⟩
+    rw [taskCall_called made, drive_graph]
+    exact graphCall_ok made
+  | refused env call decl unit asked after why refused =>
+    exact .inl (by rw [taskCall_refused refused]; exact graphCall_error refused)
+  | pass => exact .inl (by rw [withQueue_graph])
+  | done => exact .inl (by rw [withQueue_graph])
+  | giveUp => exact .inl (by rw [withQueue_graph])
+  | poll key => exact .inl (by unfold PipelineState.poll; split <;> (try split) <;> rfl)
+  | notify key id text => exact .inl (by rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> rfl)
+  | pollAsk key written => exact .inl (by rw [(pollAsk_step cfg s key written).shape])
+  | answer key number text => exact .inl (by rw [(answer_step cfg s key number text).shape])
+  | closeAsked env ready now lost => exact .inl (by rw [(closeAsked_step cfg s env ready now lost).shape])
+  | cancelTask env key reason _ => exact .inl (by rw [cancelTask_graph])
+  | deadline env call seconds =>
+    exact .inl (by rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]; rw [drive_graph])
+  | resume => exact absurd same (by simp)
+  | attach => exact .inl (by unfold PipelineState.attach; rw [drive_graph])
+  | take => exact .inl rfl
+  | ask => exact .inl rfl
+  | emit => exact .inl rfl
+  | reserve => exact .inl rfl
+  | settle => exact .inl rfl
+  | personNotice => exact .inl rfl
+  | question => exact .inl rfl
+  | handAnswer => exact .inl rfl
+  | readNotices => exact .inl rfl
+  | stop => exact .inl rfl
+  | milestone => exact .inl rfl
+  | createTop => exact .inl (by rw [drive_graph])
+  | create => exact .inl (by rw [drive_graph])
+  | wait => exact .inl (by rw [drive_graph])
+  | give => exact .inl (by rw [drive_graph])
+  | cancelled => exact .inl (by rw [drive_graph])
+  | ended => exact .inl (by rw [drive_graph])
+  | closeStuck => exact .inl (by rw [drive_graph])
+  | endStuck => exact .inl (by rw [drive_graph])
+  | cancelRest => exact .inl (by rw [drive_graph])
+  | closeRest => exact .inl (by rw [drive_graph])
+  | iterate => exact .inl (by rw [drive_graph])
+  | nextRow => exact .inl (by rw [drive_graph])
+  | closeRows => exact .inl (by rw [drive_graph])
+  | arrivals => exact .inl (by rw [drive_graph])
+  | addSource => exact .inl (by rw [drive_graph])
+  | nextArrival => exact .inl (by rw [drive_graph])
+  | closeArrivals => exact .inl (by rw [drive_graph])
+  | started => exact .inl (by rw [drive_graph])
+  | iterateAsks => exact .inl (by rw [drive_graph])
+  | nextAsk => exact .inl (by rw [drive_graph])
+  | closeAsks => exact .inl (by rw [drive_graph])
+  | awaitOutcome => exact .inl (by rw [drive_graph])
+  | clock => exact .inl (by rw [drive_graph])
+  | dueRecorded => exact .inl (by rw [drive_graph])
+
+/-- The tasks of the graph at every point of a run are those flow code called in the current
+invocation: each one's key is that of a `call` run step of the invocation that the graph took. -/
+theorem Observed.calls (h : Observed cfg done began ids s steps) :
+    ∀ node ∈ s.graph.nodes, ∃ c kind unit after, RunStep.call c (some node.key) kind unit after none ∈ RunStep.current steps := by
+  unfold Observed at h
+  induction h with
+  | refl => intro _ mem; cases mem
+  | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
+    intro node mem
+    by_cases same : done' = done
+    · obtain ⟨_, more, is, fresh⟩ := step.within_steps same
+      have current : RunStep.current steps' = RunStep.current steps ++ more := by
+        rw [is, RunStep.current_append _ _ fun st m => (fresh st m).1]
+      rw [current]
+      rcases step.graph_kept same with kept | ⟨c, kind, unit, after, new, rest, is', added⟩
+      · rw [kept] at mem
+        obtain ⟨c, kind, unit, after, called⟩ := ih node mem
+        exact ⟨c, kind, unit, after, List.mem_append_left _ called⟩
+      · rw [added] at mem
+        rcases List.mem_append.1 mem with old | now
+        · obtain ⟨c, kind, unit, after, called⟩ := ih node old
+          exact ⟨c, kind, unit, after, List.mem_append_left _ called⟩
+        · rw [List.mem_singleton] at now
+          subst now
+          rw [is] at is'
+          have more_is := List.append_cancel_left is'
+          exact ⟨c, kind, unit, after, List.mem_append_right _ (more_is ▸ List.mem_cons_self)⟩
+    · cases step with
+      | resume => rw [resume_graph] at mem; cases mem
+      | _ => exact absurd rfl same
+
+/-- At every point of a run, every start of an attempt among the run steps of the current invocation
+comes after a \`call\` of its task's key that the graph took, in the same invocation: the task was
+created by flow code's task call before any attempt of it started. -/
+theorem Observed.called_first (h : Observed cfg done began ids s steps) (apart : IdsApart ids ∧ ∀ inv ∈ done, IdsApart inv.2.1) :
+    ∀ pre post key attempt, RunStep.current steps = pre ++ RunStep.started key attempt :: post →
+      ∃ c kind unit after, RunStep.call c (some key) kind unit after none ∈ pre := by
+  unfold Observed at h
+  induction h with
+  | refl => intro pre post _ _ is; simp [RunStep.current, RunStep.begins] at is
+  | @step done began ids s steps done' began' ids' s' steps' o step ih =>
+    intro pre post key attempt split_
+    by_cases same : done' = done
+    · obtain ⟨_, more, is, fresh⟩ := step.within_steps same
+      rw [is, RunStep.current_append _ _ fun st m => (fresh st m).1] at split_
+      -- The start is one of the invocation before the step, or one the step appends.
+      have cases_ : (∃ before, pre = RunStep.current steps ++ before ∧ more = before ++ RunStep.started key attempt :: post)
+          ∨ ∃ post', RunStep.current steps = pre ++ RunStep.started key attempt :: post' := by
+        rcases List.append_eq_append_iff.1 split_ with ⟨before, h1, h2⟩ | ⟨bs, h1, h2⟩
+        · exact .inl ⟨before, h1, h2⟩
+        · rcases List.append_eq_cons_iff.1 h2.symm with ⟨rfl, h3⟩ | ⟨bs', rfl, _⟩
+          · exact .inl ⟨[], by simpa using h1.symm, h3⟩
+          · exact .inr ⟨bs', h1⟩
+      rcases cases_ with ⟨before, pre_is, more_is⟩ | ⟨post', old⟩
+      · have new : RunStep.started key attempt ∈ more := by rw [more_is]; simp
+        obtain ⟨task, running, slots, logged, its⟩ := (fresh _ new).2.1 key attempt rfl
+        have reached := step.reachable (PipelineState.ObservedFrom.reachable o .start)
+        obtain ⟨node, held, keyIs, _⟩ := ((reached.made_by_graph apart.1).2.log _ logged).1
+        have keyIs : node.key = task.key := keyIs
+        rw [← its, ← keyIs]
+        rcases step.graph_kept same with kept | ⟨c, kind, unit, after, added, rest, is', grown⟩
+        · rw [kept] at held
+          obtain ⟨c, kind, unit, after, called⟩ := Observed.calls o node held
+          exact ⟨c, kind, unit, after, pre_is ▸ List.mem_append_left _ called⟩
+        · rw [grown] at held
+          rcases List.mem_append.1 held with old | now
+          · obtain ⟨c, kind, unit, after, called⟩ := Observed.calls o node old
+            exact ⟨c, kind, unit, after, pre_is ▸ List.mem_append_left _ called⟩
+          · rw [List.mem_singleton] at now
+            subst now
+            rw [is] at is'
+            have call_first := (List.append_cancel_left is').symm.trans more_is
+            refine ⟨c, kind, unit, after, pre_is ▸ List.mem_append_right _ ?_⟩
+            cases before with
+            | nil => simp at call_first
+            | cons first _ =>
+              simp only [List.cons_append, List.cons.injEq] at call_first
+              rw [← call_first.1]
+              exact List.mem_cons_self
+      · exact ih (step.apart apart) pre post' key attempt old
+    · rw [step.current_resumed same] at split_
+      simp at split_
+
+/-! ### Flow code gets one result of a key in an invocation -/
+
+theorem keeps_of_same {d d' : FlowDriverState} (same : FlowDriverState.SameRows d d') {key : Key} {r : FlowResult}
+    (held : r ∈ d.resultsOf key) : r ∈ d'.resultsOf key := by
+  rw [FlowDriverState.SameRows.resultsOf same]; exact held
+
+theorem drive_keeps_result (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState) (made : List Task)
+    {key : Key} {r : FlowResult} (held : r ∈ driver.resultsOf key) : r ∈ (s.drive cfg env driver made).driver.resultsOf key := by
+  unfold PipelineState.drive
+  dsimp only
+  exact cancelEach_keeps_result cfg env _ _ (withQueue_keeps_result cfg env _ _ held)
+
+/-- In every state a run reaches, when the ids of the invocation do not collide, the results of a key
+the driver keeps or gave are one at most. -/
+theorem Reachable.result_one (h : Reachable cfg began ids s) (apart : IdsApart ids) {key : Key} {r r' : FlowResult}
+    (held : r ∈ s.driver.resultsOf key) (held' : r' ∈ s.driver.resultsOf key) : r = r' :=
+  FlowDriverState.resultsOf_one (h.results_once apart) h.components.driver.done_given h.components.driver.done_once held held'
+
+/-- The driver's give keeps a result it holds: of its key it gives the one result it holds, or keeps it. -/
+theorem give_keeps (h : Reachable cfg began ids s) (apart : IdsApart ids) {key : Key} {r : FlowResult}
+    (held : r ∈ s.driver.resultsOf key) : r ∈ s.driver.give.1.resultsOf key := by
+  obtain ⟨sub, kept⟩ := FlowDriverState.give_resultsOf s.driver (h.wired apart).own key
+  obtain ⟨first, rest, is⟩ := List.exists_cons_of_ne_nil (kept (List.ne_nil_of_mem held))
+  have mem : first ∈ s.driver.give.1.resultsOf key := by rw [is]; exact List.mem_cons_self
+  have same := h.result_one apart (sub first mem) held
+  exact same ▸ mem
+
+/-- A step within an invocation keeps every result the driver keeps or gave. -/
+theorem ObservedStep.keeps_result (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (same : done' = done) (h : Reachable cfg began ids s) (apart : IdsApart ids) {key : Key} {r : FlowResult}
+    (held : r ∈ s.driver.resultsOf key) : r ∈ s'.driver.resultsOf key := by
+  cases step with
+  | called env call decl unit asked after node made _ => rw [taskCall_called made]; exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.add_frame _ call node.key env.task.cancellable).toSameRows held)
+  | refused env call decl unit asked after why refused => rw [taskCall_refused refused]; exact held
+  | createTop env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.create_frame _ none).toSameRows held)
+  | create env up _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.create_frame _ _).toSameRows held)
+  | wait env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.wait_frame _ call key).toSameRows held)
+  | cancelled env call => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.cancelled_frame _ call).toSameRows held)
+  | ended env call how => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.ended_frame _ call how).toSameRows held)
+  | closeStuck env ready => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeStuck_frame _ ready).toSameRows held)
+  | endStuck env ready => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.endStuck_frame _ ready).toSameRows held)
+  | closeRest env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeEach_frame _ _).toSameRows held)
+  | iterate env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.iterate_frame _ call key).1 held)
+  | nextRow env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.nextRow_frame _ call id).toSameRows held)
+  | closeRows env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeRows_frame _ id).toSameRows held)
+  | arrivals env call sources _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.arrivals_frame _ _ _ _ _).toSameRows held)
+  | addSource env id source _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.addSource_frame _ id source).toSameRows held)
+  | nextArrival env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.nextArrival_frame _ _ call id).toSameRows held)
+  | closeArrivals env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeArrivals_frame _ id).toSameRows held)
+  | started env key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.started_frame _ key).toSameRows held)
+  | iterateAsks env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.iterateAsks_only _ call key)).toSameRows held)
+  | nextAsk env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.nextAsk_only _ call id)).toSameRows held)
+  | closeAsks env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.closeAsks_only _ id)).toSameRows held)
+  | awaitOutcome env call i note _ _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.OutcomesOnly.frame (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toSameRows held)
+  | clock env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows held)
+  | dueRecorded env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows held)
+  | attach env => exact drive_keeps_result env _ _ _ held
+  | cancelRest env => exact drive_keeps_result env _ _ _ held
+  | give env => exact drive_keeps_result env _ _ _ (give_keeps h apart held)
+  | pass => exact withQueue_keeps_result cfg _ _ _ held
+  | done => exact withQueue_keeps_result cfg _ _ _ held
+  | giveUp => exact withQueue_keeps_result cfg _ _ _ held
+  | take => exact held
+  | ask => exact held
+  | emit => exact held
+  | reserve => exact held
+  | settle => exact held
+  | personNotice => exact held
+  | question => exact held
+  | handAnswer => exact held
+  | stop => exact held
+  | milestone => exact held
+  | poll key _ _ => unfold PipelineState.poll; split <;> (try split) <;> first | exact held | (rw [FlowDriverState.emitted_resultsOf]; exact held)
+  | readNotices key => unfold PipelineState.readNotices; rw [decidedOnly_resultsOf (FlowDriverState.decided_only _ _ _)]; exact held
+  | notify key id text => rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> unfold PipelineState.readNotices <;> rw [decidedOnly_resultsOf (FlowDriverState.decided_only _ _ _)] <;> exact held
+  | pollAsk key written _ _ => rw [(pollAsk_step cfg s key written).shape]; exact held
+  | answer key number text => rw [(answer_step cfg s key number text).shape]; exact held
+  | closeAsked env ready now lost => rw [(closeAsked_step cfg s env ready now lost).shape]; exact held
+  | cancelTask env key reason _ => exact cancelTask_keeps_result cfg env s key reason held
+  | deadline env call seconds => rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact held | exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ call time fresh)).toSameRows held)
+  | resume => exact absurd same (by simp)
+
+/-- Along the steps of one invocation, the driver keeps every result it keeps or gave. -/
+theorem ObservedFrom.keeps_result (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
+    (base : Reachable cfg began₀ ids₀ s₀) (same : done = done₀) (apart : IdsApart ids ∧ ∀ inv ∈ done, IdsApart inv.2.1)
+    {key : Key} {r : FlowResult} (held : r ∈ s₀.driver.resultsOf key) : r ∈ s.driver.resultsOf key := by
+  induction h with
+  | refl => exact held
+  | @step done began ids s steps done' began' ids' s' steps' o step ih =>
+    have mid : done = done₀ := by
+      rcases step.done_cases with eq | more
+      · exact eq ▸ same
+      · exfalso
+        have below := o.done_suffix.length_le
+        rw [← same, more] at below
+        simp only [List.length_cons] at below
+        omega
+    exact step.keeps_result (same.trans mid.symm) (o.reachable base) (step.apart apart).1
+      (ih mid (step.apart apart))
+
+end PipelineState
+
+/-- A run up to some point, as flow code observed it: the run steps it observed (`steps`), every
+invocation of the run and of each run that resumes from it in order, with the run they are of. The
+run is a state an invocation reaches (`now`), after the invocations before it (`done`) and with the
+state the current one began with and the tasks its task calls made (`began`, `ids`), as
+`PipelineState.Reachable` names them; a theorem speaks of it through the predicates below. -/
+structure ObservedRun (cfg : PipelineConfig) where
+  done : List (PipelineState × List Task × PipelineState)
+  began : PipelineState
+  ids : List Task
+  now : PipelineState
+  steps : List RunStep
+  observed : PipelineState.Observed cfg done began ids now steps
+
+namespace ObservedRun
+
+variable {cfg : PipelineConfig}
+
+/-- The run's state is one an invocation reaches. -/
+theorem reached (run : ObservedRun cfg) : PipelineState.Reachable cfg run.began run.ids run.now :=
+  run.observed.reachable
+
+/-- The invocations before the run's current one are the run's. -/
+theorem invocations (run : ObservedRun cfg) : PipelineState.Invocations cfg run.done run.began :=
+  run.observed.invocations
+
+/-- Every state an invocation reaches is the point of a run that flow code observed. -/
+theorem of_reachable {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : PipelineState.Reachable cfg began ids s) : ∃ run : ObservedRun cfg, run.began = began ∧ run.ids = ids ∧ run.now = s :=
+  let ⟨done, steps, o⟩ := h.observed
+  ⟨⟨done, began, ids, s, steps, o⟩, rfl, rfl, rfl⟩
+
+/-- `later` is the run `run` at a later point, or at the same: the run reached it from `run`'s, step
+by step, in the same invocation or in a later one, of the run or of a run that resumes from it. -/
+def Later (run later : ObservedRun cfg) : Prop :=
+  PipelineState.ObservedFrom cfg run.done run.began run.ids run.now run.steps later.done later.began later.ids later.now
+    later.steps
+
+/-- `later` is a point of the current invocation of `run`, at it or after it. -/
+def Within (run later : ObservedRun cfg) : Prop :=
+  run.Later later ∧ later.done = run.done
+
+/-- The run steps of the current invocation: those after the last `start` or `resume`. -/
+def current (run : ObservedRun cfg) : List RunStep :=
+  RunStep.current run.steps
+
+/-- The ids `uuid4` made in each invocation of the run do not collide (`IdsApart`). -/
+def Apart (run : ObservedRun cfg) : Prop :=
+  IdsApart run.ids ∧ ∀ inv ∈ run.done, IdsApart inv.2.1
+
+/-- Flow code was given `result` as the result of the task of `key` (a `give` step). -/
+def delivered (run : ObservedRun cfg) (key : Key) (result : FlowResult) : Prop :=
+  RunStep.give key none none (some result) ∈ run.steps
+
+/-- Flow code gets `result` as the result of the task of `key` in the current invocation: the driver
+keeps it to give, or gave it (`FlowDriverState.resultsOf`). -/
+def gets (run : ObservedRun cfg) (key : Key) (result : FlowResult) : Prop :=
+  result ∈ run.now.driver.resultsOf key
+
+/-- An attempt of the task of `key` started in the current invocation (a `started` step). -/
+def started (run : ObservedRun cfg) (key : Key) : Prop :=
+  ∃ attempt, RunStep.started key attempt ∈ run.current
+
+/-- An attempt of the task of `key` finished with `stop` in the current invocation (a `finished`
+step). -/
+def ended (run : ObservedRun cfg) (key : Key) (stop : Stop) : Prop :=
+  ∃ attempt ok, RunStep.finished key attempt stop ok ∈ run.current
+
+/-- A resume skipped the task of `key` in the current invocation, as the queue reported it: flow code
+is given the result the run recorded, and no attempt starts or finishes, so the run makes no run step
+of the skip but the `give`. -/
+def skipped (run : ObservedRun cfg) (key : Key) : Prop :=
+  ∃ result, QueueEvent.finished result ∈ run.now.queue.log ∧ result.task.key = key ∧ result.stop = Stop.skipped
+
+/-- The keys of the tasks that run, one for each. -/
+def runningKeys (run : ObservedRun cfg) : List Key :=
+  run.now.queue.running.map (·.task.key)
+
+/-- A task of `key` runs: it holds a place among the running tasks (`PipelineState.runs`). -/
+def running (run : ObservedRun cfg) (key : Key) : Prop :=
+  run.now.runs key = true
+
+/-- The reason of the cancel the run holds of the task of `key`, none when it holds none. -/
+def cancelReason (run : ObservedRun cfg) (key : Key) : Option String :=
+  run.now.cancelOf cfg key
+
+/-- The run holds a cancel of the task of `key`, for `reason`, made of `cause`. -/
+def cancelled (run : ObservedRun cfg) (key : Key) (reason : String) (cause : CancelCause) : Prop :=
+  run.cancelReason key = some reason ∧ Cancels.causeOf (run.now.cancelsOf cfg) key = some cause
+
+/-- The run held a cancel of the task of `key` for `reason` as the current invocation began. -/
+def cancelledAtStart (run : ObservedRun cfg) (key : Key) (reason : String) : Prop :=
+  run.began.cancelOf cfg key = some reason
+
+/-- An invocation of the run ended other than at its flow's end, and a resume followed: its end was
+cut by an interrupt, a signal or an error, or, killed outright, it noted no end. -/
+def crashed (run : ObservedRun cfg) : Prop :=
+  ∃ before after resumedFrom unfinished, run.steps = before ++ RunStep.resume resumedFrom unfinished :: after
+    ∧ before.getLast? ≠ some (.«end» false)
+
+/-- The current invocation is a resume: of the run, or the first of a run that resumes from another. -/
+def resumed (run : ObservedRun cfg) : Prop :=
+  run.done ≠ []
+
+/-- The current invocation of `run` is the one after the invocation `earlier` is a point of, and that
+one ended at that point: `run` resumes the run, or is a run that resumes from it, from there. -/
+def follows (run earlier : ObservedRun cfg) : Prop :=
+  run.done = (earlier.began, earlier.ids, earlier.now) :: earlier.done
+
+/-! ## What flow code may rely on, in these words -/
+
+/-- The ids of a point do not collide when they do not at a later point. -/
+theorem Later.apart {run later : ObservedRun cfg} (h : run.Later later) (apart : later.Apart) : run.Apart :=
+  PipelineState.ObservedFrom.apart h apart
+
+/-- The run steps of a point are the first of those of every later point. -/
+theorem Later.prefix {run later : ObservedRun cfg} (h : run.Later later) : run.steps <+: later.steps :=
+  PipelineState.ObservedFrom.prefix h
+
+/-- A result flow code was given is one the driver held then: of each `give` of a result, the run had
+an earlier point, from which it reached this one, where flow code gets that result; of a `give` of
+the current invocation, a point of that invocation. -/
+theorem delivered_gets (run : ObservedRun cfg) {key : Key} {result : FlowResult} (given : run.delivered key result) :
+    ∃ at_ : ObservedRun cfg, at_.Later run ∧ at_.gets key result
+      ∧ (RunStep.give key none none (some result) ∈ run.current → at_.done = run.done) := by
+  obtain ⟨d, b, i, t, st, o, from_, _, held, current⟩ := run.observed.given_held key result given
+  exact ⟨⟨d, b, i, t, st, o⟩, from_, held, current⟩
+
+/-- At every point, each attempt that started in the current invocation is one whose start the queue
+reported: the run notes `started` as it writes the attempt's in-flight marker. -/
+theorem started_logged (run : ObservedRun cfg) {key : Key} {attempt : Nat}
+    (started : RunStep.started key attempt ∈ run.current) :
+    ∃ task running slots, QueueEvent.start task attempt running slots ∈ run.now.queue.log ∧ task.key = key :=
+  run.observed.started_logged key attempt started
+
+/-- A finished attempt's result is final (`Promises.result_final`): of a task the run skipped, as a
+resume does, of the run or of a run that resumes from another, flow code gets one result, `skipped`,
+with the rows and the questions of the attempt the run recorded and the reason of the cancel the run
+holds. -/
+theorem result_final (run : ObservedRun cfg) (apart : run.Apart) {key : Key} (skipped : run.skipped key) :
+    ∃ emitted asked, ∀ r, run.gets key r →
+      r = { key, stop := Stop.skipped, emitted, asked, reason := run.cancelReason key } := by
+  obtain ⟨result, finished, same, stop⟩ := skipped
+  obtain ⟨_, _, _, _, _, n, _, all⟩ :=
+    PipelineState.Promises.result_final run.invocations apart.2 run.reached apart.1 finished stop
+  subst same
+  exact ⟨n, _, all⟩
+
+/-- One attempt of a key is alive at a time (`Promises.one_live_attempt`): no two tasks of a key run
+at once, and no process of the launches of a task that does not run is alive, on the run's own host
+(`here`) or on a worker (`there`). -/
+theorem one_live_attempt (run : ObservedRun cfg) {here there : Key → Nat} (local_ : LocalGroupStops run.now here)
+    {W : Type} {hosts : W → HostPlay} {wc : W → WorkerConfig} {cc : W → ConnectionConfig}
+    {launches : Key → List (W × Nat × LaunchId)} (reach : ∀ w, HostPlay.Reachable (wc w) (hosts w))
+    (groups : InLaunchGroups hosts launches there) (waits : PipelineState.WaitsOver run.now hosts wc cc launches) :
+    run.runningKeys.Nodup ∧ ∀ key, ¬ run.running key → here key = 0 ∧ there key = 0 := by
+  obtain ⟨keys, idle⟩ := PipelineState.Promises.one_live_attempt run.reached local_ reach groups waits
+  exact ⟨keys, fun key not => idle key (Bool.eq_false_iff.2 not)⟩
+
+/-- The cancel wins (`Promises.cancel_wins`): of a key whose cancel the run holds, every result flow
+code gets carries the cancel's reason, whatever the task's attempt ended with. -/
+theorem cancel_wins (run : ObservedRun cfg) (apart : run.Apart) {key : Key} {reason : String}
+    (held : run.cancelReason key = some reason) {r : FlowResult} (gets : run.gets key r) : r.reason = some reason :=
+  PipelineState.Promises.cancel_wins run.reached apart.1 held r gets
+
+/-- Flow code gets a task's result, the cancel included, only once the task stopped
+(`Promises.cancel_stopped`): no task of the key runs, and no process of the task's launches on the
+run's own host is alive. -/
+theorem cancel_stopped (run : ObservedRun cfg) (apart : run.Apart) {here : Key → Nat} (stops : LocalGroupStops run.now here)
+    {key : Key} {r : FlowResult} (gets : run.gets key r) : ¬ run.running key ∧ here key = 0 := by
+  obtain ⟨_, out, stopped⟩ := PipelineState.Promises.cancel_stopped run.reached apart.1 gets stops
+  refine ⟨fun runs => ?_, stopped⟩
+  obtain ⟨e, mem, its⟩ := List.any_eq_true.1 runs
+  exact out e (List.mem_append_right _ mem) (by simpa using its)
+
+/-- A cancel in force as an invocation began is final (`Promises.cancel_final`): the run holds it with
+the same reason, no attempt of the key starts in the invocation, and every result of the key flow code
+gets carries that reason. -/
+theorem cancel_final (run : ObservedRun cfg) (apart : run.Apart) {key : Key} {reason : String}
+    (atStart : run.cancelledAtStart key reason) :
+    run.cancelReason key = some reason ∧ ¬ run.started key ∧ ∀ r, run.gets key r → r.reason = some reason := by
+  obtain ⟨kept, unstarted, _, wins⟩ := PipelineState.Promises.cancel_final run.reached apart.1 atStart
+  refine ⟨kept, fun ⟨attempt, started⟩ => ?_, wins⟩
+  obtain ⟨task, running, slots, mem, its⟩ := run.started_logged started
+  exact unstarted task attempt running slots mem its
+
+/-- A cancel of flow code's holds in the next invocation (`Promises.cancel_flow_kept`): of the run, or
+the first of a run that resumes from it. A cancel the run held of cause `flow` where the invocation
+before ended is in force as the next began, with its reason. So `cancel_final` holds of it there, and
+the task runs in no later invocation. -/
+theorem cancel_flow_kept {run earlier : ObservedRun cfg} (next : run.follows earlier) {key : Key} {reason : String}
+    (held : earlier.cancelled key reason .flow) :
+    run.cancelledAtStart key reason := by
+  obtain ⟨env, appending, taken, began⟩ := run.observed.began_resumed _ _ _ _ next
+  obtain ⟨reasonHeld, flow⟩ := held
+  obtain ⟨kept, _⟩ := PipelineState.Promises.cancel_flow_kept flow env appending taken
+  unfold cancelledAtStart
+  rw [began]
+  exact kept.trans reasonHeld
+
+/-- A cancel of flow code's, held at a point, is held at every later point (`ObservedFrom.flow_kept`),
+in the same invocation or in a later one, of the run or of a run that resumes from it: the run only
+adds to the cancels it holds, and a resume keeps those of cause `flow`. -/
+theorem cancel_flow_held {run later : ObservedRun cfg} (after : run.Later later) {key : Key} {reason : String}
+    (held : run.cancelled key reason .flow) : later.cancelled key reason .flow :=
+  PipelineState.ObservedFrom.flow_kept after run.reached held.1 held.2
+
+/-- The run's deadline, as flow code makes it (`contraagent.deadline()`, no seconds), passes at the
+run's deadline in the invocation (`PipelineConfig.runDeadline`, `Promises.run_deadline_item`): every
+`deadline` step with no seconds that made a deadline made one at that time. -/
+theorem run_deadline_step (run : ObservedRun cfg) {call : FlowCallId} {time : Time}
+    (made : RunStep.deadline call none (some time) ∈ run.steps) : cfg.runDeadline = some time :=
+  PipelineState.Observed.run_deadline run.observed call time made
+
+/-- The order of a task's run steps that `contraagent.testing` promises, as far as the description
+decides it: every `started` step of the task of `key` in the current invocation comes after a `call`
+of the key that the graph took, in the same invocation (`Observed.called_first`). -/
+theorem called_before_started (run : ObservedRun cfg) (apart : run.Apart) {pre post : List RunStep} {key : Key}
+    {attempt : Nat} (split_ : run.current = pre ++ RunStep.started key attempt :: post) :
+    ∃ call kind unit after, RunStep.call call (some key) kind unit after none ∈ pre :=
+  run.observed.called_first apart pre post key attempt split_
+
+/-- Within one invocation, once flow code got a result of a key, it gets no other result of that key:
+at every later point of the invocation, every result of the key flow code gets is the one it got
+(`PipelineState.Reachable.result_one`, `PipelineState.ObservedFrom.keeps_result`). With
+`result_final`, which holds across resumes and on a chain of runs, flow code gets one result of a
+finished task. -/
+theorem result_once {run later : ObservedRun cfg} (within : run.Within later) (apart : later.Apart) {key : Key}
+    {r r' : FlowResult} (got : run.gets key r) (gets : later.gets key r') : r' = r :=
+  later.reached.result_one apart.1 gets (PipelineState.ObservedFrom.keeps_result within.1 run.reached within.2 apart got)
+
+end ObservedRun
+
+/-- info: 'Contraagent.ObservedRun.delivered_gets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.delivered_gets
+
+/-- info: 'Contraagent.ObservedRun.result_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.result_final
+
+/-- info: 'Contraagent.ObservedRun.cancel_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.cancel_final
+
+/-- info: 'Contraagent.ObservedRun.cancel_flow_held' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.cancel_flow_held
+
+/-- info: 'Contraagent.ObservedRun.run_deadline_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.run_deadline_step
+
+/-- info: 'Contraagent.ObservedRun.called_before_started' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.called_before_started
+
+/-- info: 'Contraagent.ObservedRun.result_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.result_once
+
+end Contraagent

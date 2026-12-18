@@ -6,11 +6,13 @@ import json
 import re
 import tomllib
 from pathlib import Path
+from typing import get_args
 
 import contraagent._internal.dispatch.task as task_module
 from contraagent._internal.backends.launch import Stop
 from contraagent._internal.routing.config import DEADLINE_FROM
 from contraagent._internal.runs import cancels, notices
+from contraagent._internal.testing.steps import RunStep
 
 ROOT = Path(__file__).resolve().parents[1]
 SPECIFICATION = ROOT / "lean" / "Contraagent"
@@ -99,6 +101,15 @@ def test_the_reason_of_a_cancel_the_run_makes_by_itself_is_the_one_cancels_py_na
         "the reason of the cancel of a task no flow call waits for in lean/Contraagent/Runs/Cancels.lean "
         "(`unawaitedReason`) and `UNAWAITED` of runs/cancels.py differ; after changing the Lean file, rewrite "
         "tests/lean/vocabulary.json in lean/: lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
+def test_the_run_steps_are_those_runsteps_notes():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["runSteps"] == list(get_args(RunStep.model_fields["step"].annotation)), (
+        "the run steps in lean/Contraagent/Pipeline/Pipeline/Steps.lean (`RunStep.names`) and the `step` of "
+        "`RunStep` of testing/steps.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json "
+        "in lean/: lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
     )
 
 

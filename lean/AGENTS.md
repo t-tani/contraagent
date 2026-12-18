@@ -94,7 +94,9 @@ uv run python tests/lean/money_scenarios.py                      # rewrites test
   library and `Main.lean` import Lean's JSON; the specification imports neither.
 - `Main.lean` is the executable `contraagent-lean`. No file imports it.
 - `Contraagent.lean` is the module another Lake project imports (`import Contraagent`): it imports
-  `Pipeline/Pipeline/Promises.lean` and declares nothing. The names that
+  `Pipeline/Pipeline/Steps.lean`, the words of flow code's run steps and the promises in them, which
+  imports `Pipeline/Pipeline/Promises.lean`, and declares nothing. A promise that flow code relies on
+  is stated in `Promises.lean`, and in the words of `Steps.lean` when they can say it. The names that
   `src/contraagent/docs/compatibility.md` lists ("The Lean specification") are public: rename one,
   or change a statement, only with a changelog fragment, and rewrite `tests/lean/package.api.txt`
   (`uv run python tests/lean/package.py`). A new promise goes into that list.
