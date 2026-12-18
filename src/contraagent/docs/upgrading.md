@@ -252,7 +252,7 @@ checker finds an argument that moved, and Python refuses it as the module is imp
 | `RoutingPlan.build(budgets_required=)` | removed: every kind has a budget |
 | `[tasks.<kind>] partial_on` | `agent_task(..., partial_on=[...])` only, as it changes what the flow receives; a task table refuses the key |
 | `[tasks.<kind>] keep_failed_changes` | `agent_task(..., keep_failed_changes=True)` only, as it changes the tree the next attempt starts from; a task table refuses the key |
-| a `[tasks.<kind>]` table of a Python task's kind, ignored | its `max_emitted`, `max_notices` and `max_notice_length` cap the task's rows and notices; `contraagent check` names its other keys, which bound nothing |
+| a `[tasks.<kind>]` table of a Python task's kind, ignored | its `max_emitted` caps the rows the task emits in one life, and its `max_notices` and `max_notice_length` the notices it is sent; `contraagent check` names its other keys, which bound nothing |
 
 A config file of 0.14 that gives a key of 0.15's under its old name or in its old place is
 refused with the new one: `'grace_s' (renamed to timeout_grace_s)`, `'partial_on' (moved to
@@ -315,11 +315,15 @@ as it starts.
 
 These need nothing from a pipeline of 0.14.
 
-- A running task emits rows and asks flow code questions, and flow code sends it
-  notices, reads what became of each, and
-  [cancels it with a reason](tasks.md#cancelling-a-task).
-- `contraagent.arrivals(...)` reads rows, results, questions, outcomes and deadlines of
-  several tasks in the order they arrive, and a resume gives the same order.
+- A running task emits rows and asks flow code questions, which flow code reads in the
+  order sent (`async for item in pending`) and answers (`ask.answer`). Flow code sends
+  the task notices, reads what became of each (`await sent`), and
+  [cancels it with a reason](tasks.md#cancelling-a-task). `max_emitted`, `max_notices`
+  and `max_notice_length` cap them in each life of the task:
+  [Rows, questions, notices and answers](tasks.md#rows-questions-notices-and-answers).
+- `contraagent.arrivals(...)` reads the rows, the questions and the results of several
+  tasks, the outcomes of notices and deadlines in the order they arrive, and a resume
+  gives the same order.
 - `max_run_spend_usd` in [the run table](#the-run-table) caps what every
   launch of a run costs together, across its resumes and the runs it resumes from: the
   [run spend cap](routing.md#budgets).

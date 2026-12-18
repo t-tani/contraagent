@@ -151,7 +151,7 @@ file, which is what the flow receives from it, and the rows and documents its ca
 so a panel reads the same; a file over the cap makes the attempt unplayable, as an output
 does). An agent task has none: its coding agent runs in another process, with no current run. The
 recording of an attempt, agent or Python, also holds the
-[rows it emitted](tasks.md#rows-a-task-emits-while-it-runs) while it ran, in their order. Nothing
+[rows it emitted](tasks.md#rows-and-questions-a-task-sends) while it ran, in their order. Nothing
 else of the working directory is kept. A task's first attempt in a run replaces its
 recording. Record on a real coding agent once, and commit the directory with the tests.
 
@@ -359,7 +359,7 @@ outside the project's package needs the project root on `sys.path` (pytest's
 `pythonpath` setting). The `contraagent.testing` module docstring
 (`help(contraagent.testing)`) lists every kind of reply.
 
-For a kind that [emits rows](tasks.md#rows-a-task-emits-while-it-runs),
+For a kind that [emits rows](tasks.md#rows-and-questions-a-task-sends),
 `writes(value, emits=[row, ...])`, `writes_nothing(emits=...)` and `fails(..., emits=...)`
 emit those rows first, in their order, through the `emit` tool of the launch, which checks
 each one as it checks a coding agent's call; `writes_example()` emits the example of a row
@@ -372,7 +372,7 @@ whose pipeline is given `backends=stub.backends()` runs its Python tasks' functi
 rows and read notices as in any run, and the test sends notices with `contraagent notice send`
 from another process (`subprocess.run`), once the run's plan names the task.
 
-For a kind that [asks flow code questions](tasks.md#questions-a-task-asks-flow-code),
+For a kind that [asks flow code questions](tasks.md#rows-and-questions-a-task-sends),
 `asks(question, then)` asks `question`, which is appended to the task's emitted rows log. When
 the task's notices log holds the answer, the launch goes on with the reply that `then(answer)`
 returns, where `answer` is the answer's JSON, or None for an answer with no value; another

@@ -73,7 +73,7 @@ live, one tab each:
   that changed ("Changed: params") and a divergence. A resumed run numbers a task's
   attempts from 1 again, so an attempt of a later run start reads "Attempt 1 |
   resumed run". A task whose kind emits rows has a view of the
-  [rows it emitted](tasks.md#rows-a-task-emits-while-it-runs) (`emitted/<key>.jsonl`),
+  [rows it emitted](tasks.md#rows-and-questions-a-task-sends) (`emitted/<key>.jsonl`),
   its count on the view's tab: a table with a column per field of the rows, the newest
   first, each with its number and when it was emitted, and the attempt that emitted it
   when more than one did. A task run again by a resume has one table per run start, the

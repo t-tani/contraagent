@@ -63,9 +63,9 @@ for another port).
 |---|---|
 | Agent task or Python task? | Python when code can do it deterministically (preparing inputs, merging results); an agent task for reading, judging, writing. |
 | Output: a model, `str` or rows? | A model for anything a task or a program reads next; `str` for a document; `Rows[Row]` for a list that grows as the agent works, one row per line, which the flow receives at the task's end. → [Contracts](contracts.md#rows) |
-| Work that can start on part of a task's work? | The task emits rows while it runs (`emits=Model`), and the flow starts the work on each row as it comes (`pending.emitted()`); leaving `async with` cancels a task called with `.options(cancel_unawaited=True)` once the flow has enough. → [Tasks](tasks.md#rows-a-task-emits-while-it-runs) |
-| A running task told of something? | A notice: `pending.notify(text)` from flow code, whose `outcome()` says whether a session took it; `contraagent notice send` from a person. → [Tasks](tasks.md#notices) |
-| A running agent task that needs flow code to do something before it goes on? | A question: its kind declares `asks=` and `answers=` models, the task asks and waits (the stub agent asks with `contraagent.testing.asks`), and flow code reads each question (`pending.asks()`), does the work, in a Python task for example, and sends the answer (`ask.answer`). Work that need not wait is an emitted row and a notice. → [Tasks](tasks.md#questions-a-task-asks-flow-code) |
+| Work that can start on part of a task's work? | The task emits rows while it runs (`emits=Model`), and the flow starts the work on each row as it comes (`async for row in pending`); `pending.cancel(reason)` stops the task once the flow has enough. → [Tasks](tasks.md#reading-rows-and-questions-in-flow-code) |
+| A running task told of something? | A notice: `pending.notify(text)` from flow code, whose `await sent` says whether a session took it; `contraagent notice send` from a person. → [Tasks](tasks.md#notices) |
+| A running agent task that needs flow code to do something before it goes on? | A question: its kind declares `asks=` and `answers=` models, the task asks and waits (the stub agent asks with `contraagent.testing.asks`), and flow code reads each question with the task's rows (`async for item in pending`), does the work, in a Python task for example, and sends the answer (`ask.answer`). Work that need not wait is an emitted row and a notice. → [Tasks](tasks.md#answering-a-question) |
 | Input from a person while the run goes on? | A Python task that reads its notices (`contraagent.notices()`) and emits each as a row, which the flow reads. → [Tasks](tasks.md#a-python-task-that-reads-its-notices) |
 | A long task that may run out of time? | `partial_on=["timeout", "stalled"]` keeps what it wrote when that passes its checks, as a partial result. → [Contracts](contracts.md#a-launch-stopped-for-its-time) |
 | A server that several tasks use? | A service that a claim name stands for (`Pipeline(services=)`); the runner starts and stops it. → [Tasks](tasks.md#services-a-server-that-the-tasks-of-a-claim-share) |
@@ -136,18 +136,19 @@ for another port).
   in every run, so a decision from them, such as a `break` after the first ten, takes
   the same path. A count that several flow calls share does not; a count kept as the
   items of one `contraagent.arrivals` come does.
-- An `EmittedRows` is read in the flow call that called `pending.emitted()`: one given
-  to a child flow call raises `RuntimeError` there. The child calls
-  `pending.emitted()` itself, and reads every row from the first.
-- A `break` out of `async for row in pending.emitted()` stops reading and cancels
-  nothing: the task runs to its end. To stop a task whose rows the flow no longer
-  needs, cancel it, `pending.cancel(reason)`, or call it with
-  `.options(cancel_unawaited=True)` and read its rows inside `async with pending.emitted()
-  as rows:`. A cancel holds on a resume: the task does not run again, and the resume
-  gives the rows it emitted before its cancel, then the cancel.
+- `async for item in pending` is read in the flow call that began it: one in a child
+  flow call raises `RuntimeError` there. The child begins its own `async for`, which
+  reads every item from the first.
+- A `break` out of `async for item in pending` stops reading and cancels nothing: the
+  task runs to its end. To stop a task whose rows the flow no longer needs, cancel it,
+  `pending.cancel(reason)`, or call it with `.options(cancel_unawaited=True)` and read
+  it inside `async with contraagent.arrivals(pending)`. A cancel holds on a resume: the
+  task does not run again, and the resume gives the rows it emitted before its cancel,
+  then the cancel.
 - A Python task that reads its notices (`contraagent.notices()`) runs until its life
-  of notices ends, and the run waits for it. A flow that never cancels it, by
-  `pending.cancel(reason)` or by leaving `async with` on its rows, keeps the run going
+  ends, and the run waits for it. A flow that never cancels it, by
+  `pending.cancel(reason)` or by leaving an `async with contraagent.arrivals(...)` that
+  has it as a source, keeps the run going
   until someone stops it. In a stub run
   it is played and ends at once, unless `--execute` names its kind.
 - A Python task runs once, as one task, and does not await tasks. Work that waits

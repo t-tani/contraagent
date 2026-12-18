@@ -578,7 +578,7 @@ from** run `docs`:
   the files tasks fill in (`output_of`), the rows tasks emitted, the notices sent to them,
   the pipeline's own records, the [arrival order](#choosing-by-arrival-order) of each
   `Arrivals`, the [cancels](#cancelling-a-task) and the time of each
-  [deadline](#questions-and-deadlines) are as a resume of that run would find them. A person's notices stay in force for a task the new run
+  [deadline](#deadlines) are as a resume of that run would find them. A person's notices stay in force for a task the new run
   runs again; a notice of flow code is handed only in the invocation that sent it. Each task it skips gets the earlier
   run's contract record and call file, their paths into the earlier run directory made
   paths into the new one, and a journal row: stop `skipped`, the earlier row's
@@ -649,7 +649,7 @@ A journal row is on disk before the run goes on, and the output of an ok task is
 disk before its row, so a power loss does not leave a row that says ok for an output
 that was lost. The marker of a running task is on disk before the task starts.
 `run.json` and `cursor.json` are on disk when they are written, and each change of a
-task's [emitted rows](#rows-a-task-emits-while-it-runs) and of its [notices](#notices) is
+task's [emitted rows](#rows-and-questions-a-task-sends) and of its [notices](#notices) is
 on disk when it returns: a power loss takes back no row that `emit` numbered, no notice
 that was sent and no notice a session was handed. The other records and the files a task
 changes in its working directory are left to the operating system to write. A file
@@ -657,8 +657,8 @@ system that has no flush gets none.
 
 A journal row that cannot be written does not stop the tasks: the run goes on to its
 end, then raises, and a resume runs that task again. A task whose marker cannot be
-written does not start, nor does one whose life of [emitted rows](#rows-a-task-emits-while-it-runs)
-cannot begin. It ends with stop `launch_failed`, which the queue retries once by default,
+written does not start, nor does one whose [life](#hops-and-attempts-of-one-life)
+cannot begin in its emitted rows log. It ends with stop `launch_failed`, which the queue retries once by default,
 and a resume runs it. A launch round whose reservation of the [run spend
 cap](routing.md#budgets) cannot be written to the spend log does not launch either: the
 first round of a launch ends its attempt with stop `launch_failed`, and a later round ends
@@ -1103,7 +1103,7 @@ written, as on a full disk, raises `OSError`: nothing is cancelled, and the task
 A cancel holds in every later invocation of the run, but for one that a result a resume redoes led
 to, which the next section describes. A resume does not start a cancelled task
 again: it gives flow code the rows the task emitted before its cancel, in their order, through
-`pending.emitted()` or an `Arrivals`, as it gives those of a task it skips, and then the same cancel,
+`async for` or an `Arrivals`, as it gives those of a task it skips, and then the same cancel,
 with the recorded reason. So an `Arrivals` follows its record across the cancel. A run that resumes
 from another copies its cancels log, and keeps its cancels too.
 
@@ -1118,7 +1118,7 @@ or runs flow code, and the next resume records them.
 Each row of the cancels log names the cause of the cancel (`cause`). A cancel that flow code
 chose is of cause `flow`: every `pending.cancel(reason)`, and the cancel of a task called with
 `.options(cancel_unawaited=True)` that flow code stopped waiting for, by closing the flow calls that
-waited for it or by leaving an `Arrivals` or `pending.emitted()`. Such a cancel holds in every
+waited for it or by leaving an `Arrivals`. Such a cancel holds in every
 later invocation.
 
 A cancel that a result a resume redoes led to is of cause `redone`, and holds in its invocation
@@ -1251,7 +1251,7 @@ the deadline arrives, and cancels the work it no longer needs, so that the clean
 free slot.
 
 The run's deadline reaches flow code as an item of an `Arrivals`: `contraagent.deadline()`,
-with no seconds, is a [deadline](#questions-and-deadlines) that arrives once the run's
+with no seconds, is a [deadline](#deadlines) that arrives once the run's
 deadline in the invocation passed. A flow reads it in one order with the results, the rows
 and the questions of its tasks, and so knows the place where the time of the run was up:
 
@@ -1265,7 +1265,7 @@ grace window ends and after it, during the run or on a resume that begins past i
 flow that catches it can do its clean-up, such as writing the row that says the deadline
 passed, and return. The run ends once no task is queued or running and every flow call
 has ended. A flow call that still waits then for something other than a task, such as a
-[deadline](#questions-and-deadlines) of its own, is closed once the grace window ends; a
+[deadline](#deadlines) of its own, is closed once the grace window ends; a
 top flow call closed so did not return, so it is in `RunReport.flow_errors` and the run
 is not ok.
 
@@ -1468,7 +1468,7 @@ therefore not be started by the agent. It is a service: the run starts it in its
 launches of the tasks that claim its name, and stops it as the run ends.
 
 A task that finds the helper broken asks flow code to restart it. An agent task asks a
-[question](#questions-a-task-asks-flow-code), and flow code answers it with the output of
+[question](#rows-and-questions-a-task-sends), and flow code answers it with the output of
 a Python task that calls `contraagent.restart_service(name)`. In the example, `build`
 claims the cache server, and `restart_cache` restarts it:
 
@@ -1732,57 +1732,97 @@ which the check removes.
 
 ::code{file="examples/panels/records.py" from="@python_task" to="def words("}
 
-## Rows a task emits while it runs
+## Rows, questions, notices and answers
 
-A task whose kind declares `emits=Model` (`agent_task(emits=)`, `@python_task(emits=)`)
-emits rows while it runs, before its output is done, and the flow reads each row as soon as
-it is emitted. A row is an instance of the model, final once emitted, and numbered from 0 in
-the order the task emitted it. An agent task emits each row through the `emit` tool of
-contraagent's own MCP server, which checks the row against the model and refuses one that
-does not pass, saying what is wrong, so that the agent corrects it and emits it again. A
-Python task calls `contraagent.emit(row)`, which checks the row the same way, raises
-pydantic's `ValidationError` for one that does not pass, and returns its number. The rows are
-neither the output nor rows of the output (`Rows`): the output comes through `await` of the
-task, as for any task. In the example, a survey emits each finding as it has it:
+A running task and flow code exchange four things while the task runs. They differ by their
+direction, and by whether a question waits for a reply:
+
+| Direction | No reply | A question and its reply |
+|---|---|---|
+| From the task to flow code | a row: `emits=`, the `emit` tool, `contraagent.emit` | a question: `asks=` and `answers=`, the `ask` tool |
+| To the task, from flow code or a person | a notice: `pending.notify`, `contraagent notice send` | an answer: `ask.answer` |
+
+Flow code reads the rows and the questions of a task with `async for item in pending`, answers
+a question with `ask.answer(value)`, and sends a notice with `pending.notify(text)`. All four
+belong to a life of the task: the task in one invocation of the run. A life begins as the
+invocation first queues the task, and ends as the task ends, as it is deferred, or as it is
+cancelled while it runs. A resume begins with every life ended. One life holds every hop and
+every attempt of the task in the invocation, so a later attempt goes on from what the earlier
+ones sent and were sent.
+
+### Rows and questions a task sends
+
+A kind emits rows when its declaration gives `emits=Model` (`agent_task(emits=)`,
+`@python_task(emits=)`). A row is an instance of the model, final once emitted, and numbered
+from 0 in its life in the order emitted. The rows are neither the output nor rows of the output
+(`Rows`): the output comes through `await` of the task, as for any task. In the example, a
+survey emits each finding as it has it:
 
 ::code{file="examples/emitted/flow.py" from="class Finding(BaseModel):" to="class Coverage(BaseModel):"}
 
 ::code{file="examples/emitted/flow.py" from="survey = agent_task(" to="verify = agent_task("}
 
-The prompt of each launch tells the agent how to emit a row, when, and what a refusal
-means, and the call file holds the row's JSON Schema (`emits`), so the instructions or the
-role say only what a row is. Define the row's model at the top level of an importable module,
-as an output model. A role that names its tools (`tools:`) names `mcp__contraagent__emit`
-among them, and a light launch (`tools=()`) has no MCP server, so it cannot emit rows:
-`agent_task` refuses either where it is declared (`PluginError`, `TypeError`), and
-`contraagent check` reports it. Every coding agent runs the server and its tool;
-[Coding agents](agents.md#what-each-one-does) says how each one allows it.
+An agent task emits each row through the `emit` tool of contraagent's own MCP server, which
+checks the row against the model and refuses one that does not pass, saying what is wrong, so
+that the agent corrects it and emits it again. A Python task calls `contraagent.emit(row)`,
+which checks the row the same way, raises pydantic's `ValidationError` for one that does not
+pass, and returns its number.
 
-In an async flow, `pending.emitted()` returns an `EmittedRows`, and `async for row in
-pending.emitted()` gives each row once, in the order the task emitted it, from the first.
-The iteration ends once the task's result is given, whatever the task ended with, and
-`await pending` then gives the output or raises `TaskFailed`. The rows of a task that failed
-stay emitted, and the flow may use them. Each call of `emitted()` returns a new `EmittedRows`,
-which reads every row from the first, whatever another one read. It is read in the flow call
-that made it: one given to another flow call raises `RuntimeError` there, so a child flow
-call that needs the rows calls `emitted()` itself. A task created from a row is best given
-the row's own name as its unit (`verify(finding.id, ...)`), so that its key does not depend
-on the order in which rows came.
+An agent task asks flow code a question when flow code must do something before the task can
+go on: a review that may not run commands needs the tests run, or an agent needs an analysis
+that only another kind may make. Flow code reads the question as it comes, does the work, in a
+Python task or in another agent task, and sends the answer. Work that can go on without an
+answer needs no question: the task emits a row and goes on, and flow code sends it a notice
+once it knows more. A kind asks questions when its declaration gives two pydantic models,
+`agent_task(asks=Question, answers=Answer)`. A question is an instance of the first, and an
+answer that has a value an instance of the second; each model has fields, since each is one
+JSON object. The coding agent asks through the `ask` tool of the same MCP server, whose
+arguments are the question's fields, checked against the `asks` model as `emit` checks a row.
+A question is numbered from 0 in its life, apart from the rows. In the example, a review that
+runs no command asks flow code to run the tests it names:
 
-The run's queue looks for new rows at each pass of its loop, once a second at least while a
-task runs, and gives them to the flow before the results that came with them. A task that
-waits for its retry does not run, so its rows wait too: they come once it runs again, or
-with its result. A row reaches the flow call that reads it as a result does: what the flow
-call creates after it is created from the task's key. A log that the queue cannot read is a
-warning line and a count in `RunReport.summary["record_failures"]`, and the queue reads it
-again at its next pass.
+::code{file="examples/ask/flow.py" from="class RunTests(BaseModel):" to="class Review(BaseModel):"}
 
-`async with pending.emitted() as rows:` stops reading where the block ends. A task called
-with `.options(cancel_unawaited=True)` is then cancelled once no flow call waits for it any more:
-no `await` of it goes on and no other `EmittedRows` of it is open. A later `await` of it
-raises `TaskFailed`. An `EmittedRows` that a `break` leaves open closes as its flow call
-ends, which cancels nothing by itself: the task runs to its end. Here the flow verifies the
-first findings while the survey goes on, and cancels the survey once it has enough:
+::code{file="examples/ask/flow.py" from="review = agent_task(" to="#: The command that runs tests"}
+
+Define each model at the top level of an importable module, as an output model: `contraagent
+check` reports a model that it cannot import. The schemas of the models are part of the kind's
+digest. The prompt of each launch tells the agent how to emit a row and how to ask, when, and
+what a refusal means, and the call file holds the JSON Schemas (`emits`, `asks`), so the
+instructions or the role say only what a row or a question is. A role that names its tools
+(`tools:`) names `mcp__contraagent__emit` or `mcp__contraagent__ask` among them, and a light
+launch (`tools=()`) has no MCP server, so it can neither emit nor ask: `agent_task` refuses
+either where it is declared (`PluginError`, `TypeError`), as it refuses one of the two models
+of a question without the other, and `contraagent check` reports it. Every coding agent runs
+the server and its tools; [Coding agents](agents.md#what-each-one-does) says how each one
+allows them. [Testing](testing.md#test-the-stub-agent) shows how a test makes the stub agent
+emit rows and ask questions.
+
+### Reading rows and questions in flow code
+
+In an async flow, `async for item in pending` gives each row the task emits and each question
+it asks, once, in the order the task sent them, from the first. A row is an instance of the
+kind's `emits` model. A question is an `Ask`: `ask.question` is the question, an instance of
+the kind's `asks` model, `ask.number` its number, and `ask.key` the task's key. The iteration
+ends once the task's result is given, whatever the task ended with, and `await pending` then
+gives the output or raises `TaskFailed`. The rows of a task that failed stay emitted, and the
+flow may use them. A task whose kind declares neither `emits` nor `asks` has nothing to read:
+`async for` over it raises `TypeError`, and flow code awaits it.
+
+Each `async for` reads every item from the first, whatever another one read, and queues the
+task, as an await does. It is read in the flow call that began it: one in another flow call
+raises `RuntimeError` there, so a child flow call that needs the rows begins its own. A task
+created from a row is best given the row's own name as its unit (`verify(finding.id, ...)`),
+so that its key does not depend on the order in which rows came.
+
+An `async for` is open until it ended or its flow call ended. While it is open, it is a wait
+for the task, so a task called with `.options(cancel_unawaited=True)` is not cancelled, and
+the task's questions wait for an answer. A `break` leaves it open and cancels nothing: the task
+runs to its end. To stop a task whose rows the flow no longer needs, flow code cancels it,
+`pending.cancel(reason)`, or reads it through `async with contraagent.arrivals(pending)`, whose
+end cancels a task called with `cancel_unawaited=True` that no flow call waits for any more.
+Here the flow verifies the first findings while the survey goes on, and cancels the survey once
+it has enough:
 
 ::code{file="examples/emitted/flow.py" from="async def audit(" to="async def check("}
 
@@ -1790,47 +1830,307 @@ The verify tasks it created run to their end, as any task does that the flow cal
 running agent task that is cancelled has its launch stopped, and a running Python task runs
 to its end, as [Call options](#call-options) says.
 
-The rows of one task come in their order in every run. Nothing orders them against the rows
-or the results of other tasks: a resume gives the rows of a task it skips one after another,
-immediately before the task's result, where the first run gave them as the task worked,
-between the rows and the results of the tasks that ran meanwhile. So flow code that reads
-`pending.emitted()` decides from the rows of one task in their order, as `audit` does, and
-from the results it awaits. A flow that decides by which came first, the row of one task or
-that of another, or a row or another task's result, reads them through
+The run's queue looks for new rows and questions at each pass of its loop, once a second at
+least while a task runs, and gives them to the flow before the results that came with them. A
+task that waits for its retry does not run, so its rows wait too: they come once it runs
+again, or with its result. A row or a question reaches the flow call that reads it as a result
+does: what the flow call creates after it is created from the task's key. A log that the queue
+cannot read is a warning line and a count in `RunReport.summary["record_failures"]`, and the
+queue reads it again at its next pass.
+
+The rows and the questions of one task come in their order in every run. Nothing orders them
+against the items or the results of other tasks: a resume gives the items of a task it skips
+one after another, immediately before the task's result, where the first run gave them as the
+task worked, between the items and the results of the tasks that ran meanwhile. So flow code
+that reads one task with `async for` decides from its items in their order, as `audit` does,
+and from the results it awaits. A flow that decides by which came first, an item of one task
+or one of another, or an item or another task's result, reads them through
 `contraagent.arrivals`, which records [the arrival order](#choosing-by-arrival-order) for a
 resume. `asyncio.wait`, `asyncio.as_completed`, a count of verdicts that several flow calls
 share, and a `break` once another task finished take another path on a resume, and create
 other tasks.
 
-`max_emitted` caps the rows of a task, its hops and attempts in one invocation of the run
-together: `[tasks.<kind>] max_emitted`, for an agent task or a Python task, the
-declaration's `table={"max_emitted": ...}` for an agent task, or `[defaults] max_emitted` for
-either. Past it the `emit` tool refuses a row and
-tells the agent to emit no more, and the agent goes on to its output. `contraagent.emit`
-raises `EmitRefused` (`reason` `full`), which fails the task unless the function catches
-it. A row emitted once the task's life of rows ended is refused the same way (`ended`). With
-no cap, a task may emit rows for as long as it runs, so the work the flow does for them has
-no bound.
+### Answering a question
 
-A resume that skips a task gives the flow the rows its recorded attempt emitted, in their
-order, before its result; a task created from each of them with the same params is skipped
-in turn, by its fingerprint. A task that runs again goes on from the rows it emitted before,
-as [the next part](#a-task-that-starts-again-goes-on-from-its-rows) says. A resume runs a task
-again whose recorded rows have no end, as when the run ended before it wrote the end of
-them: it would not know how many rows to give. A run that resumes from another copies the
-other run's `emitted/` with its `out/`, so it gives the rows of the tasks it skips there too.
+`ask.answer(value)` sends the answer, an instance of the kind's `answers` model, and returns
+nothing. It does not wait: it appends the answer to the task's notices log, which lets the task
+run again when it waits for that answer, and returns. A session of the life that asked is
+handed the answer as it asks for it. Flow code answers each question once. A second answer
+raises `RuntimeError`, as does an answer to a question that the run answered already with no
+value. A value that is not an instance of the `answers` model raises `TypeError`. When the
+notices log cannot be written, as on a full disk, `ask.answer` raises `OSError` and changes
+nothing: the question has no answer, and flow code may answer it again. Here flow code runs the
+tests that each question of the review names in a Python task, whose output is the answer:
 
-A recording keeps the rows each attempt emitted, and a replay emits them again, in their
-order, as it plays the attempt, so the flow gets them as in the run that was recorded.
-[Testing](testing.md) shows how a test makes the stub agent emit rows.
+::code{file="examples/ask/flow.py" from="#: The command that runs tests" to="async def review_all("}
 
-The run directory holds each task's rows in `emitted/<key>.jsonl`, and `emitted.schema.json`
-describes its lines; [Compatibility](compatibility.md#run-formats-and-schemas) lists the
-schemas. The monitor shows them on the task's page, as they come while the run is live,
-and a relay ships them to a hub with the run's other logs. A run of the task in one invocation of the run is one life of its rows: the life begins
-as the task first starts in the invocation, and ends, with the number of its rows, as the
-task ends or is deferred, before its result reaches the flow. A task whose life cannot
-begin, as when the log cannot be written, does not start: it ends with stop `launch_failed`.
+The review waits, holding no slot, while `run_tests` runs. `review_all` reviews several
+changes at once, each in a flow call of its own, which calls its review and reads it.
+
+A question waits for an answer only while a flow call reads its task: an open `async for` over
+the task's `Pending`, or an open `Arrivals` with that `Pending` as a source. A question that
+comes while none is open is answered at once, with no value, so that a flow that does not read
+a task never keeps the task waiting; the task's notices log records the answer as `no_reader`.
+Begin the `async for` in the flow call that calls the task, before that flow call awaits
+anything, as `review_change` does. The run lets flow code go on until every flow call waits
+before its queue starts the tasks that the code created, so the reading is then open before
+the task can ask its first question. One begun later still gives the questions that came
+before it, but those have their answer with no value already, and an answer to one of them
+raises `RuntimeError`. When flow code reads the task but does not answer, the run answers with
+no value once nothing else would, as [Questions nothing else
+answers](#questions-nothing-else-answers) says. An answer with no value is given to the task as
+any answer is, and the task goes on without what it asked for.
+
+### The ask tool and answer rounds
+
+The `ask` tool returns at once and never waits. When the task's notices log holds the answer to
+the question, the tool returns it: the answer's JSON, said to be flow code's answer to the
+question of that number. For an answer with no value, it says that the question has no answer
+and that the agent goes on without one. When the log holds no answer yet, the tool says that
+flow code answers it later, that the agent ends its turn now, and that it calls `ask` again with
+the same question once its session resumes. The prompt of the task says the same. A stop hook
+that checks the output lets the agent end its turn while the task's life holds a question whose
+answer no session was handed: the output is checked once a session ends its work.
+
+Once the answer comes, the run resumes the same session on the same route in an **answer
+round**. Its prompt says, in one sentence, that flow code answered the question of that number,
+and that `ask` with the same question reads it. An answer round is a round of the attempt, as a
+correction round and a continuation round are: the corrections that the attempt may still make
+(`max_corrections`), its continuation rounds, its spend and its tokens go on counted with those
+before it, and the journal row of the attempt counts it in `rounds` and in `answer_rounds`.
+
+The answer round is a round of the attempt's walk of its [failover chain](routing.md), on the
+hop that its session ran on. Before it launches, it asks what every round asks. When the
+task's spend cap or the run spend cap leaves no room, the attempt ends with the stop `budget`:
+its result is that of the launch that asked, with the hops and the cost of the attempt, and its
+reason names the cap. When the credential of the hop rests now, the hop is passed over, and the
+attempt goes on in a fresh session on the next hop. When every hop rests, the task is deferred,
+as a task is that launches nothing. A 429 of the answer round and its success reach the kind's
+breaker, and an answer round that fails moves the task to the next hop, as a launch of any hop
+does; the task's retries apply after the last hop. On a hop whose credential is a pool, the
+answer round is a round of the member its session ran on: a 429 cools that member down, and a
+refused credential rests it, as in any round of the hop, and the attempt goes on in a fresh
+session on the pool's next member before the hop counts as rate limited.
+
+A resumed session reads its whole conversation again. Each answer round therefore costs the
+input tokens of the conversation so far, a large part of them at the price of cached input on
+an agent that caches it. A task that asks several questions one at a time pays this once for
+each answer round; a task that asks every question it has before it ends its turn pays it once,
+since the tool records each question and the agent may ask the next one before it ends its turn.
+
+When the session cannot go on, as when its agent cannot resume it or its credential rests
+now, the attempt goes on in a fresh session, as a fresh hop does. Its prompt tells it the rows
+of the task's life, the questions it asked and the answers handed to them, so that it does none
+of that again, and it asks again, with the same JSON, the question that the task waited for,
+and reads the answer. Every coding agent that contraagent runs resumes a session, as [Coding
+agents](agents.md) says, so this happens only when the agent reported no session or the
+session cannot be found again. A fresh hop or a fresh attempt is told the same.
+
+### Waiting for an answer
+
+A task does not keep its place among the running tasks while it waits for an answer. When its
+agent ends its turn while the task's current life holds a question whose answer no session was
+handed, the run of the task ends with the stop `asked`. It does not matter which session asked
+the question: a fresh session may ask again the question of an earlier one. The answer may be
+in the task's notices log already, sent after the `ask` tool told the agent to end its turn, and
+the queue then starts the task again at once. The attempt does not wait again for a question
+whose answer round it gave: when the agent of that round does not read the answer, its output is
+checked as the round ends. This ends neither the task nor its attempt:
+the run writes no journal row for it, and the queue puts the task back at the head of the queue,
+marked as waiting for the answer to that question (`TaskResult.question` holds its number).
+While the mark holds, the queue does not start the task, and nothing of it runs. The task holds
+no slot, no place under its kind's cap and no part of the run spend cap, so other tasks start in
+its place, such as the task that does the work of the answer.
+
+The task still keeps what only its attempt may hold, for its attempt goes on. Each name it
+claims stays held, so a task that claims the same name waits for room as it would wait while the
+task runs. The files of its `changes` stay its own: a task whose `changes` may cover the same
+files does not start until the attempt ends, so each file is attributed to the attempt that
+changed it, as [Files a task changes](#files-a-task-changes) says. The work of the answer should
+therefore claim no name and change no file of the task that asks. When it does, it can start
+only after the attempt ends, so the run answers the question with no value, as [Questions
+nothing else answers](#questions-nothing-else-answers) says, and the work starts once the task
+that asked ended.
+
+The answer removes the mark. As the run appends an answer to that question to the task's
+notices log, flow code's or one with no value, the queue starts the task again once a slot is
+free and its kind's cap has room, and its attempt goes on in an answer round: the queue counts
+no new attempt, the progress log says `[continued]`, and the task's spend and its life
+go on as they were. A time box, a rest of a route and the
+run spend cap decide whether an attempt may begin, so none of them stops a task that waits: its
+time box may close and the run may spend its run spend cap while it waits, and the queue still
+starts it again once the answer came. Its answer round launches only while the task's spend cap
+and the run spend cap leave room, and only on a credential that does not rest, as any round of
+its walk does. The session that waited is kept on its coding agent while the task waits, and
+discarded once the task ends, or once the run ends while the task still waits. A
+question equal to one that its life asked before is that question, so the task that asks it
+again finds the answer. A task that waits for an answer and then waits again for the next
+question gives up its place each time.
+
+A cancel of a task that waits for an answer, `cancel_unawaited=True` and no flow call waiting for it
+any longer, ends its attempt at once. No round of it launches, and its session is discarded. Its
+result has the stop `cancelled`, and its journal row holds the launches that ran before the
+question. The files it created under its `changes` patterns are removed, as those of any failed
+attempt are. A cancel that comes as a running task ends its turn on a question ends the attempt in
+the same way.
+
+An invocation of the run that ends while a task waits, as on Ctrl-C, leaves no result of the
+task: its in-flight marker stays and the journal holds no row of it, so a resume runs the task
+again, as it runs every task that has no row of a finished attempt.
+
+
+### Questions nothing else answers
+
+A flow call can wait for a task while that task waits for the answer that the same flow call
+would send: it awaits the task before it reads it, or the work of the answer needs a task that
+waits too, or a name or a file that the waiting task holds. Neither wait would end. The run
+therefore answers such questions itself. When no flow code is ready to run, no row, question or
+result is still to reach flow code, no task runs, no task waits for its retry, and each queued
+task waits for an answer, waits for a task that it comes after, or is kept from starting only by
+the claims and the files that the waiting tasks hold, or by the starvation guard (`overdue_s`)
+for such a task, one of them for an answer, the run answers the question that each waiting task
+waits for, with no value, in the order of the queue; the task's notices log records it as
+`no_answer`. The tasks then go on to their results, the tasks they kept from starting start once
+they ended, and the flow calls that wait for them get them. An answer with no value that cannot
+be written, as on a full disk, `no_reader` or `no_answer`, changes nothing: its task still
+waits, and the run answers it again later. A flow call that still waits after that, for what can
+never come, is closed as [Flows that depend on results](#flows-that-depend-on-results) says.
+
+While another task runs, waits for its retry or can start, the run answers nothing so, for that
+task's result may let flow code go on. A flow call that waits for the task it must answer then
+waits as long as the other tasks run. Flow code that wants the work done reads the task with
+`async for` in the flow call that calls it, and awaits the task once that reading ends, as
+`review_change` does.
+
+
+### Notices
+
+A notice is text sent to a task of a run while the task is queued or runs, which its coding
+agent is handed at its next turn, and a Python task as it next reads them. A person who watches
+the run, or a program, sends one with `contraagent notice send RUN_DIR KEY TEXT` on the host
+the run runs on, where `KEY` is the task's key as the run's plan names it and a `TEXT` of
+`-` is read from stdin. The command prints the notice's number. It refuses a task the plan
+does not name, and one that has ended. Flow code sends one with `pending.notify(text)`, as
+[Notices from flow code](#notices-from-flow-code) says.
+
+Each session of the task's coding agent is handed every notice once, in the order they were
+sent. A session is the first round of a hop with the rounds that resume it; a fresh hop or a
+fresh attempt is a new session, and it is handed the notices sent so far after its prompt. A
+notice sent while the agent works reaches its model at the model's next call: after the tool
+calls of the turn it arrived in, or, when the agent was about to stop, before it stops, and
+the agent goes on working. A tool call that runs for a long time holds a notice back until
+it ends. A later round of a session (a correction or a continuation) is handed the notices
+it was not handed yet before its prompt. A light launch (`tools=()`) loads no hook, so it is
+handed only the notices sent before it starts. Once a life ended, no notice is sent or handed
+in it.
+
+Each coding agent is handed a notice in [a way of its own](agents.md#what-each-one-does),
+never in a tool's output, where a model can take it for the content of a file. A notice that
+keeps an agent working is no correction: it does not count against `max_corrections`. A model
+does not follow an instruction it finds in a tool's output, so the prompt of each session
+says that notices may come and what line begins them: a line with a mark of the session's
+own, which no file or tool output can know. Write a notice as a plain statement of what
+changed or what is wanted. A notice counts as handed once a hook of the coding agent took it;
+whether the model followed it, the records do not say.
+
+### Notices from flow code
+
+Flow code sends a task a notice with `pending.notify(text)`, as it reads the task's rows or
+any time after the task call. The task's sessions are handed it as a person's notice, and a
+Python task's function as it next reads its notices. `notify` returns at once a `SentNotice`;
+a text that is empty raises `TypeError`. Here each finding of the survey is verified in a flow
+call of its own, and the survey, which still runs, is told of each one that is not real:
+
+::code{file="examples/emitted/flow.py" from="async def check("}
+
+`await sent` gives what became of the notice. It is `handed` once a session of the task took
+it, and `untaken` once the task's life ended before any session took it. A notice that was
+refused as it was sent gives the reason: `ended` when the task's life had ended, `full` when
+the life holds `max_notices` notices already, `long` when the text is longer than
+`max_notice_length` characters, and `reused` when its id took effect in the life with another
+text. A refusal raises nothing. The outcome is decided once and does not change after. It is
+decided as the task ends at the latest, before the task's result is given, so a flow call that
+awaits it waits for the task, as an await of the task does. A hook of the task hands a notice in
+another process, so the run learns of a handing as it reads the task's notices log, at each pass
+of its queue. A `SentNotice` is also a source of an `Arrivals`, as [Choosing by arrival
+order](#choosing-by-arrival-order) says.
+
+Every notice of flow code has an id, which makes it take effect once in a life of the task. By
+default the id is the notice's position: the flow call that sent it and its number among that
+flow call's notices to the task, from 0. `pending.notify(text, id="...")` gives it a name in its
+place, as `check` names each notice by its finding, so that the survey is told of a finding once
+in its life, whichever flow call sends it. A second notice of the same id and the same text adds
+nothing to the log and gives the outcome of the first. A notice of the same id with another text
+is refused (`reused`) and recorded. A position needs no name for a resume: flow code that runs
+again sends its notices again in the same order, so each has its position again, as [On a
+resume](#on-a-resume) says.
+
+A notice that flow code sends before the task starts in the run's invocation is held by the
+run. The run writes the held notices as the task starts, in the order sent, so that its first
+session is handed them with its prompt. A task that ends before it starts, as one a resume
+skips, one cancelled while queued or one deferred, refuses them (`ended`). A notice that cannot
+be written, as on a full disk, raises `OSError` from `notify`: nothing was sent, and flow code
+may send it again.
+
+### A Python task that reads its notices
+
+A Python task reads the notices sent to it with `contraagent.notices()`, which gives each
+notice's text once, in the order sent: those sent before it asks first, then each one as it
+comes. The iteration ends once the task's life ends: when the task is cancelled while it runs,
+or when the run is stopped, by one Ctrl-C too. Outside a Python task of a run it raises
+`NoCurrentRun`.
+
+A Python task that turns each notice into a row (`contraagent.emit`) is how input from outside
+the run reaches a flow, while the run goes on. A person sends `contraagent notice send RUN_DIR
+python:<kind> TEXT` (the key of a Python task with no unit), and the flow reads the rows with
+`async for`, and cancels the task with `pending.cancel(reason)` once it has what it needs: its
+iteration of notices ends, its function returns, and the task keeps its result. Here a person
+approves or rejects the release note of each unit:
+
+::code{file="examples/inbox/flow.py" from="@python_task(emits=Decision)" to="async def release("}
+
+::code{file="examples/inbox/flow.py" from="async def release("}
+
+The run waits for such a task while it reads its notices, so a flow that does not cancel it
+keeps the run going until the run is stopped. In a [stub run](testing.md) the task is played,
+so it reads no notices and ends at once, unless `--execute` names its kind. On a resume that
+runs the task again, it reads the person's notices again from the first, and emits the same
+rows in the same order; one that skips it gives the flow the rows it emitted.
+
+### The caps
+
+Three keys of the config cap what a task sends and is sent in one life. The kind's task table
+gives them (`[tasks.<kind>]`, for an agent task over its declaration's `table=`), or
+`[defaults]` for every kind without its own. A Python task's kind reads them from its task
+table too.
+
+| Key | What it caps in one life of a task | When no table gives it |
+|---|---|---|
+| `max_emitted` | the rows and the questions the task sends, of all its hops and attempts together | no cap |
+| `max_notices` | the notices the task holds, of flow code and of a person together | 100 |
+| `max_notice_length` | the characters of one notice | 4000 |
+
+Past `max_emitted`, the `emit` tool refuses a row and the `ask` tool a question, and each tells
+the agent to send no more, so that it goes on to its output. `contraagent.emit` raises
+`EmitRefused` (`reason` `full`), which fails the task unless the function catches it. A row
+emitted once the task's life ended is refused the same way (`ended`). A question with the same
+JSON as one that the life asked before, in the same session or in an earlier one, is no new
+question: nothing is recorded again, and the agent is given the answer to the first, when it
+has one. With no cap, a task may emit rows and ask questions for as long as it runs, so the
+work that flow code does for them has no bound. The tasks that flow code creates for them are
+tasks of the run as any other, so a [run spend cap](routing.md#budgets) bounds their cost with
+the rest of the run. `agent_task` raises `TypeError` for a `max_emitted` in the `table=` of a
+kind that neither emits nor asks, and `contraagent check` warns of one in its task table.
+
+A notice of flow code is refused once the life holds `max_notices` notices (`full`), and when
+its text is longer than `max_notice_length` characters (`long`). A person's notice is never
+capped, and an answer is under no cap of the notices: `max_emitted` bounds the questions. The
+task's notices log records a refused notice with why, and, of a text longer than
+`max_notice_length`, its first `max_notice_length` characters and its whole length, since every
+hook of the task reads the log.
+
+### Hops and attempts of one life
+
 The rows of a life stay emitted across the hops and attempts of the task, so a later one goes
 on from them:
 
@@ -1838,7 +2138,8 @@ on from them:
   the rows of its life emitted before it, after its prompt, so that it does not emit them
   again. It is told the latest rows that fit in 16,000 characters; when some do not fit, it
   is told how many rows the life holds and that all of them are in the log the call file
-  names (`emits.log`), which the agent reads.
+  names (`emits.log`), which the agent reads. It is told the questions of its life and the
+  answers handed to them too, and handed the notices of its life.
 - A Python task reads them with `contraagent.emitted()`: the rows of its life emitted so far,
   in their order, each an instance of its model. An attempt that `retry_on` gave the task
   emits only the rows that are not among them. Outside a Python task of a run it raises
@@ -1851,6 +2152,43 @@ the flow summarizes each page as it comes:
 ::code{file="examples/pages/flow.py" from="@python_task(emits=Page" to="summarize = agent_task("}
 
 ::code{file="examples/pages/flow.py" from="async def triage("}
+
+Of a kind that emits rows or asks questions, the emitted rows log begins the task's life as the
+task first starts in the invocation, and ends it, with the number of its rows, as the task ends
+or is deferred, before its result reaches the flow. A task whose life cannot begin there, as
+when the log cannot be written, does not start: it ends with stop `launch_failed`.
+
+### On a resume
+
+A finished task's result is final. A resume skips the task whatever notices and answers it was
+sent, by flow code or by a person: they are part of its record, in its notices log, and the
+fingerprint the resume compares holds what the task was given as it started, not what it was
+sent while it ran. Flow code that runs again on the resume reads the task's recorded rows and
+questions, in the order the task sent them, before its result, and a task created from each
+of them with the same params is skipped in turn, by its fingerprint, as `run_tests` is. A run
+that resumes from another copies the other run's `emitted/` and `notices/` with its `out/`, so
+it gives the rows and the questions of the tasks it skips there too, and a person's notices
+stay in force for a task it runs again.
+
+The skipped task's life ended, so flow code's answers to its questions are refused (`ended`) and
+recorded with the number of their question; `ask.answer` raises nothing for a refused answer. An
+answer to a task that ended in this invocation of the run is refused and recorded the same way.
+Flow code's notices to it are matched against its recorded life, the one the task's journal row
+names (`life`): a notice whose id that life holds, with the same text, adds nothing and gives
+the outcome that life gave it; one of that id with another text is refused `reused`, and any
+other `ended`; a refused notice is recorded and given no number. Flow code that sends its
+notices again in the same order gives each its position again, so flow code that decides by the
+outcome of a notice takes on a resume the path it took. The journal row also says whether flow
+code sent the life a notice (`notified`), which the monitor shows.
+
+A task that a resume runs again begins a new life. Its sessions are handed every notice a
+person sent the task before, in the order sent, and no notice of flow code from an earlier
+life: the flow code that runs again sends its own, and each is a new notice of the new life.
+It asks its questions anew, and flow code answers them anew. It goes on from the rows of its
+last life, as the next part says. A resume runs a task again whose recorded rows have no end,
+as when the run ended before it wrote the end of them: it would not know how many rows to give.
+[Cancelling a task](#cancelling-a-task) says what a resume does with a task that flow code
+cancelled.
 
 ### A task that starts again goes on from its rows
 
@@ -1874,26 +2212,47 @@ same way, as its rows may rest on files the cut attempt left, and so does a kind
 `on_resume="run_again"`. A task whose fingerprint changed starts over too: its rows came of other
 work.
 
+### The records
+
+The run directory holds each task's rows and questions in `emitted/<key>.jsonl`: each row with
+its life, its number, the attempt and the session that emitted it, and its JSON, and each
+question as an `asked` row with the same, numbered apart. The log marks where each life began
+and where it ended. Each task's notices are in `notices/<key>.jsonl`: each notice, one of flow
+code with its id, each refused notice of flow code, and each time a session was handed some,
+with the session and the point (`start`, `resume`, `turn`, `final` or `read`). An answer is a
+notice of flow code in that log whose `answers` names its question by its life and number, and
+whose text is the answer's JSON, or `no_reader` or `no_answer` for an answer with no value. No
+hook hands an answer: it is handed only to a session of the life that asked, as that session
+asks for the answer to the question of that life and number, so an answer of an earlier
+invocation that the log still holds never reaches a later question of the same number. The log
+records each handing as an `answered` row, with the number of the notice and the session.
+`emitted.schema.json` and `notices.schema.json` describe the lines, and
+[Compatibility](compatibility.md#run-formats-and-schemas) lists the schemas.
+
+The monitor shows them on the task's page, as they come while the run is live, each notice
+with who sent it and where it was handed or why it was not sent, and a relay ships them to a
+hub with the run's other logs. A recording keeps the rows and the questions each attempt sent,
+and a replay sends them again, in their order, as it plays the attempt, so the flow gets them
+as in the run that was recorded.
+
 ## Choosing by arrival order
 
-`contraagent.arrivals(*sources)` reads the emitted rows, the results and the questions of
-several tasks, the outcomes of notices and deadlines in the order they reach the flow call:
-their arrival order. A source is an `EmittedRows`
-(`pending.emitted()`), whose items are its task's rows, or a `Pending`, whose one item is its
-task's result. `async for source, item in arrived` gives each item once. For an `EmittedRows`,
-it gives the source and the row, an instance of the row's model. For a `Pending`, the source and the
-item are both that `Pending`, done, so `await item` gives its output at once, or raises `TaskFailed` or
-`TaskDeferred`. A `SentNotice` (`pending.notify(text)`) is a source too, whose one item is the
-outcome of the notice: the source and the item are both that `SentNotice`, and `await
-item.outcome()` gives the outcome at once, as [Notices from flow code](#notices-from-flow-code)
-says. It is no wait for its task, so it queues nothing. The rows of one task come in their order.
-An `Asks` and a `Deadline` are sources too, as
-[Questions and deadlines](#questions-and-deadlines) says.
-`arrived.add(source)` adds a source while the `Arrivals` is open, so that the work an item calls
-for comes in the same order. The iteration ends once every source ended: each `EmittedRows` gave
-its last row and its task's result was given, each `Asks` gave every question and its task's
-result was given, each `Pending`'s result was given, and each `SentNotice`'s outcome and each
-`Deadline` was given.
+`contraagent.arrivals(*sources)` reads the rows, the questions and the results of several
+tasks, the outcomes of notices and deadlines in the order they reach the flow call: their
+arrival order. `async for source, item in arrived` gives each item of each source once:
+
+| Source | Its items |
+|---|---|
+| a `Pending` | its task's rows (`item` is the row) and questions (`item` is the `Ask`), in the order the task sent them, then its result: `item` is the `Pending` itself, done, so `item is source`, and `await item` gives its output at once, or raises `TaskFailed` or `TaskDeferred` |
+| a `SentNotice` (`pending.notify(text)`) | the notice's outcome, once: `item` is the `SentNotice` itself, and `await item` gives the outcome at once |
+| a `Deadline` (`contraagent.deadline()`) | the deadline, once its time passed: `item` is the `Deadline` itself, as [Deadlines](#deadlines) says |
+
+A `Pending` is a wait for its task until its result was given, and the task is queued when it is
+not, as an await queues it. While the `Arrivals` is open, it reads the task's questions, which
+wait for an answer, as [Answering a question](#answering-a-question) says. A `SentNotice` queues
+nothing. `arrived.add(source)` adds a source while the `Arrivals` is open, so that the work an
+item calls for comes in the same order. The iteration ends once every source ended: each
+`Pending` gave its result, each `SentNotice` its outcome, and each `Deadline` arrived.
 
 Two uses need the order. A race starts the same work in several ways at once, takes the first
 that ends ok, and cancels the others. Here two attempts at one fix each work in a git worktree
@@ -1912,34 +2271,25 @@ files, so they run together.
 
 A quorum stops once enough verified items came from several tasks. Here surveys emit
 findings, a verify task of each finding joins the same `Arrivals`, and the flow stops once
-`enough` verdicts say real:
+`enough` verdicts say real. A survey's own result comes after its rows, as the item that is its
+`Pending`, and the flow passes over it:
 
 ::code{file="examples/quorum/flow.py" from="async def quorum("}
 
 `async with` closes the `Arrivals` where the block ends, and `await arrived.aclose()` closes it
-at once. Closing it before its end closes each `EmittedRows` it reads, and cancels the task of
-each source it still waited on, when that task was called with `.options(cancel_unawaited=True)`
-and no flow call waits for it any more, as leaving an `EmittedRows` does. An `Arrivals` that a
-`break` leaves open, outside `async with`, closes as its flow call ends, and cancels nothing by
-itself.
+at once. Closing it before its end cancels the task of each `Pending` whose result it did not
+give, when that task was called with `.options(cancel_unawaited=True)` and no flow call waits
+for it any more. An `Arrivals` that a `break` leaves open, outside `async with`, closes as its
+flow call ends, and cancels nothing by itself.
 
 The `Arrivals` is read in the flow call that created it: a read in another flow call raises
-`RuntimeError`, and so does a read of an `EmittedRows` that it reads, or closing one while the
-`Arrivals` is open: the `Arrivals` reads it and closes it. Once the `Arrivals` ended or was closed,
-so is the `EmittedRows`, and `async with` around both leaves without an error. A source it cannot take
-raises `ValueError` at `contraagent.arrivals` or `add`: an `EmittedRows` made in another flow
-call, one that another `Arrivals` reads or that a read waits on, a second `EmittedRows` of one
-task, or a second `Pending` of one task. `add` raises `RuntimeError` once the `Arrivals` ended
-or was closed.
+`RuntimeError`. `contraagent.arrivals` raises `TypeError` for a value that is none of the three
+sources, before anything changes. A source it cannot take raises `ValueError` at
+`contraagent.arrivals` or `add`: a second `Pending` of one task, a second `SentNotice` of one
+notice, or a `Deadline` it has already. `add` raises `RuntimeError` once the `Arrivals` ended or
+was closed.
 
-### Questions and deadlines
-
-An `Asks` (`pending.asks()`) is a source whose items are the questions its task asks, in the
-order asked, each once. The source is the `Asks`, and the item is the `Ask`, which flow code
-answers as [Reading and answering questions](#reading-and-answering-questions) says. While an
-open `Arrivals` reads the questions of a task, the run does not answer them with no value as
-[Questions that no flow call reads](#questions-that-no-flow-call-reads) says. The task is queued
-as for a wait, and closing the `Arrivals` cancels nothing for the questions.
+### Deadlines
 
 `contraagent.deadline(seconds)` makes a deadline: a source whose one item arrives once the wall
 clock passes its time, `seconds` from the call, and arrives once. The source and the item are
@@ -1975,7 +2325,7 @@ The run records the arrival order of each `Arrivals` in `arrivals.jsonl`, by the
 flow call and its number among the `Arrivals` that flow call created. Each line holds an item
 at its place: the task's key, the row's number, the result, the outcome of a notice, a question or
 a deadline, and the attempt the result is of (the `attempt_id` of the attempt's journal row), the
-life of the task's emitted rows the row or the question is in, the number of the notice in the
+life of the task the row or the question is in, the number of the notice in the
 task's notices log or the refusal it got as it was sent, or the deadline's number. It is on disk
 before the item reaches the flow code. A resume reads the log once as
 it starts, and gives each `Arrivals` of the same flow call and number its record.
@@ -1984,13 +2334,14 @@ The `Arrivals` follows the record while the recorded items come from tasks the r
 each of the attempt or the life the record names, or are rows a task that runs again
 [carried](#a-task-that-starts-again-goes-on-from-its-rows) from the life the record names. It gives the recorded item at each place, and waits for
 it while its task is still to give it, whatever order the tasks end in on the resume. A skipped
-task gives the rows and the result of the attempt the run recorded of it, so each item the flow
+task gives the rows, the questions and the result the run recorded of it, so each item the flow
 code is given while the `Arrivals` follows the record is the item of the same attempt, or of the
 same life, as the one it was given before: the flow code reads what it read before and takes the same path, and the tasks it
 creates from the items have the same params and are skipped in turn. An outcome comes from the
 record once the run gave it and the notice has the number or the refusal the record names: a
-notice with an id that flow code sends again to a task the resume skips is the recorded notice of
-that id, whose outcome does not change, and a refusal is the outcome itself. The run knows a
+notice that flow code sends again to a task the resume skips, with the id and the text its
+recorded life holds, is the recorded notice, whose outcome does not change, and a refusal is the
+outcome itself. The run knows a
 refusal as soon as the notice gets it, so the outcome of a notice refused as the record names
 comes at its recorded place then, whatever order the other items arrive in on the resume.
 
@@ -2009,10 +2360,10 @@ carried from the life the record names, a copy of the recorded row; when it is a
 those the skipped attempt emitted; when the task the resume skips gives another attempt, or
 another life, than the one the record names, as when a later invocation ran it again; or when
 the flow code did not add its source by then. An outcome cannot come from the record once the
-run gave it with another number or another refusal than the record names. A notice with no id is
-a new notice each time: sent again to a task the resume skips, it is refused `ended`, so its
-outcome comes from the record only when the record names that refusal. A notice to a task that runs again that is not refused gets a new number, in
-the task's new life. An `Arrivals` that waits for a recorded item of a task that runs again goes
+run gave it with another number or another refusal than the record names: a notice whose id
+the skipped task's recorded life does not hold is refused `ended`, so its outcome comes from the
+record only when the record names that refusal. A notice to a task that runs again that is not
+refused gets a new number, in the task's new life. An `Arrivals` that waits for a recorded item of a task that runs again goes
 on as soon as the task starts. In the
 race, the attempt that won is skipped, and the resume takes it again; the attempt that lost was
 cancelled, and the resume does not start it. In the quorum, a survey cancelled before its end
@@ -2047,386 +2398,6 @@ The monitor shows the arrival orders of each flow call: the items in order, each
 emitted row or its result, and the first item a resume chose anew.
 `arrivals.schema.json` describes the lines of `arrivals.jsonl`, `deadlines.schema.json` those of
 `deadlines.jsonl`, and [Compatibility](compatibility.md#run-formats-and-schemas) lists the schemas.
-
-## Notices
-
-A notice is text sent to a task of a run while the task is queued or runs, which its coding
-agent is handed at its next turn, and a Python task as it next reads them. A person who watches
-the run, or a program, sends one with `contraagent notice send RUN_DIR KEY TEXT` on the host
-the run runs on, where `KEY` is the task's key as the run's plan names it and a `TEXT` of
-`-` is read from stdin. The command prints the notice's number. It refuses a task the plan
-does not name, and one that has ended. Flow code sends one with `pending.notify(text)`, as
-[Notices from flow code](#notices-from-flow-code) says.
-
-Each session of the task's coding agent is handed every notice once, in the order they were
-sent. A session is the first round of a hop with the rounds that resume it; a fresh hop or a
-fresh attempt is a new session, and it is handed the notices sent so far after its prompt. A
-notice sent while the agent works reaches its model at the model's next call: after the tool
-calls of the turn it arrived in, or, when the agent was about to stop, before it stops, and
-the agent goes on working. A tool call that runs for a long time holds a notice back until
-it ends. A later round of a session (a correction or a continuation) is handed the notices
-it was not handed yet before its prompt. A light launch (`tools=()`) loads no hook, so it is
-handed only the notices sent before it starts.
-
-Each coding agent is handed a notice in [a way of its own](agents.md#what-each-one-does),
-never in a tool's output, where a model can take it for the content of a file. A notice that
-keeps an agent working is no correction: it does not count against `max_corrections`. A model
-does not follow an instruction it finds in a tool's output, so the prompt of each session
-says that notices may come and what line begins them: a line with a mark of the session's
-own, which no file or tool output can know. Write a notice as a plain statement of what
-changed or what is wanted.
-
-The run directory holds each task's notices in `notices/<key>.jsonl`, whose lines
-`notices.schema.json` describes: each notice, each refused notice of flow code, and each
-time a session was handed some, with the session and the point (`start`, `resume`, `turn`,
-`final` or `read`). The monitor lists them on the task's page, each with who sent it and
-where it was handed or why it was not sent, and a relay ships them to a hub with the
-run's other logs. A notice counts as handed once a hook of the coding agent took it; whether the model
-followed it, the records do not say. The notices of a task are kept by life: a life begins as
-the task is queued and ends as it ends, as it is deferred, or as it is cancelled while it
-runs, and a resume begins with every life of the run ended. Once a life ended, no notice is
-sent or handed in it.
-
-### Notices from flow code
-
-Flow code sends a task a notice with `pending.notify(text)`, as it reads the task's rows or
-any time after the task call. The task's sessions are handed it as a person's notice, and a
-Python task's function as it next reads its notices. `notify` returns at once a `SentNotice`;
-a text that is empty raises `TypeError`. Here each finding of the survey is verified in a flow
-call of its own, and the survey, which still runs, is told of each one that is not real:
-
-::code{file="examples/emitted/flow.py" from="async def check("}
-
-`await sent.outcome()` gives what became of the notice. It is `handed` once a session of the
-task took it, and `untaken` once the task's life ended before any session took it. A notice
-that was refused as it was sent gives the reason: `ended` when the task's life had ended,
-`full` when the life holds `max_notices` notices already, of flow code and of a person
-together, `long` when the text is longer than `max_notice_length` characters, and `reused`
-when its id took effect in the life with another text. The outcome is decided once and does
-not change after. It is decided as the task ends at the latest, before the task's result is
-given, so a flow call that awaits it waits for the task, as an await of the task does. A
-`SentNotice` is also a source of an `Arrivals` (`contraagent.arrivals(sent, pending)`): its one
-item is the outcome, which comes as the run learns it, and the item is the `SentNotice`
-itself, whose `outcome()` then answers at once. A hook of the task hands a notice in another
-process, so the run learns of a handing as it reads the task's notices log, at each pass of
-its queue.
-
-A notice that flow code sends before the task starts in the run's invocation is held by the
-run. The run writes the held notices as the task starts, in the order sent, so that its first
-session is handed them with its prompt. A task that ends before it starts, as one a resume
-skips, one cancelled while queued or one deferred, refuses them (`ended`). The kind's task
-table (`[tasks.<kind>]`, for an agent task over its declaration's `table=`) and, for every
-kind without its own, `[defaults]` give the two caps, `max_notices` and `max_notice_length`.
-They are 100 and 4000 when none gives them. A refused notice raises nothing, and the task's
-notices log records why, and the text: of a text longer than `max_notice_length`, its first
-`max_notice_length` characters and its whole length, since every hook of the task reads the
-log. A person's notice is never capped. A notice that cannot be written, as on a full disk,
-raises `OSError` from `notify`: nothing was sent, and flow code may send it again.
-
-An id makes a notice take effect once in a life of the task: `pending.notify(text,
-id="...")`. A second notice of the same id and the same text adds nothing to the log and
-gives the outcome of the first. A notice of the same id with another text is refused
-(`reused`) and recorded. A notice with no id is a new notice each time. The notices log
-records each notice's id.
-
-A finished task's result is final. A resume skips the task whatever notices it was sent, by
-flow code or by a person: the notices are part of its record, in its notices log, and the
-fingerprint the resume compares holds what the task was given as it started, not what it was
-sent while it ran. Flow code that runs again on the resume reads the task's recorded rows and
-result, and sends its notices again. To a task the resume skips, a notice whose id the
-recorded life holds, with the same text, adds nothing and gives the outcome that life gave it;
-any other notice reaches a life that ended, so it is refused (`ended`, or `reused` for another
-text of the id), recorded, and given no number. So flow code that decides by the outcome of a
-notice gives the notice an id, and takes on a resume the path it took. The journal row of each
-attempt names the life of the task's notices it belongs to (`notices_life`), in which these
-ids take effect, and says whether flow code sent that life a notice (`notified`), which the
-monitor shows. An `Arrivals` that follows its record on a resume gives an outcome from the
-record while the notice has the number in the notices log, or the refusal, that the record
-names. A task
-that a resume runs again for another reason begins a new life, which is handed every notice a
-person sent the task before, in the order sent, and no notice of flow code from an earlier
-life: the flow code that runs again sends its own, and each is a new notice of the new life.
-
-### A Python task that reads its notices
-
-A Python task reads the notices sent to it with `contraagent.notices()`, which gives each
-notice's text once, in the order sent: those sent before it asks first, then each one as it
-comes. The iteration ends once the task's life of notices ends: when the task is cancelled
-while it runs, or when the run is stopped, by one Ctrl-C too. Outside a Python task of a run
-it raises `NoCurrentRun`.
-
-A Python task that turns each notice into a row (`contraagent.emit`) is how input from
-outside the run reaches a flow, while the run goes on. A person sends
-`contraagent notice send RUN_DIR python:<kind> TEXT` (the key of a Python task with no unit),
-and the flow reads the rows with `async with task.options(cancel_unawaited=True)().emitted() as
-rows:`, leaving the block once it has what it needs. That cancels the task: its iteration of
-notices ends, its function returns, and the task keeps its result. Here a person approves or
-rejects the release note of each unit:
-
-::code{file="examples/inbox/flow.py" from="@python_task(emits=Decision)" to="async def release("}
-
-::code{file="examples/inbox/flow.py" from="async def release("}
-
-The run waits for such a task while it reads its notices, so a flow that does not cancel it
-keeps the run going until the run is stopped. In a [stub run](testing.md) the task is played,
-so it reads no notices and ends at once, unless `--execute` names its kind. On a resume that
-runs the task again, it reads the person's notices again from the first, and emits the same
-rows in the same order; one that skips it gives the flow the rows it emitted.
-
-## Questions a task asks flow code
-
-An agent task may need flow code to do something before it can go on: a review that may not
-run commands needs the tests run, or an agent needs an analysis that only another kind may
-make. The task then asks flow code a question. Flow code reads the question as it comes, does
-the work, in a Python task or in another agent task, and sends the answer. A task whose agent
-ends its turn before the answer came stops and waits for it, queued, without its slot, and then
-goes on with the same attempt in the same session, as [What the coding agent
-does](#what-the-coding-agent-does) and [Waiting for an answer](#waiting-for-an-answer) say. The
-stub agent asks questions with `contraagent.testing.asks`, as
-[Testing](testing.md#test-the-stub-agent) shows. Work that can go on without the answer needs no question: the task emits a
-row and goes on, and flow code sends it a notice once it knows more, as [Notices from flow
-code](#notices-from-flow-code) shows. A resume skips a task that finished, whatever answers
-it got, as [Questions on a resume](#questions-on-a-resume) says.
-
-A kind asks questions when its declaration gives two pydantic models:
-`agent_task(asks=Question, answers=Answer)`. A question is an instance of the first, and an
-answer that has a value an instance of the second; each model has fields, since each is one
-JSON object. Define them at the top level of an importable module, as an output model:
-`contraagent check` reports a model that it cannot import. `agent_task` raises `TypeError` for
-one model without the other, and for a light launch (`tools=()`), which has no MCP server to
-ask through. A role that names its tools (`tools:`) names `mcp__contraagent__ask` among them,
-or `agent_task` raises `PluginError`, as for [rows a task emits](#rows-a-task-emits-while-it-runs).
-The schemas of the two models are part of the kind's digest, and the call file
-holds them (`asks`). In the example, a review that runs no command asks flow code to run the
-tests it names:
-
-::code{file="examples/ask/flow.py" from="class RunTests(BaseModel):" to="class Review(BaseModel):"}
-
-::code{file="examples/ask/flow.py" from="review = agent_task(" to="#: The command that runs tests"}
-
-### Reading and answering questions
-
-In an async flow, `pending.asks()` returns an `Asks`, and `async for ask in pending.asks()`
-gives each question once, as an `Ask`, in the order the task asked them, from the first.
-`ask.question` is the question, an instance of the kind's `asks` model, `ask.number` its
-number, from 0, and `ask.key` the task's key. The iteration ends once the task's result is
-given, whatever the task ended with, and `await pending` then gives the output or raises
-`TaskFailed`. Each call of `asks()` returns a new `Asks`, which reads every question from the
-first. It is read in the flow call that made it: one given to another flow call raises
-`RuntimeError` there. Reading the questions waits for no task and queues nothing. A question
-reaches the flow call that reads it as a result does: what the flow call creates after it is
-created from the task's key. `asks()` raises `TypeError` for a task whose kind asks no
-questions.
-
-`async with pending.asks() as asks:` stops reading where the block ends, and `await
-asks.aclose()` stops it at once. An `Asks` that a `break` leaves open closes as its flow call
-ends. Closing it cancels nothing: the task runs on.
-
-`ask.answer(value)` sends the answer, an instance of the kind's `answers` model, and returns
-nothing. It does not wait: it appends the answer to the task's notices log, which lets the
-task run again when it waits for that answer, and returns. A session of the life that asked is
-handed the answer as it asks for it. Flow
-code answers each question once. A second answer raises `RuntimeError`, as does an answer to a
-question that the run answered already with no value, as the next two sections say. A value
-that is not an instance of the `answers` model raises `TypeError`. When the notices log cannot
-be written, as on a full disk, `ask.answer` raises `OSError` and changes nothing: the question
-has no answer, and flow code may answer it again. When flow code does not, the run answers it
-with no value once nothing else would answer it, as [Questions nothing else
-answers](#questions-nothing-else-answers) says. Here flow code runs the tests that each
-question of the review names in a Python task, whose output is the answer:
-
-::code{file="examples/ask/flow.py" from="#: The command that runs tests" to="async def review_all("}
-
-The review waits, holding no slot, while `run_tests` runs. `review_all` reviews several
-changes at once, each in a flow call of its own, which calls its review and reads the review's
-questions. [Testing](testing.md#test-the-stub-agent) shows how a test makes the stub agent ask.
-
-### What the coding agent does
-
-The coding agent asks through the `ask` tool of contraagent's own MCP server, which each launch
-of the kind has, as a kind that emits rows has the `emit` tool;
-[Coding agents](agents.md) says how each agent allows it. The tool's arguments are the
-question's fields, and the tool checks them against the `asks` model, as `emit` checks a row.
-The tool returns at once and never waits. When the task's notices log holds the answer to the
-question, the tool returns it: the answer's JSON, said to be flow code's answer to the question
-of that number. For an answer with no value, it says that the question has no answer and that
-the agent goes on without one. When the log holds no answer yet, the tool says that flow code
-answers it later, that the agent ends its turn now, and that it calls `ask` again with the same
-question once its session resumes. The prompt of the task says the same. A stop hook that
-checks the output lets the agent end its turn while the task's life holds a question whose
-answer no session was handed: the output is checked once a session ends its work.
-
-Once the answer comes, the run resumes the same session on the same route in an **answer
-round**. Its prompt says, in one sentence, that flow code answered the question of that number,
-and that `ask` with the same question reads it. An answer round is a round of the attempt, as a
-correction round and a continuation round are: the corrections that the attempt may still make
-(`max_corrections`), its continuation rounds, its spend and its tokens go on counted with those
-before it, and the journal row of the attempt counts it in `rounds` and in `answer_rounds`.
-
-The answer round is a round of the attempt's walk of its [failover chain](routing.md), on the
-hop that its session ran on. Before it launches, it asks what every round asks. When the
-task's spend cap or the run spend cap leaves no room, the attempt ends with the stop `budget`:
-its result is that of the launch that asked, with the hops and the cost of the attempt, and its
-reason names the cap. When the credential of the hop rests now, the hop is passed over, and the
-attempt goes on in a fresh session on the next hop. When every hop rests, the task is deferred,
-as a task is that launches nothing. A 429 of the answer round and its success reach the kind's
-breaker, and an answer round that fails moves the task to the next hop, as a launch of any hop
-does; the task's retries apply after the last hop. On a hop whose credential is a pool, the
-answer round is a round of the member its session ran on: a 429 cools that member down, and a
-refused credential rests it, as in any round of the hop, and the attempt goes on in a fresh
-session on the pool's next member before the hop counts as rate limited.
-
-A resumed session reads its whole conversation again. Each answer round therefore costs the
-input tokens of the conversation so far, a large part of them at the price of cached input on
-an agent that caches it. A task that asks several questions one at a time pays this once for
-each answer round; a task that asks every question it has before it ends its turn pays it once,
-since the tool records each question and the agent may ask the next one before it ends its turn.
-
-When the session cannot go on, as when its agent cannot resume it or its credential rests
-now, the attempt goes on in a fresh session, as a fresh hop does. Its prompt tells it the rows that the task emitted in its current life, the questions it
-asked and the answers handed to them, so that it does none of that again, and it asks again,
-with the same JSON, the question that the task waited for, and reads the answer. Every coding
-agent that contraagent runs resumes a session, as [Coding agents](agents.md) says, so this
-happens only when the agent reported no session or the session cannot be found again. A fresh
-hop or a fresh attempt is told the same.
-
-### Waiting for an answer
-
-A task does not keep its place among the running tasks while it waits for an answer. When its
-agent ends its turn while the task's current life holds a question whose answer no session was
-handed, the run of the task ends with the stop `asked`. It does not matter which session asked
-the question: a fresh session may ask again the question of an earlier one. The answer may be
-in the task's notices log already, sent after the `ask` tool told the agent to end its turn, and
-the queue then starts the task again at once. The attempt does not wait again for a question
-whose answer round it gave: when the agent of that round does not read the answer, its output is
-checked as the round ends. This ends neither the task nor its attempt:
-the run writes no journal row for it, and the queue puts the task back at the head of the queue,
-marked as waiting for the answer to that question (`TaskResult.question` holds its number).
-While the mark holds, the queue does not start the task, and nothing of it runs. The task holds
-no slot, no place under its kind's cap and no part of the run spend cap, so other tasks start in
-its place, such as the task that does the work of the answer.
-
-The task still keeps what only its attempt may hold, for its attempt goes on. Each name it
-claims stays held, so a task that claims the same name waits for room as it would wait while the
-task runs. The files of its `changes` stay its own: a task whose `changes` may cover the same
-files does not start until the attempt ends, so each file is attributed to the attempt that
-changed it, as [Files a task changes](#files-a-task-changes) says. The work of the answer should
-therefore claim no name and change no file of the task that asks. When it does, it can start
-only after the attempt ends, so the run answers the question with no value, as [Questions
-nothing else answers](#questions-nothing-else-answers) says, and the work starts once the task
-that asked ended.
-
-The answer removes the mark. As the run appends an answer to that question to the task's
-notices log, flow code's or one with no value, the queue starts the task again once a slot is
-free and its kind's cap has room, and its attempt goes on in an answer round: the queue counts
-no new attempt, the progress log says `[continued]`, and the task's spend, its life of emitted
-rows and questions, and its notices go on as they were. A time box, a rest of a route and the
-run spend cap decide whether an attempt may begin, so none of them stops a task that waits: its
-time box may close and the run may spend its run spend cap while it waits, and the queue still
-starts it again once the answer came. Its answer round launches only while the task's spend cap
-and the run spend cap leave room, and only on a credential that does not rest, as any round of
-its walk does. The session that waited is kept on its coding agent while the task waits, and
-discarded once the task ends, or once the run ends while the task still waits. A
-question equal to one that its life asked before is that question, so the task that asks it
-again finds the answer. A task that waits for an answer and then waits again for the next
-question gives up its place each time.
-
-A cancel of a task that waits for an answer, `cancel_unawaited=True` and no flow call waiting for it
-any longer, ends its attempt at once. No round of it launches, and its session is discarded. Its
-result has the stop `cancelled`, and its journal row holds the launches that ran before the
-question. The files it created under its `changes` patterns are removed, as those of any failed
-attempt are. A cancel that comes as a running task ends its turn on a question ends the attempt in
-the same way.
-
-An invocation of the run that ends while a task waits, as on Ctrl-C, leaves no result of the
-task: its in-flight marker stays and the journal holds no row of it, so a resume runs the task
-again, as it runs every task that has no row of a finished attempt.
-
-### Questions that no flow call reads
-
-A question that comes while no flow call has an open `Asks` of its task, nor an open `Arrivals`
-that reads one, is answered at once, with no value, so that a flow that does not read the questions of a task never keeps the task
-waiting. The task's notices log records the answer as `no_reader`. A question that comes once
-every `Asks` of the task was closed is answered so too. Open `asks()` in the flow call that
-calls the task, before that flow call awaits anything, as `review_change` does. The run lets
-flow code go on until every flow call waits before its queue starts the tasks that the code
-created, so the `Asks` is then open before the task can ask its first question. An `Asks`
-opened later still gives the questions that came before it, but those have their answer with
-no value already, and an answer to one of them raises `RuntimeError`.
-
-### Questions nothing else answers
-
-A flow call can wait for a task while that task waits for the answer that the same flow call
-would send: it awaits the task before it reads the task's questions, or the work of the answer
-needs a task that waits too, or a name or a file that the waiting task holds. Neither wait would
-end. The run therefore answers such questions
-itself. When no flow code is ready to run, no row, question or result is still to reach flow
-code, no task runs, no task waits for its retry, and each queued task waits for an answer, waits
-for a task that it comes after, or is kept from starting only by the claims and the files that
-the waiting tasks hold, or by the starvation guard (`overdue_s`) for such a task, one of them for
-an answer, the run answers the question that each waiting task waits for, with no value, in the order of
-the queue; the task's notices log records it as `no_answer`. The tasks then go on to their
-results, the tasks they kept from starting start once they ended, and the flow calls that wait
-for them get them. An answer with no value that cannot be written, as on a full disk,
-`no_reader` or `no_answer`, changes nothing: its task still waits, and the run answers it again
-later. A flow call that still waits after that, for what can never come, is closed as [Flows
-that depend on results](#flows-that-depend-on-results) says.
-
-While another task runs, waits for its retry or can start, the run answers nothing so, for that
-task's result may let flow code go on. A flow call that waits for the task it must answer then
-waits as long as the other tasks run. The answer with no value is given to the task as any answer is, and the
-task goes on without what it asked for. Flow code that wants the work done reads the questions
-in the flow call that calls the task, and awaits the task once the questions end, as
-`review_change` does.
-
-### Questions on a resume
-
-An answer is a notice of flow code, also an answer with no value, and a resume skips a task
-that finished whatever answers it got, as it skips one that was sent notices: the answers are
-part of the task's record, and its result is final. The resume gives flow code the questions
-its recorded life asked, in their order, as the skipped result comes, before flow code is given
-the result: at once, not one by one just before the result, as the task's rows are given. Flow
-code may answer them again, but the task is over: each answer is refused, and the task's
-notices log records it as refused (`ended`), with the number of its question. A task that flow
-code creates for a question and that gets the same params, as `run_tests` does, is skipped by
-its fingerprint. An answer to a task that ended in this invocation of the run is refused and
-recorded the same way. `ask.answer` raises nothing for a refused answer.
-
-A task that a resume runs again for another reason asks its questions anew, and flow code
-answers them anew.
-
-### The cap and the records
-
-`max_asks` caps the questions of a task in one life: those of its hops and attempts in one
-invocation of the run together. `[tasks.<kind>] max_asks`, the declaration's
-`table={"max_asks": ...}`, or `[defaults] max_asks` gives it, a whole number of 1 or more. `agent_task` raises `TypeError` for a
-`max_asks` without the two models, and `contraagent check` warns of a `max_asks` in the task
-table of a kind that asks no questions. Past the cap, a new question is refused. A
-question with the same JSON as one that the life asked before, in the same session or in an
-earlier one, is no new question: nothing is recorded again, and the agent is given the answer
-to the first, when it has one. With no cap, a task may ask questions for as long as it runs. The tasks that
-flow code creates for the questions are tasks of the run as any other, so a [run spend
-cap](routing.md#budgets) bounds their cost with the rest of the run. The caps of notices
-(`max_notices`, `max_notice_length`) do not apply to answers: the cap of questions bounds
-them.
-
-The run directory holds the questions of a task in its emitted rows log,
-`emitted/<key>.jsonl`. Each one is an `asked` row with the life it was asked in, its number,
-the attempt and the session that asked it, and its JSON. They are numbered from 0 in each
-life, apart from the task's rows. A task of a kind that asks questions therefore has the lives
-of an emitted rows log, as a task of [a kind that emits
-rows](#rows-a-task-emits-while-it-runs) does: a life begins as the task first starts in an
-invocation of the run, and the task's journal row names it (`emitted_life`). Each answer is a
-notice of flow code in the task's notices log, `notices/<key>.jsonl`, whose `answers` names
-its question by the life of the emitted rows it was asked in and its number there, and whose
-text is the answer's JSON, or `no_reader` or `no_answer` for an answer with no value. No hook
-hands an answer: it is handed only to a session of the life that asked, as that session asks
-for the answer to the question of that life and number, so an answer of an earlier invocation
-that the notices log still holds never reaches a later question of the same number. The log
-records each handing as an `answered` row, with
-the number of the notice and the session. `emitted.schema.json` and `notices.schema.json`
-describe the lines, and [Compatibility](compatibility.md#run-formats-and-schemas) lists the
-schemas.
 
 ## How a task ends
 
