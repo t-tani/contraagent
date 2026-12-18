@@ -605,9 +605,9 @@ A run id that already holds a run is refused (`RunExists`) unless it is resumed
 (`resume=True`, `--resume`). Another run id starts a new run. A resume runs the flow again
 from its start, by one rule:
 
-- What the flow read in the earlier invocations, the resume gives it again from the run's
-  records, in the order the flow read it.
-- What an invocation left unfinished, the resume does again.
+- The resume gives the flow again, from the run's records, what the flow read in the earlier
+  invocations, in the order the flow read it.
+- The resume does again what an invocation left unfinished.
 - The flow's own instructions are matched with the records by their ids, and an instruction
   that the records hold is not given again: a task call by its key, a notice by its id, a
   time box and an `Arrivals` by their flow call and number.
