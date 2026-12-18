@@ -114,7 +114,7 @@ the count the resume gives, when the queue skipped the key's task; and none othe
 theorem Reachable.rows_bounded {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) (key : Key) :
     ((s.polled.lookup key).isSome = true ∧ ∃ life, Emitted.currentLife (s.emittedOf cfg key) = some life
-        ∧ Emitted.lives (began.emittedOf cfg key) ≤ life ∧ s.driver.rowsGiven key ≤ (Emitted.rowsOf life (s.emittedOf cfg key)).length)
+        ∧ s.driver.rowsGiven key ≤ (Emitted.rowsOf life (s.emittedOf cfg key)).length)
       ∨ ((∃ result, QueueEvent.finished result ∈ s.queue.log ∧ result.stop = Stop.skipped ∧ result.task.key = key)
         ∧ s.driver.rowsGiven key ≤ s.skipCount cfg key)
       ∨ s.driver.rowsGiven key = 0 := by
@@ -122,10 +122,10 @@ theorem Reachable.rows_bounded {cfg : PipelineConfig} {began : PipelineState} {i
   -- The rows of the current life, with a `polled` entry.
   have current : (s.polled.lookup key).isSome = true → s.driver.rowsGiven key ≤ lifeRows (s.emittedOf cfg key) →
       (s.polled.lookup key).isSome = true ∧ ∃ life, Emitted.currentLife (s.emittedOf cfg key) = some life
-        ∧ Emitted.lives (began.emittedOf cfg key) ≤ life ∧ s.driver.rowsGiven key ≤ (Emitted.rowsOf life (s.emittedOf cfg key)).length := by
+        ∧ s.driver.rowsGiven key ≤ (Emitted.rowsOf life (s.emittedOf cfg key)).length := by
     intro noted within
-    obtain ⟨life, now, after⟩ := h.since.polled key noted
-    refine ⟨noted, life, now, after, ?_⟩
+    obtain ⟨life, now⟩ := h.since.polled key noted
+    refine ⟨noted, life, now, ?_⟩
     unfold lifeRows at within
     rw [now] at within
     exact within
@@ -160,19 +160,25 @@ theorem Reachable.rows_capped {cfg : PipelineConfig} {began : PipelineState} {id
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) (cap : Key → Nat)
     (capped : ∀ key, cfg.maxEmitted key = some (cap key)) (key : Key) : s.driver.rowsGiven key ≤ cap key := by
   have reach := h.components.emitted key
-  rcases h.rows_bounded apart key with ⟨_, life, _, _, within⟩ | ⟨⟨result, finished, skipped, its⟩, within⟩ | zero
-  · exact Nat.le_trans within (reach.capped life (cap key) (capped key))
+  have held : ∀ life, (Emitted.rowsOf life (s.emittedOf cfg key)).length ≤ cap key := fun life => by
+    have := reach.capped life (cap key) (capped key)
+    unfold Emitted.heldOf at this
+    omega
+  rcases h.rows_bounded apart key with ⟨_, life, _, within⟩ | ⟨⟨result, finished, skipped, its⟩, within⟩ | zero
+  · exact Nat.le_trans within (held life)
   · obtain ⟨env₀, accepted⟩ := (h.starts.finished result finished skipped).2
-    obtain ⟨row, found, named⟩ := queueEnv_skip s env₀ _ accepted
-    rw [its] at found named
+    obtain ⟨row, found, -⟩ := queueEnv_skip s env₀ _ accepted
+    rw [its] at found
     have counted : s.skipCount cfg key ≤ cap key := by
-      cases life : row.emittedLife with
+      cases life : row.life with
       | none => simp [skipCount, found, life]
       | some life' =>
-        obtain ⟨n, count⟩ := Option.isSome_iff_exists.mp (named life' life)
-        have same : s.skipCount cfg key = n := by simp [skipCount, found, life, count]
-        rw [same, (reach.countOf_rows life' n count).2]
-        exact reach.capped life' (cap key) (capped key)
+        cases count : Emitted.countOf life' (s.emittedOf cfg key) with
+        | none => simp [skipCount, found, life, count]
+        | some n =>
+          have same : s.skipCount cfg key = n := by simp [skipCount, found, life, count]
+          rw [same, (reach.countOf_rows life' n count).2]
+          exact held life'
     omega
   · omega
 
@@ -197,7 +203,7 @@ theorem Reachable.rows_keyed {cfg : PipelineConfig} {began : PipelineState} {ids
 /-- What bounds an invocation's steps but flow code's own, in every state a run reaches when the
 ids `uuid4` made in the current invocation do not collide and each key's rows have a cap: the
 driver gave flow code at most one result of each task the graph made, and of each the rows of
-its cap (`FlowDriverState.gives` counts each `give` that gave something); the queue's poll gave
+its cap (of what `FlowDriverState.gives` counts, all but the questions); the queue's poll gave
 the driver at most the rows of each cap; and the queue was given at most the tasks the graph
 made, so its loop made at most seven rounds for each of them and three for each run of a task
 that ended with the stop `asked`, which its log tells of (`askedCount`). Flow code bounds the
@@ -205,7 +211,7 @@ tasks the graph made, by its task calls, and the flow calls it creates. -/
 theorem Reachable.work_bounded {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) (cap : Key → Nat)
     (capped : ∀ key, cfg.maxEmitted key = some (cap key)) :
-    s.driver.gives ≤ s.graph.nodes.length + ((s.graph.nodes.map (·.key)).map cap).sum
+    s.driver.given.length + s.driver.rowsGivenAll ≤ s.graph.nodes.length + ((s.graph.nodes.map (·.key)).map cap).sum
       ∧ (s.polled.map (·.2)).sum ≤ ((s.graph.nodes.map (·.key)).map cap).sum
       ∧ s.queue.known.length ≤ s.graph.nodes.length
       ∧ ∀ n now later, Rounds cfg.queue n (now, {}) (later, s.queue)
@@ -249,7 +255,10 @@ theorem Reachable.work_bounded {cfg : PipelineConfig} {began : PipelineState} {i
     unfold lifeRows
     split
     · exact Nat.zero_le _
-    · exact (parts.emitted entry.1).capped _ (cap entry.1) (capped entry.1)
+    · rename_i life _
+      have := (parts.emitted entry.1).capped life (cap entry.1) (capped entry.1)
+      unfold Emitted.heldOf at this
+      omega
   -- The ids the queue knows are of tasks the graph made.
   have known : s.queue.known.length ≤ s.graph.nodes.length := by
     have sub : ∀ id ∈ s.queue.known, id ∈ ids.map (·.id) := by
@@ -263,8 +272,7 @@ theorem Reachable.work_bounded {cfg : PipelineConfig} {began : PipelineState} {i
     simp only [List.length_map] at this
     omega
   refine ⟨?_, polled, known, fun n now later run => ?_⟩
-  · unfold FlowDriverState.gives
-    omega
+  · omega
   · have := run.from_empty
     omega
 

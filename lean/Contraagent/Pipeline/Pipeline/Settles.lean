@@ -89,7 +89,7 @@ theorem Reachable.settles {cfg : PipelineConfig} {began : PipelineState} {ids : 
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
     (attached : s.driver.attached = true)
     (queued : s.queue.queued = []) (running : s.queue.running = []) (settling : s.queue.settling = [])
-    (results : s.driver.results = []) (replayed : s.driver.replayed = []) (kept : s.driver.emittedKept = [])
+    (results : s.driver.results = []) (replayed : s.driver.replayed = []) (kept : s.driver.kept = [])
     (alive : s.driver.alive = true) (deadlines : s.driver.deadlinePending = false) :
     (s.driver.closeStuck false).2 = true
       ∧ ∀ t, FlowDriverState.Unwinds (s.driver.closeStuck false).1 t → (t.endStuck false).alive = false := by

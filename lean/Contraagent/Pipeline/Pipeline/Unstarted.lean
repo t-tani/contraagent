@@ -689,7 +689,7 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
     · rfl
     · split
       · show (s.driver.emitted key).sent = s.driver.sent
-        unfold FlowDriverState.emitted
+        unfold FlowDriverState.emitted FlowDriverState.keep
         split <;> rfl
       · rfl
   | reserve _ _ _ _ ih => intro apart; exact (ih apart).quiet (StartsNone.same rfl) (same rfl)
@@ -751,16 +751,14 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
   | cancelRest env _ ih => intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven rfl)
   | closeRest env _ ih =>
     intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.closeEach_sent _ _))
-  | @iterate _ _ s env call key reached holds ih =>
+  | @read _ _ s env call key reached holds ih =>
     intro apart
     have queued : key ∈ s.driver.queuedKeys := by
       obtain ⟨node, mem, its⟩ := List.mem_map.mp holds
       rw [← its]; exact (reached.wired apart).held node mem
-    exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.iterate_sent _ _ queued))
-  | nextRow env call id _ ih =>
-    intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.nextRow_sent _ _ _))
-  | closeRows env id _ ih =>
-    intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.closeRows_sent _ _))
+    exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.read_sent _ _ queued))
+  | nextItem env call id _ ih =>
+    intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.nextItem_sent _ _ _))
   | @arrivals _ _ s env call sources reached holds ih =>
     intro apart
     have wired := reached.wired apart
@@ -768,19 +766,13 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
         key ∈ s.driver.queuedKeys ∨ s.driver.isDone key = true := by
       intro source mem task key keyed
       cases source with
-      | rows i => exact reached.components.driver.rows_known i key keyed
-      | result k =>
+      | task k =>
         simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
         subst keyed
-        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.result k) mem)
+        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.task k) mem)
         exact Or.inl (by rw [← its]; exact wired.held node nodeMem)
       | outcome k place => cases task
       | deadline c n => cases task
-      | asks k =>
-        simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
-        subst keyed
-        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.asks k) mem)
-        exact Or.inl (by rw [← its]; exact wired.held node nodeMem)
     exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.arrivals_sent _ _ _ _ _ known))
   | @addSource _ _ s env id source reached holds ih =>
     intro apart
@@ -789,19 +781,13 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
         key ∈ s.driver.queuedKeys ∨ s.driver.isDone key = true := by
       intro task key keyed
       cases source with
-      | rows i => exact reached.components.driver.rows_known i key keyed
-      | result k =>
+      | task k =>
         simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
         subst keyed
         obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (show k ∈ s.graph.nodes.map (·.key) from holds)
         exact Or.inl (by rw [← its]; exact wired.held node nodeMem)
       | outcome k place => cases task
       | deadline c n => cases task
-      | asks k =>
-        simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
-        subst keyed
-        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (show k ∈ s.graph.nodes.map (·.key) from holds)
-        exact Or.inl (by rw [← its]; exact wired.held node nodeMem)
     exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.addSource_sent _ _ _ known).1)
   | nextArrival env call id _ ih =>
     intro apart
@@ -810,9 +796,6 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
     intro apart
     exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven (FlowDriverState.closeArrivals_grows _ _).2)
   | started env key _ _ ih => intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven rfl)
-  | iterateAsks env call key _ _ ih => intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven rfl)
-  | nextAsk env call id _ ih => intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven rfl)
-  | closeAsks env id _ ih => intro apart; exact (ih apart).quiet (startsNone_drive cfg _ _ _ _) (driven rfl)
   | @awaitOutcome _ _ s env call i note _ _ _ ih =>
     intro apart
     have only := FlowDriverState.awaitOutcome_only s.driver call i note.key (s.knownOutcome cfg i).isSome

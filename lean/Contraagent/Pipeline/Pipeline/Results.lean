@@ -291,9 +291,8 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | endStuck _ _ _ ih => rw [drive_graph]; exact ih
   | cancelRest _ _ ih => rw [drive_graph]; exact ih
   | closeRest _ _ ih => rw [drive_graph]; exact ih
-  | iterate _ _ _ _ _ ih => rw [drive_graph]; exact ih
-  | nextRow _ _ _ _ ih => rw [drive_graph]; exact ih
-  | closeRows _ _ _ ih => rw [drive_graph]; exact ih
+  | read _ _ _ _ _ ih => rw [drive_graph]; exact ih
+  | nextItem _ _ _ _ ih => rw [drive_graph]; exact ih
   | arrivals _ _ _ _ _ ih => rw [drive_graph]; exact ih
   | addSource _ _ _ _ _ ih => rw [drive_graph]; exact ih
   | nextArrival _ _ _ _ ih => rw [drive_graph]; exact ih
@@ -316,9 +315,6 @@ theorem Reachable.drawn {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | handAnswer _ _ _ _ _ _ _ ih => exact ih
   | answer key number text _ ih => rw [(answer_step cfg _ key number text).shape]; exact ih
   | closeAsked env ready now lost _ ih => rw [(closeAsked_step cfg _ env ready now lost).shape]; exact ih
-  | iterateAsks _ _ _ _ _ ih => rw [drive_graph]; exact ih
-  | nextAsk _ _ _ _ ih => rw [drive_graph]; exact ih
-  | closeAsks _ _ _ ih => rw [drive_graph]; exact ih
   | awaitOutcome _ _ _ _ _ _ _ ih => rw [drive_graph]; exact ih
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => rw [cancelTask_graph]; exact ih
@@ -544,8 +540,8 @@ theorem withCancel_emitted {cfg : PipelineConfig} (s : PipelineState) (result : 
   unfold withCancel
   split <;> rfl
 
-theorem withCancel_asked {cfg : PipelineConfig} (s : PipelineState) (result : FlowResult) :
-    (s.withCancel cfg result).asked = result.asked := by
+theorem withCancel_asks {cfg : PipelineConfig} (s : PipelineState) (result : FlowResult) :
+    (s.withCancel cfg result).asks = result.asks := by
   unfold withCancel
   split <;> rfl
 
@@ -1166,7 +1162,7 @@ theorem Wired.poll {cfg : PipelineConfig} {ids : List Task} {s : PipelineState} 
     split
     · have kept : (s.driver.emitted key).sent = s.driver.sent ∧ (s.driver.emitted key).attached = s.driver.attached
           ∧ (s.driver.emitted key).queuedKeys = s.driver.queuedKeys := by
-        unfold FlowDriverState.emitted
+        unfold FlowDriverState.emitted FlowDriverState.keep
         split <;> exact ⟨rfl, rfl, rfl⟩
       refine ⟨by rw [kept.2.1, kept.1]; exact h.unattached, by rw [kept.1]; exact h.given, by rw [kept.1]; exact h.queued,
         ?_, FlowDriverState.ownResults_emitted h.own key, by rw [kept.2.2]; exact h.held, by rw [kept.2.2]; exact h.known,
@@ -1279,26 +1275,21 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     exact (ih apart).driveSame env (FlowDriverState.closeEach_sent _ _) (FlowDriverState.closeEach_queuedKeys _ _)
       (FlowDriverState.closeEach_grows _ _)
       (FlowDriverState.closeEach_frame _ _).toSameRows
-  | @iterate _ _ s env call key reached holds ih =>
+  | @read _ _ s env call key reached holds ih =>
     intro apart
     have wired := ih apart
     have queued : key ∈ s.driver.queuedKeys := by
       obtain ⟨node, mem, its⟩ := List.mem_map.mp holds
       rw [← its]
       exact wired.held node mem
-    exact wired.driveSame env (FlowDriverState.iterate_sent _ _ queued) (FlowDriverState.iterate_queuedKeys _ _ queued)
-      (FlowDriverState.iterate_grows _ _ _)
-      (FlowDriverState.iterate_frame _ _ _).1
-  | @nextRow _ _ s env call id _ ih =>
+    exact wired.driveSame env (FlowDriverState.read_sent _ _ queued) (FlowDriverState.read_queuedKeys _ _ queued)
+      (FlowDriverState.read_grows _ _ _)
+      (FlowDriverState.read_frame _ _ _).1
+  | @nextItem _ _ s env call id _ ih =>
     intro apart
-    exact (ih apart).driveSame env (FlowDriverState.nextRow_sent _ _ _) (FlowDriverState.nextRow_queuedKeys _ _ _)
-      (FlowDriverState.nextRow_grows _ _ _)
-      (FlowDriverState.nextRow_frame _ _ _).toSameRows
-  | @closeRows _ _ s env id _ ih =>
-    intro apart
-    exact (ih apart).driveSame env (FlowDriverState.closeRows_sent _ _) (FlowDriverState.closeRows_queuedKeys _ _)
-      (FlowDriverState.closeRows_grows _ _)
-      (FlowDriverState.closeRows_frame _ _).toSameRows
+    exact (ih apart).driveSame env (FlowDriverState.nextItem_sent _ _ _) (FlowDriverState.nextItem_queuedKeys _ _ _)
+      (FlowDriverState.nextItem_grows _ _ _)
+      (FlowDriverState.nextItem_frame _ _ _).toSameRows
   | @arrivals _ _ s env call sources reached holds ih =>
     intro apart
     have wired := ih apart
@@ -1306,23 +1297,15 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         key ∈ s.driver.queuedKeys ∨ s.driver.isDone key = true := by
       intro source mem task key keyed
       cases source with
-      | rows i => exact reached.components.driver.rows_known i key keyed
-      | result k =>
+      | task k =>
         simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
         subst keyed
-        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.result k) mem)
+        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.task k) mem)
         refine Or.inl ?_
         rw [← its]
         exact wired.held node nodeMem
       | outcome k place => cases task
       | deadline c n => cases task
-      | asks k =>
-        simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
-        subst keyed
-        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (holds (.asks k) mem)
-        refine Or.inl ?_
-        rw [← its]
-        exact wired.held node nodeMem
     exact wired.driveSame env (FlowDriverState.arrivals_sent _ _ _ _ _ known)
       (FlowDriverState.arrivals_queuedKeys _ _ _ _ _ known) (FlowDriverState.arrivals_grows _ _ _ _ _)
       (FlowDriverState.arrivals_frame _ _ _ _ _).toSameRows
@@ -1333,8 +1316,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         key ∈ s.driver.queuedKeys ∨ s.driver.isDone key = true := by
       intro task key keyed
       cases source with
-      | rows i => exact reached.components.driver.rows_known i key keyed
-      | result k =>
+      | task k =>
         simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
         subst keyed
         obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (show k ∈ s.graph.nodes.map (·.key) from holds)
@@ -1343,13 +1325,6 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
         exact wired.held node nodeMem
       | outcome k place => cases task
       | deadline c n => cases task
-      | asks k =>
-        simp only [FlowDriverState.sourceKey, Option.some.injEq] at keyed
-        subst keyed
-        obtain ⟨node, nodeMem, its⟩ := List.mem_map.mp (show k ∈ s.graph.nodes.map (·.key) from holds)
-        refine Or.inl ?_
-        rw [← its]
-        exact wired.held node nodeMem
     exact wired.driveSame env (FlowDriverState.addSource_sent _ _ _ known).1
       (FlowDriverState.addSource_sent _ _ _ known).2.1 (FlowDriverState.addSource_grows _ _ _)
       (FlowDriverState.addSource_frame _ _ _).toSameRows
@@ -1395,18 +1370,6 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | handAnswer key session life number _ _ _ ih => intro apart; exact (ih apart).withNotices _ _
   | answer key number text _ ih => intro apart; exact (ih apart).asksStep (answer_step cfg _ key number text)
   | closeAsked env ready now lost _ ih => intro apart; exact (ih apart).asksStep (closeAsked_step cfg _ env ready now lost)
-  | @iterateAsks _ _ s env call key _ _ ih =>
-    intro apart
-    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
-      (FlowDriverState.AsksOnly.frame (FlowDriverState.iterateAsks_only _ _ _)).toSameRows
-  | @nextAsk _ _ s env call id _ ih =>
-    intro apart
-    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
-      (FlowDriverState.AsksOnly.frame (FlowDriverState.nextAsk_only _ _ _)).toSameRows
-  | @closeAsks _ _ s env id _ ih =>
-    intro apart
-    exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)
-      (FlowDriverState.AsksOnly.frame (FlowDriverState.closeAsks_only _ _)).toSameRows
   | @awaitOutcome _ _ s env call i note _ _ _ ih =>
     intro apart
     have only := FlowDriverState.awaitOutcome_only s.driver call i note.key (s.knownOutcome cfg i).isSome
@@ -1420,7 +1383,7 @@ theorem Reachable.wired {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     · exact ih apart
     · have only := (FlowDriverState.deadline_only s.driver call time fresh).1
       exact (ih apart).driveSame env (by rw [only]) (by rw [only]) (FlowDriverState.Grows.same (by rw [only]) (by rw [only]) (by rw [only]))
-        (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows
+        (FlowDriverState.CountsOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows
   | clock env _ ih =>
     intro apart
     exact (ih apart).driveSame env rfl rfl (FlowDriverState.Grows.same rfl rfl rfl)

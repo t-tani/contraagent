@@ -298,11 +298,11 @@ def formatOf (Row : Type) [Numbers Row] : RowFormat Row where
 instance : Numbers JournalRow :=
   Numbers.via
     (fun r => (r.key, r.ok, r.stop, r.fingerprint, r.fingerprintParts, r.outside, r.outputOfAfter, r.outputOfFile,
-      r.notified, r.emittedLife, r.attemptId, r.noticesLife))
-    (fun (key, ok, stop, fingerprint, fingerprintParts, outside, outputOfAfter, outputOfFile, notified, emittedLife,
-        attemptId, noticesLife) =>
-      { key, ok, stop, fingerprint, fingerprintParts, outside, outputOfAfter, outputOfFile, notified, emittedLife,
-        attemptId, noticesLife })
+      r.notified, r.attemptId, r.life))
+    (fun (key, ok, stop, fingerprint, fingerprintParts, outside, outputOfAfter, outputOfFile, notified,
+        attemptId, life) =>
+      { key, ok, stop, fingerprint, fingerprintParts, outside, outputOfAfter, outputOfFile, notified,
+        attemptId, life })
     (fun _ => rfl)
 
 def senderCode : NoticeSender → Nat
@@ -339,7 +339,13 @@ def refusalOfCode : Nat → NoticeRefusal
   | 2 => .long
   | _ => .reused
 
-def noticeCode : NoticeRow → Nat × String × Nat × List Nat × Option Nat × Option (Nat × Nat) × Option String
+instance : Numbers NoticeId :=
+  Numbers.via
+    (fun | .named id => (true, id, 0) | .position call number => (false, call, number))
+    (fun (named, text, number) => if named then .named text else .position text number)
+    fun id => by cases id <;> rfl
+
+def noticeCode : NoticeRow → Nat × String × Nat × List Nat × Option Nat × Option (Nat × Nat) × Option NoticeId
   | .sent sender text answers id => (0, text, senderCode sender, [], none, answers, id)
   | .handed session point numbers => (1, session, pointCode point, numbers, none, none, none)
   | .refused reason text length answers id => (2, text, refusalCode reason, [], length, answers, id)
@@ -347,7 +353,7 @@ def noticeCode : NoticeRow → Nat × String × Nat × List Nat × Option Nat ×
   | .reopened => (4, "", 0, [], none, none, none)
   | .answered session number => (5, session, number, [], none, none, none)
 
-def noticeOfCode : Nat × String × Nat × List Nat × Option Nat × Option (Nat × Nat) × Option String → NoticeRow
+def noticeOfCode : Nat × String × Nat × List Nat × Option Nat × Option (Nat × Nat) × Option NoticeId → NoticeRow
   | (0, text, sender, _, _, answers, id) => .sent (senderOfCode sender) text answers id
   | (1, session, point, numbers, _, _, _) => .handed session (pointOfCode point) numbers
   | (2, text, reason, _, length, answers, id) => .refused (refusalOfCode reason) text length answers id
@@ -467,7 +473,6 @@ structure ConfigSpec where
   maxNotices : List (String × Option Nat)
   maxLength : List (String × Option Nat)
   maxRunSpend : Option Int
-  maxAsks : Option (List (String × Option Nat)) := none
   runDeadline : Option Int := none
   deadlineFrom : Option String := none
   deriving FromJson
@@ -491,7 +496,6 @@ def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   maxRunSpend := c.maxRunSpend
   runDeadline := c.runDeadline
   deadlineFrom := (DeadlineFrom.all.find? (·.name == c.deadlineFrom.getD "invocation")).getD .invocation
-  maxAsks key := ((c.maxAsks.getD []).lookup key).join
 
 structure OriginSpec where
   createdFrom : List String
@@ -729,9 +733,10 @@ def natAt (items : Array Json) (i : Nat) : Option Nat :=
 def questionAt (items : Array Json) (i : Nat) : Option (Nat × Nat) :=
   (items[i]?).bind fun j => (FromJson.fromJson? j : Except String (Nat × Nat)).toOption
 
-/-- The id a row of a notice with an id ends with, `{"id": id}`; none when it ends with none. -/
-def idAt (items : Array Json) : Option String :=
-  items.back?.bind fun j => (j.getObjValAs? String "id").toOption
+/-- The id a row of a notice with an id ends with, `{"id": id}`, a name or a position; none when it
+ends with none. -/
+def idAt (items : Array Json) : Option NoticeId :=
+  items.back?.bind fun j => (j.getObjVal? "id").toOption.map Conformance.Notices.idOf
 
 def noticeOfJson (j : Json) : Option NoticeRow :=
   match j.getArr? with
@@ -807,9 +812,8 @@ structure JournalSpec where
   outputOfAfter : String
   outputOfFile : String
   notified : Bool
-  emittedLife : Option Nat
   attemptId : String
-  noticesLife : Option Nat := none
+  life : Option Nat := none
   deriving FromJson
 
 def cancelOfJson (j : Json) : Option CancelRow :=
@@ -823,7 +827,7 @@ def journalOfJson (j : Json) : Option JournalRow :=
   (FromJson.fromJson? j : Except String JournalSpec).toOption.map fun r =>
     { key := r.key, ok := r.ok, stop := r.stop, fingerprint := r.fingerprint, fingerprintParts := r.fingerprintParts,
       outside := r.outside, outputOfAfter := r.outputOfAfter, outputOfFile := r.outputOfFile, notified := r.notified,
-      emittedLife := r.emittedLife, attemptId := r.attemptId, noticesLife := r.noticesLife }
+      attemptId := r.attemptId, life := r.life }
 
 /-- A log of the rows a reader found, with the bytes that follow its last newline: a row whole but
 for its newline, the first byte of a row, or a byte that begins no row. -/
@@ -850,8 +854,8 @@ def withFound (cfg : PipelineConfig) (s : PipelineState) (f : FoundSpec) : Pipel
 /-- One step. `op` names it, and the fields it reads: `call` (a task call: with `decl`, `unit`,
 `asked`, `after` and `params`, what the call gives that the description leaves out, empty when it is
 missing; the task in `env.task`, none for a call that gives a task the graph holds), a call of the driver (`create`, `wait`,
-`give`, `cancelled`, `ended`, `closeStuck`, `endStuck`, `cancelRest`, `closeRest`, `iterate`,
-`nextRow`, `closeRows`, `arrivals`, `addSource`, `nextArrival`, `closeArrivals`, `started`, with
+`give`, `cancelled`, `ended`, `closeStuck`, `endStuck`, `cancelRest`, `closeRest`, `read`,
+`nextItem`, `arrivals`, `addSource`, `nextArrival`, `closeArrivals`, `started`, with
 the fields `Conformance.Flow.Op` names), a call of the queue (`pass`, `done` with `id`, `outcome` and
 `waitS`, `giveUp`), a step of a running task (`take` with `key`, `session` and `point`; `ask`;
 `emit` with `key`, `attempt` and `session`; `poll` with `key`; `reserve` with `key` and `need`;
@@ -860,8 +864,8 @@ numbers of the questions of the life that have the value of the one asked; `poll
 and `written`, whether the answer with no value it sends was written, true when it is missing;
 `handAnswer` with `key`, `session`, `life`, the life of the emitted rows the question was asked in,
 0 when it is missing, and `question`), a notice (`person` and `notify`, with `key` and `text`, and of
-`notify` `id`, the id flow code gave the notice, none when it is missing or null; a notice with an
-id answers its ticket, its number or its refusal, null while the run holds it; `notifyFailed`, a
+`notify` `noticeId`, the id the notice has, a name or a position (`Conformance.Notices.idOf`); a
+notice of flow code answers its ticket, its number or its refusal, null while the run holds it; `notifyFailed`, a
 notice whose append failed), a wait of flow code for the outcome of a notice (`awaitOutcome`, with
 `call` and `handle`, the notice's place among those flow code sent in the invocation; it answers the
 outcome when the wait ends at once, null when it waits), the run's read of a notices log at the
@@ -869,10 +873,7 @@ queue's poll (`readNotices`, with `key`), an
 answer of flow code (`answer`, with `key`, `question` and `text`; `answerFailed`, one the run could
 not send), the close of the questions the waiting tasks wait for (`closeAsked`, with `flag`: a
 callback is ready, the time `env.now`, and `lost`: the keys whose answer with no value could not be
-written, none when it is missing; it answers the questions it closed, each `[key, number]`), a call
-of the driver about the
-questions (`iterateAsks` with `call` and `key`, `nextAsk` and `closeAsks` with `asks`, the id of an
-`Asks`, and `call` for a read), a cancel of flow code (`cancel`, with `key` and `reason`, `unawaited`
+written, none when it is missing; it answers the questions it closed, each `[key, number]`), a cancel of flow code (`cancel`, with `key` and `reason`, `unawaited`
 when it is missing; it answers `recorded`, `late` or `failed`, and its row is not written when
 `env.cancelFails` names the key; `stopping` once the run stops), the stop of the run (`stop`), a
 time box flow code enters (`deadline`, with `call`, `seconds`, null for the run's box, and `within`, the
@@ -893,11 +894,12 @@ structure StepSpec where
   stop : String
   how : String
   flag : Bool
-  rows : Option Nat
+  reader : Option Nat := none
   arrivals : Option Nat
   sources : List Conformance.Flow.SourceSpec
   source : Option Conformance.Flow.SourceSpec
   id : Option String := none
+  noticeId : Option Json := none
   outcome : Option OutcomeSpec
   waitS : Int
   session : String
@@ -914,7 +916,6 @@ structure StepSpec where
   life : Option Nat := none
   written : Option Bool := none
   lost : Option (List String) := none
-  asks : Option Nat := none
   handle : Option Nat := none
   reason : Option String := none
   seconds : Option Int := none
@@ -985,14 +986,11 @@ def stopsAsked (s : PipelineState) (cfg : PipelineConfig) (key : Key) (number : 
     !Emitted.complete life (s.emittedOf cfg key)
       && decide (number < (Emitted.asksOf life (s.emittedOf cfg key)).length)
 
-/-- Whether flow code may add `source` to an `Arrivals` (`PipelineState.Sourced`): a result or the
-questions of a task the graph holds, an outcome of a notice flow code sent such a task in the
-invocation, or any `EmittedRows` and any deadline. -/
+/-- Whether flow code may add `source` to an `Arrivals` (`PipelineState.Sourced`): a task the graph
+holds, an outcome of a notice flow code sent such a task in the invocation, or any time box. -/
 def sourced (s : PipelineState) (inGraph : Key → Bool) : ArrivalSource → Bool
-  | .rows _ => true
-  | .result key => inGraph key
+  | .task key => inGraph key
   | .outcome key place => inGraph key && decide (place < (s.notesTo key).length)
-  | .asks key => inGraph key
   | .deadline _ _ => true
 
 /-- Play one step with the outside's answers `env`. -/
@@ -1044,14 +1042,13 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
   | "endStuck" => driven p env (s.driver.endStuck step.flag) Json.null
   | "cancelRest" => driven p env s.driver.cancelRest Json.null
   | "closeRest" => driven p env s.driver.closeRest Json.null
-  | "iterate" =>
-    let (driver, id) := s.driver.iterate (call.getD []) step.key
+  | "read" =>
+    let (driver, id) := s.driver.read (call.getD []) step.key
     driven p env driver (toJson id) (if inGraph step.key then [] else ["a read of a task the graph does not hold"])
-  | "nextRow" =>
-    let id := step.rows.getD 0
-    let (driver, got) := s.driver.nextRow (Conformance.Flow.reader s.driver call id) id
-    driven p env driver (Conformance.Flow.nextRow got)
-  | "closeRows" => driven p env (s.driver.closeRows (step.rows.getD 0)) Json.null
+  | "nextItem" =>
+    let id := step.reader.getD 0
+    let (driver, got) := s.driver.nextItem (Conformance.Flow.readerCall s.driver call id) id
+    driven p env driver (Conformance.Flow.nextItem got)
   | "arrivals" =>
     let here := call.getD []
     let sources := step.sources.map Conformance.Flow.SourceSpec.source
@@ -1060,7 +1057,7 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
       else ["a source of a task the graph does not hold, or of a notice flow code did not send"]
     driven p env driver (match id with | some i => toJson i | none => Json.null) premises
   | "addSource" =>
-    let source := (step.source.map Conformance.Flow.SourceSpec.source).getD (.result "")
+    let source := (step.source.map Conformance.Flow.SourceSpec.source).getD (.task "")
     let premises := if sourced s inGraph source then []
       else ["a source of a task the graph does not hold, or of a notice flow code did not send"]
     driven p env (s.driver.addSource (step.arrivals.getD 0) source) Json.null premises
@@ -1068,7 +1065,7 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
     let id := step.arrivals.getD 0
     let reader := call.getD (((s.driver.arrivalsOf id).map (·.call)).getD [])
     let (driver, got) := s.driver.nextArrival (s.arrivalsEnv cfg) reader id
-    driven p env driver (Conformance.Flow.nextArrival got)
+    driven p env driver (Conformance.Flow.nextItem got)
   | "closeArrivals" => driven p env (s.driver.closeArrivals (step.arrivals.getD 0)) Json.null
   | "started" =>
     driven p env (s.driver.started step.key) Json.null
@@ -1118,9 +1115,8 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
   | "person" =>
     { state := s.withNotices cfg step.key fun log => (Notices.send .person step.text none none log).1 }
   | "notify" =>
-    let state := s.notify cfg step.key step.id step.text
-    { state := state,
-      answer := if step.id.isSome then ticketJson ((state.notes.getLast?).bind (·.ticket)) else Json.null }
+    let state := s.notify cfg step.key ((step.noticeId.map Conformance.Notices.idOf).getD (.named "")) step.text
+    { state := state, answer := ticketJson ((state.notes.getLast?).bind (·.ticket)) }
   | "notifyFailed" => { state := s.notifyFailed }
   | "awaitOutcome" =>
     let i := step.handle.getD 0
@@ -1140,8 +1136,8 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
   | "dueRecorded" => driven p env s.driver.dueRecorded Json.null
   | "question" =>
     let same := step.same.getD []
-    let asked := Emitted.ask (cfg.maxAsks step.key) step.attempt step.session same.contains (s.emittedOf cfg step.key)
-    { state := s.withEmitted cfg step.key fun log => (Emitted.ask (cfg.maxAsks step.key) step.attempt step.session
+    let asked := Emitted.ask (cfg.maxEmitted step.key) step.attempt step.session same.contains (s.emittedOf cfg step.key)
+    { state := s.withEmitted cfg step.key fun log => (Emitted.ask (cfg.maxEmitted step.key) step.attempt step.session
         same.contains log).1,
       answer := match asked.2 with
         | .ok number => toJson number
@@ -1162,15 +1158,6 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
     { state := s.closeAsked cfg env step.flag env.now (step.lost.getD []),
       answer := Json.arr (((if s.closes cfg env step.flag env.now then PipelineState.awaited s.queue else []).map fun q =>
         Json.arr #[toJson q.1, toJson q.2]).toArray) }
-  | "iterateAsks" =>
-    let (driver, id) := s.driver.iterateAsks (call.getD []) step.key
-    driven p env driver (toJson id) (if inGraph step.key then [] else ["a read of a task the graph does not hold"])
-  | "nextAsk" =>
-    let id := step.asks.getD 0
-    let reader := call.getD (((s.driver.asksMade.find? (·.id == id)).map (·.call)).getD [])
-    let (driver, got) := s.driver.nextAsk reader id
-    driven p env driver (Conformance.Flow.nextRow got)
-  | "closeAsks" => driven p env (s.driver.closeAsks (step.asks.getD 0)) Json.null
   | "found" =>
     match step.found with
     | some f => { state := withFound cfg s f, premises := [] }
@@ -1214,8 +1201,7 @@ def journalJson (r : JournalRow) : Json :=
     [("key", toJson r.key), ("ok", toJson r.ok), ("stop", toJson r.stop), ("fingerprint", toJson r.fingerprint),
      ("fingerprintParts", toJson r.fingerprintParts), ("outside", toJson r.outside),
      ("outputOfAfter", toJson r.outputOfAfter), ("outputOfFile", toJson r.outputOfFile),
-     ("notified", toJson r.notified), ("emittedLife", toJson r.emittedLife), ("attemptId", toJson r.attemptId),
-     ("noticesLife", toJson r.noticesLife)]
+     ("notified", toJson r.notified), ("attemptId", toJson r.attemptId), ("life", toJson r.life)]
 
 def cancelJson (r : CancelRow) : Json :=
   Json.arr #[toJson r.key, toJson r.reason, toJson r.cause.name]
@@ -1273,11 +1259,9 @@ def stepJson (cfg : PipelineConfig) (before : PipelineState) (played : Played) :
      ("premises", toJson played.premises)]
       ++ (if cancels.isEmpty then [] else [("cancels", Json.arr (cancels.map cancelJson).toArray)])
 
-def emittedRowsJson (rows : EmittedRows) : Json :=
-  Json.arr #[toJson rows.id, toJson rows.key, toJson rows.numbers, Conformance.Flow.rowsState rows.state]
-
-def asksMadeJson (a : Asks) : Json :=
-  Json.arr #[toJson a.id, toJson a.key, toJson a.numbers, Conformance.Flow.rowsState a.state, toJson a.waiting]
+def readerJson (r : Reader) : Json :=
+  Json.arr #[toJson r.id, toJson r.key, Json.arr (r.taken.map Conformance.Flow.itemJson).toArray,
+    Conformance.Flow.readerState r.state, toJson r.waiting]
 
 def arrivalsMadeJson (a : Arrivals) : Json :=
   Json.arr #[toJson a.id, toJson a.call.id, toJson a.number, Json.arr (a.taken.map Conformance.Flow.itemJson).toArray,
@@ -1293,14 +1277,15 @@ def keyedLogs {α : Type} (entries : List (Key × Log)) (format : RowFormat α) 
 results whose journal row could not be written, what the run spent and holds under its cap, and
 the driver's state: the results it gave the flow code with their stops, the rows it gave of each
 key, the keys it gave the queue and cancelled on it, each flow call's state, each `EmittedRows`
-and each `Arrivals`; the questions it gave of each key, each `Asks` with whether it waits, and the
-questions that got an answer; and, when flow code sent a notice with an id in the invocation, each
-notice it sent, `[key, id, ticket, outcome]` (`outcomeOf`). -/
+and each `Arrivals`; the questions it gave and took of each key, each reader with what it gave and
+whether it waits, and the questions that got an answer; and, when flow code sent a notice in the
+invocation, each notice it sent, `[key, id, ticket, outcome]` (`outcomeOf`). -/
 def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
   let d := s.driver
-  let notes := if s.notes.any (·.id.isSome) then
+  let notes := if !s.notes.isEmpty then
       [("notes", Json.arr ((List.range s.notes.length).filterMap fun i => (s.notes[i]?).map fun note =>
-        Json.arr #[toJson note.key, toJson note.id, ticketJson note.ticket, outcomeJson (s.outcomeOf cfg i)]).toArray)]
+        Json.arr #[toJson note.key, Conformance.Notices.idJson note.id, ticketJson note.ticket,
+          outcomeJson (s.outcomeOf cfg i)]).toArray)]
     else []
   Json.mkObj <|
     [("journal", Json.arr ((journalRows cfg.format s.journal).map journalJson).toArray),
@@ -1315,10 +1300,10 @@ def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
      ("rowsGiven", Json.arr (d.emittedGiven.map fun g => Json.arr #[toJson g.1, toJson g.2]).toArray),
      ("sent", toJson d.sent.reverse), ("cancels", toJson d.cancels.reverse),
      ("calls", Json.arr (d.calls.map fun c => Json.arr #[toJson c.path.id, toJson (Conformance.Flow.state c.state)]).toArray),
-     ("rows", Json.arr (d.emittedRows.map emittedRowsJson).toArray),
+     ("readers", Json.arr (d.readers.map readerJson).toArray),
      ("arrivalsMade", Json.arr (d.arrivalsMade.map arrivalsMadeJson).toArray),
      ("asksGiven", Json.arr (d.asksGiven.map fun g => Json.arr #[toJson g.1, toJson g.2]).toArray),
-     ("asksMade", Json.arr (d.asksMade.map asksMadeJson).toArray),
+     ("asksTaken", Json.arr (d.asksTaken.map fun g => Json.arr #[toJson g.1, toJson g.2]).toArray),
      ("answered", Json.arr (d.answered.map fun q => Json.arr #[toJson q.1, toJson q.2]).toArray)] ++ notes
       ++ [("cancelRows", Json.arr ((s.cancelRows cfg).map cancelJson).toArray)]
 

@@ -798,9 +798,8 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
   | endStuck env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | cancelRest env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | closeRest env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
-  | iterate env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
-  | nextRow env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
-  | closeRows env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | read env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
+  | nextItem env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | arrivals env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | addSource env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | nextArrival env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
@@ -828,9 +827,6 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
     exact ih.frame (by rw [(answer_step cfg s key number text).shape]; exact SpendFrame.same rfl rfl rfl)
   | @closeAsked _ _ s env ready now lost _ ih =>
     exact ih.frame (by rw [(closeAsked_step cfg s env ready now lost).shape]; exact SpendFrame.same rfl rfl rfl)
-  | iterateAsks env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
-  | nextAsk env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
-  | closeAsks env _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | @deadline _ _ s env call seconds inside _ ih =>
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]

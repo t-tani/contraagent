@@ -334,17 +334,13 @@ theorem Reachable.ended_closed {cfg : PipelineConfig} {began : PipelineState} {i
     intro apart
     have next := Reachable.closeRest env reached
     exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
-  | iterate env call key reached holds ih =>
+  | read env call key reached holds ih =>
     intro apart
-    have next := Reachable.iterate env call key reached holds
+    have next := Reachable.read env call key reached holds
     exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
-  | nextRow env call id reached ih =>
+  | nextItem env call id reached ih =>
     intro apart
-    have next := Reachable.nextRow env call id reached
-    exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
-  | closeRows env id reached ih =>
-    intro apart
-    have next := Reachable.closeRows env id reached
+    have next := Reachable.nextItem env call id reached
     exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
   | arrivals env call sources reached holds ih =>
     intro apart
@@ -434,18 +430,6 @@ theorem Reachable.ended_closed {cfg : PipelineConfig} {began : PipelineState} {i
     intro apart; exact (endedClosed_asksKeep cfg).answer reached.logsEnded (ih apart) key number text
   | closeAsked env ready now lost reached ih =>
     intro apart; exact (endedClosed_asksKeep cfg).closeAsked reached.logsEnded (ih apart) env ready now lost
-  | iterateAsks env call key reached holds ih =>
-    intro apart
-    have next := Reachable.iterateAsks env call key reached holds
-    exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
-  | nextAsk env call id reached ih =>
-    intro apart
-    have next := Reachable.nextAsk env call id reached
-    exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
-  | closeAsks env id reached ih =>
-    intro apart
-    have next := Reachable.closeAsks env id reached
-    exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
   | awaitOutcome env call i note reached held holds ih =>
     intro apart
     have next := Reachable.awaitOutcome env call i note reached held holds
@@ -494,16 +478,16 @@ and the outcomes that read gives the flow code, with the `Arrivals` it wakes
 rows. -/
 theorem Reachable.ended_notify {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) {r : TaskResult} {a : Nat}
-    (ended : QueueEvent.ended r a ∈ s.queue.log) (id : Option String) (text : String) :
+    (ended : QueueEvent.ended r a ∈ s.queue.log) (id : NoticeId) (text : String) :
     Notices.closed (s.noticesOf cfg r.task.key) = true
       ∧ ((∃ reason, (reason = .ended ∨ reason = .reused)
             ∧ (s.notify cfg r.task.key id text).noticesOf cfg r.task.key = s.noticesOf cfg r.task.key
               ++ [.refused reason (Notices.recorded text (cfg.maxLength r.task.key)).1
-                (Notices.recorded text (cfg.maxLength r.task.key)).2 none id]
+                (Notices.recorded text (cfg.maxLength r.task.key)).2 none (some id)]
             ∧ (s.notify cfg r.task.key id text).notes = s.notes ++ [⟨r.task.key, id, text, some (.error reason)⟩])
         ∨ ((s.notify cfg r.task.key id text).noticesOf cfg r.task.key = s.noticesOf cfg r.task.key
-            ∧ ∃ l i record ticket, s.noticeLife cfg r.task.key = some l ∧ id = some i
-              ∧ Notices.named l i (s.noticesOf cfg r.task.key) = some (record, ticket)
+            ∧ ∃ l record ticket, s.noticeLife cfg r.task.key = some l
+              ∧ Notices.named l id (s.noticesOf cfg r.task.key) = some (record, ticket)
               ∧ (s.notify cfg r.task.key id text).notes = s.notes ++ [⟨r.task.key, id, text, some ticket⟩]))
       ∧ Notices.notices ((s.notify cfg r.task.key id text).noticesOf cfg r.task.key)
           = Notices.notices (s.noticesOf cfg r.task.key)
@@ -526,7 +510,7 @@ theorem Reachable.ended_notify {cfg : PipelineConfig} {began : PipelineState} {i
     fun other differ => by
       simp [notify_noticesOf h.logsEnded r.task.key other id text writes, Ne.symm differ]
   rcases Notices.notify_ended (s.noticeLife cfg r.task.key) id text (cfg.maxNotices r.task.key) (cfg.maxLength r.task.key)
-      (s.noticesOf cfg r.task.key) closed with ⟨reason, which, is⟩ | ⟨same, l, i, record, hl, hi, found⟩
+      (s.noticesOf cfg r.task.key) closed with ⟨reason, which, is⟩ | ⟨same, l, record, hl, found⟩
   · rw [is] at log notes
     have stays : Notices.closed ((s.notify cfg r.task.key id text).noticesOf cfg r.task.key) = true := by
       rw [log, Notices.closed_append_row, closed]
@@ -536,7 +520,7 @@ theorem Reachable.ended_notify {cfg : PipelineConfig} {began : PipelineState} {i
     rw [log, Notices.notices_append]
     simp [Notices.noticesFrom]
   · rw [same] at log
-    refine ⟨closed, .inr ⟨log, l, i, record, _, hl, hi, found, notes⟩, by rw [log], by rw [log]; exact closed,
+    refine ⟨closed, .inr ⟨log, l, record, _, hl, found, notes⟩, by rw [log], by rw [log]; exact closed,
       fun session point => by rw [log, Notices.take_closed _ _ _ closed], others, parts⟩
 
 end PipelineState

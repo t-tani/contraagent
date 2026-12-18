@@ -67,7 +67,7 @@ any caps and with its id taking effect in any life (`Notices.notify`): what the 
 places the notices it holds for a key (`placeAll`). -/
 inductive Placed : List NoticeRow → List NoticeRow → Prop
   | refl (log : List NoticeRow) : Placed log log
-  | notify {log next : List NoticeRow} (l : Option Nat) (id : Option String) (text : String)
+  | notify {log next : List NoticeRow} (l : Option Nat) (id : NoticeId) (text : String)
       (maxNotices maxLength : Option Nat) : Placed log next →
       (l = some (Notices.life next) ∨ Notices.closed next = true) → Placed log (Notices.notify l id text maxNotices maxLength next).1
 
@@ -186,7 +186,7 @@ theorem handle_noticesOf (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
     simp only [handle, noticeStep]
     split
     · split
-      · exact place_noticesOf (s := s.withEmitted cfg task.key fun log => (Emitted.begin task.fingerprint log).1)
+      · exact place_noticesOf (s := s.withEmitted cfg task.key (Emitted.begin task.fingerprint _))
           (ended.withEmitted cfg _ _) _ _
       · exact place_noticesOf ended _ _
     · split
@@ -251,7 +251,7 @@ theorem withQueue_running_noticesOf (cfg : PipelineConfig) (env : PipelineEnv) (
 /-- A notice of flow code that the run does not hold: what `Notices.notify` makes of the key's
 notices log. -/
 theorem notify_noticesOf {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (key other : Key)
-    (id : Option String) (text : String) (writes : s.holds key = false) :
+    (id : NoticeId) (text : String) (writes : s.holds key = false) :
     (s.notify cfg key id text).noticesOf cfg other
       = if key = other then (Notices.notify (s.noticeLife cfg key) id text (cfg.maxNotices key) (cfg.maxLength key)
           (s.noticesOf cfg key)).1 else s.noticesOf cfg other := by
@@ -266,7 +266,7 @@ theorem notify_noticesOf {cfg : PipelineConfig} {s : PipelineState} (ended : s.L
   · rfl
 
 /-- A notice of flow code that the run does not hold: the run keeps it with its ticket. -/
-theorem notify_notes (cfg : PipelineConfig) (s : PipelineState) (key : Key) (id : Option String) (text : String)
+theorem notify_notes (cfg : PipelineConfig) (s : PipelineState) (key : Key) (id : NoticeId) (text : String)
     (writes : s.holds key = false) :
     (s.notify cfg key id text).notes = s.notes ++ [⟨key, id, text, some (Notices.notify (s.noticeLife cfg key) id text
       (cfg.maxNotices key) (cfg.maxLength key) (s.noticesOf cfg key)).2⟩] := by
@@ -511,9 +511,8 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | endStuck env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | cancelRest env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | closeRest env reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
-  | iterate env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
-  | nextRow env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
-  | closeRows env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | read env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
+  | nextItem env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | arrivals env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | addSource env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | nextArrival env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
@@ -546,9 +545,6 @@ theorem Reachable.keeps {cfg : PipelineConfig} {began : PipelineState} {ids : Li
       (keeps.handAnswer key session life number _ (ih start key))
   | answer key number text reached ih => exact (ih start).answer reached.logsEnded keeps key number text
   | closeAsked env ready now lost reached ih => exact (ih start).closeAsked reached.logsEnded keeps env ready now lost
-  | iterateAsks env _ _ reached _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
-  | nextAsk env _ _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
-  | closeAsks env _ reached ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | awaitOutcome env _ _ _ reached _ _ ih => exact (ih start).drive reached.logsEnded keeps env _ _
   | @deadline _ _ s env call seconds inside reached ih =>
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
@@ -798,7 +794,7 @@ theorem Invocations.flow_same_invocation {cfg : PipelineConfig}
     (chain : Invocations cfg done began) {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) {key : Key} {A B C D : List NoticeRow} {text session : String}
     {point : NoticePoint} {numbers : List Nat}
-    {answers : Option (Nat × Nat)} {id : Option String} (sent : s.noticesOf cfg key = A ++ .sent .flow text answers id :: B)
+    {answers : Option (Nat × Nat)} {id : Option NoticeId} (sent : s.noticesOf cfg key = A ++ .sent .flow text answers id :: B)
     (handed : s.noticesOf cfg key = C ++ .handed session point numbers :: D)
     (held : Notices.sentCount A ∈ numbers) :
     ∀ b ∈ began :: done.map (·.1), A.length < (b.noticesOf cfg key).length ↔ C.length < (b.noticesOf cfg key).length := by
