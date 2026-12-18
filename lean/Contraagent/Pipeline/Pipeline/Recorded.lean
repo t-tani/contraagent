@@ -728,6 +728,132 @@ theorem Reachable.entry_fits {cfg : PipelineConfig} {began : PipelineState} {ids
     (lives : LivesNamed cfg began) : ∀ e ∈ s.queue.queued ++ s.queue.running, Fits cfg s e.task :=
   (h.fitting here lives).entry_fits
 
+/-! ## Across a resume -/
+
+theorem notices_life_close (log : List NoticeRow) : Notices.life (Notices.close log) = Notices.life log := by
+  unfold Notices.close
+  split
+  · rfl
+  · rw [Notices.life_append]; simp [Notices.life]
+
+/-- A run's first state names its keys' lives: it holds no row. -/
+theorem livesNamed_initial (cfg : PipelineConfig) : LivesNamed cfg (initial cfg) := by
+  intro key
+  have empty : (initial cfg).emittedOf cfg key = [] := by
+    simp [initial, emittedOf, emittedLog, logOf, Log.rows, Log.read]
+  exact ⟨by rw [empty]; rfl, (fun _ _ row mem => by rw [empty] at mem; cases mem), fun _ => ⟨empty, rfl⟩⟩
+
+/-- A resume keeps each key's lives named: it closes every notices log it holds, and the row a cut
+append left in an emitted rows log names no life after the one the key's notices log names. -/
+theorem LivesNamed.resume {cfg : PipelineConfig} {s : PipelineState} (h : LivesNamed cfg s) (ended : s.LogsEnded)
+    (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} (cut : s.CutWrites cfg env appending) :
+    LivesNamed cfg (s.resume cfg env appending taken) := by
+  intro key
+  obtain ⟨noticesOnce, emittedOnce, _, emittedValid, _⟩ := cut
+  obtain ⟨now, _, logged⟩ := h key
+  have emittedIs := resume_emittedOf cfg env appending s key (ended.2 key) emittedOnce (taken := taken)
+  have finishBelow : ∀ (log : List EmittedRow) (L : Nat), (Emitted.currentLife log).all (· ≤ L) = true →
+      (Emitted.currentLife (Emitted.finish log)).all (· ≤ L) = true := by
+    intro log L below
+    rcases Emitted.finish_log log with same | ⟨_, _, _, is⟩
+    · rw [same]; exact below
+    · rw [is]; simpa using below
+  cases entry : (s.notices.lookup key).isSome with
+  | true =>
+    have cutBelow : (Emitted.currentLife (s.emittedOf cfg key ++ cutRow cfg.emittedFormat env.emittedCut key)).all
+        (· ≤ Notices.life (s.noticesOf cfg key)) = true := by
+      rcases cutRow_cases cfg.emittedFormat env.emittedCut key with none | ⟨row, one⟩
+      · rw [none, List.append_nil]; exact now
+      · rw [one]
+        obtain ⟨written, held, whole⟩ := cutRow_of one
+        rcases emittedValid key row written held whole with ⟨_, _, fingerprint, is⟩ | ⟨_, _, attempt, session, is⟩
+          | ⟨_, is⟩ | ⟨_, _, attempt, session, same, is⟩
+        · rw [is]
+          rcases Emitted.begin_log fingerprint (Notices.life (s.noticesOf cfg key)) (s.emittedOf cfg key)
+            with same | ⟨_, is⟩
+          · rw [same]; exact now
+          · rw [is]; simp
+        · rw [is]
+          rcases Emitted.emit_log (cfg.maxEmitted key) attempt session (s.emittedOf cfg key) with same | ⟨_, _, _, _, is⟩
+          · rw [same]; exact now
+          · rw [is]; simpa using now
+        · rw [is]; exact finishBelow _ _ now
+        · rw [is]
+          rcases Emitted.ask_log (cfg.maxEmitted key) attempt session same (s.emittedOf cfg key)
+            with same' | ⟨_, _, _, _, _, is⟩
+          · rw [same']; exact now
+          · rw [is]; simpa using now
+    have N' := resume_noticesOf_logged cfg env appending (taken := taken) s (ended.1 key) noticesOnce entry
+    have mono : ∀ log : List EmittedRow, (Emitted.currentLife log).all (· ≤ Notices.life (s.noticesOf cfg key)) = true →
+        (Emitted.currentLife log).all (· ≤ Notices.life (s.noticesOf cfg key)
+          + Notices.life (cutRow cfg.noticeFormat env.noticesCut key)) = true := by
+      intro log below
+      cases c : Emitted.currentLife log with
+      | none => rfl
+      | some l =>
+        rw [c] at below
+        simp only [Option.all_some, decide_eq_true_eq] at below ⊢
+        omega
+    refine ⟨?_, fun _ opened => ?_, fun none_ => ?_⟩
+    · rw [N', notices_life_close, Notices.life_append, emittedIs]
+      split
+      · exact mono _ (finishBelow _ _ cutBelow)
+      · exact mono _ cutBelow
+    · rw [N', Notices.closed_close] at opened; cases opened
+    · have := resume_logged cfg env appending (taken := taken) s entry
+      rw [Option.isNone_iff_eq_none] at none_
+      rw [none_] at this; cases this
+  | false =>
+    have none_ : (s.notices.lookup key).isNone = true := by
+      cases found : s.notices.lookup key with
+      | none => rfl
+      | some _ => rw [found] at entry; cases entry
+    obtain ⟨empty, unpolled⟩ := logged none_
+    have noCut : cutRow cfg.emittedFormat env.emittedCut key = [] := by
+      rcases cutRow_cases cfg.emittedFormat env.emittedCut key with none | ⟨row, one⟩
+      · exact none
+      · exfalso
+        obtain ⟨written, held, whole⟩ := cutRow_of one
+        rcases emittedValid key row written held whole with ⟨_, some_, _⟩ | ⟨_, _, attempt, session, is⟩
+          | ⟨polled, _⟩ | ⟨_, _, attempt, session, same, is⟩
+        · rw [entry] at some_; cases some_
+        · rw [empty] at is
+          rcases Emitted.emit_log (cfg.maxEmitted key) attempt session [] with same | ⟨_, c, _⟩
+          · rw [same] at is; simp at is
+          · simp [Emitted.currentLife, Emitted.lifeAfter] at c
+        · rw [Option.isNone_iff_eq_none] at unpolled; rw [unpolled] at polled; cases polled
+        · rw [empty] at is
+          rcases Emitted.ask_log (cfg.maxEmitted key) attempt session same [] with same' | ⟨_, c, _⟩
+          · rw [same'] at is; simp at is
+          · simp [Emitted.currentLife, Emitted.lifeAfter] at c
+    have E' : (s.resume cfg env appending taken).emittedOf cfg key = [] := by
+      rw [emittedIs, empty, noCut]
+      split
+      · rcases Emitted.finish_log ([] ++ []) with same | ⟨_, c, _⟩
+        · rw [same]; rfl
+        · simp [Emitted.currentLife, Emitted.lifeAfter] at c
+      · rfl
+    exact ⟨by rw [E']; rfl, (fun _ _ row mem => by rw [E'] at mem; cases mem), fun _ => ⟨E', rfl⟩⟩
+
+/-- As every invocation of a run begins, when the ids `uuid4` made in each earlier one did not
+collide, every key's lives are named (`LivesNamed`). -/
+theorem Invocations.livesNamed {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began)
+    (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup) : LivesNamed cfg began := by
+  induction chain with
+  | first => exact livesNamed_initial cfg
+  | @resumed earlier began₀ ids₀ ended₀ taken env₀ appending₀ _ reached _ cut ih =>
+    have before := ih fun inv mem => apart inv (List.mem_cons_of_mem _ mem)
+    exact ((reached.begunNamed (apart _ List.mem_cons_self) before).2.1).resume reached.logsEnded env₀ appending₀ cut
+
+/-- In every state an invocation reaches, when the ids `uuid4` made in it and in each earlier one do
+not collide, every key's lives are named (`LivesNamed`). -/
+theorem Reachable.livesNamed {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began)
+    (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup) {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup) : LivesNamed cfg s :=
+  (h.begunNamed here (chain.livesNamed apart)).2.1
+
 end PipelineState
 
 
