@@ -29,7 +29,8 @@ for another port).
 1. **Models.** The pydantic models a task takes and leaves behind, at the top
    level of an importable module. → [Contracts](contracts.md)
 2. **Agent tasks.** `agent_task(...)`: the interface, naming its plugin and
-   role, its output, its validators and its budget. → [Tasks](tasks.md)
+   role, its output and its validators. Its budget is the config's, 50 turns and
+   600 seconds a launch by default. → [Tasks](tasks.md)
 3. **Plugin.** `contraagent plugin new plugins/<name>`, then the procedure in
    `agents/<role>.md`, then `contraagent plugin lint`. → [Plugins](plugins.md)
 4. **Python tasks.** `@python_task` for anything code does deterministically. → [Tasks](tasks.md)
@@ -82,7 +83,8 @@ for another port).
 - A Python validator runs in the runner only, so the agent hears of its errors in
   a correction round. A rule the agent should meet before it stops is a
   `CommandValidator` (given `{call}` when it needs the params).
-- A kind with no `max_turns` or `timeout_s`, in code or in the config, is refused.
+- A budget or a model in `agent_task(...)` as its own argument: they are keys of the
+  kind's task table, in `[tasks.<kind>]` of the config or `agent_task(..., table={...})`.
 - A relative `plugin=` path is relative to the file that calls `agent_task`. A
   function in another directory that calls `agent_task` for its callers takes an
   absolute path from them: `Path(__file__).parent / "plugins/review"`.

@@ -6,11 +6,12 @@ Every argument is in the docstrings of `agent_task`, `python_task` and `Pipeline
 ## Agent tasks
 
 An agent task's interface: what it takes (`params`, a pydantic model), what it
-must leave behind (`output`: a model, or `str` for a text document), the extra
-checks its output must pass, and its default budget. Its implementation is a
+must leave behind (`output`: a model, or `str` for a text document) and the extra
+checks its output must pass. Its implementation is a
 role of a plugin, with the skills of any skill plugins it names
-([plugins](plugins.md)). The config file may change where and how it runs, never what
-it is.
+([plugins](plugins.md)). Where and how it runs, its budgets among them, is its kind's
+task table: the config file's `[tasks.<kind>]`, over the defaults its declaration may give
+as `table={...}`. The config file may change where and how it runs, never what it is.
 
 ::code{file="examples/demo/tasks.py" from="summarize = agent_task(" to="@python_task"}
 
@@ -47,7 +48,6 @@ them all):
 |---|---|---|
 | `output`, `params`, `validators` | what it takes and leaves behind (a model, `str`, or `Rows[Row]`), and the checks its output must pass | [Contracts](contracts.md) |
 | `partial_on` | keeping what a launch wrote when the runner stopped it for its time | [Contracts](contracts.md#a-launch-stopped-for-its-time) |
-| `max_corrections` | how many times an output that fails its checks goes back to the session | [Contracts](contracts.md#checked-twice-by-the-same-rules) |
 | `output_from`, `unwrap`, `tools=()` | an output in the final message; a light launch | [Contracts](contracts.md) |
 | `preserve`, `output_of` | filling in another task's file, and the parts to keep | [Contracts](contracts.md) |
 | `plugin`, `role`, `instructions`, `skills_from`, `implementations` | its implementation | [Plugins](plugins.md) |
@@ -55,10 +55,14 @@ them all):
 | `rerun_on_resume` | a step that a resume runs again | "The flow", below |
 | `claims` | one task at a time on a name, and the service a name stands for | "Claims" and "Services", below |
 | `changes`, `keep_failed_changes` | the files it changes beside its output, and whether the files of a failed attempt stay | "Files a task changes", below |
-| `emits`, `max_emitted`, `carry_emitted` | the rows it emits while it runs, how many, and whether a task a resume runs again goes on from them | "Rows a task emits while it runs", below |
+| `emits`, `carry_emitted` | the rows it emits while it runs, and whether a task a resume runs again goes on from them | "Rows a task emits while it runs", below |
 | `requires` | what its data may be sent under | [Routing](routing.md#credentials) |
-| `agent`, `model`, `effort`, `credential`, `model_failover`, `fallbacks`, `safety_stop_failover` | where it runs, which the config outranks; one task's credential, which its call options give (`.options(credential=)`), outranks the config | [Routing](routing.md) |
-| `max_turns`, `timeout_s`, `max_budget_usd`, `max_spend_usd`, `stall_s`, `context_budget`, `context_warn_pct`, `max_denials`, `disallowed_tools`, `max_concurrent`, `retries`, `retry_backoff_base`, `max_continuations`, `max_turns_growth` | its budget, and how its attempts run | [Routing](routing.md#budgets), and each coding agent's in [Coding agents](agents.md) |
+| `table` | its kind's defaults for where it runs, its budgets and caps (`TaskTable`, the keys of `[tasks.<kind>]`), which the config outranks key by key; one task's credential, which its call options give (`.options(credential=)`), outranks the config | [Routing](routing.md), [Routing, Budgets](routing.md#budgets) |
+
+A kind that no task table gives a budget runs on 50 turns and 600 seconds a launch, and
+`contraagent check` names it, with how to give it its own. Its other keys, the
+corrections (`max_corrections`) among them, have the defaults
+[Routing](routing.md#budgets) and the docstring of `TaskTable` give.
 
 ## Python tasks
 
@@ -80,7 +84,9 @@ does not match refuses the task (`invalid_input`, the parameter named in its rea
 and the function is not called; an unannotated parameter takes the JSON as it is (a
 model as a dict, a tuple as a list). It runs in this process, in its current
 directory (a relative path it opens resolves there, not against `Pipeline(cwd=)`), and
-has no budget: budgets cap coding-agent launches. Every task shares that directory, so a
+has no budget: budgets cap coding-agent launches. Its kind's task table caps its rows and
+the notices flow code sends it (`max_emitted`, `max_notices`, `max_notice_length`), and
+nothing else. Every task shares that directory, so a
 Python task has no `cwd` call option: a function that works in a directory of its own
 takes the directory as a parameter. A step with a side effect (a
 fetch, a write outside the run directory, a push) belongs in a Python task, not
@@ -1521,9 +1527,10 @@ order:
 - The run's slots: `Pipeline(max_concurrent=)`, 4 by default, is how many tasks run
   at once. Every running task takes a slot, an agent task or a Python task alike.
   Two `rate_limited` ends in a row halve the slots for `throttle_s`.
-- Its kind's limit: `max_concurrent` of an agent task kind, in `agent_task(...)` or
-  `[tasks.<kind>]`, is how many tasks of that kind run at once. A Python task kind
-  has no such limit, and a task table is not read for it.
+- Its kind's limit: `max_concurrent` of an agent task kind, in its task table
+  (`[tasks.<kind>]`, `agent_task(..., table=)`), is how many tasks of that kind run at
+  once. A Python task kind has no such limit: its task table gives its caps of rows and
+  notices only.
 - Its claims: each name it claims has room under its claim capacity ("Claims",
   above). Claims hold for agent tasks and Python tasks alike.
 
@@ -1561,8 +1568,8 @@ does. The example's `measure` runs its computation in a child process.
 
 `run.json` records the run's slots (`max_workers`), and the monitor shows them beside
 the running tasks; the plan records each task's claims. `Pipeline.check` warns about a
-`[tasks.<kind>]` table that names a Python task kind, whose `max_concurrent` would
-bound nothing. `contraagent run` does not take `max_concurrent`: a program gives it
+`[tasks.<kind>]` table of a Python task kind that gives `max_concurrent`, or any key but
+`max_emitted`, `max_notices` and `max_notice_length`: it would bound nothing. `contraagent run` does not take `max_concurrent`: a program gives it
 ("The flow", above), and `[defaults.claim_capacity]` gives the capacities.
 
 ## Files a task changes
@@ -1577,15 +1584,14 @@ directories it created for them (`removed`). A modified file is not restored.
 
 The files of a failed attempt can show why it failed: the notes of a long analysis
 that ran out of time, a draft that did not pass its checks. A kind declared with
-`keep_failed_changes=True` (or `keep_failed_changes = true` in its
-`[tasks.<kind>]` table, which outranks the declaration) leaves them in place, and
+`keep_failed_changes=True` leaves them in place, and
 its journal row lists them as `kept` in place of `removed`. The next attempt starts
 from the tree with them in it, as a resume does: it sees them as files that exist,
 so what it writes over them is `modified`, and a file it does not touch stays.
 Nothing tells the agent about them; a role that must start from a clean directory
 removes them itself, or the kind does not keep them. A kind that keeps them needs
-`changes` patterns: without any, the declaration raises, and `contraagent check`
-reports a task table that sets it.
+`changes` patterns: without any, the declaration raises. Only the declaration keeps them,
+as they change the tree the next attempt starts from; a task table refuses the key.
 
 ::code{file="examples/changes/flow.py" from="study = agent_task(" to="def pipeline("}
 
@@ -1799,8 +1805,8 @@ share, and a `break` once another task finished take another path on a resume, a
 other tasks.
 
 `max_emitted` caps the rows of a task, its hops and attempts in one invocation of the run
-together: `agent_task(max_emitted=)` or `[tasks.<kind>] max_emitted` for an agent task,
-`@python_task(max_emitted=)` for a Python task. Past it the `emit` tool refuses a row and
+together: `[tasks.<kind>] max_emitted`, for an agent task or a Python task, or the
+declaration's `table={"max_emitted": ...}` for an agent task. Past it the `emit` tool refuses a row and
 tells the agent to emit no more, and the agent goes on to its output. `contraagent.emit`
 raises `EmitRefused` (`reason` `full`), which fails the task unless the function catches
 it. A row emitted once the task's life of rows ended is refused the same way (`ended`). With
@@ -2108,10 +2114,9 @@ its queue.
 A notice that flow code sends before the task starts in the run's invocation is held by the
 run. The run writes the held notices as the task starts, in the order sent, so that its first
 session is handed them with its prompt. A task that ends before it starts, as one a resume
-skips, one cancelled while queued or one deferred, refuses them (`ended`). For an agent task,
-`[tasks.<kind>]`, `agent_task(max_notices=, max_notice_length=)` and, for every kind without
-its own, `[defaults]` give the two caps. For a Python task, `@python_task(max_notices=,
-max_notice_length=)` gives them, else `[defaults]`: a task table configures agent tasks only.
+skips, one cancelled while queued or one deferred, refuses them (`ended`). The kind's task
+table (`[tasks.<kind>]`, for an agent task over its declaration's `table=`) and, for every
+kind without its own, `[defaults]` give the two caps, `max_notices` and `max_notice_length`.
 They are 100 and 4000 when none gives them. A refused notice raises nothing, and the task's
 notices log records why, and the text: of a text longer than `max_notice_length`, its first
 `max_notice_length` characters and its whole length, since every hook of the task reads the
@@ -2393,7 +2398,7 @@ answers them anew.
 ### The cap and the records
 
 `max_asks` caps the questions of a task in one life: those of its hops and attempts in one
-invocation of the run together. `agent_task(max_asks=)` or `[tasks.<kind>] max_asks` gives it,
+invocation of the run together. `[tasks.<kind>] max_asks`, or the declaration's `table={"max_asks": ...}`, gives it,
 a whole number of 1 or more; `[defaults]` does not. `agent_task` raises `TypeError` for a
 `max_asks` without the two models, and `contraagent check` warns of a `max_asks` in the task
 table of a kind that asks no questions. Past the cap, a new question is refused. A

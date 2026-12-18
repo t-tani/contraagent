@@ -9,7 +9,9 @@ Most flows of 0.14 run on 0.15 with no change to their code. The run format is n
 so 0.15 does not resume a run that 0.14 started, and continues it as a new run that
 resumes from it. A cost is now money: a launch on a
 flat-rate login costs 0, and the caps of money refuse some routes they took before and
-take some they refused. A worker's `kill_grace_s` is 10.5 seconds at least, a plugin
+take some they refused. `agent_task` takes its kind's routing and budgets as one task table,
+`table={...}`, and a kind with no budget runs on the default. A worker's `kill_grace_s` is
+10.5 seconds at least, a plugin
 with hooks for omp, pi or opencode is rendered again, and a client of the monitor's API
 reads version 4.0.0.
 
@@ -26,10 +28,13 @@ Do these steps in this order for a pipeline that runs in production.
    [routes under a cap of money](#routes-under-a-cap-of-money).
 3. Give each [worker](#workers) a `kill_grace_s` of 10.5 seconds or more, rename its
    `grace_s` to `timeout_grace_s`, and install 0.15 on each worker's host.
-4. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
+4. Move the routing and budgets of each `agent_task(...)` into its
+   [task table](#the-declaration-and-the-task-table), and `partial_on` and
+   `keep_failed_changes` of each `[tasks.<kind>]` into the declaration.
+5. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
    of [the monitor's API](#the-monitor).
-5. [Render again](#plugins-render-them-again) each plugin with hooks.
-6. [Check the upgrade](#check-the-upgrade).
+6. [Render again](#plugins-render-them-again) each plugin with hooks.
+7. [Check the upgrade](#check-the-upgrade).
 
 ## Run format 2
 
@@ -212,6 +217,29 @@ The tools `emit` and `ask` and contraagent's own MCP server are given to each la
 not written into a plugin. Only a [role](plugins.md#roles) that names its tools (`tools:`)
 names `mcp__contraagent__emit` or `mcp__contraagent__ask` when its kind emits rows or
 asks questions.
+
+## The declaration and the task table
+
+A declaration says what a task does; where it runs and what it may spend are its kind's
+task table. `agent_task` no longer takes the keys of a task table as arguments of their
+own: it takes them as one mapping, `table={...}` (a `TaskTable`, under the same keys),
+whose values the config file's `[tasks.<kind>]` outranks key by key, as before. A type
+checker finds an argument that moved, and Python refuses it as the module is imported.
+
+| 0.14 | 0.15 |
+|---|---|
+| `agent_task(..., agent=, model=, effort=, credential=, worker=, model_failover=, fallbacks=, safety_stop_failover=, disallowed_tools=)` | `agent_task(..., table={"agent": ..., "model": ..., ...})`, or the same keys in `[tasks.<kind>]` |
+| `agent_task(..., max_turns=, timeout_s=, max_budget_usd=, max_spend_usd=, stall_s=, context_budget=, context_warn_pct=, max_denials=)` | `table={"max_turns": ..., "timeout_s": ..., ...}`, or `[tasks.<kind>]` |
+| `agent_task(..., max_concurrent=, retries=, retry_backoff_base=, max_corrections=, max_continuations=, max_turns_growth=)` | `table={...}`, or `[tasks.<kind>]` |
+| a kind with no `max_turns` or no `timeout_s`, in code or in the config, refused before anything launched | it runs on 50 turns and 600 seconds a launch, and `contraagent check` names it with how to give it its own |
+| `RoutingPlan.build(budgets_required=)` | removed: every kind has a budget |
+| `[tasks.<kind>] partial_on` | `agent_task(..., partial_on=[...])` only, as it changes what the flow receives; a task table refuses the key |
+| `[tasks.<kind>] keep_failed_changes` | `agent_task(..., keep_failed_changes=True)` only, as it changes the tree the next attempt starts from; a task table refuses the key |
+| a `[tasks.<kind>]` table of a Python task's kind, ignored | its `max_emitted`, `max_notices` and `max_notice_length` cap the task's rows and notices; `contraagent check` names its other keys, which bound nothing |
+
+A config file of 0.14 that gives a key of 0.15's under its old name or in its old place is
+refused with the new one: `'grace_s' (renamed to timeout_grace_s)`, `'partial_on' (moved to
+the declaration, agent_task(partial_on=))`.
 
 ## Renamed names
 

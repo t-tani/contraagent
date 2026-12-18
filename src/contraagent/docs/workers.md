@@ -37,7 +37,7 @@ connection when the run ends. A worker keeps its files under
 
 `worker` in a kind's task table names the worker, as `agent` names its coding agent.
 `[defaults]` gives the worker of every kind without its own, and
-`agent_task(..., worker=)` the kind's default, which the config outranks. A kind with no
+`agent_task(..., table={"worker": ...})` the kind's default, which the config outranks. A kind with no
 worker runs on this host.
 
 Every hop of the kind's failover chain runs on its worker: a hop changes the coding agent,
@@ -69,7 +69,7 @@ kind to it, with every process the launch starts. It has six keys:
   installed into the coding agent's own home (see below). It is off by default, as what a
   launch's agent does then depends on the worker's home beside the task's plugin.
 
-`agent_task(..., confinement=Confinement(read=[...], write=[...], network=[...], mount={...}, hide=[...], add_ons=True))`
+`agent_task(..., table={"confinement": Confinement(read=[...], write=[...], network=[...], mount={...}, hide=[...], add_ons=True)})`
 declares it, and `[tasks.<kind>.confinement]` in the config outranks the declaration key by key.
 `Confinement()` with no key is the narrowest: the agent sees no file of the working
 directory, writes only its output and connects only to its route's names. A worker's
@@ -234,7 +234,7 @@ never a hole: its path of the host lies in no hidden path and holds none. So a v
 task call never decides whether a hidden path is shown.
 
 The rule is the confinement's own. Building a `Confinement` checks it, through
-`agent_task(confinement=)`, `KindConfig` or the config file, and raises `ValueError` for one
+a declaration's `table=`, `KindConfig` or the config file, and raises `ValueError` for one
 that breaks it. The run fills each hole in for a task call and hands it to the worker apart
 from `read`, and the worker shows a path in a hidden one only as a hole the run's filling of
 the declaration made, one entry below the hidden path. No caller names a hole another way.

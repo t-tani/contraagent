@@ -1,8 +1,9 @@
 # Routing and credentials
 
-The code declares what a task is and its default budget. The TOML file decides
-where it runs: coding agent, model, effort, credential, failover chain, and
-budgets that outrank the declared ones. The demo's, whose agent `stub` is the demo's
+The code declares what a task is. The TOML file decides where it runs: coding agent,
+model, effort, credential, failover chain, and budgets. A declaration may give its kind's
+defaults as one task table, `agent_task(..., table={...})` (a `TaskTable`, under the keys of
+`[tasks.<kind>]`), which the file outranks key by key. The demo's, whose agent `stub` is the demo's
 own `Backend` that `examples/demo/run.py` registers (`contraagent check ... --stub`
 checks a config that names it):
 
@@ -11,7 +12,7 @@ checks a config that names it):
 ## Precedence
 
 Highest first: overrides (`Pipeline(overrides=...)`, e.g. from command-line
-flags), the kind's `[tasks.<kind>]` table, `agent_task(...)`, `[defaults]`, the
+flags), the kind's `[tasks.<kind>]` table, the declaration's `table=`, `[defaults]`, the
 built-in default. A credential has one more place, the task call (below): it sits
 under the overrides and over the kind's table.
 
@@ -22,11 +23,14 @@ under the overrides and over the kind's table.
 [time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)) and the default of every kind that gives none (`context_warn_pct`, and
 `max_notices` and `max_notice_length`, the caps of the notices flow code sends a task),
 nothing else. A budget (`max_turns`, `timeout_s`, `max_budget_usd`,
-`max_corrections`, ...) is a kind's: it goes in `[tasks.<kind>]` or `agent_task(...)`,
+`max_corrections`, ...) is a kind's: it goes in `[tasks.<kind>]` or `agent_task(..., table=)`,
 and `[defaults]` refuses it.
 
-Refused before anything launches: a kind with no turn or time budget anywhere,
-an effort the coding agent's CLI does not accept, an unknown agent in a chain,
+A key that an earlier release read and this one does not is refused with where it went:
+a worker's `grace_s` is `timeout_grace_s`, and a task table's `partial_on` and
+`keep_failed_changes` are arguments of `agent_task` alone.
+
+Refused before anything launches: an effort the coding agent's CLI does not accept, an unknown agent in a chain,
 under a [spend cap or a run spend cap](#budgets) a hop on a metered credential whose coding
 agent reports no cost or a cost of 0 for every call, under a run spend cap a metered hop of a
 kind with no cost cap, and any credential problem (below). A `[tasks.<name>]` table that names no task
@@ -44,8 +48,9 @@ anything launches.
 
 ## Budgets
 
-`max_turns` and `timeout_s` are required for every kind; `timeout_s` is a number of
-seconds above 0, so every launch has a deadline.
+`max_turns` and `timeout_s` have defaults: a kind that no task table gives them runs on
+50 turns and 600 seconds a launch. `contraagent check` names each such kind, and how to
+give it its own. `timeout_s` is a number of seconds above 0, so every launch has a deadline.
 
 The caps of money (`max_budget_usd`, `max_spend_usd` and `max_run_spend_usd`) count a
 launch's cost: the money its credential is charged. A **metered** credential is charged for
@@ -107,7 +112,7 @@ reports a cost of 0 for every call, or a Claude Code model that is not one of Cl
 refused under the cap, which a paragraph below explains. [Coding agents](agents.md) has each agent's
 budgets in one table. Every key: the reference at the end.
 
-`max_spend_usd` (in a task table or `agent_task(...)`) caps what one task's launches cost
+`max_spend_usd` (in a task table) caps what one task's launches cost
 together, every round of every hop of every attempt: the task's spend cap. Each launch
 runs with what the task may still spend as its cost cap, when that is less than its own
 `max_budget_usd`. Once the task has spent its cap, no later round, hop or attempt of it
@@ -222,16 +227,14 @@ cost cap at a price it estimates, so the launch may spend more than its cost cap
 price is lower than the real one. The round's cost is then unknown, and a spend cap is charged
 as for any round of unknown cost.
 
-`max_emitted` (in a task table or `agent_task(...)`) caps the rows a task of a kind that
-emits rows may emit, its hops and attempts in one invocation of the run together; a Python
-task's kind takes it from `@python_task(max_emitted=)` alone. `max_asks` (in a task table or
-`agent_task(...)`) caps the questions a task of a kind that asks questions may ask in one
-life, counted as `max_emitted` counts rows. `max_notices` and
-`max_notice_length` (in a task table, `agent_task(...)` or `[defaults]`) cap the notices
-flow code sends one task: how many one life of the task holds, a person's with flow code's,
-and how many characters one has. A Python task's kind takes these two from
-`@python_task(max_notices=, max_notice_length=)`, else from `[defaults]`, since a task table
-configures agent tasks only.
+`max_emitted` (in a task table) caps the rows a task of a kind that emits rows may emit,
+its hops and attempts in one invocation of the run together. `max_asks` (in a task table)
+caps the questions a task of a kind that asks questions may ask in one life, counted as
+`max_emitted` counts rows. `max_notices` and `max_notice_length` (in a task table or
+`[defaults]`) cap the notices flow code sends one task: how many one life of the task holds,
+a person's with flow code's, and how many characters one has. A Python task's kind has a
+task table too, and it reads these three keys of it, `max_emitted`, `max_notices` and
+`max_notice_length`; `contraagent check` names any other key it gives, which bounds nothing.
 [Rows a task emits](tasks.md#rows-a-task-emits-while-it-runs),
 [the cap of questions](tasks.md#the-cap-and-the-records) and
 [Notices from flow code](tasks.md#notices-from-flow-code) say what a refusal does.
@@ -250,7 +253,7 @@ A launch that stopped on `max_turns` moves its task to the next hop of the failo
 chain, which starts a session of its own with the whole budget. Once the chain is
 spent, the task gets no fresh attempt by default, because the same budget would stop
 the same work in the same place. A kind whose tasks must finish can give them more
-turns in two ways, in a task table or `agent_task(...)`:
+turns in two ways, in a task table:
 
 - `max_continuations` (0 to 10, default 0) resumes the session of a launch that
   stopped on `max_turns`, with the whole budget again, before the task moves to the
@@ -271,7 +274,7 @@ The journal row records the continuation rounds (`continuations`) among its
 cache read and cache write) of its largest API call. Claude Code, opencode and agy
 launches end `context_budget` once one call passes it; omp, pi and Codex report
 each call's tokens but are not stopped. `context_warn_pct` (1 to 99, in a task
-table, `agent_task(...)` or `[defaults]`) is a percent of `context_budget` and
+table or `[defaults]`) is a percent of `context_budget` and
 stops nothing: an attempt whose peak context passed it is recorded
 (`context_warned` in the journal, beside `context_budget` and
 `usage.peak_context`) and logged (`[context] <key>: peak context ...`). The
@@ -285,24 +288,18 @@ a `context_warn_pct` but no `context_budget` is refused before anything launches
 `[defaults].context_warn_pct` applies to every kind with a `context_budget` and
 none of its own.
 
-`max_corrections` (0 to 20, default 3, in a task table or `agent_task(...)`) caps the corrections of a kind: how many times in all an output that
+`max_corrections` (0 to 20, default 3, in a task table) caps the corrections of a kind: how many times in all an output that
 fails its checks goes back to the same session, by the stop hook within a round or by a
 resume ([contracts](contracts.md#checked-twice-by-the-same-rules)).
 A value out of that range is refused before anything launches.
 
-`keep_failed_changes = true` (in a task table, which outranks `agent_task(...)`) leaves
-the files a failed attempt created under the kind's `changes` patterns in place, for
-the next attempt to start from
-([Files a task changes](tasks.md#files-a-task-changes)). A kind with no `changes`
-patterns cannot keep them, and `contraagent check` reports a table that sets it.
-
-`max_concurrent` (in a task table or `agent_task(...)`) is how many tasks of a kind
+`max_concurrent` (in a task table) is how many tasks of a kind
 run at once. The run's own limits sit beside it, and
 [Concurrency](tasks.md#concurrency-how-many-tasks-run-at-once) says how they work
 together: the run's slots, a kind's limit and the claims, and how a claim keeps long
 Python tasks from taking the agent tasks' slots.
 
-`disallowed_tools` (in a task table or `agent_task(...)`) lists tools a kind's
+`disallowed_tools` (in a task table) lists tools a kind's
 launches may not use, in Claude Code's names: a whole tool (`WebFetch`) or a
 tool with a pattern of what it is given (`Bash(rm:*)`). It narrows what the
 role's `tools:` allow. Claude Code denies both (`--disallowedTools`); opencode
@@ -470,7 +467,7 @@ The rule is that the narrower choice outranks the wider one, and an override
 outranks them all. The config outranks the declaration because a declaration is the
 default of a whole kind. The config has no table for one unit, so the task call is
 the only place that can name a credential for it, and it outranks the kind's
-`[tasks.<kind>]` table, `agent_task(...)` and `[defaults]`. An override
+`[tasks.<kind>]` table, the declaration's `table=` and `[defaults]`. An override
 (`Overrides(credential=...)`) is the choice of the person who runs the pipeline and
 outranks the call too: the task runs as the override's credential, and the log says so.
 
