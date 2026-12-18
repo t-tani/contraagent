@@ -441,7 +441,7 @@ theorem ObservedStep.result_steps (step : ObservedStep cfg done began ids s step
     exact ⟨_, List.append_assoc _ _ _, (cancelTaskSteps_result cfg _ _ _ _).mono fun _ m => List.mem_append_left _ m⟩
   | deadline env call seconds =>
     exact ⟨_, List.append_assoc _ _ _, (deadlineSteps_result cfg _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
-  | milestone => exact ⟨_, rfl, ResultStepped.same rfl _⟩
+  | checkpoint => exact ⟨_, rfl, ResultStepped.same rfl _⟩
   | resume => exact absurd same (by simp)
 
 /-- At every point of a run, each `result` event of the queue's log of the current invocation has its
