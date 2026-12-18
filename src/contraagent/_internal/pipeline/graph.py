@@ -258,8 +258,9 @@ class Pending[Out]:
         while no reader of its task is open, nor an `Arrivals` with the task as a source, is
         answered at once with no value. When every flow call waits and every task the flow created
         that has not given its result yet, queued or running, has a question with no answer, the
-        run answers every question with no answer with no value. To stop early and cancel the
-        task, read it through `async with contraagent.arrivals(pending)`, or call
+        run answers every question with no answer with no value. To stop reading early, read it
+        through `async with contraagent.arrivals(pending)`, whose end cancels a task called with
+        `.options(cancel_unawaited=True)` that no flow call waits for any more; any task stops at
         `pending.cancel(reason)`. On a resume, a task that is skipped gives the rows and questions
         of its recorded run, in their order, before its result; a task that runs again sends them
         anew. `contraagent docs tasks` says more.
