@@ -136,7 +136,7 @@ async def _flow(units: list[str]):
     await asyncio.gather(*[double(u) for u in units])
     for unit in units:
         checked = review(unit)
-        found = [finding async for finding in checked.emitted()]
+        found = [finding async for finding in checked]
         try:
             await checked
         except Exception:
@@ -150,20 +150,23 @@ def test_the_task_logs_schemas_take_every_line_their_writers_write(tmp_path):
 
     log = emitted.path_of(tmp_path, "survey-a")
     log.parent.mkdir()
-    emitted.begin(log)
+    emitted.begin(log, "", 0)
     emitted.emit(log, {"id": "f1"}, max_emitted=None, attempt=0, session="0.abc")
     emitted.finish(log)
     told = notices.path_of(tmp_path, "survey-a")
     told.parent.mkdir()
     notices.send(told, "Look at the tests too.", sender="person")
     notices.take(told, "0.abc", "turn")
-    notices.send(told, "too long", sender="flow", max_length=3)
+    # Flow code's notices, each with its id: its position, or the name flow code gave it.
+    notices.notify(told, [(notices.Position("0", 0), "too long"), ("check", "ok")], max_length=3)
     notices.close(told)
     notices.reopen(told)
     kept = checkpoints.path_of(tmp_path, "survey-a")
     checkpoints.checkpoint(kept, "token", "9f86d0", lambda: {"id": "t1"}, attempt=0, session="0.abc")
     assert _check_run(tmp_path) == ["emitted/survey-a.jsonl", "notices/survey-a.jsonl", "checkpoints/survey-a.jsonl"]
     lines = {folder: (tmp_path / folder / "survey-a.jsonl").read_text().splitlines() for folder in file_schemas.TASK_LOGS}
+    ids = [json.loads(line).get("id") for line in lines[layout.NOTICES]]
+    assert ids == [None, None, {"call": "0", "number": 0}, "check", None, None]  # a person's notice has none
 
     def shape(model: type[BaseModel], line: str) -> str:
         read = model.model_validate(json.loads(line))
@@ -172,7 +175,7 @@ def test_the_task_logs_schemas_take_every_line_their_writers_write(tmp_path):
     shapes = {folder: [shape(model, line) for line in lines[folder]] for folder, model in file_schemas.TASK_LOGS.items()}
     assert shapes == {
         layout.EMITTED: ["LifeBegan", "RowEmitted", "LifeEnded"],
-        layout.NOTICES: ["NoticeSent", "NoticesHanded", "NoticeRefused", "NoticesClosed", "NoticesReopened"],
+        layout.NOTICES: ["NoticeSent", "NoticesHanded", "NoticeRefused", "NoticeSent", "NoticesClosed", "NoticesReopened"],
         layout.CHECKPOINTS: ["CheckpointLogRow"],
     }
 

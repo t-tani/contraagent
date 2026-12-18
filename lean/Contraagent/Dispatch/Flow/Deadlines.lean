@@ -155,10 +155,9 @@ theorem dueRecorded_named (s : FlowDriverState) :
   obtain ⟨held, its⟩ := List.mem_filter.mp inFilter
   simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at its
   obtain ⟨a, aMem, ⟨⟨⟨⟨opened, follows⟩, at_⟩, marked⟩, offers⟩⟩ := its
-  rcases offers_cases offers with ⟨_, source, untaken, _⟩ | ⟨_, _, row, _⟩
-  · refine ⟨held, fresh, a, aMem, opened, follows, at_, marked, ?_, untaken⟩
-    simpa [Deadline.item, deadlineItem, ArrivalItem.source, Deadline.source] using source
-  · simp [Deadline.item, deadlineItem] at row
+  obtain ⟨_, source, untaken, _⟩ := offers_cases offers
+  refine ⟨held, fresh, a, aMem, opened, follows, at_, marked, ?_, untaken⟩
+  simpa [Deadline.item, deadlineItem, ArrivalItem.source, Deadline.source] using source
 
 /-- The record gives each deadline that an open `Arrivals` that follows its record names at its place
 with its mark, of a source it did not give, and that was not given. -/
@@ -168,11 +167,9 @@ theorem dueRecorded_gives (s : FlowDriverState) {d : Deadline} (held : d ∈ s.d
     (source : d.source ∈ a.sources) (untaken : d.item ∉ a.taken) : d.item ∈ s.dueRecorded.gave := by
   rw [(dueRecorded_named s).1, List.mem_append]
   have offers : s.offers a d.item = true := by
-    simp only [FlowDriverState.offers, Deadline.item, deadlineItem, ArrivalItem.wellFormed, Bool.and_eq_true]
-    refine ⟨by simp, ?_⟩
-    simp only [ArrivalItem.source, Bool.not_eq_true']
-    exact ⟨by simpa [List.contains_iff_mem, Deadline.source] using source,
-      by simpa [List.contains_iff_mem, Deadline.item, deadlineItem] using untaken⟩
+    simp only [Deadline.source] at source
+    simp only [Deadline.item, deadlineItem] at untaken ⊢
+    simp [FlowDriverState.offers, ArrivalItem.wellFormed, ArrivalItem.source, source, untaken]
   have inFilter : d ∈ s.deadlines.filter fun d => s.arrivalsMade.any fun a =>
       a.state == .«open» && a.follows && a.oracle[a.taken.length]? == some d.item
         && a.markAt == some (.deadline d.number) && s.offers a d.item := by
@@ -246,7 +243,7 @@ theorem arrivals_due (s : FlowDriverState) (call : FlowCallPath) (oracle : List 
 theorem nextArrival_due (s : FlowDriverState) (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) :
     (s.nextArrival env call id).1.gave = s.gave ∧ (s.nextArrival env call id).1.dueGiven = s.dueGiven
       ∧ OraclesKept s (s.nextArrival env call id).1 := by
-  obtain ⟨_, _, _, _, eq⟩ := nextArrival_advanced s env call id
+  obtain ⟨_, _, eq⟩ := nextArrival_advanced s env call id
   obtain ⟨g, keeps, madeIs⟩ := nextArrival_made s env call id
   refine ⟨by rw [eq], by rw [eq], OraclesKept.map g (fun b => ⟨(keeps b).2.2.2.2.1, (keeps b).2.2.2.2.2⟩) madeIs⟩
 
@@ -278,25 +275,21 @@ theorem DueHolds.step {s t : FlowDriverState} (h : DueHolds s) (more : List Arri
 theorem DueHolds.quiet {s t : FlowDriverState} (h : DueHolds s) (quiet : Quiet s t) : DueHolds t :=
   h.step [] (by rw [quiet.sameGave, List.append_nil]) nofun quiet.dueGiven quiet.toKeeps.oraclesKept
 
-theorem DueHolds.raiseAsks {s : FlowDriverState} (h : DueHolds s) (key : Key) (count : Nat) :
-    DueHolds (s.raiseAsks key count) := by
-  by_cases fewer : count ≤ s.asksGivenOf key
-  · exact h.step [] (by simp [FlowDriverState.raiseAsks, fewer]) nofun rfl (raiseAsks_keeps s key count).oraclesKept
-  · refine h.step (askItems key (s.asksGivenOf key) (count - s.asksGivenOf key))
-      (by simp only [FlowDriverState.raiseAsks, fewer, ↓reduceIte]) (fun x mem => ?_) rfl
-      (raiseAsks_keeps s key count).oraclesKept
-    obtain ⟨n, _, rfl⟩ := List.mem_map.mp mem
-    rfl
-
 theorem DueHolds.give {s : FlowDriverState} (h : DueHolds s) : DueHolds s.give.1 := by
-  have giveRow : ∀ (t : FlowDriverState) (key : Key), DueHolds t → DueHolds (t.giveRow key) := fun t key ht =>
-    ht.step [{ key := key, row := some (t.rowsGiven key) }] rfl (by simp) rfl (giveRow_keeps t key).oraclesKept
-  rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+  have giveItem : ∀ (t : FlowDriverState) (key : Key) (what : KeptItem), DueHolds t → DueHolds (t.giveItem key what) := by
+    intro t key what ht
+    obtain ⟨g, keeps, woken⟩ := wake_kept t key
+    have kept : ∀ b, (g b).oracle = b.oracle ∧ (g b).marks = b.marks := fun b =>
+      ⟨(core_eq (keeps b).1).2.2.2.2.2.1, (core_eq (keeps b).1).2.2.2.2.2.2.2⟩
+    cases what
+    · exact ht.step [{ key := key, row := some (t.rowsGiven key) }] rfl (by simp) rfl (OraclesKept.map g kept woken)
+    · exact ht.step [askItem key (t.asksGivenOf key)] rfl (by simp [askItem]) rfl (OraclesKept.map g kept woken)
+  rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
     <;> rw [eq]
-  · exact giveRow _ key (h.quiet (Quiet.same (s := s) (t := { s with emittedKept := rest }) rfl rfl rfl rfl (fun _ => rfl)
-      rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)))
+  · exact giveItem _ key what (h.quiet (Quiet.same (s := s) (t := { s with kept := rest }) rfl rfl rfl (fun _ => rfl) rfl rfl
+      rfl (fun _ mem => mem) (fun _ mem => mem)))
   · exact h
-  · exact giveRow _ result.key h
+  · exact giveItem _ result.key what h
   · have hq := h.quiet (takeNext_quiet s)
     have gotDue : ∃ more, (s.takeNext.got result).gave = s.takeNext.gave ++ more
         ∧ (∀ x ∈ more, x.deadline = none) ∧ (s.takeNext.got result).dueGiven = s.takeNext.dueGiven := by
@@ -354,10 +347,7 @@ theorem Reachable.dueHolds {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | create up _ _ ih => exact ih.quiet (create_quiet _ _)
   | add call key cancelUnawaited _ ih => exact ih.quiet (add_quiet _ call key cancelUnawaited)
   | wait call key _ ih => exact ih.quiet (wait_quiet _ call key)
-  | @followUp s result _ ih =>
-    obtain ⟨t, quiet, eq⟩ := followUp_kept replay s result
-    rw [eq]
-    exact (ih.quiet quiet).raiseAsks _ _
+  | followUp result _ ih => exact ih.quiet (followUp_quiet replay _ result)
   | give _ ih => exact ih.give
   | cancelled call _ ih => exact ih.quiet (cancelled_quiet _ call)
   | ended call how _ ih => exact ih.quiet (ended_quiet _ call how)
@@ -367,9 +357,8 @@ theorem Reachable.dueHolds {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | cancelRest _ ih => exact ih.quiet (cancelRest_quiet _)
   | closeRest _ ih => exact ih.quiet (closeRest_quiet _)
   | emitted key _ ih => exact ih.quiet (emitted_quiet _ key)
-  | iterate call key _ ih => exact ih.quiet (iterate_quiet _ call key)
-  | nextRow call id _ ih => exact ih.quiet (nextRow_quiet _ call id)
-  | closeRows id _ ih => exact ih.quiet (closeRows_quiet _ id)
+  | read call key _ ih => exact ih.quiet (read_quiet _ call key)
+  | nextItem call id _ ih => exact ih.quiet (nextItem_quiet _ call id)
   | @arrivals s call oracle marks sources _ ih =>
     obtain ⟨g, d, k⟩ := arrivals_due s call oracle marks sources
     exact ih.step [] (by rw [g, List.append_nil]) nofun d k
@@ -381,15 +370,9 @@ theorem Reachable.dueHolds {replay : List (Key × Nat)} {s : FlowDriverState} (h
     exact ih.step [] (by rw [g, List.append_nil]) nofun d k
   | closeArrivals id _ ih => exact ih.quiet (closeArrivals_quiet _ id)
   | started key _ ih => exact ih.quiet (started_quiet _ key)
-  | @asked s key _ ih =>
-    rw [asked_eq]
-    split
-    · exact ih.quiet (AsksOnly.quiet rfl)
-    · exact (ih.raiseAsks key _).quiet (AsksOnly.quiet rfl)
-  | iterateAsks call key _ ih => exact ih.quiet (AsksOnly.quiet (iterateAsks_only _ call key))
-  | nextAsk call id _ ih => exact ih.quiet (AsksOnly.quiet (nextAsk_only _ call id))
-  | closeAsks id _ ih => exact ih.quiet (AsksOnly.quiet (closeAsks_only _ id))
+  | asked key _ ih => exact ih.quiet (asked_quiet _ key)
   | answer key number _ ih => exact ih.quiet (AsksOnly.quiet (answer_only _ key number))
+  | notify call key _ ih => exact ih.quiet (notify_quiet _ call key)
   | awaitOutcome call handle key known _ ih =>
     exact ih.quiet (OutcomesOnly.quiet (awaitOutcome_only _ call handle key known))
   | @decided s handles known _ ih =>

@@ -3,13 +3,11 @@
 `survey` reads the code of one unit and emits each finding as a row (`emits=Finding`)
 as soon as it has it, through the `emit` tool of contraagent's own MCP server; its
 output, the files it read, comes at its end. The flow reads the rows while the survey
-runs (`pending.emitted()`) and creates a `verify` task for each one at once, named by
-the finding's own id, so that its key does not depend on the order the rows came in.
+runs (`async for finding in pending`) and creates a `verify` task for each one at once,
+named by the finding's own id, so that its key does not depend on the order the rows came in.
 
-`audit` needs only the first findings: it reads the rows inside `async with`, and
-leaves the block once it has `enough`. The survey is called with
-`.options(cancel_unawaited=True)`, so leaving the block cancels it: no flow call waits for
-it any more. The verify tasks it created run to their end.
+`audit` needs only the first findings: once it has `enough`, it cancels the survey
+(`pending.cancel`) and stops reading. The verify tasks it created run to their end.
 
 `steer` verifies every finding, each in a flow call of its own, and tells the survey,
 which still runs, of each finding that is not real (`pending.notify`), so that it
@@ -69,18 +67,19 @@ verify = agent_task(
 
 async def audit(unit: str, enough: int = 3) -> list[Verdict]:
     """The first `enough` findings of the survey of `unit`, each verified as soon as it comes."""
-    surveying = survey.options(cancel_unawaited=True)(unit)
+    surveying = survey(unit)
     checks: list[Pending[Verdict]] = []
-    async with surveying.emitted() as rows:
-        async for finding in rows:
-            checks.append(verify(finding.id, VerifyParams(finding=finding)))
-            if len(checks) == enough:
-                break  # the block ends: nothing reads or awaits the survey, so it is cancelled
+    async for finding in surveying:
+        checks.append(verify(finding.id, VerifyParams(finding=finding)))
+        if len(checks) == enough:
+            surveying.cancel(f"{enough} findings are enough")
+            break
     return list(await asyncio.gather(*checks))
 
 
 async def check(surveying: Pending[Coverage], finding: Finding) -> Verdict:
-    """One finding, verified; the survey is told when it is not real, once, by the finding's id."""
+    """One finding, verified; the survey is told when it is not real, once in its life, by the
+    finding's id."""
     verdict = await verify(finding.id, VerifyParams(finding=finding))
     if not verdict.real:
         text = f"{finding.id} at {finding.where} is not a real problem: {verdict.reason} Report no more findings like it."
@@ -94,7 +93,7 @@ async def steer(unit: str) -> list[str]:
     surveying = survey(unit)
     seen: list[Finding] = []
     checks: list[asyncio.Task[Verdict]] = []
-    async for finding in surveying.emitted():
+    async for finding in surveying:
         seen.append(finding)
         checks.append(asyncio.create_task(check(surveying, finding)))
     verdicts = await asyncio.gather(*checks, return_exceptions=True)

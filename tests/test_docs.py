@@ -927,8 +927,8 @@ def test_the_inbox_example_turns_a_person_s_notices_into_decisions_and_ends_once
     sender.join()
     assert report.ok, report.failed
     assert len(sent) == 3 and report.value == {"alpha": "alpha starts faster."}
-    inbox = report.results["python:inbox"]  # its notices ended as the flow left the block, which cancelled it
-    assert (inbox.stop, inbox.reason) == ("cancelled", "unawaited")
+    inbox = report.results["python:inbox"]  # its notices ended as the flow cancelled it
+    assert (inbox.stop, inbox.reason) == ("cancelled", "every unit has a decision")
     [kept] = [json.loads(line) for line in (run_dir / "pipeline" / "inbox.jsonl").read_text(encoding="utf-8").splitlines()]
     assert kept["text"] == "yes, release it"
 

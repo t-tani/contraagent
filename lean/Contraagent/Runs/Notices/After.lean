@@ -150,13 +150,13 @@ theorem After.send {G L : List NoticeRow} (h : After G L) (sender : NoticeSender
         simp [Notices.life]
         omega
 
-theorem After.notify {G L : List NoticeRow} (h : After G L) (l : Option Nat) (id : Option String) (text : String)
+theorem After.notify {G L : List NoticeRow} (h : After G L) (l : Option Nat) (id : NoticeId) (text : String)
     (maxNotices maxLength : Option Nat) : After G (notify l id text maxNotices maxLength L).1 := by
   obtain ⟨added, rfl, current, handed⟩ := h
   rcases notify_shapes l id text maxNotices maxLength (G ++ added) with same | ⟨reason, r, length, more⟩ | ⟨accepted, more⟩
   · rw [same]; exact ⟨added, rfl, current, handed⟩
   · rw [more]
-    refine ⟨added ++ [.refused reason r length none id], by simp, ?_, handed.quiet _ (by simp)⟩
+    refine ⟨added ++ [.refused reason r length none (some id)], by simp, ?_, handed.quiet _ (by simp)⟩
     rcases current with ended | later
     · left
       rw [closed_append_row, ended]
@@ -171,7 +171,7 @@ theorem After.notify {G L : List NoticeRow} (h : After G L) (l : Option Nat) (id
       split at accepted
       · cases accepted
       · rename_i ended; simpa using ended
-    refine ⟨added ++ [.sent .flow text none id], by simp, ?_, handed.quiet _ (by simp)⟩
+    refine ⟨added ++ [.sent .flow text none (some id)], by simp, ?_, handed.quiet _ (by simp)⟩
     rcases current with ended | later
     · rw [open_] at ended; cases ended
     · right
@@ -310,7 +310,7 @@ theorem closed_close (log : List NoticeRow) : closed (close log) = true := by
 /-- The notice of a `sent` row is numbered by the notices sent before it, from its sender and
 in the life of the row. -/
 theorem notices_at_sent (before after : List NoticeRow) (sender : NoticeSender) (text : String)
-    (answers : Option (Nat × Nat)) {id : Option String} :
+    (answers : Option (Nat × Nat)) {id : Option NoticeId} :
     (notices (before ++ .sent sender text answers id :: after))[sentCount before]? = some ⟨sender, life before, answers⟩ := by
   rw [notices_append]
   have : (notices before).length = sentCount before := by rw [notices, length_noticesFrom]

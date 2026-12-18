@@ -501,8 +501,7 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | resume _ _ _ _ _ _ => exact start
   | create env _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | wait env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
-  | iterate env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
-  | iterateAsks env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
+  | read env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | arrivals env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | addSource env _ _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
   | started env _ reached _ ih => exact keeps.drive env reached.unfinished_began (ih keeps start) _ _
@@ -879,10 +878,7 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
   | wait env _ _ reached _ ih =>
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih _ _
-  | iterate env _ _ reached _ ih =>
-    exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
-      reached.unfinished_began ih _ _
-  | iterateAsks env _ _ reached _ ih =>
+  | read env _ _ reached _ ih =>
     exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih _ _
   | arrivals env _ _ reached _ ih =>
@@ -1210,11 +1206,7 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
     exact (markersBelow_keeps cfg _).drive
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih _ _
-  | iterate env _ _ reached _ ih =>
-    exact (markersBelow_keeps cfg _).drive
-      (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
-      reached.unfinished_began ih _ _
-  | iterateAsks env _ _ reached _ ih =>
+  | read env _ _ reached _ ih =>
     exact (markersBelow_keeps cfg _).drive
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih _ _
@@ -1564,7 +1556,7 @@ theorem Reachable.skipped_unrun {cfg : PipelineConfig} {earlier : PipelineState}
 
 /-- As a resume begins, it records the cut attempt of each cancelled task (`cutCancels`): the journal
 it reads holds, after the rows it read, the row of that attempt as the cancel, `cancelled`, naming
-the life of the task's emitted rows that began in the invocation that ended, and the task's emitted
+the life the task's notices log holds as the resume records it, and the task's emitted
 rows log has that life closed with the count of its complete rows (`Emitted.finish`). The cancel came
 before the cut, so the attempt's outcome is the cancel, and from then on the key is one a resume
 gives from its record (`cancelReplays`). -/
@@ -1573,7 +1565,7 @@ theorem resume_cut_recorded (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipe
     {e : QueueEntry} (cut : e ∈ s.resumeCut cfg env appending) :
     s.cutRowOf cfg env e ∈ journalRows cfg.format (s.resume cfg env appending).journal
       ∧ (s.cutRowOf cfg env e).stop = Stop.cancelled
-      ∧ (s.cutRowOf cfg env e).emittedLife = s.lifeOf cfg e.task.key
+      ∧ (s.cutRowOf cfg env e).life = some (Notices.life ((s.cutNoticed cfg env).noticesOf cfg e.task.key))
       ∧ (s.resume cfg env appending).emittedOf cfg e.task.key
         = Emitted.finish (s.emittedOf cfg e.task.key ++ cutRow cfg.emittedFormat env.emittedCut e.task.key) := by
   refine ⟨?_, rfl, rfl, ?_⟩

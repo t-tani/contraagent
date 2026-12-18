@@ -85,8 +85,9 @@ def drive(driver: FlowDriver, flow: Any, *steps: Any) -> Board:
 
 
 def finished(driver: FlowDriver, board: Board, key: str, *, asked: int = 0, stop: str = "completed") -> None:
+    """The task of `key` finished with `stop`, having asked `asked` questions in all and emitted no row."""
     task = board.tasks.get(key) or Task("step", key=key)
-    driver._follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), asked=asked)
+    driver._follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped"), stop=stop), asks_after=[0] * asked)
 
 
 def named(item: Any) -> str:
@@ -379,26 +380,24 @@ def test_a_record_item_of_another_shape_is_no_item_of_any_source():
 # --- questions on the driver --------------------------------------------------------------------
 
 
-def test_questions_arrive_as_items_in_the_order_given_and_an_arrivals_reading_them_is_a_reader():
-    """The questions of a task and the result of another, through one `Arrivals`: each question
-    once, in the order the driver gave them, each answerable. While the `Arrivals` is open the
-    run answers none with no value; once it is closed it does, and closing it cancelled nothing."""
+def test_questions_arrive_as_items_in_the_order_given_and_an_arrivals_with_their_task_as_a_source_reads_them():
+    """The questions of a task and the result of another, through one `Arrivals` that has both
+    tasks as sources: each question once, in the order the driver gave them, each answerable.
+    While the `Arrivals` is open the run answers none with no value; once it is closed it does,
+    and closing it cancelled nothing, as the flow code did not create the task."""
     seen: list[str] = []
     answered: list[tuple[str, int, Any]] = []
     unread: list[bool] = []
 
     async def flow():
         a = Task("step", key="a", cancel_unawaited=True)
-        async with contraagent.arrivals(contraagent_asks(a), Task("step", key="b")) as arrived:
+        async with contraagent.arrivals(a, Task("step", key="b")) as arrived:
             async for _, item in arrived:
                 seen.append(named(item))
                 if isinstance(item, Ask):
                     item.answer(f"answer {item.number}")
                 if len(seen) == 3:
                     break
-
-    def contraagent_asks(task: Task) -> Any:
-        return driver.iterate_asks(task)
 
     driver = driver_in(GivenRun(on_answer=lambda key, number, answer: answered.append((key, number, answer))))
     board = drive(
@@ -420,7 +419,7 @@ def test_a_skipped_task_s_questions_arrive_before_its_result():
 
     async def flow():
         a = Task("step", key="a")
-        async for _, item in contraagent.arrivals(driver.iterate_asks(a), a):
+        async for _, item in contraagent.arrivals(a):
             seen.append(named(item))
 
     driver = FlowDriver(replay={"a": 0})
@@ -704,7 +703,7 @@ def test_a_resume_gives_the_questions_of_a_skipped_task_in_the_recorded_order(tm
     async def flow():
         pending = work("a")
         got: list[str] = []
-        async for _, item in contraagent.arrivals(pending.asks(), pending):
+        async for _, item in contraagent.arrivals(pending):
             logged.append(len(log_rows(log)))
             if isinstance(item, Ask):
                 got.append(f"question {item.question.i}")

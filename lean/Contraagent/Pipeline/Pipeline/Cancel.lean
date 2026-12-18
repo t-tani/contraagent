@@ -364,15 +364,12 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
   | closeRest env reached ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.closeRest env reached).queued_once apart)
-  | iterate env call key reached holds ih =>
+  | read env call key reached holds ih =>
     intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.iterate env call key reached holds).queued_once apart)
-  | nextRow env call id reached ih =>
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.read env call key reached holds).queued_once apart)
+  | nextItem env call id reached ih =>
     intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.nextRow env call id reached).queued_once apart)
-  | closeRows env id reached ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.closeRows env id reached).queued_once apart)
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.nextItem env call id reached).queued_once apart)
   | arrivals env call sources reached holds ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
@@ -453,18 +450,6 @@ theorem Reachable.cancel_closed {cfg : PipelineConfig} {began : PipelineState} {
     intro apart; exact (cancelClosed_asksKeep cfg).answer reached.logsEnded (ih apart) key number text
   | closeAsked env ready now lost reached ih =>
     intro apart; exact (cancelClosed_asksKeep cfg).closeAsked reached.logsEnded (ih apart) env ready now lost
-  | iterateAsks env call key reached holds ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
-      ((Reachable.iterateAsks env call key reached holds).queued_once apart)
-  | nextAsk env call id reached ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
-      ((Reachable.nextAsk env call id reached).queued_once apart)
-  | closeAsks env id reached ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
-      ((Reachable.closeAsks env id reached).queued_once apart)
   | awaitOutcome env call i note reached held holds ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _

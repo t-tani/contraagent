@@ -54,7 +54,7 @@ def _launch(tmp_path: Path) -> tuple[Launch, Path, Path]:
     path = call.write(tmp_path / "calls" / "emitter-a.json")
     config = tmp_path / "emitter-a.mcp.json"
     plugin_files.write_mcp_servers(config, {mcp_server.SERVER: mcp_server.server_table(sys.executable, path, "0.abc", 0)})
-    emitted.begin(log)
+    emitted.begin(log, "", 0)
     notices.send(notes, "use the second file", sender="person")
     env = {envvars.CALL: str(path), envvars.NOTICES: str(notes), envvars.SESSION: "0.abc", envvars.NOTICE_MARK: "m1"}
     return Launch(prompt="Do it.", label="emitter-a", env=env, mcp_config=str(config)), log, notes

@@ -14,18 +14,14 @@ row of that life (`emit_number`). Every change appends to the log (`Later.extend
 reader of any life reads, in every later log, the rows it read before, with any new ones
 after them (`Later.rows_prefix`): the row an emit numbers `n` is the `n`th row of its life in
 every later log (`Later.numbered`), and of two emits into one life the later answers the
-greater number (`Later.numbers_increase`). A life holds at most the rows its cap allows when
-every emit into it passed that cap (`Reachable.capped`).
+greater number (`Later.numbers_increase`). A life holds at most the rows and questions together
+that its cap allows when every emit and every question into it passed that cap
+(`Reachable.capped`).
 -/
 
 namespace Contraagent.Emitted
 
 /-! ## Reading a log that grows -/
-
-@[simp] theorem lives_append (a b : List EmittedRow) : lives (a ++ b) = lives a + lives b := by
-  induction a with
-  | nil => simp [lives]
-  | cons row rest ih => cases row <;> simp [lives, ih] <;> omega
 
 @[simp] theorem lifeAfter_append (current : Option Nat) (a b : List EmittedRow) :
     lifeAfter current (a ++ b) = lifeAfter (lifeAfter current a) b := by
@@ -95,13 +91,40 @@ theorem lifeAfter_some (rows : List EmittedRow) :
 
 /-! ## Each change -/
 
+/-- A begin changes nothing, or, when the life it names `begins`, appends its `began` row. -/
+theorem begin_log (fingerprint : String) (life : Nat) (log : List EmittedRow) :
+    begin fingerprint life log = log
+      ∨ (begins life log = true ∧ begin fingerprint life log = log ++ [.began life fingerprint]) := by
+  unfold begin
+  by_cases opens : begins life log = true
+  · exact Or.inr ⟨opens, by simp [opens]⟩
+  · exact Or.inl (by simp [opens])
+
+@[simp] theorem rowsOf_begin (fingerprint : String) (life' life : Nat) (log : List EmittedRow) :
+    rowsOf life (begin fingerprint life' log) = rowsOf life log := by
+  rcases begin_log fingerprint life' log with same | ⟨_, is⟩
+  · rw [same]
+  · rw [is]; simp [rowsOf]
+
+@[simp] theorem endsOf_begin (fingerprint : String) (life' life : Nat) (log : List EmittedRow) :
+    endsOf life (begin fingerprint life' log) = endsOf life log := by
+  rcases begin_log fingerprint life' log with same | ⟨_, is⟩
+  · rw [same]
+  · rw [is]; simp [endsOf]
+
+@[simp] theorem asksOf_begin (fingerprint : String) (life' life : Nat) (log : List EmittedRow) :
+    asksOf life (begin fingerprint life' log) = asksOf life log := by
+  rcases begin_log fingerprint life' log with same | ⟨_, is⟩
+  · rw [same]
+  · rw [is]; simp [asksOf]
+
 /-- An emit changes nothing, or writes its row into a current life that is not complete and
 has room for it, numbered by the rows that life held, and answers that number. -/
 theorem emit_log (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow)
     (carriedFrom : Option Nat := none) :
     (emit maxEmitted attempt session log carriedFrom).1 = log
       ∨ ∃ life, currentLife log = some life ∧ complete life log = false
-          ∧ room maxEmitted (rowsOf life log).length = true
+          ∧ room maxEmitted (heldOf life log) = true
           ∧ emit maxEmitted attempt session log carriedFrom
               = (log ++ [.emitted life (rowsOf life log).length attempt session carriedFrom],
                 .ok (rowsOf life log).length) := by
@@ -111,7 +134,7 @@ theorem emit_log (maxEmitted : Option Nat) (attempt : Nat) (session : String) (l
   | some life =>
     by_cases ended : complete life log = true
     · exact Or.inl (by simp [ended])
-    · by_cases fits : room maxEmitted (rowsOf life log).length = true
+    · by_cases fits : room maxEmitted (heldOf life log) = true
       · exact Or.inr ⟨life, rfl, by simpa using ended, fits, by simp [ended, fits]⟩
       · exact Or.inl (by simp [ended, fits])
 
@@ -134,7 +157,7 @@ has room for it, numbered by the rows that life held, and answers that number. -
 theorem emit_answered (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow)
     {carriedFrom : Option Nat} (n : Nat) (answered : (emit maxEmitted attempt session log carriedFrom).2 = .ok n) :
     ∃ life, currentLife log = some life ∧ complete life log = false
-      ∧ room maxEmitted (rowsOf life log).length = true
+      ∧ room maxEmitted (heldOf life log) = true
       ∧ emit maxEmitted attempt session log carriedFrom
           = (log ++ [.emitted life (rowsOf life log).length attempt session carriedFrom],
             .ok (rowsOf life log).length) := by
@@ -145,7 +168,7 @@ theorem emit_answered (maxEmitted : Option Nat) (attempt : Nat) (session : Strin
     simp only [current] at answered ⊢
     by_cases ended : complete life log = true
     · simp [ended] at answered
-    · by_cases fits : room maxEmitted (rowsOf life log).length = true
+    · by_cases fits : room maxEmitted (heldOf life log) = true
       · exact ⟨life, rfl, by simpa using ended, fits, by simp [ended, fits]⟩
       · simp [ended, fits] at answered
 
@@ -173,23 +196,24 @@ theorem emit_notBegun (maxEmitted : Option Nat) (attempt : Nat) (session : Strin
     emit maxEmitted attempt session log carriedFrom = (log, .error .notBegun) := by
   simp [emit, none_]
 
-/-- No emit is made into a life that holds as many rows as its cap allows. -/
+/-- No emit is made into a life that holds as many rows and questions together as its cap
+allows. -/
 theorem emit_full (cap : Nat) (attempt : Nat) (session : String) (log : List EmittedRow) (life : Nat)
     (current : currentLife log = some life) (running : complete life log = false)
-    (held : cap ≤ (rowsOf life log).length) (carriedFrom : Option Nat := none) :
+    (held : cap ≤ heldOf life log) (carriedFrom : Option Nat := none) :
     emit (some cap) attempt session log carriedFrom = (log, .error .full) := by
-  have : ¬ (rowsOf life log).length < cap := by omega
+  have : ¬ heldOf life log < cap := by omega
   simp [emit, current, running, room, this]
 
 /-- A question changes nothing, or writes its row into a current life that is not complete, holds
-no question of the same value and has room for it, numbered by the questions that life held, and
+no question of the same value and has room for it among its rows and questions, numbered by the questions that life held, and
 answers that number. -/
-theorem ask_log (maxAsks : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool) (log : List EmittedRow) :
-    (ask maxAsks attempt session same log).1 = log
+theorem ask_log (maxEmitted : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool) (log : List EmittedRow) :
+    (ask maxEmitted attempt session same log).1 = log
       ∨ ∃ life, currentLife log = some life ∧ complete life log = false
           ∧ (List.range (asksOf life log).length).find? same = none
-          ∧ room maxAsks (asksOf life log).length = true
-          ∧ ask maxAsks attempt session same log
+          ∧ room maxEmitted (heldOf life log) = true
+          ∧ ask maxEmitted attempt session same log
               = (log ++ [.asked life (asksOf life log).length attempt session], .ok (asksOf life log).length) := by
   unfold ask
   cases current : currentLife log with
@@ -200,7 +224,7 @@ theorem ask_log (maxAsks : Option Nat) (attempt : Nat) (session : String) (same 
     · cases found : (List.range (asksOf life log).length).find? same with
       | some number => exact Or.inl (by simp [ended, found])
       | none =>
-        by_cases fits : room maxAsks (asksOf life log).length = true
+        by_cases fits : room maxEmitted (heldOf life log) = true
         · exact Or.inr ⟨life, rfl, by simpa using ended, found, fits, by simp [ended, found, fits]⟩
         · exact Or.inl (by simp [ended, found, fits])
 
@@ -208,8 +232,11 @@ theorem ask_log (maxAsks : Option Nat) (attempt : Nat) (session : String) (same 
 def Grows (log next : List EmittedRow) : Prop :=
   next = log ∨ ∃ row, next = log ++ [row]
 
-theorem begin_grows (fingerprint : String) (log : List EmittedRow) : Grows log (begin fingerprint log).1 :=
-  Or.inr ⟨.began (lives log) fingerprint, rfl⟩
+theorem begin_grows (fingerprint : String) (life : Nat) (log : List EmittedRow) :
+    Grows log (begin fingerprint life log) := by
+  rcases begin_log fingerprint life log with same | ⟨_, is⟩
+  · exact Or.inl same
+  · exact Or.inr ⟨_, is⟩
 
 theorem emit_grows (maxEmitted : Option Nat) (attempt : Nat) (session : String) (log : List EmittedRow)
     (carriedFrom : Option Nat := none) : Grows log (emit maxEmitted attempt session log carriedFrom).1 := by
@@ -222,9 +249,9 @@ theorem finish_grows (log : List EmittedRow) : Grows log (finish log) := by
   · exact Or.inl same
   · exact Or.inr ⟨.ended life (rowsOf life log).length, is⟩
 
-theorem ask_grows (maxAsks : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool)
-    (log : List EmittedRow) : Grows log (ask maxAsks attempt session same log).1 := by
-  rcases ask_log maxAsks attempt session same log with same' | ⟨life, _, _, _, _, is⟩
+theorem ask_grows (maxEmitted : Option Nat) (attempt : Nat) (session : String) (same : Nat → Bool)
+    (log : List EmittedRow) : Grows log (ask maxEmitted attempt session same log).1 := by
+  rcases ask_log maxEmitted attempt session same log with same' | ⟨life, _, _, _, _, is⟩
   · exact Or.inl same'
   · exact Or.inr ⟨.asked life (asksOf life log).length attempt session, by rw [is]⟩
 
@@ -244,38 +271,37 @@ theorem Grows.take {log next : List EmittedRow} (h : Grows log next) (k : Nat) :
 
 /-! ## Every log reached -/
 
-/-- The logs reached from `log`: by any begins, with any fingerprints, emits, finishes and questions, in any order. An
-emit passes the cap of the life it is made in (`capOf`, the `max_emitted` of the task's kind in
-the invocation of the run that began the life), and a question the cap of questions of that life
-(`askCapOf`, the kind's `max_asks`); a question is compared with those of the life by any answer
-of the outside (`same`). An emit names any life its row came from (`carriedFrom`), none for a row
-a session emits and the life carried from for a copy of a carry. Every theorem holds for every
-`capOf` and every `askCapOf`. -/
-inductive Later (capOf askCapOf : Nat → Option Nat) (log : List EmittedRow) : List EmittedRow → Prop
-  | now : Later capOf askCapOf log log
-  | begin {later : List EmittedRow} (fingerprint : String) :
-      Later capOf askCapOf log later → Later capOf askCapOf log (Emitted.begin fingerprint later).1
+/-- The logs reached from `log`: by any begins, of any lives, with any fingerprints, emits,
+finishes and questions, in any order. An emit and a question pass the cap of the life they are made
+in (`capOf`, the `max_emitted` of the task's kind in the invocation of the run that began the
+life); a question is compared with those of the life by any answer of the outside (`same`). An
+emit names any life its row came from (`carriedFrom`), none for a row a session emits and the life
+carried from for a copy of a carry. Every theorem holds for every `capOf`. -/
+inductive Later (capOf : Nat → Option Nat) (log : List EmittedRow) : List EmittedRow → Prop
+  | now : Later capOf log log
+  | begin {later : List EmittedRow} (fingerprint : String) (life : Nat) :
+      Later capOf log later → Later capOf log (Emitted.begin fingerprint life later)
   | emit {later : List EmittedRow} {carriedFrom : Option Nat} (attempt : Nat) (session : String) :
-      Later capOf askCapOf log later →
-        Later capOf askCapOf log (Emitted.emit ((currentLife later).bind capOf) attempt session later carriedFrom).1
-  | finish {later : List EmittedRow} : Later capOf askCapOf log later → Later capOf askCapOf log (Emitted.finish later)
+      Later capOf log later →
+        Later capOf log (Emitted.emit ((currentLife later).bind capOf) attempt session later carriedFrom).1
+  | finish {later : List EmittedRow} : Later capOf log later → Later capOf log (Emitted.finish later)
   | ask {later : List EmittedRow} (attempt : Nat) (session : String) (same : Nat → Bool) :
-      Later capOf askCapOf log later →
-        Later capOf askCapOf log (Emitted.ask ((currentLife later).bind askCapOf) attempt session same later).1
+      Later capOf log later →
+        Later capOf log (Emitted.ask ((currentLife later).bind capOf) attempt session same later).1
 
 /-- The logs a task's emitted rows reach: from no log, by any begins, emits, finishes and
 questions. -/
-abbrev Reachable (capOf askCapOf : Nat → Option Nat) (log : List EmittedRow) : Prop :=
-  Later capOf askCapOf [] log
+abbrev Reachable (capOf : Nat → Option Nat) (log : List EmittedRow) : Prop :=
+  Later capOf [] log
 
 /-- Every change appends: a later log holds the earlier one as its first rows. -/
-theorem Later.extends {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} (h : Later capOf askCapOf log later) :
+theorem Later.extends {capOf : Nat → Option Nat} {log later : List EmittedRow} (h : Later capOf log later) :
     ∃ extra, later = log ++ extra := by
   induction h with
   | now => exact ⟨[], by simp⟩
-  | begin _ _ ih =>
+  | begin _ _ _ ih =>
     obtain ⟨extra, is⟩ := ih
-    obtain ⟨more, grown⟩ := (begin_grows _ _).extends
+    obtain ⟨more, grown⟩ := (begin_grows _ _ _).extends
     exact ⟨extra ++ more, by rw [grown, is, List.append_assoc]⟩
   | emit attempt session _ ih =>
     obtain ⟨extra, is⟩ := ih
@@ -291,13 +317,13 @@ theorem Later.extends {capOf askCapOf : Nat → Option Nat} {log later : List Em
     exact ⟨extra ++ more, by rw [grown, is, List.append_assoc]⟩
 
 /-- Every first rows of a later log, the earlier log's or more, are a log reached on the way. -/
-theorem Later.through_take {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} (h : Later capOf askCapOf log later)
-    (k : Nat) (past : log.length ≤ k) : Later capOf askCapOf (later.take k) later := by
+theorem Later.through_take {capOf : Nat → Option Nat} {log later : List EmittedRow} (h : Later capOf log later)
+    (k : Nat) (past : log.length ≤ k) : Later capOf (later.take k) later := by
   induction h with
   | now => rw [List.take_of_length_le past]; exact .now
-  | begin _ _ ih =>
-    rcases (begin_grows _ _).take k with kept | whole
-    · rw [kept]; exact .begin _ ih
+  | begin _ _ _ ih =>
+    rcases (begin_grows _ _ _).take k with kept | whole
+    · rw [kept]; exact .begin _ _ ih
     · rw [whole]; exact .now
   | emit attempt session _ ih =>
     rcases (emit_grows _ attempt session _ _).take k with kept | whole
@@ -314,7 +340,7 @@ theorem Later.through_take {capOf askCapOf : Nat → Option Nat} {log later : Li
 
 /-- A reader of any life reads, in every later log, the rows it read before, with any new
 ones after them: no row is changed or taken back. -/
-theorem Later.rows_prefix {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} (h : Later capOf askCapOf log later)
+theorem Later.rows_prefix {capOf : Nat → Option Nat} {log later : List EmittedRow} (h : Later capOf log later)
     (life : Nat) : rowsOf life log <+: rowsOf life later := by
   obtain ⟨extra, is⟩ := h.extends
   rw [is, rowsOf_append]
@@ -323,11 +349,11 @@ theorem Later.rows_prefix {capOf askCapOf : Nat → Option Nat} {log later : Lis
 /-- The numbers that the emitted rows of a life hold, in the order of the log, are 0, 1, …,
 n − 1, n the rows of the life: the rows of each life are numbered in the order they were
 emitted, none twice and none passed over. -/
-theorem Reachable.seq_numbered {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
+theorem Reachable.seq_numbered {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
     (life : Nat) : (rowsOf life log).map (·.1) = List.range (rowsOf life log).length := by
   induction h with
   | now => rfl
-  | begin _ _ ih => simpa [Emitted.begin, rowsOf] using ih
+  | begin _ _ _ ih => simpa using ih
   | @emit later carriedFrom attempt session _ ih =>
     rcases emit_log ((currentLife later).bind capOf) attempt session later carriedFrom with same | ⟨into, _, _, _, is⟩
     · rw [same]; exact ih
@@ -341,15 +367,15 @@ theorem Reachable.seq_numbered {capOf askCapOf : Nat → Option Nat} {log : List
     · rw [same]; exact ih
     · rw [is]; simpa [rowsOf] using ih
   | @ask later attempt session same _ ih =>
-    rcases ask_log ((currentLife later).bind askCapOf) attempt session same later with same' | ⟨_, _, _, _, _, is⟩
+    rcases ask_log ((currentLife later).bind capOf) attempt session same later with same' | ⟨_, _, _, _, _, is⟩
     · rw [same']; exact ih
     · rw [is]; simpa [rowsOf] using ih
 
 /-- The row an emit numbers `n` is the `n`th row of its life in every later log. -/
-theorem Later.numbered {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow} {maxEmitted : Option Nat}
+theorem Later.numbered {capOf : Nat → Option Nat} {log later : List EmittedRow} {maxEmitted : Option Nat}
     {attempt : Nat} {session : String} {n life : Nat}
     (answered : (Emitted.emit maxEmitted attempt session log).2 = .ok n) (current : currentLife log = some life)
-    (h : Later capOf askCapOf (Emitted.emit maxEmitted attempt session log).1 later) :
+    (h : Later capOf (Emitted.emit maxEmitted attempt session log).1 later) :
     (rowsOf life later)[n]? = some (n, attempt, session) := by
   obtain ⟨into, current', number, rows⟩ := emit_number maxEmitted attempt session log n answered
   rw [current] at current'
@@ -359,10 +385,10 @@ theorem Later.numbered {capOf askCapOf : Nat → Option Nat} {log later : List E
   simp
 
 /-- Of two emits into one life, the later answers the greater number. -/
-theorem Later.numbers_increase {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow}
+theorem Later.numbers_increase {capOf : Nat → Option Nat} {log later : List EmittedRow}
     {maxEmitted maxEmitted' : Option Nat} {attempt attempt' : Nat} {session session' : String} {n n' life : Nat}
     (first : (Emitted.emit maxEmitted attempt session log).2 = .ok n) (current : currentLife log = some life)
-    (h : Later capOf askCapOf (Emitted.emit maxEmitted attempt session log).1 later)
+    (h : Later capOf (Emitted.emit maxEmitted attempt session log).1 later)
     (second : (Emitted.emit maxEmitted' attempt' session' later).2 = .ok n') (current' : currentLife later = some life) :
     n < n' := by
   obtain ⟨into, at_, number, rows⟩ := emit_number maxEmitted attempt session log n first
@@ -376,12 +402,13 @@ theorem Later.numbers_increase {capOf askCapOf : Nat → Option Nat} {log later 
   simp at grows
   omega
 
-/-- A life holds at most the rows its cap allows, when every emit into it passed that cap. -/
-theorem Reachable.capped {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
-    (life cap : Nat) (capped : capOf life = some cap) : (rowsOf life log).length ≤ cap := by
+/-- A life holds at most the rows and questions together that its cap allows, when every emit
+and every question into it passed that cap. -/
+theorem Reachable.capped {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+    (life cap : Nat) (capped : capOf life = some cap) : heldOf life log ≤ cap := by
   induction h with
-  | now => simp [rowsOf]
-  | begin _ _ ih => simpa [Emitted.begin, rowsOf] using ih
+  | now => simp [heldOf, rowsOf, asksOf]
+  | begin _ _ _ ih => simpa [heldOf] using ih
   | @emit later carriedFrom attempt session _ ih =>
     rcases emit_log ((currentLife later).bind capOf) attempt session later carriedFrom with same | ⟨into, current, _, fits, is⟩
     · rw [same]; exact ih
@@ -389,17 +416,25 @@ theorem Reachable.capped {capOf askCapOf : Nat → Option Nat} {log : List Emitt
       by_cases same : into = life
       · subst same
         simp only [current, Option.bind_some, capped, room, decide_eq_true_eq] at fits
-        simp [rowsOf]
+        simp only [heldOf] at fits ih ⊢
+        simp [rowsOf, asksOf]
         omega
-      · simpa [rowsOf, same] using ih
+      · simpa [heldOf, rowsOf, asksOf, same] using ih
   | @finish later _ ih =>
     rcases finish_log later with same | ⟨_, _, _, is⟩
     · rw [same]; exact ih
-    · rw [is]; simpa [rowsOf] using ih
+    · rw [is]; simpa [heldOf, rowsOf, asksOf] using ih
   | @ask later attempt session same _ ih =>
-    rcases ask_log ((currentLife later).bind askCapOf) attempt session same later with same' | ⟨_, _, _, _, _, is⟩
+    rcases ask_log ((currentLife later).bind capOf) attempt session same later with same' | ⟨into, current, _, _, fits, is⟩
     · rw [same']; exact ih
-    · rw [is]; simpa [rowsOf] using ih
+    · rw [is]
+      by_cases same : into = life
+      · subst same
+        simp only [current, Option.bind_some, capped, room, decide_eq_true_eq] at fits
+        simp only [heldOf] at fits ih ⊢
+        simp [rowsOf, asksOf]
+        omega
+      · simpa [heldOf, rowsOf, asksOf, same] using ih
 
 /-- info: 'Contraagent.Emitted.Reachable.seq_numbered' depends on axioms: [propext] -/
 #guard_msgs in

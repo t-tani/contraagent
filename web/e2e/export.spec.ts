@@ -64,10 +64,10 @@ test('an export opens with no server: its views, when it was written, and what i
 });
 
 test("an export holds a task's emitted rows, its notices and its questions", async ({ page }) => {
-  await page.goto(`${ORIGIN}/?run=survey&tab=stream&key=survey-billing&view=emitted`);
+  await page.goto(`${ORIGIN}/?run=survey&tab=stream&key=survey-billing&view=life`);
   const view = page.locator('ca-task-view');
-  await expect(view.locator('.erows tbody tr')).toHaveCount(3);
-  await expect(view.locator('.notices .nt')).toHaveCount(2);
-  await page.goto(`${ORIGIN}/?run=asks&tab=stream&key=review-cache&view=asks`);
-  await expect(view.locator('.asks tbody tr')).toHaveCount(2);
+  await expect(view.locator('.erows tbody tr[data-item="row"]')).toHaveCount(3);
+  await expect(view.locator('.erows tbody tr[data-item="notice"]')).toHaveCount(2);
+  await page.goto(`${ORIGIN}/?run=asks&tab=stream&key=review-cache&view=life`);
+  await expect(view.locator('.erows tbody tr[data-item="ask"]')).toHaveCount(2);
 });

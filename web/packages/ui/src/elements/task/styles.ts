@@ -121,11 +121,11 @@ export const taskViewStyles = css`
   .params td { vertical-align: top; }
   .from { color: var(--text-muted); white-space: nowrap; }
 
-  /* The emitted rows: a table, the newest row first, a column per field; a long value wraps, a JSON one stops at three lines.
-     A life of rows, when there are several or the run stopped in it, opens with a line: its start of the run, then that the run stopped. */
-  .emitted > section + section { margin-top: 12px; }
-  .emitted .life { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; margin-bottom: 2px; }
-  .emitted .life .sect-h { margin: 0; }
+  /* The life view: a line with the choice of the life, its counts and that the run stopped in it; then one table, the oldest
+     item first, a column per field of the rows, a question or a notice a row as wide as the fields: a label, its JSON or its
+     text two lines at most, then a line of facts (its answer, who sent it, what became of it), each mark in its status colour. */
+  .lifeview .life { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 6px; }
+  .lifeview .life cae-segmented { --cae-segmented-height: 22px; --cae-segmented-font-size: var(--font-size-xs); --cae-segmented-padding: 0 10px; }
   .erows { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
   .erows th { text-align: left; font-weight: 600; color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap;
     padding: 4px 8px; border-bottom: 1px solid var(--line2); vertical-align: bottom; }
@@ -136,7 +136,23 @@ export const taskViewStyles = css`
   .erows .at { width: 1%; }
   .erows .carried { margin-right: 6px; padding: 0 4px; border: 1px solid var(--line2); border-radius: var(--radius-sm); }
   .erows .ev.jmono { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-  /* a phone: each row a block, its number and time on the first line, then a line per field, its name before its value */
+  .erows td.item { line-height: 1.4; }
+  .item .l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .item .l2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; color: var(--text-2); font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums; }
+  .item .l2 > span { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .item .lbl { flex: none; color: var(--text-muted); font-size: var(--font-size-xs); font-weight: 600; }
+  .item .ev.jmono, .item .ntext { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+    overflow: hidden; }
+  .item .ev.refused, tr[data-state='refused'] .ntext { color: var(--text-2); }
+  .item .nid { overflow-wrap: anywhere; }
+  .item .st .mk { font-weight: 700; }
+  .item .st[data-state='handed'] .mk { color: var(--status-done); }
+  .item .st[data-state='refused'] .mk { color: var(--status-failed); }
+  .item .st[data-state='waiting'] .mk { color: var(--text-muted); }
+  .item .st[data-state='asked'] .mk { color: var(--status-attention); }
+  /* a phone: each row a block, its number and time on the first line, then a line per field, its name before its value;
+     a question or a notice its block under its time */
   @container (max-width: 560px) {
     .erows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .erows, .erows tbody { display: block; }
@@ -145,43 +161,9 @@ export const taskViewStyles = css`
     .erows td { display: block; padding: 0; border: 0; }
     .erows td.n { grid-column: 1; text-align: left; width: auto; }
     .erows td.at { grid-row: 1; grid-column: 2; justify-self: end; width: auto; }
+    .erows td.item { grid-column: 1 / -1; }
     .erows td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 8px; }
     .erows td[data-label]::before { content: attr(data-label); color: var(--text-muted); font-size: var(--font-size-xs); font-family: var(--mono);
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 0.15em; }
   }
-
-  /* The questions: the emitted rows' table, a question and its answer two lines of JSON at most, the answer's state and its
-     handing in words after a mark in its status colour, the handing kept on one line. */
-  .asks .ev.jmono { -webkit-line-clamp: 2; line-clamp: 2; }
-  .asks .ev.refused { color: var(--text-muted); }
-  .asks th.hd, .asks td.hd { width: 1%; white-space: nowrap; }
-  .asks td.hd { color: var(--text-2); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
-  .asks .st .mk { font-weight: 700; }
-  .asks .st[data-state='handed'] .mk { color: var(--status-done); }
-  .asks .st[data-state='refused'] .mk { color: var(--status-failed); }
-  .asks .st[data-state='waiting'] .mk { color: var(--text-muted); }
-  .asks .st[data-state='asked'] .mk { color: var(--status-attention); }
-  /* a phone: the handing is one more line of its row's block, as wide as the block */
-  @container (max-width: 560px) {
-    .asks td.hd { width: auto; }
-  }
-
-  /* The notices: a short timeline in the rest about the task, a notice its text (two lines at most, the time at the end of
-     the first), then who sent it, its id and what became of it, its mark in its status colour. */
-  .notices { margin-top: 10px; }
-  .notices .nh { margin: 0 0 2px; font-size: var(--font-size-xs); font-weight: 600; color: var(--text-2); }
-  .ntl { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-  .nt { min-width: 0; border-inline-start: 2px solid var(--line2); padding-inline-start: 6px; line-height: 1.4; }
-  .nt .nhead { display: flex; align-items: baseline; gap: 8px; }
-  .nt .ntext { flex: 1; min-width: 0; color: var(--text); font-size: var(--font-size-xs); overflow-wrap: anywhere; display: -webkit-box;
-    -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-  .nt .nat { flex: none; }
-  .nt .meta { font-variant-numeric: tabular-nums; }
-  .nt .mk { font-weight: 700; }
-  .nt .nid { overflow-wrap: anywhere; }
-  .nt[data-state='handed'] .mk { color: var(--status-done); }
-  .nt[data-state='refused'] .mk { color: var(--status-failed); }
-  .nt[data-state='refused'] .ntext { color: var(--text-2); }
-  .nt[data-state='waiting'] .mk { color: var(--text-muted); }
-  .nlife { margin-top: 2px; line-height: 1.4; }
 `;

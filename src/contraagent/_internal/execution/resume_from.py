@@ -46,8 +46,8 @@ only in the invocation that sent it. As the flow is given the result of a task i
 (`take_records`), the task's contract record and call file are copied too, their paths into
 the earlier run directory made paths into the new one, and the new journal gets a row
 for it, in the invocation that gives the result, the first or a resume of the new run
-(`untaken`): stop `skipped`, the fingerprint and its parts, the life of its emitted rows
-(`emitted_life`) and the id of the attempt (`attempt_id`) of the earlier run's row, and
+(`untaken`): stop `skipped`, the fingerprint and its parts, the task's life (`life`) and the
+id of the attempt (`attempt_id`) of the earlier run's row, and
 `resumed_from`, the earlier run's id: the monitor's record of the work the new run took over,
 which a resume of the new run passes over for the row it copied. So a resume of the new run, or
 a run that resumes from it, skips what the earlier run finished, and follows the order an
@@ -70,7 +70,7 @@ earlier run lost the connection of starts no earlier than a resume of that run w
 (`Run._stop_left`). Transcripts and
 launches stay in the earlier run directory. A task that flow code or a person sent notices
 or answers there is skipped by the same rule: the notices that flow code sends it again in the
-new run reach a life that ended. One whose id the life its copied row names (`notices_life`)
+new run reach a life that ended. One whose id the life its copied row names (`life`)
 holds, of the same text, gives the outcome that life gave it, in the copied log; any other is
 refused.
 """

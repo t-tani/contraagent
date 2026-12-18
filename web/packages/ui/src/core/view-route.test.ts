@@ -25,7 +25,7 @@ describe('view route', () => {
     expect(formatViewRoute({ ...DEFAULT_VIEW_ROUTE, run: 'r', tab: 'journal', key: 'k', def: 'd' })).toBe('?run=r&tab=journal');
     expect(parseViewRoute('?tab=nope&view=nope&round=-1')).toEqual(DEFAULT_VIEW_ROUTE);
     expect(parseViewRoute('?tab=panel:facts').tab).toBe('panel:facts');
-    expect(parseViewRoute('?tab=stream&view=emitted').view).toBe('emitted');
+    expect(parseViewRoute('?tab=stream&view=life').view).toBe('life');
     expect(formatViewRoute({ ...DEFAULT_VIEW_ROUTE, run: 'r', tab: 'tasks', layer: 'a/b', unit: 'u' })).toBe('?run=r&tab=tasks');
   });
 

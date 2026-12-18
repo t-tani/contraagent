@@ -71,7 +71,7 @@ def test_the_cancel_is_recorded_before_the_launch_is_stopped(tmp_path):
 
     async def flow():
         pending = think("q")
-        async for _ in pending.emitted():  # its launch runs
+        async for _ in pending:  # its launch runs
             pending.cancel("enough")
             break
         return await outcome(pending)
@@ -90,7 +90,7 @@ def test_a_launch_takes_the_notices_flow_code_sends_it_through_the_notice_hooks(
 
     async def flow():
         pending = think("q")
-        async for _ in pending.emitted():
+        async for _ in pending:
             pending.notify("Look at the parser first.")
         return (await pending).text
 
@@ -107,7 +107,7 @@ def test_a_launch_asks_and_its_answer_round_reads_the_answer(tmp_path):
 
     async def flow():
         pending = asking("q")
-        async for question in pending.asks():
+        async for question in pending:
             question.answer(Said(text=f"look at the {question.question.topic}"))
         return (await pending).text
 
@@ -130,7 +130,7 @@ def test_a_cancel_that_races_an_ok_end_is_the_one_or_the_other(tmp_path, delay_s
     async def flow():
         pending = think("q")
         said = None
-        async for _ in pending.emitted():
+        async for _ in pending:
             said = pending.cancel("enough")
             break
         return said, await outcome(pending)
@@ -177,7 +177,7 @@ CARRY = {
 
 async def carry_flow():
     pending = carried("q")
-    return [row.i async for row in pending.emitted()], (await pending).text
+    return [row.i async for row in pending], (await pending).text
 
 
 def run_carry(root: str) -> None:

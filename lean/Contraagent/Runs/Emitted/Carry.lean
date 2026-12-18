@@ -15,8 +15,9 @@ reach, when the cap of the carry is the cap of the life it begins (`Later.carry`
 the logs reached holds of it as it is, the rows of each life numbered 0, 1, … in order
 (`Reachable.seq_numbered`), no row of a life after its end (`Reachable.none_after_ended`), the
 count a resume gives of a life kept (`Later.countOf_kept`), and a session told the rows of the
-current life (`told`). The life a carry begins is numbered as `begin` numbers it (`carry_life`),
-and it begins with the fingerprint given (`carry_beganWith`).
+current life (`told`). A carry into the current life, or into an earlier one, writes nothing, as a
+begin does (`carry_stays`); a life a carry begins becomes the current life (`carry_current`), with
+the fingerprint given (`carry_beganWith`).
 
 The carried life's first rows are the rows of the life carried from, with their numbers, their
 attempts and their sessions, in order: all of them, or as many as the cap allows (`carry_rows`),
@@ -43,48 +44,66 @@ def copyAll (maxEmitted carriedFrom : Option Nat) (rows : List (Nat × Nat × St
     List EmittedRow :=
   rows.foldl (fun acc row => (emit maxEmitted row.2.1 row.2.2 acc carriedFrom).1) log
 
-/-- A carry is a begin followed by the copies, each with the life that was current. -/
-theorem carry_eq (maxEmitted : Option Nat) (fingerprint : String) (log : List EmittedRow) :
-    carry maxEmitted fingerprint log
-      = (copyAll maxEmitted (currentLife log) (told log) (begin fingerprint log).1, lives log) := rfl
+/-- A carry is a begin followed by the copies, each with the life that was current, when the life it
+names begins; else it writes nothing. -/
+theorem carry_eq (maxEmitted : Option Nat) (fingerprint : String) (life : Nat) (log : List EmittedRow) :
+    carry maxEmitted fingerprint life log
+      = if begins life log then copyAll maxEmitted (currentLife log) (told log) (begin fingerprint life log) else log :=
+  rfl
 
-/-- Every row of a log a run reaches names a life that began: one below the number of lives. -/
+/-- A carry into the current life, or into an earlier one, writes nothing, as a begin does. -/
+theorem carry_stays (maxEmitted : Option Nat) (fingerprint : String) (life : Nat) (log : List EmittedRow)
+    (stays : begins life log = false) : carry maxEmitted fingerprint life log = log := by
+  simp [carry_eq, stays]
+
+theorem carry_opens (maxEmitted : Option Nat) (fingerprint : String) (life : Nat) (log : List EmittedRow)
+    (opens : begins life log = true) :
+    carry maxEmitted fingerprint life log
+      = copyAll maxEmitted (currentLife log) (told log) (log ++ [.began life fingerprint]) := by
+  simp [carry_eq, begin, opens]
+
+/-- Every row of rows that name their lives names a life no later than the current life after
+them. -/
 theorem namedFrom_below (rows : List EmittedRow) :
-    ∀ begun current, NamedFrom begun current rows → (∀ c, current = some c → c < begun) →
-      ∀ row ∈ rows, row.life < begun + lives rows := by
+    ∀ current, NamedFrom current rows → ∀ row ∈ rows, ∃ now, lifeAfter current rows = some now ∧ row.life ≤ now := by
   induction rows with
-  | nil => intro _ _ _ _ row mem; cases mem
+  | nil => intro _ _ row mem; cases mem
   | cons head rest ih =>
-    intro begun current named below row mem
+    intro current named row mem
     cases head with
     | began l f =>
-      obtain ⟨is, more⟩ := named
+      obtain ⟨_, more⟩ := named
       rcases List.mem_cons.mp mem with here | there
-      · subst here; simp [EmittedRow.life, lives]; omega
-      · have := ih (begun + 1) (some l) more (fun c same => by cases same; omega) row there
-        simp only [lives]; omega
+      · subst here
+        obtain ⟨now, is, past⟩ := namedFrom_grows rest l more
+        exact ⟨now, by simpa [lifeAfter] using is, by simpa [EmittedRow.life] using past⟩
+      · simpa [lifeAfter] using ih (some l) more row there
     | emitted l seq attempt session _ =>
       obtain ⟨is, more⟩ := named
       rcases List.mem_cons.mp mem with here | there
-      · subst here; have := below l is; simp [EmittedRow.life, lives]; omega
-      · have := ih begun current more below row there; simpa [lives] using this
+      · subst here is
+        obtain ⟨now, at_, past⟩ := namedFrom_grows rest l more
+        exact ⟨now, by simpa [lifeAfter] using at_, by simpa [EmittedRow.life] using past⟩
+      · simpa [lifeAfter] using ih current more row there
     | ended l count =>
       obtain ⟨is, more⟩ := named
       rcases List.mem_cons.mp mem with here | there
-      · subst here; have := below l is; simp [EmittedRow.life, lives]; omega
-      · have := ih begun current more below row there; simpa [lives] using this
+      · subst here is
+        obtain ⟨now, at_, past⟩ := namedFrom_grows rest l more
+        exact ⟨now, by simpa [lifeAfter] using at_, by simpa [EmittedRow.life] using past⟩
+      · simpa [lifeAfter] using ih current more row there
     | asked l number attempt session =>
       obtain ⟨is, more⟩ := named
       rcases List.mem_cons.mp mem with here | there
-      · subst here; have := below l is; simp [EmittedRow.life, lives]; omega
-      · have := ih begun current more below row there; simpa [lives] using this
+      · subst here is
+        obtain ⟨now, at_, past⟩ := namedFrom_grows rest l more
+        exact ⟨now, by simpa [lifeAfter] using at_, by simpa [EmittedRow.life] using past⟩
+      · simpa [lifeAfter] using ih current more row there
 
-/-- Every row of a log reached names a life below the number of lives. -/
-theorem Reachable.below {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log) :
-    ∀ row ∈ log, row.life < lives log := by
-  intro row mem
-  have := namedFrom_below log 0 none h.named (fun _ is => nomatch is) row mem
-  simpa using this
+/-- Every row of a log reached names the current life or an earlier one. -/
+theorem Reachable.below {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log) :
+    ∀ row ∈ log, ∃ now, currentLife log = some now ∧ row.life ≤ now :=
+  namedFrom_below log none h.named
 
 /-- A log none of whose rows names `life` holds no row, no end and no question of it. -/
 theorem none_of_life (life : Nat) :
@@ -99,10 +118,16 @@ theorem none_of_life (life : Nat) :
     obtain ⟨r, e, a⟩ := ih fun other mem => apart other (by simp [mem])
     cases row <;> simp_all [rowsOf, endsOf, asksOf, EmittedRow.life]
 
-/-- A log reached holds no row of the life a begin would number next. -/
-theorem Reachable.next_empty {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log) :
-    rowsOf (lives log) log = [] ∧ endsOf (lives log) log = [] ∧ asksOf (lives log) log = [] :=
-  none_of_life (lives log) log fun row mem => Nat.ne_of_lt (h.below row mem)
+/-- A log reached holds no row, no end and no question of a life that a begin would begin: one
+after its current life. -/
+theorem Reachable.after_empty {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+    {life : Nat} (opens : begins life log = true) :
+    rowsOf life log = [] ∧ endsOf life log = [] ∧ asksOf life log = [] :=
+  none_of_life life log fun row mem => by
+    obtain ⟨now, is, past⟩ := h.below row mem
+    simp only [begins, is, Option.all_some, decide_eq_true_eq] at opens
+    omega
+
 
 /-! ## The copies -/
 
@@ -115,7 +140,7 @@ theorem copyAll_full (cap : Nat) (carriedFrom : Option Nat) (rows : List (Nat ×
   | cons row rest ih =>
     intro log life current running held
     simp only [copyAll, List.foldl_cons]
-    rw [emit_full cap row.2.1 row.2.2 log life current running held carriedFrom]
+    rw [emit_full cap row.2.1 row.2.2 log life current running (by simp only [heldOf]; omega) carriedFrom]
     exact ih log life current running held
 
 /-- What the copies change: they append emitted rows of the current life only, and keep it
@@ -124,18 +149,18 @@ the current life gains the rows copied, those the cap leaves room for, each numb
 the life held, which is its own number when the rows continue the life's numbers. -/
 theorem copyAll_rows (maxEmitted carriedFrom : Option Nat) (rows : List (Nat × Nat × String)) :
     ∀ (log : List EmittedRow) (life : Nat), currentLife log = some life → complete life log = false →
-      rows.map (·.1) = List.range' (rowsOf life log).length rows.length →
+      asksOf life log = [] → rows.map (·.1) = List.range' (rowsOf life log).length rows.length →
       currentLife (copyAll maxEmitted carriedFrom rows log) = some life
-        ∧ lives (copyAll maxEmitted carriedFrom rows log) = lives log
         ∧ (∀ other, other ≠ life → rowsOf other (copyAll maxEmitted carriedFrom rows log) = rowsOf other log)
         ∧ (∀ other, endsOf other (copyAll maxEmitted carriedFrom rows log) = endsOf other log)
         ∧ (∀ other, asksOf other (copyAll maxEmitted carriedFrom rows log) = asksOf other log)
         ∧ rowsOf life (copyAll maxEmitted carriedFrom rows log)
           = rowsOf life log ++ rows.take (roomFor maxEmitted (rowsOf life log).length rows.length) := by
   induction rows with
-  | nil => intro log life current _ _; simp [copyAll, roomFor]; cases maxEmitted <;> simp [current]
+  | nil => intro log life current _ _ _; simp [copyAll, roomFor]; cases maxEmitted <;> simp [current]
   | cons row rest ih =>
-    intro log life current running numbers
+    intro log life current running noAsks numbers
+    have heldIs : heldOf life log = (rowsOf life log).length := by simp [heldOf, noAsks]
     obtain ⟨seq, attempt, session⟩ := row
     simp only [List.map_cons, List.length_cons, List.range'_succ, List.cons.injEq] at numbers
     obtain ⟨first, numbers⟩ := numbers
@@ -144,7 +169,7 @@ theorem copyAll_rows (maxEmitted carriedFrom : Option Nat) (rows : List (Nat × 
     · have step : emit maxEmitted attempt session log carriedFrom
           = (log ++ [.emitted life (rowsOf life log).length attempt session carriedFrom],
             .ok (rowsOf life log).length) := by
-        simp [emit, current, running, fits]
+        simp [emit, current, running, heldIs, fits]
       have current' : currentLife (log ++ [.emitted life (rowsOf life log).length attempt session carriedFrom]) = some life := by
         simpa using current
       have running' : complete life (log ++ [.emitted life (rowsOf life log).length attempt session carriedFrom]) = false := by
@@ -154,12 +179,14 @@ theorem copyAll_rows (maxEmitted carriedFrom : Option Nat) (rows : List (Nat × 
       have numbers' : rest.map (·.1)
           = List.range' (rowsOf life (log ++ [.emitted life (rowsOf life log).length attempt session carriedFrom])).length
             rest.length := by rw [held']; exact numbers
-      obtain ⟨c, l, other, ends, asks, these⟩ := ih _ life current' running' numbers'
+      have noAsks' : asksOf life (log ++ [.emitted life (rowsOf life log).length attempt session carriedFrom]) = [] := by
+        simpa [asksOf] using noAsks
+      obtain ⟨c, other, ends, asks, these⟩ := ih _ life current' running' noAsks' numbers'
       have unfold : copyAll maxEmitted carriedFrom (((rowsOf life log).length, attempt, session) :: rest) log
           = copyAll maxEmitted carriedFrom rest (log ++ [.emitted life (rowsOf life log).length attempt session carriedFrom]) := by
         simp only [copyAll, List.foldl_cons, step]
       rw [unfold]
-      refine ⟨c, by rw [l]; simp [lives], fun o apart => ?_, fun o => ?_, fun o => ?_, ?_⟩
+      refine ⟨c, fun o apart => ?_, fun o => ?_, fun o => ?_, ?_⟩
       · rw [other o apart]; simp [rowsOf, Ne.symm apart]
       · rw [ends o]; simp [endsOf]
       · rw [asks o]; simp [asksOf]
@@ -177,37 +204,33 @@ theorem copyAll_rows (maxEmitted carriedFrom : Option Nat) (rows : List (Nat × 
       | some cap =>
         have held : cap ≤ (rowsOf life log).length := by simp [room] at fits; omega
         rw [copyAll_full cap carriedFrom _ log life current running held]
-        refine ⟨current, rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl, ?_⟩
+        refine ⟨current, fun _ _ => rfl, fun _ => rfl, fun _ => rfl, ?_⟩
         have : cap - (rowsOf life log).length = 0 := by omega
         simp [roomFor, this]
 
 /-! ## A carry -/
 
-/-- The life a carry begins is numbered as `begin` numbers it: by the lives that began before it. -/
-theorem carry_life (maxEmitted : Option Nat) (fingerprint : String) (log : List EmittedRow) :
-    (carry maxEmitted fingerprint log).2 = (begin fingerprint log).2 := rfl
-
 /-- A carry of a log in which no life began is a begin. -/
-theorem carry_unbegun (maxEmitted : Option Nat) (fingerprint : String) (log : List EmittedRow)
-    (none_ : currentLife log = none) : carry maxEmitted fingerprint log = begin fingerprint log := by
-  simp [carry, told, none_, begin]
+theorem carry_unbegun (maxEmitted : Option Nat) (fingerprint : String) (life : Nat) (log : List EmittedRow)
+    (none_ : currentLife log = none) : carry maxEmitted fingerprint life log = begin fingerprint life log := by
+  have opens : begins life log = true := by simp [begins, none_]
+  rw [carry_opens _ _ _ _ opens]
+  simp [told, none_, copyAll, begin, opens]
 
-/-- The life a carry begins is the current life, with the fingerprint given; the lives that began
-are one more. -/
-theorem carry_current {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
-    (maxEmitted : Option Nat) (fingerprint : String) :
-    currentLife (carry maxEmitted fingerprint log).1 = some (lives log)
-      ∧ lives (carry maxEmitted fingerprint log).1 = lives log + 1
-      ∧ complete (lives log) (carry maxEmitted fingerprint log).1 = false := by
-  obtain ⟨noRows, noEnds, _⟩ := h.next_empty
+/-- The life a carry begins is the current life, and it is not complete. -/
+theorem carry_current {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+    (maxEmitted : Option Nat) (fingerprint : String) {life : Nat} (opens : begins life log = true) :
+    currentLife (carry maxEmitted fingerprint life log) = some life
+      ∧ complete life (carry maxEmitted fingerprint life log) = false := by
+  obtain ⟨noRows, noEnds, noAsks⟩ := h.after_empty opens
   have numbers := h.told_numbered
-  obtain ⟨c, l, _, ends, _, _⟩ := copyAll_rows maxEmitted (currentLife log) (told log) (begin fingerprint log).1 (lives log)
-    (by simp [begin]) (by simp [begin, complete, endsOf, noEnds])
-    (by rw [numbers]; simp [begin, rowsOf, noRows, List.range_eq_range'])
-  refine ⟨by rw [carry_eq]; exact c, by rw [carry_eq]; simp only; rw [l]; simp [begin, lives], ?_⟩
-  rw [carry_eq]
+  obtain ⟨c, _, ends, _, _⟩ := copyAll_rows maxEmitted (currentLife log) (told log) (log ++ [.began life fingerprint]) life
+    (by simp) (by simp [complete, endsOf, noEnds]) (by simp [asksOf, noAsks])
+    (by rw [numbers]; simp [rowsOf, noRows, List.range_eq_range'])
+  rw [carry_opens _ _ _ _ opens]
+  refine ⟨c, ?_⟩
   simp only [complete, ends]
-  simp [begin, endsOf, noEnds]
+  simp [endsOf, noEnds]
 
 /-- The life a carry begins holds the fingerprint given in its `began` row. -/
 theorem fingerprintAfter_append (current : Option String) (a b : List EmittedRow) :
@@ -229,77 +252,76 @@ theorem copyAll_beganWith (maxEmitted carriedFrom : Option Nat) (rows : List (Na
     · rw [same]
     · rw [is]; simp [beganWith, fingerprintAfter_append, fingerprintAfter]
 
-theorem carry_beganWith (maxEmitted : Option Nat) (fingerprint : String) (log : List EmittedRow) :
-    beganWith (carry maxEmitted fingerprint log).1 = some fingerprint := by
-  rw [carry_eq, copyAll_beganWith]
-  simp [beganWith, begin, fingerprintAfter_append, fingerprintAfter]
+theorem carry_beganWith (maxEmitted : Option Nat) (fingerprint : String) (life : Nat) (log : List EmittedRow)
+    (opens : begins life log = true) : beganWith (carry maxEmitted fingerprint life log) = some fingerprint := by
+  rw [carry_opens _ _ _ _ opens, copyAll_beganWith]
+  simp [beganWith, fingerprintAfter_append, fingerprintAfter]
 
 /-- The carried life's first rows are the rows of the life carried from, with their numbers, their
 attempts and their sessions, in order: all of them, or the first as many as the cap allows. -/
-theorem carry_rows {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
-    (maxEmitted : Option Nat) (fingerprint : String) :
-    rowsOf (lives log) (carry maxEmitted fingerprint log).1
+theorem carry_rows {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+    (maxEmitted : Option Nat) (fingerprint : String) {life : Nat} (opens : begins life log = true) :
+    rowsOf life (carry maxEmitted fingerprint life log)
       = (told log).take (carryCount maxEmitted (told log).length) := by
-  obtain ⟨noRows, noEnds, _⟩ := h.next_empty
+  obtain ⟨noRows, noEnds, noAsks⟩ := h.after_empty opens
   have numbers := h.told_numbered
-  have begun : rowsOf (lives log) (begin fingerprint log).1 = [] := by simp [begin, rowsOf, noRows]
-  obtain ⟨_, _, _, _, _, these⟩ := copyAll_rows maxEmitted (currentLife log) (told log) (begin fingerprint log).1 (lives log)
-    (by simp [begin]) (by simp [begin, complete, endsOf, noEnds])
+  have begun : rowsOf life (log ++ [.began life fingerprint]) = [] := by simp [rowsOf, noRows]
+  obtain ⟨_, _, _, _, these⟩ := copyAll_rows maxEmitted (currentLife log) (told log) (log ++ [.began life fingerprint]) life
+    (by simp) (by simp [complete, endsOf, noEnds]) (by simp [asksOf, noAsks])
     (by rw [numbers, begun]; simp [List.range_eq_range'])
-  rw [carry_eq]
-  simp only
-  rw [these, begun]
+  rw [carry_opens _ _ _ _ opens, these, begun]
   rfl
 
 /-- With no cap, or a cap no lower than the rows of the life carried from, the carried life's first
 rows are every row of that life, in order. -/
-theorem carry_rows_all {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
-    (maxEmitted : Option Nat) (fingerprint : String)
+theorem carry_rows_all {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+    (maxEmitted : Option Nat) (fingerprint : String) {life : Nat} (opens : begins life log = true)
     (fits : ∀ cap, maxEmitted = some cap → (told log).length ≤ cap) :
-    rowsOf (lives log) (carry maxEmitted fingerprint log).1 = told log := by
-  rw [carry_rows h]
+    rowsOf life (carry maxEmitted fingerprint life log) = told log := by
+  rw [carry_rows h maxEmitted fingerprint opens]
   apply List.take_of_length_le
   cases maxEmitted with
   | none => simp [carryCount, roomFor]
   | some cap => have := fits cap rfl; simp [carryCount, roomFor]; omega
 
 /-- A new session of the task is told the carried rows. -/
-theorem carry_told {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
-    (maxEmitted : Option Nat) (fingerprint : String) :
-    told (carry maxEmitted fingerprint log).1 = (told log).take (carryCount maxEmitted (told log).length) := by
-  rw [told_current _ _ (carry_current h maxEmitted fingerprint).1, carry_rows h]
+theorem carry_told {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+    (maxEmitted : Option Nat) (fingerprint : String) {life : Nat} (opens : begins life log = true) :
+    told (carry maxEmitted fingerprint life log) = (told log).take (carryCount maxEmitted (told log).length) := by
+  rw [told_current _ _ (carry_current h maxEmitted fingerprint opens).1, carry_rows h maxEmitted fingerprint opens]
 
-/-- A carry keeps every life before it as it was: its rows and its end; it changes no question of
-any life, and the carried life asks none. -/
-theorem carry_kept {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf askCapOf log)
-    (maxEmitted : Option Nat) (fingerprint : String) :
-    (∀ life, life < lives log → rowsOf life (carry maxEmitted fingerprint log).1 = rowsOf life log)
-      ∧ (∀ life, endsOf life (carry maxEmitted fingerprint log).1 = endsOf life log)
-      ∧ (∀ life, asksOf life (carry maxEmitted fingerprint log).1 = asksOf life log)
-      ∧ asksOf (lives log) (carry maxEmitted fingerprint log).1 = [] := by
-  obtain ⟨noRows, noEnds, noAsks⟩ := h.next_empty
+/-- A carry keeps every life before the one it begins as it was: its rows and its end; it changes
+no question of any life, and the carried life asks none. -/
+theorem carry_kept {capOf : Nat → Option Nat} {log : List EmittedRow} (h : Reachable capOf log)
+    (maxEmitted : Option Nat) (fingerprint : String) {life : Nat} (opens : begins life log = true) :
+    (∀ earlier, earlier < life → rowsOf earlier (carry maxEmitted fingerprint life log) = rowsOf earlier log)
+      ∧ (∀ other, endsOf other (carry maxEmitted fingerprint life log) = endsOf other log)
+      ∧ (∀ other, asksOf other (carry maxEmitted fingerprint life log) = asksOf other log)
+      ∧ asksOf life (carry maxEmitted fingerprint life log) = [] := by
+  obtain ⟨noRows, noEnds, noAsks⟩ := h.after_empty opens
   have numbers := h.told_numbered
-  obtain ⟨_, _, other, ends, asks, _⟩ := copyAll_rows maxEmitted (currentLife log) (told log) (begin fingerprint log).1 (lives log)
-    (by simp [begin]) (by simp [begin, complete, endsOf, noEnds])
-    (by rw [numbers]; simp [begin, rowsOf, noRows, List.range_eq_range'])
-  refine ⟨fun life below => ?_, fun life => ?_, fun life => ?_, ?_⟩
-  · rw [carry_eq]; simp only; rw [other life (by omega)]; simp [begin, rowsOf]
-  · rw [carry_eq]; simp only; rw [ends life]; simp [begin, endsOf]
-  · rw [carry_eq]; simp only; rw [asks life]; simp [begin, asksOf]
-  · rw [carry_eq]; simp only; rw [asks]; simp [begin, asksOf, noAsks]
+  obtain ⟨_, other, ends, asks, _⟩ := copyAll_rows maxEmitted (currentLife log) (told log) (log ++ [.began life fingerprint]) life
+    (by simp) (by simp [complete, endsOf, noEnds]) (by simp [asksOf, noAsks])
+    (by rw [numbers]; simp [rowsOf, noRows, List.range_eq_range'])
+  rw [carry_opens _ _ _ _ opens]
+  refine ⟨fun earlier below => ?_, fun o => ?_, fun o => ?_, ?_⟩
+  · rw [other earlier (by omega)]; simp [rowsOf]
+  · rw [ends o]; simp [endsOf]
+  · rw [asks o]; simp [asksOf]
+  · rw [asks]; simp [asksOf, noAsks]
 
 /-! ## A carry is a begin followed by emits -/
 
-theorem Later.copies {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow} (maxEmitted carriedFrom : Option Nat)
+theorem Later.copies {capOf : Nat → Option Nat} {log : List EmittedRow} (maxEmitted carriedFrom : Option Nat)
     (rows : List (Nat × Nat × String)) :
-    ∀ (later : List EmittedRow) (life : Nat), Later capOf askCapOf log later → currentLife later = some life →
-      capOf life = maxEmitted → Later capOf askCapOf log (copyAll maxEmitted carriedFrom rows later) := by
+    ∀ (later : List EmittedRow) (life : Nat), Later capOf log later → currentLife later = some life →
+      capOf life = maxEmitted → Later capOf log (copyAll maxEmitted carriedFrom rows later) := by
   induction rows with
   | nil => intro later _ h _ _; exact h
   | cons row rest ih =>
     intro later life h current cap
     simp only [Emitted.copyAll, List.foldl_cons]
-    have step : Later capOf askCapOf log (Emitted.emit maxEmitted row.2.1 row.2.2 later carriedFrom).1 := by
+    have step : Later capOf log (Emitted.emit maxEmitted row.2.1 row.2.2 later carriedFrom).1 := by
       have := Later.emit (carriedFrom := carriedFrom) row.2.1 row.2.2 h
       rw [current] at this
       simpa [cap] using this
@@ -312,18 +334,22 @@ theorem Later.copies {capOf askCapOf : Nat → Option Nat} {log : List EmittedRo
 /-- A carry is a begin followed by emits: a log a carry reaches is one the begins and the emits
 reach, when the cap of the carry is the cap of the life it begins. So every theorem of the logs
 reached holds of it. -/
-theorem Later.carry {capOf askCapOf : Nat → Option Nat} {log later : List EmittedRow}
-    (h : Later capOf askCapOf log later) (maxEmitted : Option Nat) (fingerprint : String)
-    (cap : capOf (lives later) = maxEmitted) :
-    Later capOf askCapOf log (Emitted.carry maxEmitted fingerprint later).1 := by
+theorem Later.carry {capOf : Nat → Option Nat} {log later : List EmittedRow}
+    (h : Later capOf log later) (maxEmitted : Option Nat) (fingerprint : String) (life : Nat)
+    (cap : capOf life = maxEmitted) :
+    Later capOf log (Emitted.carry maxEmitted fingerprint life later) := by
   rw [carry_eq]
-  exact Later.copies maxEmitted (currentLife later) (told later) _ (lives later) (.begin fingerprint h) (by simp [Emitted.begin]) cap
+  split
+  · rename_i opens
+    exact Later.copies maxEmitted (currentLife later) (told later) _ life (.begin fingerprint life h)
+      (by simp [Emitted.begin, opens]) cap
+  · exact h
 
 /-- A log a carry reaches from a log reached is one reached. -/
-theorem Reachable.carry {capOf askCapOf : Nat → Option Nat} {log : List EmittedRow}
-    (h : Reachable capOf askCapOf log) (maxEmitted : Option Nat) (fingerprint : String)
-    (cap : capOf (lives log) = maxEmitted) : Reachable capOf askCapOf (Emitted.carry maxEmitted fingerprint log).1 :=
-  Later.carry h maxEmitted fingerprint cap
+theorem Reachable.carry {capOf : Nat → Option Nat} {log : List EmittedRow}
+    (h : Reachable capOf log) (maxEmitted : Option Nat) (fingerprint : String) (life : Nat)
+    (cap : capOf life = maxEmitted) : Reachable capOf (Emitted.carry maxEmitted fingerprint life log) :=
+  Later.carry h maxEmitted fingerprint life cap
 
 /-! ## The life a row was first emitted in -/
 

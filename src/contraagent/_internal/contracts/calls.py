@@ -10,9 +10,10 @@ skills, hooks); what changes per task is data. The runner writes that data to
      "output": {"path": ".../out/summarize/alpha.json", "format": "json", "from": "file",
                 "json_schema": {...}, "schema_ref": {...}, "commands": [...], "preserve": [...]},
      "emits": {"log": ".../emitted/summarize-alpha.jsonl", "json_schema": {...},
-               "schema_ref": {...}, "max_emitted": 20},
+               "schema_ref": {...}},
      "asks": {"log": ".../emitted/summarize-alpha.jsonl", "notices": ".../notices/summarize-alpha.jsonl",
-              "json_schema": {...}, "schema_ref": {...}, "answers_json_schema": {...}, "max_asks": 5}}
+              "json_schema": {...}, "schema_ref": {...}, "answers_json_schema": {...}},
+     "max_emitted": 20}
 
 The same file is what the plugin's Stop hook reads (`contraagent call validate`,
 found through `CONTRAAGENT_CALL`), so the agent checks its output against the
@@ -90,15 +91,12 @@ class CallEmits(RecordModel):
     #: The row's model to import, which checks each row; None when it cannot be imported
     #: from another process (`schema_ref_of`), and then no row is emitted.
     schema_ref: SchemaRef | None = None
-    #: The most rows a life of the task may hold (its kind's `max_emitted`); None: no cap.
-    max_emitted: int | None = None
 
 
 class CallAsks(RecordModel):
     """The questions a task's coding agent asks flow code while it runs (`agent_task(asks=)`):
     what the `ask` tool of contraagent's MCP server checks each one against, where it appends it
-    and reads its answer, the schema of an answer, and how many questions a life of the task may
-    hold."""
+    and reads its answer, and the schema of an answer. The cap is the call file's `max_emitted`."""
 
     #: The task's emitted rows log (`runs.emitted`, `emitted/<key>.jsonl`), absolute: the `ask`
     #: tool appends each question to it; the agent never writes it.
@@ -113,8 +111,6 @@ class CallAsks(RecordModel):
     schema_ref: SchemaRef | None = None
     #: The JSON Schema of one answer, which the `ask` tool tells the agent.
     answers_json_schema: dict[str, Any] = Field(default_factory=dict)
-    #: The most questions a life of the task may hold (its kind's `max_asks`); None: no cap.
-    max_asks: int | None = None
 
 
 class CallFile(RecordModel):
@@ -138,6 +134,9 @@ class CallFile(RecordModel):
     emits: CallEmits | None = None
     #: The questions it asks flow code while it runs, for a kind that declares them (`agent_task(asks=)`); None for any other.
     asks: CallAsks | None = None
+    #: The most rows and questions together a life of the task may hold (its kind's `max_emitted`),
+    #: which the `emit` and `ask` tools share; None: no cap.
+    max_emitted: int | None = None
 
     def write(self, path: Path) -> Path:
         path = Path(path)
@@ -261,7 +260,7 @@ def call_prompt(call_path: Path, call: CallFile, instructions: str = "") -> str:
 def emits_protocol(call: CallFile) -> str:
     """What the prompt of a task whose kind emits rows (`call.emits`) says of them: how and
     when to emit each one, what a refusal means, and the cap."""
-    cap = call.emits.max_emitted if call.emits is not None else None
+    cap = call.max_emitted
     text = (
         "While you work, emit the rows of this task through the `emit` tool of the MCP server `contraagent`: "
         "call it once for each row, as soon as you have the row, with the row's fields as the tool's arguments "
@@ -271,8 +270,10 @@ def emits_protocol(call: CallFile) -> str:
         "When it refuses a row, it says why: correct a row that does not match the schema and emit it again; "
         "after any other refusal, emit no more rows."
     )
-    if cap is not None:
+    if cap is not None and call.asks is None:
         text += f" This task may emit {cap} {'row' if cap == 1 else 'rows'} at most."
+    elif cap is not None:
+        text += f" This task may emit rows and ask questions {cap} {'time' if cap == 1 else 'times'} at most, together."
     if call.output is not None:
         text += " The rows do not take the place of the output: leave the output as well."
     return text
@@ -282,7 +283,7 @@ def asks_protocol(call: CallFile) -> str:
     """What the prompt of a task whose kind asks flow code questions (`call.asks`) says of them:
     how to ask, that the tool never waits, what to do when it says the answer has not come, and
     the cap."""
-    cap = call.asks.max_asks if call.asks is not None else None
+    cap = call.max_emitted
     text = (
         "When you need the flow that runs this task to answer a question, ask it through the `ask` tool of the MCP "
         "server `contraagent`, with the question's fields as the tool's arguments (`asks.json_schema` in the call "
@@ -291,7 +292,7 @@ def asks_protocol(call: CallFile) -> str:
         "finishing the task: the run resumes this session once the answer comes, and you then call `ask` again "
         "with the same question to read it. When the tool says a question has no answer, go on without one."
     )
-    if cap is not None:
+    if cap is not None and call.emits is None:  # else `emits_protocol` says the cap they share
         text += f" This task may ask {cap} {'question' if cap == 1 else 'questions'} at most."
     return text
 

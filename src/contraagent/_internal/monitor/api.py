@@ -1030,7 +1030,7 @@ class EmittedRow(Closed):
     the session that emitted it, when, and its JSON; of a row a carry copied into its life, the
     life a session emitted it in."""
 
-    seq: int = Field(description="its number in its life, from 0, in the order emitted")
+    seq: int = Field(description="its number in its life, from 0, in the order emitted; a question is numbered apart (`TaskAsk.number`)")
     attempt: int = Field(description="the attempt of the task that emitted it, from 0")
     session: str = Field(description="the session that emitted it: of an agent task, one session of its coding agent")
     at: str = Field(description="when it was written into its life (ISO 8601); empty when its line records no time")
@@ -1043,10 +1043,11 @@ class EmittedRow(Closed):
 
 
 class EmittedLife(Closed):
-    """One life of the task's emitted rows: one run of the task in one invocation of the run,
-    every attempt of it in that invocation included."""
+    """The rows the task emitted in one of its lives: the task in one invocation of the run,
+    every attempt of it in that invocation included. A life's questions are `TaskAsk`s and its
+    notices `TaskNotice`s, which name it by the same number."""
 
-    life: int = Field(description="the life's number, from 0")
+    life: int = Field(description="the life's number, from 0, as the task's notices log numbers it (numbers may skip)")
     rows: list[EmittedRow] = Field(description="its rows, in the order emitted")
     ended: bool = Field(
         description="the life ended, as the task ended or was deferred; false while the task runs in it, "
@@ -1067,6 +1068,14 @@ class NoticeHanding(Closed):
     at: str = Field(description="when (ISO 8601)")
 
 
+class NoticePosition(Closed):
+    """The id a notice of flow code has when flow code names none: the flow call that sent it
+    and its number among the notices that flow call sent to the task."""
+
+    call: str = Field(description="the flow call that sent it (`FlowCallNode.id`); empty for one sent outside every flow call")
+    number: int = Field(description="its number among the notices that flow call sent to the task, from 0")
+
+
 class TaskNotice(Closed):
     """A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was
     refused; in the order of the log. An answer to a question is not one: it is the
@@ -1075,8 +1084,12 @@ class TaskNotice(Closed):
     number: int | None = Field(description="its number, from 0 in the order sent; null for a refused one")
     text: str = Field(description="its text; of a refused one longer than the cap, its first characters (`length`)")
     sender: NoticeSender = Field(description="who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)")
-    id: str | None = Field(None, description="the id flow code gave it (`Pending.notify(id=)`); null for a notice with none")
-    life: int = Field(description="the life of the task it was sent or refused in, from 0")
+    id: str | NoticePosition | None = Field(
+        None,
+        description="of a notice of flow code, its id: the name flow code gave it (`Pending.notify(id=)`), else its position; "
+        "null for a person's notice",
+    )
+    life: int = Field(description="the life of the task it was sent or refused in, from 0 (`EmittedLife.life`)")
     at: str = Field(description="when it was sent or refused (ISO 8601); empty when its line records no time")
     handed: list[NoticeHanding] = Field(default_factory=list, description="each session it was handed to, in the order handed")
     refused: NoticeRefusal | None = Field(
@@ -1088,7 +1101,7 @@ class TaskNotice(Closed):
     length: int | None = Field(None, description="a refused text's whole length in characters, when `text` holds only its first ones")
     outcome: NoticeOutcome | None = Field(
         None,
-        description="of a notice of flow code, what became of it, as `SentNotice.outcome()` gives it: `handed` once a session "
+        description="of a notice of flow code, what became of it, as `await sent` gives it (`SentNotice`): `handed` once a session "
         "of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither "
         "happened, and for a person's notice",
     )
@@ -1126,8 +1139,11 @@ class TaskAsk(Closed):
     """A question the task's coding agent asked flow code (an `asked` row of
     `emitted/<key>.jsonl`), with its answer."""
 
-    life: int = Field(description="the life of the task's emitted rows it was asked in, from 0")
+    life: int = Field(description="the life of the task it was asked in, from 0 (`EmittedLife.life`)")
     number: int = Field(description="its number among the questions of its life, from 0, in the order asked")
+    after: int = Field(
+        description="how many rows of its life the task emitted before it: its place among them, in the order the task sent them"
+    )
     attempt: int = Field(description="the attempt of the task that asked it, from 0")
     session: str = Field(description="the session that asked it: one session of the task's coding agent")
     at: str = Field(description="when it was asked (ISO 8601); empty when its line records no time")
@@ -1159,8 +1175,8 @@ class TaskDetail(Open):
     )
     asks: list[TaskAsk] = Field(
         default_factory=list,
-        description="the questions it asked, in the order of the log, each with its answer; "
-        "empty for a task whose kind asks none (the run feed's `asks`)",
+        description="the questions it asked, in the order of the log, each with its answer and its place among the rows of "
+        "its life (`after`); empty for a task whose kind asks none (the run feed's `asks`)",
     )
     task_detail_error: str | None = None
 

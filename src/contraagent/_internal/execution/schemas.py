@@ -190,18 +190,15 @@ class JournalRow(RecordModel):
     #: it: a finished attempt's result is final, whatever notices and answers it was handed.
     #: False in a row of a release before it was recorded.
     notified: bool = False
-    #: For a task whose kind emits rows (`agent_task(emits=)`): the life of the task's emitted
-    #: rows that the attempt belongs to (`emitted/<key>.jsonl`), the one this invocation of the
-    #: run began for it, whose count a resume that skips the task gives the flow; a resume runs
-    #: the task again when that life has no end. None for any other task, for one whose life
-    #: could not begin (it did not start), and in a row of a release before it was recorded.
-    emitted_life: int | None = None
-    #: The life of the task's notices (`notices/<key>.jsonl`) that the attempt belongs to, which
-    #: holds the notices of flow code its sessions could take. No resume reads it: of a task a
-    #: resume skips, the run reads it as the life the ids of the notices flow code sends again
-    #: take effect in, whose outcomes flow code then reads (`Pending.notify(..., id=)`). None in a
+    #: The life of the task that the attempt belongs to: the task in this invocation of the run,
+    #: as its notices log (`notices/<key>.jsonl`) numbers it when the row is written. Its rows,
+    #: questions and notices belong to it. Of a task a resume skips, the ids of the notices flow
+    #: code sends again take effect in it (`Pending.notify`). For a task whose kind emits rows or
+    #: asks questions, it is also the life of its emitted rows log (`emitted/<key>.jsonl`) that
+    #: began in this invocation: a resume that skips the task gives the flow its rows and
+    #: questions, and runs the task again when that life has no end, or did not begin. None in a
     #: row of a release before it was recorded.
-    notices_life: int | None = None
+    life: int | None = None
     #: An id of this attempt's own, which no other attempt has (a uuid4, as hex), made as its row
     #: is: what marks a result an `Arrivals` gave (`arrivals.jsonl`'s `mark`), so that a resume
     #: takes a result from the record only when the task it skips gives the same attempt. A row of
@@ -546,11 +543,11 @@ def _at() -> Any:
 
 
 class LifeBegan(RecordModel):
-    """A life of the task's emitted rows began, as the task first started in an invocation of
-    the run: it is the current life until the next such line. It may begin as a carry of the
+    """The task's life began in its emitted rows log, as the task first started in an invocation
+    of the run: it is the current life until the next such line. It may begin as a carry of the
     life before it, whose rows it holds first, copied, each with `from`."""
 
-    life: int = Field(ge=0, description="the life's number, from 0: how many lives began before it")
+    life: int = Field(ge=0, description="the life's number, as the task's notices log numbers it as the task starts (numbers may skip)")
     began: Literal[True]
     fingerprint: str | None = Field(
         None,
@@ -638,11 +635,19 @@ _NOTICE_REFUSALS = (
 
 
 class QuestionNamed(RecordModel):
-    """The question an answer answers: the life of the task's emitted rows it was asked in, and its
-    number among the questions of that life (an `asked` line of `emitted/<key>.jsonl`)."""
+    """The question an answer answers: the life of the task it was asked in, and its number among
+    the questions of that life (an `asked` line of `emitted/<key>.jsonl`)."""
 
-    life: int = Field(ge=0, description="the life of the emitted rows the question was asked in")
+    life: int = Field(ge=0, description="the life of the task the question was asked in")
     number: int = Field(ge=0, description="the question's number in that life")
+
+
+class NoticePosition(RecordModel):
+    """The id a notice of flow code has when flow code names none: the flow call that sent it and
+    its number among the notices that flow call sent to the task."""
+
+    call: str = Field(description="the flow call that sent it, by its number (as `flow_calls.jsonl` numbers it)")
+    number: int = Field(ge=0, description="its number among the notices that flow call sent to the task, from 0")
 
 
 class NoticeSent(RecordModel):
@@ -655,10 +660,10 @@ class NoticeSent(RecordModel):
         "person", description="who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`, `Ask.answer`)"
     )
     answers: QuestionNamed | None = Field(None, description="of an answer, the question it answers; absent for any other notice")
-    id: str | None = Field(
+    id: str | NoticePosition | None = Field(
         None,
-        description="the id flow code gave the notice (`Pending.notify(..., id=)`), which takes effect once in a life; "
-        "absent for a notice with none, a person's and an answer",
+        description="of a notice of flow code (`Pending.notify`), its id, which takes effect once in a life: the name flow "
+        "code gave it, or its position; absent for a person's notice and an answer",
     )
     at: str = _at()
 
@@ -686,7 +691,7 @@ class NoticeRefused(RecordModel):
         None, ge=0, description="the whole text's length in characters, when `text` holds only its first characters; absent otherwise"
     )
     answers: QuestionNamed | None = Field(None, description="of a refused answer, the question it answered; absent otherwise")
-    id: str | None = Field(None, description="the id flow code gave the notice; absent for a notice with none and an answer")
+    id: str | NoticePosition | None = Field(None, description="the id of the notice, as a `sent` line's; absent for an answer")
     at: str = _at()
 
 
@@ -700,7 +705,7 @@ class AnswerHanded(RecordModel):
 
 
 class NoticesClosed(RecordModel):
-    """The task's current life of notices ended, as the task ended, was deferred, or was
+    """The task's current life ended, as the task ended, was deferred, or was
     cancelled while it ran: nothing is sent or handed in it after."""
 
     closed: Literal[True]
@@ -708,9 +713,9 @@ class NoticesClosed(RecordModel):
 
 
 class NoticesReopened(RecordModel):
-    """A new life of the task's notices began, as the task was queued again after its last life
-    ended: by a resume, or by a run that resumes from another and copied its log. A line's life
-    is the number of these lines before it."""
+    """A new life of the task began, as the task was queued again after its last life ended: by a
+    resume, or by a run that resumes from another and copied its log. A line's life is the number
+    of these lines before it; the emitted rows log names its lives by these numbers."""
 
     reopened: Literal[True]
     at: str = _at()
@@ -864,7 +869,8 @@ class ArrivalsLogRow(RecordModel):
     ask: int | None = Field(
         None,
         ge=0,
-        description="of a question the task asked (`Pending.asks()`), its number among the questions of its life, from 0; "
+        description="of a question the task asked (read with `async for` over its `Pending`), its number among the questions "
+        "of its life, from 0; "
         "absent for any other item",
     )
     deadline: DeadlineNamed | None = Field(
@@ -873,8 +879,8 @@ class ArrivalsLogRow(RecordModel):
     )
     mark: str | Annotated[int, Field(ge=0)] | NoticeMarked | DeadlineMarked | None = Field(
         description="what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of "
-        "a task a resume skipped, of its last journal row), a string; of a row or a question, the life of the task's "
-        "emitted rows it is in, a number; of an outcome, the ticket of its notice: its number in the task's notices log, "
+        "a task a resume skipped, of its last journal row), a string; of a row or a question, the life of the task it "
+        "is in, a number; of an outcome, the ticket of its notice: its number in the task's notices log, "
         'as `{"notice": n}`, or the refusal it got as it was sent, as `{"notice": "ended"}`; of a time box\'s deadline, the box\'s number, '
         'as `{"deadline": n}`; null when the run knew none. A resume takes the item from the record only when the task it '
         "skips gives that attempt, or that life, an outcome once the run gave it and its notice has that ticket, and a "

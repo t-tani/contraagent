@@ -128,9 +128,8 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
   | endStuck env _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | cancelRest env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | closeRest env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
-  | iterate env _ _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
-  | nextRow env _ _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
-  | closeRows env _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
+  | read env _ _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
+  | nextItem env _ _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | arrivals env _ _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | addSource env _ _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | nextArrival env _ _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
@@ -161,9 +160,6 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
     exact keeps reached ih (by rw [(answer_step cfg s key number text).shape]) (by rw [(answer_step cfg s key number text).shape])
   | @closeAsked _ _ s env ready now lost reached ih =>
     exact keeps reached ih (by rw [(closeAsked_step cfg s env ready now lost).shape]) (by rw [(closeAsked_step cfg s env ready now lost).shape])
-  | iterateAsks env _ _ reached _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
-  | nextAsk env _ _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
-  | closeAsks env _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | awaitOutcome env _ _ _ reached _ _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | @deadline _ _ s env call seconds inside reached ih =>
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]

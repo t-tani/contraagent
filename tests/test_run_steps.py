@@ -48,7 +48,7 @@ async def audit(unit: str, enough: int = 2) -> list[bool]:
     surveying.notify("Look at the parser first.", id="parser")
     checks = []
     # The checks have an hour; the flow does not wait for the box's deadline.
-    async with contraagent.time_box(3600), contraagent.arrivals(surveying.emitted()) as arrived:
+    async with contraagent.time_box(3600), contraagent.arrivals(surveying) as arrived:
         async for _, finding in arrived:
             checks.append(verify(finding.id))
             if len(checks) == enough:
@@ -210,7 +210,7 @@ def test_a_question_given_and_its_answer_are_steps_with_their_values(tmp_path):
 
     async def flow() -> str:
         asking = ask_owner("alpha")
-        async for ask in asking.asks():
+        async for ask in asking:
             ask.answer(Said(text=f"look at {ask.question.topic}"))
             try:
                 ask.answer(Said(text="again"))

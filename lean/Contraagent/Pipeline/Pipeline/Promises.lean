@@ -3,6 +3,7 @@ import Contraagent.Pipeline.Pipeline.Unstarted
 import Contraagent.Pipeline.Pipeline.CancelCauses
 import Contraagent.Pipeline.Graph.Keyed
 import Contraagent.Pipeline.Pipeline.Carry
+import Contraagent.Pipeline.Pipeline.Recorded
 import Contraagent.Backends.Launch.Reported
 import Contraagent.Runs.Spend.Total
 import Contraagent.Runs.Emitted.Numbered
@@ -254,8 +255,9 @@ namespace Promises
 notices and answers the attempt got. Of a task a resume skipped (a `finished` event of a `skipped`
 result of key `k` in the queue's log), the key's last journal row, as the invocation began, is a row
 the run recorded of an attempt that ended ok, or, when the run recorded a cancel of `k`
-(`cancelReplays`), of the attempt the cancel ended. It names a life of the key's emitted rows that is
-complete with `n` rows, numbered 0 to `n − 1`, or none and `n` is 0, and every result of `k` that the
+(`cancelReplays`), of the attempt the cancel ended. Of a key whose kind emits rows, the life the row
+names is complete in the key's emitted rows with `n` rows, numbered 0 to `n − 1`; a row that names no
+life gives 0 rows; and every result of `k` that the
 driver keeps or gave flow code is the one that row gives: `skipped`, with the `n` rows, the questions
 of that life and the reason of a recorded cancel. What the attempt's sessions were handed is part of
 the record (`Invocations.skipped_reuses`), and the resume compares none of it. -/
@@ -265,14 +267,14 @@ theorem result_final {cfg : PipelineConfig} {done : List (PipelineState × List 
     {result : TaskResult} (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
     ∃ row, s.lastRows.find? (·.key == result.task.key) = some row ∧ row ∈ journalRows cfg.format began.journal
       ∧ (row.ok = true ∨ (s.cancelReplays cfg result.task.key = true ∧ row.stop = Stop.cancelled))
-      ∧ (∃ r attempt filledAfter filledFile life N, row = recordAttempt r attempt filledAfter filledFile life N)
-      ∧ ∃ n, ((row.emittedLife = none ∧ n = 0)
-            ∨ ∃ life, row.emittedLife = some life
-              ∧ Emitted.countOf life (s.emittedOf cfg result.task.key) = some n
+      ∧ (∃ r attempt filledAfter filledFile N, row = recordAttempt r attempt filledAfter filledFile N)
+      ∧ ∃ n, ((row.life = none → n = 0)
+            ∧ (cfg.emits result.task.key = true → ∀ life, row.life = some life →
+              Emitted.countOf life (s.emittedOf cfg result.task.key) = some n
               ∧ Emitted.complete life (s.emittedOf cfg result.task.key) = true
-              ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1) = List.range n)
+              ∧ (Emitted.rowsOf life (s.emittedOf cfg result.task.key)).map (·.1) = List.range n))
         ∧ ∀ r ∈ s.driver.resultsOf result.task.key,
-            r = { key := result.task.key, stop := Stop.skipped, emitted := n, asked := s.skipAsks cfg result.task.key,
+            r = { key := result.task.key, stop := Stop.skipped, emitted := n, asks := s.skipAsks cfg result.task.key,
                   reason := s.cancelOf cfg result.task.key } := by
   obtain ⟨row, found, read, ⟨recorded, _, mem, _, each⟩, _, _, judged, _, _, _, n, counted, _,
     only, _⟩ := chain.skipped_reuses before h here finished skipped
@@ -378,7 +380,7 @@ theorem taken_result_final {cfg : PipelineConfig} {done : List (PipelineState ×
     ∃ row, s.lastRows.find? (·.key == result.task.key) = some row
       ∧ row ∈ journalRows cfg.format ended.journal.endLine ++ appendedRows cfg env ended appending
       ∧ (row.ok = true ∨ (s.cancelReplays cfg result.task.key = true ∧ row.stop = Stop.cancelled))
-      ∧ ∃ r attempt filledAfter filledFile life N, row = recordAttempt r attempt filledAfter filledFile life N := by
+      ∧ ∃ r attempt filledAfter filledFile N, row = recordAttempt r attempt filledAfter filledFile N := by
   obtain ⟨row, found, read, judged, recorded, _⟩ :=
     result_final (Invocations.resumed (taken := true) env appending chain h running cut) before h' here finished skipped
   rw [(taken_over h env appending cut).1] at read
@@ -392,7 +394,7 @@ theorem taken_result_final {cfg : PipelineConfig} {done : List (PipelineState ×
 /-- A notice of flow code with an id takes effect once in each life: each life `l` of each key's
 notices log holds at most one `sent` row with the id `i` (`Reachable.notices_once`). -/
 theorem notice_once {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) (key : Key) (l : Nat) (i : String) :
+    (h : Reachable cfg began ids s) (key : Key) (l : Nat) (i : NoticeId) :
     ((Notices.placed 0 0 (s.noticesOf cfg key)).countP fun p => p.1 == l && Notices.sentWithId i p.2.2) ≤ 1 :=
   h.notices_once key l i
 /-- info: 'Contraagent.PipelineState.Promises.notice_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -483,9 +485,9 @@ theorem notice_outcomes_resumed {cfg : PipelineConfig}
     (finished : QueueEvent.finished result ∈ s.queue.log) (skipped : result.stop = Stop.skipped) :
     ∃ row N rest, s.lastRows.find? (·.key == result.task.key) = some row
       ∧ row ∈ journalRows cfg.format began.journal
-      ∧ (∃ r attempt filledAfter filledFile life, r.task.key = result.task.key
-          ∧ row = recordAttempt r attempt filledAfter filledFile life N)
-      ∧ row.noticesLife = some (Notices.life N)
+      ∧ (∃ r attempt filledAfter filledFile, r.task.key = result.task.key
+          ∧ row = recordAttempt r attempt filledAfter filledFile N)
+      ∧ row.life = some (Notices.life N)
       ∧ s.noticesOf cfg result.task.key = N ++ rest
       ∧ (∀ i entry, Notices.named (Notices.life N) i N = some entry →
           Notices.named (Notices.life N) i (s.noticesOf cfg result.task.key) = some entry)
@@ -498,32 +500,78 @@ theorem notice_outcomes_resumed {cfg : PipelineConfig}
 #print axioms notice_outcomes_resumed
 
 /-- A notice that flow code sends again on a resume reads what it read before. Of a task a resume
-skipped, once the queue reported its end, the id of a notice of flow code takes effect in the life
-the task's last journal row names. A notice whose id that life names, with the text the log
-records, adds no row to any log and gets that notice's ticket, of which flow code reads an outcome;
-any other notice is refused, and no notice is sent (`Reachable.skipped_notify`). -/
+skipped, once the queue reported its end, the id of a notice of flow code, named or its position,
+takes effect in the life the task's last journal row names. A notice whose id that life names, with
+the text the log records, adds no row to any log and gets that notice's ticket, of which flow code
+reads an outcome; any other notice is refused, `reused` when that life holds the id's notice of
+another text and `ended` otherwise, and no notice is sent (`Reachable.skipped_notify`,
+`Reachable.skipped_refusal`). -/
 theorem notice_resent {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) {r : TaskResult} {a : Nat}
-    (ended : QueueEvent.ended r a ∈ s.queue.log) (skipped : r.stop = Stop.skipped) (id : Option String)
+    (ended : QueueEvent.ended r a ∈ s.queue.log) (skipped : r.stop = Stop.skipped) (id : NoticeId)
     (text : String) :
-    s.noticeLife cfg r.task.key = (s.lastRows.find? (·.key == r.task.key)).bind (·.noticesLife)
-      ∧ ((∃ l i ticket, s.noticeLife cfg r.task.key = some l ∧ id = some i
-            ∧ Notices.named l i (s.noticesOf cfg r.task.key)
+    s.noticeLife cfg r.task.key = (s.lastRows.find? (·.key == r.task.key)).bind (·.life)
+      ∧ ((∃ l ticket, s.noticeLife cfg r.task.key = some l
+            ∧ Notices.named l id (s.noticesOf cfg r.task.key)
               = some (Notices.recorded text (cfg.maxLength r.task.key), ticket))
           → (∀ other, (s.notify cfg r.task.key id text).noticesOf cfg other = s.noticesOf cfg other)
             ∧ ∃ ticket, (s.notify cfg r.task.key id text).notes = s.notes ++ [⟨r.task.key, id, text, some ticket⟩]
               ∧ (s.notify cfg r.task.key id text).outcomeOf cfg s.notes.length ≠ none)
-      ∧ ((¬ ∃ l i ticket, s.noticeLife cfg r.task.key = some l ∧ id = some i
-            ∧ Notices.named l i (s.noticesOf cfg r.task.key)
+      ∧ ((¬ ∃ l ticket, s.noticeLife cfg r.task.key = some l
+            ∧ Notices.named l id (s.noticesOf cfg r.task.key)
               = some (Notices.recorded text (cfg.maxLength r.task.key), ticket))
-          → ∃ reason, (s.notify cfg r.task.key id text).notes
-              = s.notes ++ [⟨r.task.key, id, text, some (.error reason)⟩]
+          → (s.notify cfg r.task.key id text).notes = s.notes ++ [⟨r.task.key, id, text, some (.error
+              (match (s.noticeLife cfg r.task.key).bind fun l => Notices.named l id (s.noticesOf cfg r.task.key) with
+                | some _ => .reused
+                | none => .ended))⟩]
             ∧ Notices.notices ((s.notify cfg r.task.key id text).noticesOf cfg r.task.key)
-              = Notices.notices (s.noticesOf cfg r.task.key)) :=
-  h.skipped_notify here ended skipped id text
+              = Notices.notices (s.noticesOf cfg r.task.key)) := by
+  obtain ⟨life, found, unfound⟩ := h.skipped_notify here ended skipped id text
+  refine ⟨life, found, fun none_ => ?_⟩
+  obtain ⟨_, _, same⟩ := unfound none_
+  exact ⟨h.skipped_refusal here ended id text none_, same⟩
 /-- info: 'Contraagent.PipelineState.Promises.notice_resent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms notice_resent
+
+/-! ## A task's rows and questions, and its one life -/
+
+/-- A task's rows and questions reach flow code in the order the driver gave them, each once. In
+every state a run reaches, what every reader of a task gave is a first part of the rows and the
+questions of the task given to the flow code, in the order the driver gave them, the order the poll
+found them in the task's emitted rows log: each once, from the first, and no item not given
+(`FlowDriverState.Reachable.reader_in_order`). The rows it gave are numbered from 0, in order, and
+so are its questions (`Reachable.numbers_in_order`, `Reachable.asks_in_order`); and a reader that
+ended gave every row and question of its task given, and the task's result was given
+(`Reachable.ended_saw_all`). -/
+theorem reader_in_order {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) :
+    ∀ reader ∈ s.driver.readers, reader.taken <+: s.driver.itemsOf reader.key
+      ∧ (∃ n ≤ s.driver.rowsGiven reader.key, reader.taken.filter (fun item => item.row.isSome)
+          = (List.range n).map fun n => ({ key := reader.key, row := some n } : ArrivalItem))
+      ∧ (∃ n ≤ s.driver.asksGivenOf reader.key,
+          reader.taken.filter (fun item => item.ask.isSome) = (List.range n).map (askItem reader.key))
+      ∧ (reader.state = .ended → reader.taken = s.driver.itemsOf reader.key ∧ s.driver.isDone reader.key = true) :=
+  fun reader mem => ⟨h.components.driver.reader_in_order reader mem, h.components.driver.numbers_in_order reader mem,
+    h.components.driver.asks_in_order reader mem, h.components.driver.ended_saw_all reader mem⟩
+/-- info: 'Contraagent.PipelineState.Promises.reader_in_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms reader_in_order
+
+/-- One life names a task's notices and its rows. The journal row the run records of an attempt
+names the life of its key's notices log as the run records it (`rowOf`); and in every state a run
+reaches, when the ids `uuid4` made in each invocation do not collide, no life of a key's emitted
+rows is after the life its notices log names, the life each start of the key begins its emitted
+rows in (`beginLife`, `Reachable.livesNamed`). -/
+theorem one_life {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began) (before : ∀ inv ∈ done, IdsApart inv.2.1)
+    {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) (key : Key) :
+    (∀ env result, result.task.key = key → (s.rowOf cfg env result).life = some (Notices.life (s.noticesOf cfg key)))
+      ∧ (Emitted.currentLife (s.emittedOf cfg key)).all (· ≤ Notices.life (s.noticesOf cfg key)) = true :=
+  ⟨fun _ _ its => by rw [← its]; rfl, (Reachable.livesNamed chain before h here key).1⟩
+/-- info: 'Contraagent.PipelineState.Promises.one_life' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms one_life
 
 /-! ## A cancel -/
 
@@ -643,7 +691,7 @@ theorem resume_takes_record {cfg : PipelineConfig}
     a.oracle = recordOf (began.arrivals.rows cfg.arrivalsFormat) a.call.id a.number
       ∧ (∃ row, s.lastRows.find? (·.key == item.key) = some row ∧ row ∈ journalRows cfg.format began.journal
           ∧ s.markOf cfg item = match item.row with
-            | some n => row.emittedLife.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
+            | some n => row.life.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
             | none => some (.attempt row.attemptId))
       ∧ (((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).2 = .item item
           ∧ (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id
@@ -682,7 +730,7 @@ theorem resume_same_attempt {cfg : PipelineConfig}
     (still : ∀ b, (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).1.arrivalsOf a.id = some b → b.follows = true) :
     ∃ row, s.lastRows.find? (·.key == item.key) = some row ∧ row ∈ journalRows cfg.format began.journal
       ∧ a.markAt = match item.row with
-        | some n => row.emittedLife.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
+        | some n => row.life.map fun life => .life (Emitted.firstLife (s.emittedOf cfg item.key) life n)
         | none => some (.attempt row.attemptId) :=
   chain.arrivals_same_attempt before h here mem opened follows at_ (decides follows item at_) notice ask deadline
     finished skipped its gives still
@@ -762,22 +810,26 @@ theorem rows_numbered {cfg : PipelineConfig} {began : PipelineState} {ids : List
 #print axioms rows_numbered
 
 /-- A task whose `on_resume` is `keep` goes on from the rows of the life an end cut. In a state an
-invocation reaches, as the task starts and begins its life of emitted rows (its key unbegun, the
-begin not failing), when the current life `source` of its key's log began with the fingerprint the
-task starts with: the run carries that life, noting the key with `source` (what `rows_carried` and
-`carried_reread` take); the poll gives the driver the rows of the life the start begins from 0; and
-that life holds first the rows of `source`, with their numbers, attempts and sessions, as many as the
-cap allows (`Emitted.carryCount`), which the first session of the task is told
-(`handle_keep_carries`, `handle_carry_rows`). -/
-theorem keep_goes_on {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) {env : PipelineEnv} {task : Task} {attempt running slots : Nat}
-    (unbegun : s.unbegun cfg task.key = true) (begins : env.beginFails task.key = false)
-    (keep : task.onResume = .keep)
+invocation reaches, when the ids `uuid4` made in it and in each earlier one do not collide, as the
+task starts and begins its life of emitted rows (its key unbegun, its notices log open, as at every
+start the queue makes, `Reachable.start_open`, and the begin not failing), when the current life
+`source` of its key's log began with the fingerprint the task starts with: the run carries that life,
+noting the key with `source` (what `rows_carried` and `carried_reread` take); the poll gives the
+driver the rows of the life the start begins, the one its notices log names, from 0; and that life
+holds first the rows of `source`, with their numbers, attempts and sessions, as many as the cap allows
+(`Emitted.carryCount`), which the first session of the task is told (`handle_keep_carries`,
+`handle_carry_rows`, `Reachable.livesNamed`). -/
+theorem keep_goes_on {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began) (before : ∀ inv ∈ done, IdsApart inv.2.1)
+    {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids)
+    {env : PipelineEnv} {task : Task} {attempt running slots : Nat}
+    (unbegun : s.unbegun cfg task.key = true) (opened : Notices.closed (s.noticesOf cfg task.key) = false)
+    (begins : env.beginFails task.key = false) (keep : task.onResume = .keep)
     (fingerprint : Emitted.beganWith (s.emittedOf cfg task.key) = some task.fingerprint) :
     ∃ source count, Emitted.currentLife (s.emittedOf cfg task.key) = some source
       ∧ (handle cfg env s (.start task attempt running slots)).carried = (task.key, source, count) :: s.carried
       ∧ (handle cfg env s (.start task attempt running slots)).polled.lookup task.key = some 0
-      ∧ Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key))
+      ∧ Emitted.rowsOf (Notices.life (s.noticesOf cfg task.key))
           ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key)
         = (Emitted.rowsOf source (s.emittedOf cfg task.key)).take
           (Emitted.carryCount (cfg.maxEmitted task.key) (Emitted.rowsOf source (s.emittedOf cfg task.key)).length)
@@ -786,26 +838,32 @@ theorem keep_goes_on {cfg : PipelineConfig} {began : PipelineState} {ids : List 
           (Emitted.carryCount (cfg.maxEmitted task.key) (Emitted.rowsOf source (s.emittedOf cfg task.key)).length) := by
   obtain ⟨source, count, current, carried⟩ := handle_keep_carries (attempt := attempt) (running := running)
     (slots := slots) unbegun begins keep fingerprint
-  obtain ⟨polled, _, rows, told, _⟩ := handle_carry_rows h.logsEnded h.emittedReach carried
+  obtain ⟨polled, _, rows, told, _⟩ :=
+    handle_carry_rows h.logsEnded h.emittedReach (Reachable.livesNamed chain before h here task.key) opened carried
   exact ⟨source, count, current, carried, polled, rows, told⟩
 /-- info: 'Contraagent.PipelineState.Promises.keep_goes_on' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms keep_goes_on
 
 /-- A task whose `on_resume` is `startOver` or `runAgain` starts over. In a state an invocation
-reaches, as the task starts and begins its life of emitted rows (its key unbegun, the begin not
-failing), the run carries nothing, and the life the start begins holds no row: its first session is
-told none, and flow code gets none of the rows of the life before it (`handle_starts_over`). -/
-theorem not_keep_starts_over {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) {env : PipelineEnv} {task : Task} {attempt running slots : Nat}
-    (unbegun : s.unbegun cfg task.key = true) (begins : env.beginFails task.key = false)
-    (other : task.onResume ≠ .keep) :
+reaches, when the ids `uuid4` made in it and in each earlier one do not collide, as the task starts
+and begins its life of emitted rows (its key unbegun, its notices log open, as at every start the
+queue makes, and the begin not failing), the run carries nothing, and the life the start begins, the
+one its notices log names, holds no row: its first session is told none, and flow code gets none of
+the rows of the life before it (`handle_starts_over`). -/
+theorem not_keep_starts_over {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began) (before : ∀ inv ∈ done, IdsApart inv.2.1)
+    {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids)
+    {env : PipelineEnv} {task : Task} {attempt running slots : Nat}
+    (unbegun : s.unbegun cfg task.key = true) (opened : Notices.closed (s.noticesOf cfg task.key) = false)
+    (begins : env.beginFails task.key = false) (other : task.onResume ≠ .keep) :
     (handle cfg env s (.start task attempt running slots)).carried = s.carried
-      ∧ Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key))
+      ∧ Emitted.rowsOf (Notices.life (s.noticesOf cfg task.key))
           ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key) = []
       ∧ Emitted.told ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key) = [] := by
   obtain ⟨carried, _, rows, told⟩ := handle_starts_over (attempt := attempt) (running := running) (slots := slots)
-    h.logsEnded h.emittedReach unbegun begins (carries_not_keep other)
+    h.logsEnded h.emittedReach unbegun begins (Reachable.livesNamed chain before h here task.key) opened
+    (carries_not_keep other)
   exact ⟨carried, rows, told⟩
 /-- info: 'Contraagent.PipelineState.Promises.not_keep_starts_over' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -827,13 +885,13 @@ theorem run_again_not_skipped (env : ResumeEnv) (rows : List JournalRow) (s : Re
 /-- The rows of a life an end cut reach flow code again. Of a key the run carried `count` rows of from
 the life `source` in the current invocation, as it does of a task whose `on_resume` is `keep`
 (`keep_goes_on`): the key's life began in the invocation and is the
-current one, after `source`; it holds at least `count` rows, so the poll gives each of them; and each
+current one, `source` or a later one; it holds at least `count` rows, so the poll gives each of them; and each
 row numbered below `count` is the row of that number of `source`, with its attempt and its session
 (`Reachable.carried`). -/
 theorem rows_carried {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) {key : Key} {source count : Nat}
     (found : s.carried.lookup key = some (source, count)) :
-    ∃ life, s.lifeOf cfg key = some life ∧ source < life
+    ∃ life, s.lifeOf cfg key = some life ∧ source ≤ life
       ∧ count ≤ lifeRows (s.emittedOf cfg key)
       ∧ ∀ n, n < count → (Emitted.rowsOf life (s.emittedOf cfg key))[n]? = (Emitted.rowsOf source (s.emittedOf cfg key))[n]? :=
   h.carried found

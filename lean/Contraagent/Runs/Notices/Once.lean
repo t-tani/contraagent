@@ -49,7 +49,7 @@ inductive Reachable : List NoticeRow → Prop
       Reachable log → Reachable (sendAnswer life question text ended log).1
   | handAnswer (log : List NoticeRow) (session : String) (life question : Nat) :
       Reachable log → Reachable (handAnswer session life question log).1
-  | notify (log : List NoticeRow) (l : Option Nat) (id : Option String) (text : String)
+  | notify (log : List NoticeRow) (l : Option Nat) (id : NoticeId) (text : String)
       (maxNotices maxLength : Option Nat) : Reachable log → (l = some (life log) ∨ closed log = true) →
       Reachable (notify l id text maxNotices maxLength log).1
 
@@ -226,7 +226,7 @@ theorem send_appends (sender : NoticeSender) (text : String) (maxNotices maxLeng
     · exact .inl rfl
     · exact .inr ⟨_, rfl⟩
 
-theorem notify_appends (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+theorem notify_appends (l : Option Nat) (id : NoticeId) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) :
     (notify l id text maxNotices maxLength log).1 = log ∨ ∃ row, (notify l id text maxNotices maxLength log).1 = log ++ [row] := by
   unfold notify
@@ -240,13 +240,13 @@ theorem notify_appends (l : Option Nat) (id : Option String) (text : String) (ma
 
 /-- A notice of flow code with an id leaves the log as it is, appends a refusal of flow code
 that answers no question, or, when `send` would send it, appends it as sent with its id. -/
-theorem notify_shapes (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+theorem notify_shapes (l : Option Nat) (id : NoticeId) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) :
     (notify l id text maxNotices maxLength log).1 = log
     ∨ (∃ reason recorded length, (notify l id text maxNotices maxLength log).1
-        = log ++ [.refused reason recorded length none id])
+        = log ++ [.refused reason recorded length none (some id)])
     ∨ (refusal text maxNotices maxLength log = none
-        ∧ (notify l id text maxNotices maxLength log).1 = log ++ [.sent .flow text none id]) := by
+        ∧ (notify l id text maxNotices maxLength log).1 = log ++ [.sent .flow text none (some id)]) := by
   unfold notify
   split
   · split
@@ -257,14 +257,14 @@ theorem notify_shapes (l : Option Nat) (id : Option String) (text : String) (max
     · exact .inr (.inl ⟨_, _, _, rfl⟩)
 
 /-- A notice of flow code with an id neither ends a life nor begins one. -/
-theorem notify_closed (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+theorem notify_closed (l : Option Nat) (id : NoticeId) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) : closed (notify l id text maxNotices maxLength log).1 = closed log := by
   rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
   · rw [same]
   · rw [more, closed_append_row]; rfl
   · rw [more, closed_append_row]; rfl
 
-theorem notify_life (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+theorem notify_life (l : Option Nat) (id : NoticeId) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) : life (notify l id text maxNotices maxLength log).1 = life log := by
   rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
   · rw [same]
@@ -534,7 +534,7 @@ theorem Prefixes.handAnswer {log : List NoticeRow} (h : Prefixes log) (session :
       · exact h
       · exact h.quiet _ (by simp [Notices.life]) (fun _ => by simp [handedTo, rows])
 
-theorem Prefixes.notify {log : List NoticeRow} (h : Prefixes log) (l : Option Nat) (id : Option String) (text : String)
+theorem Prefixes.notify {log : List NoticeRow} (h : Prefixes log) (l : Option Nat) (id : NoticeId) (text : String)
     (maxNotices maxLength : Option Nat) : Prefixes (notify l id text maxNotices maxLength log).1 := by
   rcases notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, added⟩ | ⟨_, added⟩
   · rw [same]; exact h
@@ -796,30 +796,26 @@ theorem send_closed (sender : NoticeSender) (text : String) (maxNotices maxLengt
     send sender text maxNotices maxLength log = (refuse sender .ended text maxLength log, none) := by
   simp [Notices.send, refusal, ended]
 
-/-- Once the current life ended, a notice of flow code with an id is refused `ended`, or `reused`
+/-- Once the current life ended, a notice of flow code is refused `ended`, or `reused`
 when the life its id takes effect in holds a notice of the id with another text, and recorded
 with its id; or, when that life holds a notice of the id with the same text, nothing changes and
 the send gives that notice's ticket. -/
-theorem notify_ended (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+theorem notify_ended (l : Option Nat) (id : NoticeId) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) (ended : closed log = true) :
     (∃ reason, (reason = .ended ∨ reason = .reused) ∧ notify l id text maxNotices maxLength log
-        = (log ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2 none id], .error reason))
+        = (log ++ [.refused reason (recorded text maxLength).1 (recorded text maxLength).2 none (some id)], .error reason))
     ∨ ((notify l id text maxNotices maxLength log).1 = log
-        ∧ ∃ l' i record, l = some l' ∧ id = some i
-          ∧ named l' i log = some (record, (notify l id text maxNotices maxLength log).2)) := by
+        ∧ ∃ l' record, l = some l' ∧ named l' id log = some (record, (notify l id text maxNotices maxLength log).2)) := by
   cases l with
   | none => exact .inl ⟨.ended, .inl rfl, by simp [notify, refusal, ended]⟩
   | some l' =>
-    cases id with
-    | none => exact .inl ⟨.ended, .inl rfl, by simp [notify, refusal, ended]⟩
-    | some i =>
-      cases found : named l' i log with
-      | none => exact .inl ⟨.ended, .inl rfl, by simp [notify, found, refusal, ended]⟩
-      | some p =>
-        obtain ⟨record, ticket⟩ := p
-        by_cases same : record = recorded text maxLength
-        · exact .inr ⟨by simp [notify, found, same], l', i, record, rfl, rfl, by simp [notify, found, same]⟩
-        · exact .inl ⟨.reused, .inr rfl, by simp [notify, found, same]⟩
+    cases found : named l' id log with
+    | none => exact .inl ⟨.ended, .inl rfl, by simp [notify, found, refusal, ended]⟩
+    | some p =>
+      obtain ⟨record, ticket⟩ := p
+      by_cases same : record = recorded text maxLength
+      · exact .inr ⟨by simp [notify, found, same], l', record, rfl, by simp [notify, found, same]⟩
+      · exact .inl ⟨.reused, .inr rfl, by simp [notify, found, same]⟩
 
 /-- Once the current life ended, no notice is handed. -/
 theorem take_closed (log : List NoticeRow) (session : String) (point : NoticePoint) (ended : closed log = true) :

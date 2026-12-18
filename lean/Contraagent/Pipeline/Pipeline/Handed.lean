@@ -490,8 +490,8 @@ after the recorded one, and no session of the key is handed anything in the reco
 (`Guarded`). -/
 def KeptRow (cfg : PipelineConfig) (s : PipelineState) (R : JournalRow) : Prop :=
   (s.notices.lookup R.key).isSome = true ∧
-    ∃ N X, (∃ result attempt filledAfter filledFile life, result.task.key = R.key
-        ∧ R = recordAttempt result attempt filledAfter filledFile life N)
+    ∃ N X, (∃ result attempt filledAfter filledFile, result.task.key = R.key
+        ∧ R = recordAttempt result attempt filledAfter filledFile N)
       ∧ s.noticesOf cfg R.key = N ++ X
       ∧ (R.ok = true ∨ R.stop = Stop.cancelled → Notices.HandedAfter N X ∧ Guarded s.queue R.key (N ++ X) X)
 
@@ -626,7 +626,7 @@ theorem KeptLife.withResult {cfg : PipelineConfig} {s : PipelineState} (h : Kept
       exact handleAll_logged cfg env _ _ _ (.inl had)
     · rw [rowKey]
       obtain ⟨added, grown, quietAdded⟩ := (withQueue_noticesOf cfg env s ended q r.task.key).appends
-      refine ⟨s.noticesOf cfg r.task.key, added, ⟨r, _, _, _, _, rfl, rfl⟩, grown, fun plain => ?_⟩
+      refine ⟨s.noticesOf cfg r.task.key, added, ⟨r, _, _, _, rfl, rfl⟩, grown, fun plain => ?_⟩
       · refine ⟨(Notices.HandedAfter.nil _).quiet _ quietAdded,
           Guarded.woken (q := q) (.inr (.inr ⟨task, tkey, ?_, ?_, ?_⟩)) (withQueue_queue cfg env s q)⟩
         · rw [log]; exact List.mem_append_right _ (List.mem_cons_of_mem _ told)
@@ -715,7 +715,7 @@ theorem keptLife_asksKeep (cfg : PipelineConfig) : AsksKeep cfg fun s => KeptLif
 /-- A notice of flow code with an id: held, or refused and recorded, or sent; it begins no life
 and hands nothing. -/
 theorem Guarded.notify {q : QueueState} {key : Key} {L X : List NoticeRow} (h : Guarded q key L X)
-    (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat) :
+    (l : Option Nat) (id : NoticeId) (text : String) (maxNotices maxLength : Option Nat) :
     ∃ added, (Notices.notify l id text maxNotices maxLength L).1 = L ++ added
       ∧ (∀ row ∈ added, Notices.hands row = false)
       ∧ Guarded q key (L ++ added) (X ++ added) := by
@@ -731,7 +731,7 @@ theorem Guarded.notify {q : QueueState} {key : Key} {L X : List NoticeRow} (h : 
   exact ended
 
 /-- A notice of flow code: held, or written by `Notices.notify`. -/
-theorem KeptLife.notify {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key) (id : Option String)
+theorem KeptLife.notify {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s) (key : Key) (id : NoticeId)
     (text : String) : KeptLife cfg (s.notify cfg key id text) := by
   rcases notify_cases cfg s key id text with is | is <;> rw [is]
   · exact h.same rfl rfl rfl rfl
@@ -958,9 +958,8 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | endStuck env _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | cancelRest env reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | closeRest env reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
-  | iterate env _ _ reached _ ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
-  | nextRow env _ _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
-  | closeRows env _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | read env _ _ reached _ ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
+  | nextItem env _ _ reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | arrivals env _ _ reached _ ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | addSource env _ _ reached _ ih =>
@@ -1050,12 +1049,6 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   | closeAsked env ready now lost reached ih =>
     intro apart
     exact (keptLife_asksKeep cfg).closeAsked reached.logsEnded (ih start apart) env ready now lost
-  | iterateAsks env _ _ reached _ ih =>
-    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
-  | nextAsk env _ _ reached ih =>
-    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
-  | closeAsks env _ reached ih =>
-    intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | awaitOutcome env _ _ _ reached _ _ ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | @deadline _ _ s env call seconds inside reached ih =>
@@ -1285,10 +1278,10 @@ theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
     obtain ⟨added, is', quiet⟩ := close_hands_none (s.noticesOf cfg e.task.key ++ cutRow cfg.noticeFormat env.noticesCut e.task.key)
     refine ⟨s.noticesOf cfg e.task.key ++ cutRow cfg.noticeFormat env.noticesCut e.task.key, added,
       ⟨TaskResult.cancelled e.task, env.attemptId (TaskResult.cancelled e.task), env.filledAfter e.task,
-        env.filledFile e.task, (s.cutNoticed cfg env).lifeOf cfg e.task.key, rfl, ?_⟩, is', fun _ =>
+        env.filledFile e.task, rfl, ?_⟩, is', fun _ =>
         ⟨(Notices.HandedAfter.nil _).quiet _ quiet,
           .inr (.inl ⟨fun _ mem => by simp [PipelineState.resume] at mem, by rw [← is']; exact Notices.closed_close _, rfl⟩)⟩⟩
-    show recordAttempt (TaskResult.cancelled e.task) _ _ _ _ ((s.cutNoticed cfg env).noticesOf cfg e.task.key) = _
+    show recordAttempt (TaskResult.cancelled e.task) _ _ _ ((s.cutNoticed cfg env).noticesOf cfg e.task.key) = _
     rw [cutNoticed_noticesOf cfg env s e.task.key (ended.1 _) cut.1]
     rfl
   rcases List.mem_append.mp mem with old | new
@@ -1321,7 +1314,7 @@ theorem KeptLife.resume {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife
           | _ => rfl
       obtain ⟨added, is', quiet⟩ := close_hands_none (s.noticesOf cfg r.task.key ++ cutRow cfg.noticeFormat env.noticesCut r.task.key)
       refine ⟨s.noticesOf cfg r.task.key, cutRow cfg.noticeFormat env.noticesCut r.task.key ++ added,
-        ⟨r, _, _, _, _, rfl, rfl⟩, by rw [is']; simp, fun _ =>
+        ⟨r, _, _, _, rfl, rfl⟩, by rw [is']; simp, fun _ =>
         ⟨((Notices.HandedAfter.nil _).quiet _ quietCut).quiet _ quiet,
           .inr (.inl ⟨fun _ mem => by simp [PipelineState.resume] at mem,
           by rw [← List.append_assoc, ← is']; exact Notices.closed_close _, rfl⟩)⟩⟩
@@ -1462,8 +1455,8 @@ theorem Invocations.skip_handed_recorded {cfg : PipelineConfig}
     {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (env : PipelineEnv)
     (task : Task) (skips : (s.queueEnv cfg env).skip task = true) :
     ∃ row N rest, s.lastRows.find? (·.key == task.key) = some row ∧ row ∈ journalRows cfg.format began.journal
-      ∧ (∃ result attempt filledAfter filledFile life, result.task.key = task.key
-          ∧ row = recordAttempt result attempt filledAfter filledFile life N)
+      ∧ (∃ result attempt filledAfter filledFile, result.task.key = task.key
+          ∧ row = recordAttempt result attempt filledAfter filledFile N)
       ∧ s.noticesOf cfg task.key = N ++ rest ∧ Notices.Reachable N ∧ Notices.HandedAfter N rest
       ∧ ∀ before handing after, s.noticesOf cfg task.key = before ++ handing :: after →
           Notices.hands handing = true → Notices.life before = Notices.life N →
@@ -1480,7 +1473,7 @@ theorem Invocations.skip_handed_recorded {cfg : PipelineConfig}
     have read : row ∈ journalRows cfg.format (ended₀.resume cfg env₀ appending₀ taken).journal :=
       lastRows_subset _ row inRows
     obtain ⟨_, handed, reachedLog, keptRows⟩ := (chain.keptLife apart).1
-    obtain ⟨logged, N, X, ⟨result, attempt, filledAfter, filledFile, life, resultKey, recorded⟩, notices, guarded⟩ :=
+    obtain ⟨logged, N, X, ⟨result, attempt, filledAfter, filledFile, resultKey, recorded⟩, notices, guarded⟩ :=
       keptRows row (journalRows_recorded cfg.format reachedLog row read)
     rw [rowKey] at logged notices
     -- This invocation began with the log closed, and wrote rows after it.
@@ -1507,7 +1500,7 @@ theorem Invocations.skip_handed_recorded {cfg : PipelineConfig}
       rw [← notices]
       exact handedY
     refine ⟨row, N, X ++ Y, found, read,
-      ⟨result, attempt, filledAfter, filledFile, life, resultKey.trans rowKey, recorded⟩, whole, reachedN, handedAll,
+      ⟨result, attempt, filledAfter, filledFile, resultKey.trans rowKey, recorded⟩, whole, reachedN, handedAll,
       fun before handing after split handing_ sameLife => ?_⟩
     rw [whole] at split
     rcases List.append_eq_append_iff.mp split with ⟨middle, atBefore, inRest⟩ | ⟨middle, atN, tail⟩
@@ -1549,8 +1542,8 @@ theorem Invocations.skipped_handed_recorded {cfg : PipelineConfig}
     ∃ env, (s.queueEnv cfg env).skip result.task = true
       ∧ ∃ row N rest, s.lastRows.find? (·.key == result.task.key) = some row
         ∧ row ∈ journalRows cfg.format began.journal
-        ∧ (∃ r attempt filledAfter filledFile life, r.task.key = result.task.key
-            ∧ row = recordAttempt r attempt filledAfter filledFile life N)
+        ∧ (∃ r attempt filledAfter filledFile, r.task.key = result.task.key
+            ∧ row = recordAttempt r attempt filledAfter filledFile N)
         ∧ s.noticesOf cfg result.task.key = N ++ rest ∧ Notices.Reachable N ∧ Notices.HandedAfter N rest
         ∧ ∀ before handing after, s.noticesOf cfg result.task.key = before ++ handing :: after →
             Notices.hands handing = true → Notices.life before = Notices.life N →

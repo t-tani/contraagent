@@ -8,10 +8,9 @@ run's inbox, a Python task with no unit, as a notice:
 
 `inbox` reads its notices (`contraagent.notices()`) and emits each decision as a row,
 checked against `Decision`; a notice that is not a decision is kept in the pipeline log
-`inbox` and emits nothing. The flow reads the rows inside `async with`, and leaves the
-block once every unit has a decision. The inbox is called with
-`.options(cancel_unawaited=True)`, so leaving the block cancels it: its reading of notices
-ends, its function returns, and the run can end. Until then the run waits for it.
+`inbox` and emits nothing. The flow reads the rows with `async for`, and once every unit has a
+decision, it cancels the inbox (`pending.cancel`): its reading of notices ends, its function
+returns, and the run can end. Until then the run waits for it.
 
 The rows are in the order the notices were sent, so a resume gives the flow the same
 decisions in the same order: one that skips the inbox gives it the rows it emitted, and
@@ -60,10 +59,11 @@ async def release(units: list[str]) -> dict[str, str]:
     """The note of each unit a person approved, by unit."""
     drafts = {unit: draft(unit) for unit in units}
     decided: dict[str, Decision] = {}
-    async with inbox.options(cancel_unawaited=True)().emitted() as decisions:
-        async for decision in decisions:
-            if decision.unit in drafts:
-                decided[decision.unit] = decision  # a later decision on a unit replaces an earlier one
-            if len(decided) == len(drafts):
-                break  # the block ends: nothing reads or awaits the inbox, so it is cancelled
+    inboxing = inbox()
+    async for decision in inboxing:
+        if decision.unit in drafts:
+            decided[decision.unit] = decision  # a later decision on a unit replaces an earlier one
+        if len(decided) == len(drafts):
+            inboxing.cancel("every unit has a decision")
+            break
     return {unit: (await drafts[unit]).text for unit, decision in decided.items() if decision.approve}

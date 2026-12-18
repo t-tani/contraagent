@@ -62,7 +62,8 @@ class RunStep(BaseModel):
     unit: str | None = None
     params: dict[str, Any] | None = None
     after: tuple[str, ...] = ()
-    #: The notice's text and its id (`notify` of a notice).
+    #: The notice's text, and the id flow code named it with, None for a notice whose id is its
+    #: position (`notify` of a notice).
     text: str | None = None
     notice_id: str | None = None
     #: The number of the question, from 0 in the order the task asked them (`give` of a question,
@@ -259,7 +260,7 @@ class RunSteps:
         if note.point == "notify":
             task = facts["task"]
             flow_call = _flow_call(facts["wiring"].driver)
-            return RunStep(step="notify", **base, flow_call=flow_call, key=task.key, text=facts["text"], notice_id=facts["id"])
+            return RunStep(step="notify", **base, flow_call=flow_call, key=task.key, text=facts["text"], notice_id=_named(facts["id"]))
         if note.point == "answer":  # an answer is a notice of flow code
             flow_call = _flow_call(facts["driver"])
             value = _json(lambda: facts["value"])
@@ -391,3 +392,8 @@ def _item_json(item: Any) -> dict[str, Any]:
 
 
 __all__ = ["RunStep", "RunSteps", "StepReader"]
+
+
+def _named(id: Any) -> str | None:
+    """The name of a notice's id; None for a position."""
+    return id if isinstance(id, str) else None

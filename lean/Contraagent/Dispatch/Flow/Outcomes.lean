@@ -13,7 +13,8 @@ Task's cancel (`cancelled_unawaits`), by `closeStuck` (`closeStuck_unawaits`), o
 `give_unawaited` and one such theorem for each call), so every mark the driver holds came from an
 `awaitOutcome` that the run's word did not end, and the theorems of a run about these waits
 (`Pipeline/Pipeline/Known.lean`) rest on that. The calls about the questions and a wait for an
-outcome change nothing else (`AsksOnly`, `OutcomesOnly`); the run's word that it knows outcomes also
+outcome change nothing else (`AsksOnly`, `OutcomesOnly`), and nor does a notice flow code sends
+(`CountsOnly`); the run's word that it knows outcomes also
 gives them to the flow code and wakes the `Arrivals` that wait for one (`DecidedOnly`), of which
 `Dispatch/Flow/Arrivals.lean` proves what the `Arrivals` keep.
 -/
@@ -39,10 +40,7 @@ theorem Unawaited.foldl {α : Type} (f : FlowDriverState → α → FlowDriverSt
   | [], _ => Unawaited.refl _
   | a :: rest, s => (each s a).trans (Unawaited.foldl f each rest (f s a))
 
-theorem AskedOnly.unawaited {s t : FlowDriverState} (only : AskedOnly s t) : Unawaited s t := by
-  rw [only]; exact Unawaited.refl s
-
-theorem DeadlineOnly.unawaited {s t : FlowDriverState} (only : DeadlineOnly s t) : Unawaited s t := by
+theorem CountsOnly.unawaited {s t : FlowDriverState} (only : CountsOnly s t) : Unawaited s t := by
   rw [only.1]; exact Unawaited.refl s
 
 theorem AsksOnly.unawaited {s t : FlowDriverState} (only : AsksOnly s t) : Unawaited s t := by
@@ -105,14 +103,11 @@ theorem got_unawaited (s : FlowDriverState) (result : FlowResult) : Unawaited s 
   split <;> exact Unawaited.of_eq rfl
 
 theorem give_unawaited (s : FlowDriverState) : Unawaited s s.give.1 := by
-  unfold FlowDriverState.give
-  split
-  · exact Unawaited.of_eq rfl
-  · split
-    · exact Unawaited.refl s
-    · split
-      · exact Unawaited.of_eq rfl
-      · exact (takeNext_unawaited s).trans (got_unawaited _ _)
+  rcases give_cases s with ⟨_, what, _, _, eq⟩ | ⟨_, _, eq⟩ | ⟨_, what, _, _, _, eq⟩ | ⟨_, _, _, _, eq⟩ <;> rw [eq]
+  · cases what <;> exact Unawaited.of_eq rfl
+  · exact Unawaited.refl s
+  · cases what <;> exact Unawaited.of_eq rfl
+  · exact (takeNext_unawaited s).trans (got_unawaited _ _)
 
 theorem cancelTask_unawaited (s : FlowDriverState) (key : Key) : Unawaited s (s.cancelTask key) := by
   unfold FlowDriverState.cancelTask
@@ -127,16 +122,6 @@ theorem cancelUnwaited_unawaited (s : FlowDriverState) (key : Key) : Unawaited s
     · split
       · exact Unawaited.refl s
       · exact cancelTask_unawaited s key
-
-theorem closeRows_unawaited (s : FlowDriverState) (id : Nat) : Unawaited s (s.closeRows id) := by
-  unfold FlowDriverState.closeRows
-  split
-  · exact Unawaited.refl s
-  · split
-    · exact Unawaited.refl s
-    · split
-      · exact (Unawaited.of_eq rfl).trans (cancelTask_unawaited _ _)
-      · exact Unawaited.of_eq rfl
 
 theorem endCall_unawaited (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) :
     Unawaited s (s.endCall call state) := by
@@ -167,17 +152,26 @@ theorem endStuck_unawaited (s : FlowDriverState) (ready : Bool) : Unawaited s (s
 theorem closeRest_unawaited (s : FlowDriverState) : Unawaited s s.closeRest :=
   Unawaited.foldl _ (fun t path => endCall_unawaited t path .closed) _ _
 
-theorem emitted_unawaited (s : FlowDriverState) (key : Key) : Unawaited s (s.emitted key) := by
-  unfold FlowDriverState.emitted
+theorem keep_unawaited (s : FlowDriverState) (key : Key) (what : KeptItem) : Unawaited s (s.keep key what) := by
+  unfold FlowDriverState.keep
   split
   · exact Unawaited.refl s
   · exact Unawaited.of_eq rfl
 
-theorem iterate_unawaited (s : FlowDriverState) (call : FlowCallPath) (key : Key) : Unawaited s (s.iterate call key).1 :=
+theorem emitted_unawaited (s : FlowDriverState) (key : Key) : Unawaited s (s.emitted key) :=
+  keep_unawaited s key .row
+
+theorem asked_unawaited (s : FlowDriverState) (key : Key) : Unawaited s (s.asked key).1 :=
+  (keep_unawaited s key .question).trans (AsksOnly.unawaited (asked_only s key))
+
+theorem notify_unawaited (s : FlowDriverState) (call : FlowCallPath) (key : Key) : Unawaited s (s.notify call key).1 :=
+  CountsOnly.unawaited (notify_only s call key)
+
+theorem read_unawaited (s : FlowDriverState) (call : FlowCallPath) (key : Key) : Unawaited s (s.read call key).1 :=
   (ownWaited_unawaited s (some call) key).trans ((Unawaited.of_eq rfl).trans (enqueue_unawaited _ key))
 
-theorem nextRow_unawaited (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : Unawaited s (s.nextRow call id).1 := by
-  unfold FlowDriverState.nextRow
+theorem nextItem_unawaited (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : Unawaited s (s.nextItem call id).1 := by
+  unfold FlowDriverState.nextItem
   split
   · exact Unawaited.refl s
   · split

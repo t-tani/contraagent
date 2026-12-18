@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import AgentTask, Arrivals, Pipeline, Task, TaskFailed, TaskResult, agent_task, arrivals
+from contraagent import AgentTask, Arrivals, Ask, Pipeline, Task, TaskFailed, TaskResult, agent_task, arrivals
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.process import stop_requested
 from contraagent._internal.contracts import mcp_server
@@ -99,13 +99,13 @@ def named(item: Any) -> str:
 
 
 def test_rows_and_results_come_in_the_order_the_driver_gave_them():
-    """The rows of two tasks and the result of a third, merged: each once, the rows of a task in
-    their order, and the end once every source ended."""
+    """The rows and results of two tasks and the result of a third, merged: each once, the rows
+    of a task in their order and its result after them, and the end once every source ended."""
     driver = driver_in(GivenRun(row_value=lambda key, number: f"{key}:{number}"))
     seen: list[str] = []
 
     async def flow():
-        async for source, item in arrivals(driver.iterate(t("a")), driver.iterate(t("b")), t("c")):
+        async for source, item in arrivals(t("a"), t("b"), t("c")):
             seen.append(named(item))
             assert (source is item) == isinstance(item, Task)
         return "end"
@@ -120,10 +120,10 @@ def test_rows_and_results_come_in_the_order_the_driver_gave_them():
         lambda b: finished(driver, b, "b", emitted=2),
         lambda b: finished(driver, b, "a", emitted=2),
     )
-    assert seen == ["b:0", "a:0", "c result", "b:1", "a:1"]
+    assert seen == ["b:0", "a:0", "c result", "b:1", "b result", "a:1", "a result"]
     assert driver.calls["0"].value == "end"
     [made] = driver._arrivals
-    assert made.state == "ended" and [rows.state for rows in driver._emitted_rows] == ["ended", "ended"]
+    assert made.state == "ended"
 
 
 def test_a_result_source_gives_its_pending_which_await_answers_at_once():
@@ -154,7 +154,7 @@ def test_a_source_added_while_reading_comes_in_its_order_too():
     seen: list[str] = []
 
     async def flow():
-        async with arrivals(driver.iterate(t("survey"))) as arrived:
+        async with arrivals(t("survey")) as arrived:
             async for _, item in arrived:
                 seen.append(named(item))
                 if not isinstance(item, Task):
@@ -168,7 +168,7 @@ def test_a_source_added_while_reading_comes_in_its_order_too():
         lambda b: finished(driver, b, "verify-survey:1"),
         lambda b: finished(driver, b, "verify-survey:0"),
     )
-    assert seen == ["survey:0", "survey:1", "verify-survey:1 result", "verify-survey:0 result"]
+    assert seen == ["survey:0", "survey:1", "survey result", "verify-survey:1 result", "verify-survey:0 result"]
     assert set(board.tasks) == {"survey", "verify-survey:0", "verify-survey:1"} and board.cancels == []
 
 
@@ -181,15 +181,19 @@ def test_each_item_is_recorded_at_its_place_before_it_reaches_the_flow_code():
     driver = driver_in(GivenRun(on_arrival=rows.append, row_value=lambda key, number: f"{key}:{number}"))
 
     async def child():
-        async for _, item in arrivals(t("a"), driver.iterate(t("b"))):
+        async for _, item in arrivals(t("a"), t("b")):
             seen.append((named(item), len(rows)))
 
     async def flow():
         await asyncio.create_task(child())
 
     drive(driver, flow(), lambda b: driver._emitted("b"), lambda b: finished(driver, b, "a"), lambda b: finished(driver, b, "b", emitted=1))
-    assert seen == [("b:0", 1), ("a result", 2)]
-    assert rows == [ArrivalRow("0.1", 0, 0, ArrivalItem("b", 0)), ArrivalRow("0.1", 0, 1, ArrivalItem("a"))]
+    assert seen == [("b:0", 1), ("a result", 2), ("b result", 3)]
+    assert rows == [
+        ArrivalRow("0.1", 0, 0, ArrivalItem("b", 0)),
+        ArrivalRow("0.1", 0, 1, ArrivalItem("a")),
+        ArrivalRow("0.1", 0, 2, ArrivalItem("b")),
+    ]
 
 
 def _race(driver: FlowDriver, won: list[str]) -> Any:
@@ -242,7 +246,7 @@ def test_a_resume_chooses_anew_from_an_item_of_a_task_that_runs_again():
     )
 
     async def flow():
-        async for _, item in arrivals(t("b"), driver.iterate(t("a"))):
+        async for _, item in arrivals(t("b"), t("a")):
             seen.append(named(item))
 
     drive(
@@ -253,8 +257,12 @@ def test_a_resume_chooses_anew_from_an_item_of_a_task_that_runs_again():
         lambda b: driver._emitted("a"),
         lambda b: finished(driver, b, "a", emitted=1),
     )
-    assert seen == ["b result", "a:0"]
-    assert rows == [ArrivalRow("0", 0, 0, ArrivalItem("b"), 0), ArrivalRow("0", 0, 1, ArrivalItem("a", 0), 0)]
+    assert seen == ["b result", "a:0", "a result"]
+    assert rows == [
+        ArrivalRow("0", 0, 0, ArrivalItem("b"), 0),
+        ArrivalRow("0", 0, 1, ArrivalItem("a", 0), 0),
+        ArrivalRow("0", 0, 2, ArrivalItem("a"), 0),
+    ]
     [made] = driver._arrivals
     assert not made._follows
 
@@ -364,45 +372,19 @@ def test_a_source_added_to_an_arrivals_that_waits_wakes_it():
     assert seen == ["x result", "then", "a result"]
 
 
-def test_closing_an_emitted_rows_an_arrivals_reads_is_refused():
-    driver = FlowDriver()
-
-    async def flow():
-        rows = driver.iterate(t("a"))
-        made = arrivals(rows)
-        with pytest.raises(RuntimeError, match="closed through the Arrivals"):
-            await rows.aclose()
-        return [item async for _, item in made], rows.state
-
-    drive(driver, flow(), lambda b: finished(driver, b, "a", emitted=1))
-    assert driver.calls["0"].value == ([0], "ended")
-
-
 def test_a_value_that_is_no_source_raises_type_error_and_changes_nothing():
+    """A reader of a task's rows and questions is no source either: the task itself is."""
     driver = FlowDriver()
 
     async def flow():
-        rows = driver.iterate(t("a"))
         with pytest.raises(TypeError, match="not int"):
-            arrivals(rows, 42, t("b"))
-        return len(driver._arrivals), rows._read_by is None
+            arrivals(t("a"), 42, t("b"))
+        with pytest.raises(TypeError, match="not _Reader"):
+            arrivals(driver.read(t("a")))
+        return len(driver._arrivals), dict(driver._arrivals_of)
 
-    drive(driver, flow(), lambda b: finished(driver, b, "a"))
-    assert driver.calls["0"].value == (0, True)
-
-
-def test_closing_an_emitted_rows_after_the_arrivals_that_read_it_ended_is_no_error():
-    """`async with rows:` around an `Arrivals` that reads `rows` to its end: the block's end closes
-    `rows`, which the `Arrivals` ended, and that changes nothing."""
-    driver = driver_in(GivenRun(row_value=lambda key, number: f"{key}:{number}"))
-
-    async def flow():
-        async with driver.iterate(t("a")) as rows:
-            seen = [item async for _, item in arrivals(rows)]
-        return seen, rows.state
-
-    drive(driver, flow(), lambda b: driver._emitted("a"), lambda b: finished(driver, b, "a", emitted=1))
-    assert driver.calls["0"].value == (["a:0"], "ended")
+    board = drive(driver, flow(), lambda b: finished(driver, b, "a"))
+    assert driver.calls["0"].value == (0, {}) and set(board.tasks) == {"a"}  # queued by the reader alone
 
 
 def test_a_wake_while_waiting_for_the_record_s_item_brings_the_flow_call_nothing():
@@ -435,16 +417,17 @@ def test_a_record_that_names_an_item_of_no_source_is_left_there():
 
 def test_a_record_that_names_a_row_past_those_a_skipped_task_emitted_is_left_there():
     """The skipped task's recorded life has one row; the record names its row 3, which cannot
-    come from the record: the `Arrivals` goes on in the order the items arrive."""
+    come from the record: the `Arrivals` goes on in the order the items arrive, and records the
+    task's result at that place."""
     record = {("0", 0): [ArrivalItem("a", 0), ArrivalItem("a", 3)]}
     rows: list[ArrivalRow] = []
     driver = driver_in(GivenRun(mark_of=same_attempt, records=_recorded(record), on_arrival=rows.append), replay={"a": 0})
 
     async def flow():
-        return [item async for _, item in arrivals(driver.iterate(t("a")))]
+        return [named(item) async for _, item in arrivals(t("a"))]
 
     drive(driver, flow(), lambda b: finished(driver, b, "a", "skipped", emitted=1))
-    assert driver.calls["0"].value == [0] and rows == []
+    assert driver.calls["0"].value == ["0", "a result"] and rows == [ArrivalRow("0", 0, 1, ArrivalItem("a"), 0)]
     [made] = driver._arrivals
     assert made.state == "ended" and not made._follows
 
@@ -487,9 +470,10 @@ def test_closing_cancels_the_cancel_unawaited_sources_it_still_waited_on_that_no
     assert board.cancels == ["a"] and driver.calls["0"].value == ("b", "completed")
 
 
-def test_closing_closes_the_rows_it_reads_and_a_read_that_waits_ends():
-    """Another flow call closes the `Arrivals` while its reader waits: the read ends, the rows it
-    reads are closed, and their `cancel_unawaited` task, which nothing else waits for, is cancelled."""
+def test_closing_from_another_flow_call_ends_a_read_that_waits_and_cancels_its_task():
+    """Another flow call closes the `Arrivals` while its flow code waits for its next item: the
+    read ends, and the `cancel_unawaited` task of its source, which nothing else waits for, is
+    cancelled."""
     driver = FlowDriver()
 
     async def closer(made: Arrivals):
@@ -499,7 +483,7 @@ def test_closing_closes_the_rows_it_reads_and_a_read_that_waits_ends():
     async def flow():
         survey = t("survey", cancel_unawaited=True)
         driver.add(survey)
-        made = arrivals(driver.iterate(survey))
+        made = arrivals(survey)
         child = asyncio.create_task(closer(made))
         seen = [item async for _, item in made]
         await child
@@ -507,7 +491,6 @@ def test_closing_closes_the_rows_it_reads_and_a_read_that_waits_ends():
 
     board = drive(driver, flow(), lambda b: finished(driver, b, "x"))
     assert driver.calls["0"].value == ([], "closed") and board.cancels == ["survey"]
-    assert [rows.state for rows in driver._emitted_rows] == ["closed"]
 
 
 @pytest.mark.parametrize("returns", [True, False])
@@ -554,49 +537,42 @@ def test_an_arrivals_is_read_in_the_flow_call_that_created_it():
     assert driver.calls["0"].value == 1
 
 
-def test_an_emitted_rows_it_reads_is_read_through_it_alone():
+def test_a_task_source_gives_its_rows_and_questions_in_the_order_sent_then_its_result():
     driver = FlowDriver()
 
     async def flow():
-        rows = driver.iterate(t("a"))
-        made = arrivals(rows)
-        with pytest.raises(RuntimeError, match="read by the Arrivals"):
-            await anext(rows)
-        return [item async for _, item in made]
+        a = t("a")
+        return [("result" if item is a else item) async for _, item in arrivals(a)]
 
-    drive(driver, flow(), lambda b: finished(driver, b, "a", emitted=2))
-    assert driver.calls["0"].value == [0, 1]
+    def ends(board: Board) -> None:
+        task = board.tasks["a"]
+        driver._follow_up(TaskResult(task=task, ok=True, stop="completed"), 2, [1])
+
+    drive(driver, flow(), ends)
+    value = driver.calls["0"].value
+    assert value[0] == 0 and isinstance(value[1], Ask) and value[1].number == 0 and value[2:] == [1, "result"]
 
 
 def test_a_source_it_cannot_take_raises_value_error_and_changes_nothing():
     driver = FlowDriver()
     refused: list[str] = []
 
-    async def made_elsewhere():
-        return driver.iterate(t("c"))
-
     async def flow():
-        rows = driver.iterate(t("a"))
-        made = arrivals(rows, t("b"))
-        for source in (driver.iterate(t("a")), rows, t("b"), await asyncio.create_task(made_elsewhere())):
+        made = arrivals(t("a"), t("b"))
+        for source in (t("a"), t("b")):
             with pytest.raises(ValueError) as caught:
                 made.add(source)
             refused.append(str(caught.value).split(":")[0])
         with pytest.raises(ValueError, match="already"):
-            arrivals(rows)
+            arrivals(t("c"), t("c"))
         await made.aclose()
         with pytest.raises(RuntimeError, match="closed takes no source"):
             made.add(t("d"))
         return [len(m._sources) for m in driver._arrivals]
 
     drive(driver, flow())
-    assert driver.calls["0"].value == [2, 0]
-    assert refused == [
-        "the Arrivals reads the rows of a already, through another EmittedRows",
-        "the EmittedRows of a is a source of an Arrivals already",
-        "the Arrivals has the result of b as a source already",
-        "the EmittedRows of c was made in flow call 0.1, not in 0, which reads the Arrivals",
-    ]
+    assert driver.calls["0"].value == [2, 1]
+    assert refused == ["the Arrivals has the task a as a source already", "the Arrivals has the task b as a source already"]
 
 
 def test_arrivals_is_not_built_by_hand():
@@ -716,17 +692,18 @@ def test_the_run_records_each_item_before_the_flow_code_gets_it(tmp_path: Path):
     log = tmp_path / "runs" / "r" / layout.ARRIVALS
 
     async def flow():
-        async for _, item in arrivals(survey("alpha").emitted()):
+        async for source, item in arrivals(survey("alpha")):
             seen.append(len(files.read_rows(log)))  # the row of this item is on disk already
-            assert isinstance(item, Finding)
+            assert isinstance(item, Finding) or item is source  # the two rows, then the result
         return len(seen)
 
     agent = StubAgent({"survey": writes(Report(count=2), emits=[Finding(id="a"), Finding(id="b")])})
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
-    assert report.ok and report.value == 2 and seen == [1, 2]
+    assert report.ok and report.value == 3 and seen == [1, 2, 3]
     assert [(r["call"], r["arrivals"], r["place"], r["key"], r["row"]) for r in log_rows(report.run_dir)] == [
         ("0", 0, 0, "survey-alpha", 0),
         ("0", 0, 1, "survey-alpha", 1),
+        ("0", 0, 2, "survey-alpha", None),
     ]
 
 
@@ -1038,10 +1015,12 @@ def quorum_of(surveyor: AgentTask[None, Report]) -> Callable[[], Coroutine[Any, 
 async def _quorum(surveyor: AgentTask[None, Report], enough: int) -> list[str]:
     surveys = [surveyor.options(cancel_unawaited=True)(unit) for unit in ("a", "b")]
     real: list[str] = []
-    async with arrivals(*(s.emitted() for s in surveys)) as arrived:
-        async for _, item in arrived:
+    async with arrivals(*surveys) as arrived:
+        async for source, item in arrived:
             if isinstance(item, Finding):
                 arrived.add(verify.options(cancel_unawaited=True)(item.id))
+                continue
+            if source in surveys:  # a survey's own result, after its rows
                 continue
             try:  # a verify an earlier invocation cancelled stays cancelled
                 verdict = await item
@@ -1166,7 +1145,7 @@ def test_a_resume_gives_the_rows_a_cancelled_task_emitted_then_its_cancel(tmp_pa
     async def flow() -> tuple[list[str], str]:
         pending = survey("a")
         seen: list[str] = []
-        async for finding in pending.emitted():
+        async for finding in pending:
             seen.append(finding.id)
             if len(seen) == 2:
                 pending.cancel("two are enough")
@@ -1187,7 +1166,7 @@ async def rows_then_result() -> list[str]:
     """The survey's rows and its result in their arrival order."""
     s = survey("alpha")
     got: list[str] = []
-    async with arrivals(s.emitted(), s) as arrived:
+    async with arrivals(s) as arrived:
         async for _, item in arrived:
             if isinstance(item, Finding):
                 got.append(item.id)

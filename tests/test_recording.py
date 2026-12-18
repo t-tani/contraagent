@@ -631,7 +631,7 @@ def collect() -> int:
 
 async def emitting_flow():
     s, c = survey("alpha"), collect()
-    return [f.id async for f in s.emitted()], [f.id async for f in c.emitted()], (await s).count, await c
+    return [f.id async for f in s], [f.id async for f in c], (await s).count, await c
 
 
 def test_a_replay_emits_the_rows_each_recorded_attempt_emitted_in_their_order(tmp_path):

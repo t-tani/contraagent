@@ -107,56 +107,56 @@ test("a failed task names the flow call it stopped and where, and an earlier tas
   await expect(score).toHaveAttribute('title', /created_from/);
 });
 
-test("a task's emitted rows have a view of their own, and the notices sent to it stand beside its attempts", async ({ page }) => {
+test('what a task sent and was sent is one column: its emitted rows, a column per field, and the notices sent to it', async ({ page }) => {
   await page.goto('/?run=survey&tab=stream&key=survey-billing');
   await feedReady(page);
   const view = page.locator('ca-task-view');
-  const rowsTab = view.getByRole('tab', { name: /Emitted rows/ });
-  await expect(rowsTab.locator('.badge')).toHaveText('3');
-  await rowsTab.click();
-  await expect(page).toHaveURL(/view=emitted/);
-  // The newest row first, a column per field of the rows.
-  const rows = view.locator('.erows tbody tr');
+  const tab = view.getByRole('tab', { name: /Sent and received/ });
+  await expect(tab.locator('.badge')).toHaveText('5');
+  await tab.click();
+  await expect(page).toHaveURL(/view=life/);
+  // The rows in the order emitted, a column per field; a notice a row as wide as the fields.
+  const rows = view.locator('.erows tbody tr[data-item="row"]');
   await expect(rows).toHaveCount(3);
-  await expect(rows.first().locator('td').nth(1)).toHaveText('f3');
-  await expect(view.locator('.erows thead th')).toHaveText(['#Number', 'id', 'where', 'summary', 'Emitted at']);
-  // Two lines a notice: the person's was handed after a turn; the flow's, of the id of the finding, came after the survey ended.
-  const notices = view.locator('.notices .nt');
-  await expect(view.locator('.notices .nh')).toHaveText('2 notices');
-  await expect(notices.nth(0).locator('.nfrom')).toContainText('From a person');
-  await expect(notices.nth(0).locator('.nid')).toHaveCount(0);
-  await expect(notices.nth(0).locator('.nout')).toContainText('✓ handed after tool calls');
-  await expect(notices.nth(1).locator('.nfrom')).toContainText('From flow code');
-  await expect(notices.nth(1).locator('.nid')).toHaveText('id f2');
-  await expect(notices.nth(1).locator('.nout')).toHaveText('✕ not sent: task ended');
-  // A task that emits no rows and was sent no notice shows neither.
+  await expect(rows.first().locator('td').nth(1)).toHaveText('f1');
+  await expect(view.locator('.erows thead th')).toHaveText(['#Number', 'id', 'where', 'summary', 'Sent at']);
+  await expect(view.locator('.lifeview .life .meta')).toHaveText(['3 emitted rows', '2 notices']);
+  // The person's notice was handed after a turn; the flow's, of the id of the finding, came after the survey ended.
+  const notices = view.locator('.erows tbody tr[data-item="notice"]');
+  const person = notices.filter({ hasText: 'From a person' });
+  await expect(person.locator('.nid')).toHaveCount(0);
+  await expect(person.locator('.nout')).toContainText('✓ handed after tool calls');
+  const flow = view.locator('.erows tbody tr').last();
+  await expect(flow.locator('.nfrom')).toContainText('From flow code');
+  await expect(flow.locator('.nid')).toHaveText('id f2');
+  await expect(flow.locator('.nout')).toHaveText('✕ not sent: task ended');
+  // A task that emitted no rows, asked nothing and was sent no notice has no such view.
   await page.goto('/?run=survey&tab=stream&key=verify-f1');
   await expect(view.getByRole('tab', { name: 'Input' })).toBeVisible();
-  await expect(view.getByRole('tab', { name: /Emitted rows/ })).toHaveCount(0);
-  await expect(view.locator('.notices')).toHaveCount(0);
+  await expect(view.getByRole('tab', { name: /Sent and received/ })).toHaveCount(0);
 });
 
-test("a task's questions have a view of their own, each with its answer, and its answers are no notices", async ({ page }) => {
+test("a task's questions are in the same column, each with its answer, and its answers are no notices", async ({ page }) => {
   await page.goto('/?run=asks&tab=stream&key=review-cache');
   await feedReady(page);
   const view = page.locator('ca-task-view');
-  const tab = view.getByRole('tab', { name: /Questions/ });
+  const tab = view.getByRole('tab', { name: /Sent and received/ });
   await expect(tab.locator('.badge')).toHaveText('2');
   // Its answer rounds are no corrections, and no attempts of their own.
   await expect(view.locator('.tm-static .tm-state')).toHaveText('Done');
   await expect(view.locator('.runchip')).toHaveCount(1);
   await tab.click();
-  await expect(page).toHaveURL(/view=asks/);
-  await expect(view.locator('.asks thead th')).toHaveText(['#Number', 'Question', 'Answer', 'Handed', 'Asked at']);
-  // The newest question first: the flow code's answer, handed to the session that asked.
-  const rows = view.locator('.asks tbody tr');
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(0).locator('td').nth(1)).toHaveText('{"tests":"tests/test_cache.py::test_eviction"}');
-  await expect(rows.nth(0).locator('td').nth(2)).toContainText('"passed":false');
-  await expect(rows.nth(0).locator('td.hd')).toContainText('✓');
-  await expect(view.locator('.notices')).toHaveCount(0);
+  await expect(page).toHaveURL(/view=life/);
+  // The oldest question first: the flow code's answer, handed to the session that asked.
+  const asks = view.locator('.erows tbody tr');
+  await expect(asks).toHaveCount(2);
+  await expect(asks.first()).toHaveAttribute('data-item', 'ask');
+  await expect(asks.nth(1).locator('.l1')).toHaveText('Question #2 {"tests":"tests/test_cache.py::test_eviction"}');
+  await expect(asks.nth(1).locator('.l2')).toContainText('"passed":false');
+  await expect(asks.nth(1).locator('.l2 .st')).toContainText('✓ handed');
   // No flow call read the questions of the other review: the run answered with no value.
-  await page.goto('/?run=asks&tab=stream&key=review-docs&view=asks');
-  await expect(view.locator('.asks tbody tr td').nth(2)).toHaveText('no reader');
-  await expect(view.locator('.asks tbody tr td').nth(2).locator('span')).toHaveAttribute('title', 'no_reader');
+  await page.goto('/?run=asks&tab=stream&key=review-docs&view=life');
+  const none = view.locator('.erows tbody tr .l2 .jdim');
+  await expect(none).toHaveText('no reader');
+  await expect(none).toHaveAttribute('title', 'no_reader');
 });

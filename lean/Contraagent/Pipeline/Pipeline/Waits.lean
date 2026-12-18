@@ -193,7 +193,7 @@ theorem send_quiet (sender : NoticeSender) (text : String) (maxNotices maxLength
     · exact ⟨[], by simp, quietRows_nil⟩
     · exact ⟨[_], rfl, by simp [QuietRows]⟩
 
-theorem notify_quiet (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+theorem notify_quiet (l : Option Nat) (id : NoticeId) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) :
     ∃ rows, (Notices.notify l id text maxNotices maxLength log).1 = log ++ rows ∧ QuietRows rows := by
   rcases Notices.notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
@@ -353,15 +353,15 @@ theorem handle_keyFrame (cfg : PipelineConfig) (env : PipelineEnv) {s : Pipeline
       split
       · split
         · refine ⟨?_, polled⟩
-          show (s.withEmitted cfg task.key fun log => (Emitted.begin task.fingerprint log).1).emittedOf cfg key = _
-          rw [emittedOf_change ended cfg task.key key _ (Emitted.begin_prefix _)]
+          show (s.withEmitted cfg task.key (Emitted.begin task.fingerprint _)).emittedOf cfg key = _
+          rw [emittedOf_change ended cfg task.key key _ (Emitted.begin_prefix _ _)]
           simp [other]
         · exact ⟨rfl, polled⟩
       · split
         · refine ⟨?_, ?_⟩
           · show (s.withEmitted cfg task.key
-              (beginRows (cfg.maxEmitted task.key) task)).emittedOf cfg key = _
-            rw [emittedOf_change ended cfg task.key key _ (beginRows_prefix _ task)]
+              (beginRows (cfg.maxEmitted task.key) task (Notices.life (s.noticesOf cfg task.key)))).emittedOf cfg key = _
+            rw [emittedOf_change ended cfg task.key key _ (beginRows_prefix _ task _)]
             simp [other]
           · show ((s.beginLife cfg task).polled.lookup key).isSome = true
             simp only [beginLife, withPolled, lookup_set, other, ↓reduceIte]
@@ -1251,7 +1251,7 @@ theorem Awaits.sendAnswer {cfg : PipelineConfig} {s : PipelineState} (h : Awaits
 
 /-- A notice of flow code: held, or quiet rows. -/
 theorem Awaits.notify {cfg : PipelineConfig} {s : PipelineState} (h : Awaits cfg s) (ended : s.LogsEnded)
-    (key : Key) (id : Option String) (text : String) : Awaits cfg (s.notify cfg key id text) := by
+    (key : Key) (id : NoticeId) (text : String) : Awaits cfg (s.notify cfg key id text) := by
   rcases notify_cases cfg s key id text with is | is <;> rw [is]
   · exact h.same rfl rfl rfl rfl
   · exact (h.withNotices ended key _ (Notices.notify_grows _ _ _ _ _) fun _ => notify_quiet _ _ _ _ _ _).same

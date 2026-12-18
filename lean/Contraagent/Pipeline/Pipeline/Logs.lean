@@ -22,10 +22,10 @@ is read from then on, and the first bytes of a row are a line that is no row.
   log held before the cut append and closes the life, and every state of the invocation it
   begins reads those rows first.
 - A cut `ended` row of an emitted life leaves the life incomplete (`Reachable.cut_ended_reruns`):
-  no state of the invocation the resume begins holds an `ended` row of that life, for an
-  invocation ends only lives it began; so its resume's skip does not skip a task whose key's
-  last journal row names the life, and runs it again (`emittedCut`) when nothing else makes it
-  run again (`resumeSkip_emittedCut`).
+  the resume reads the log without it, so the life has no `ended` row; the resume's skip does not
+  skip a task of a kind that emits rows or asks questions whose key's last journal row names the
+  life, and runs it again (`emittedCut`) when nothing else makes it run again
+  (`resumeSkip_emittedCut`).
 -/
 
 namespace Contraagent
@@ -162,10 +162,10 @@ theorem endsOf_after {log added : List EmittedRow} {life : Nat}
 /-- A cut `ended` row of an emitted life leaves the life incomplete. When the row the run was
 appending to the emitted rows log of `key`, as the invocation that reached `ended` ended, is the
 `ended` row of the key's current life (`Emitted.finish`), and fewer bytes of it than the row
-reached the disk: in every state of the invocation the resume begins, the life has no `ended`
-row, so its count is not known, and the resume's skip does not skip a task of the key whose last
-journal row names the life (`emittedCut_reruns`). Of a key whose cut attempt of a cancelled task the
-resume records, closing its life (`cutCancels`), this theorem says nothing. -/
+reached the disk: as the resume reads the log, the life has no `ended` row, so its count is not
+known, and the resume's skip does not skip a task of a kind that emits rows or asks questions whose
+last journal row names the life (`emittedCut_reruns`). Of a key whose cut attempt of a cancelled
+task the resume records, closing its life (`cutCancels`), this theorem says nothing. -/
 theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {ended : PipelineState} (h : Reachable cfg began ids ended) (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool}
     (cut : ended.CutWrites cfg env appending) {key : Key} {row : EmittedRow} {written : Nat}
@@ -174,11 +174,12 @@ theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState
     (ending : ended.emittedOf cfg key ++ [row] = Emitted.finish (ended.emittedOf cfg key))
     (short : written < (cfg.emittedFormat.render row).length) :
     ∃ life, Emitted.currentLife (ended.emittedOf cfg key) = some life ∧ row.life = life
-      ∧ ∀ {ids' : List Task} {t : PipelineState}, Reachable cfg (ended.resume cfg env appending taken) ids' t →
-        Emitted.complete life (t.emittedOf cfg key) = false
-          ∧ ∀ (asked : PipelineEnv) (decided : ResumeState) (task : Task) (last : JournalRow), task.key = key →
-            t.lastRows.find? (·.key == task.key) = some last → last.emittedLife = some life →
-            (resumeSkip (t.resumeEnv cfg asked) t.lastRows decided task).2 = false := by
+      ∧ Emitted.complete life ((ended.resume cfg env appending taken).emittedOf cfg key) = false
+      ∧ ∀ (asked : PipelineEnv) (decided : ResumeState) (task : Task) (last : JournalRow), task.key = key →
+        cfg.emits key = true →
+        (ended.resume cfg env appending taken).lastRows.find? (·.key == task.key) = some last → last.life = some life →
+        (resumeSkip ((ended.resume cfg env appending taken).resumeEnv cfg asked)
+          (ended.resume cfg env appending taken).lastRows decided task).2 = false := by
   -- The row is the `ended` row of the current life, which the log does not end.
   rcases Emitted.finish_log (ended.emittedOf cfg key) with same | ⟨life, current, open_, is⟩
   · have := congrArg List.length (ending.trans same)
@@ -186,7 +187,6 @@ theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState
   · rw [is] at ending
     have rowIs : row = .ended life (Emitted.rowsOf life (ended.emittedOf cfg key)).length :=
       (List.cons.inj (List.append_cancel_left ending)).1
-    refine ⟨life, current, by rw [rowIs]; rfl, fun {ids' t} next => ?_⟩
     -- The resume reads the rows the log held: the cut row is no row.
     have resumed : (ended.resume cfg env appending taken).emittedOf cfg key = ended.emittedOf cfg key := by
       rw [resume_emittedOf cfg env appending ended key (h.logsEnded.2 key) cut.2.1]
@@ -197,23 +197,11 @@ theorem Reachable.cut_ended_reruns {cfg : PipelineConfig} {began : PipelineState
         · exact uncancelled
       simp only [none, Bool.false_eq_true, ↓reduceIte]
       rw [cutRow_short (format := cfg.emittedFormat) cut.2.1 held short, List.append_nil]
-    -- The invocation the resume begins ends only lives it began, and the life began before.
-    obtain ⟨added, grown, own⟩ := next.ends_own_lives key
-    obtain ⟨fingerprint, beganBefore⟩ :
-        ∃ fingerprint, EmittedRow.began life fingerprint ∈ (ended.resume cfg env appending taken).emittedOf cfg key := by
-      rw [resumed]
-      rcases Emitted.lifeAfter_some _ none life current with nothing | mem
-      · cases nothing
-      · exact mem
-    have incomplete : Emitted.complete life (t.emittedOf cfg key) = false := by
-      have ends : Emitted.endsOf life (t.emittedOf cfg key) = Emitted.endsOf life (ended.emittedOf cfg key) := by
-        rw [grown, endsOf_after fun count mem => own life count mem fingerprint beganBefore, resumed]
-      unfold Emitted.complete
-      rw [ends]
-      exact open_
-    refine ⟨incomplete, fun asked decided task last key' found names => ?_⟩
-    refine emittedCut_reruns (t.resumeEnv cfg asked) t.lastRows decided task last found life names ?_
-    show Emitted.countOf life (t.emittedOf cfg task.key) = none
+    have incomplete : Emitted.complete life ((ended.resume cfg env appending taken).emittedOf cfg key) = false := by
+      rw [resumed]; exact open_
+    refine ⟨life, current, by rw [rowIs]; rfl, incomplete, fun asked decided task last key' emits found names => ?_⟩
+    refine emittedCut_reruns _ _ decided task last found (by rw [key']; exact emits) life names ?_
+    show Emitted.countOf life ((ended.resume cfg env appending taken).emittedOf cfg task.key) = none
     rw [key']
     exact Emitted.countOf_cut life _ incomplete
 

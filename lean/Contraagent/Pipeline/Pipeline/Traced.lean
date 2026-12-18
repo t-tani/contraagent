@@ -19,13 +19,9 @@ where a session emitted it, and both lives began with one fingerprint (`Reachabl
 
 For a task a resume skips whose journal row names a life (`Invocations.skipped_reuses_carried`),
 every row of that life, carried or not, was emitted by a session under the fingerprint the life
-began with. That fingerprint is the one the row records: the life every row of the journal names
-began with the fingerprint the row records (`Invocations.journalLives`), for a task whose
-fingerprint is complete only as it starts takes it at its first start in an invocation, and every
-later attempt of the invocation starts with it (`sweep`). When the run did not record the task's
-cancel, the resume compared that fingerprint. When it did, the resume gives the task from its record
-and compares no fingerprint (`cancelReplays`), and the rows it gives, those of the life the row
-names, were emitted under the fingerprint the row records all the same.
+began with. When the run did not record the task's cancel, the resume compared the fingerprint the
+row records. When it did, the resume gives the task from its record and compares no fingerprint
+(`cancelReplays`).
 -/
 
 namespace Contraagent
@@ -66,9 +62,9 @@ theorem TracedLogs.handle {cfg : PipelineConfig} {s : PipelineState} (h : Traced
   | start task attempt running slots =>
     rcases handle_start_cases cfg env s task attempt running slots with ⟨_, _, same | began, _⟩ | ⟨_, _, isE, _, _⟩
     · exact h.same same
-    · exact (h.withEmitted ended task.key _ (Emitted.begin_prefix _) ((h task.key).begin _)).same began.1
-    · exact (h.withEmitted ended task.key _ (beginRows_prefix _ task)
-        (beginRows_traced (reach task.key) (h task.key) _ task)).same isE
+    · exact (h.withEmitted ended task.key _ (Emitted.begin_prefix _ _) ((h task.key).begin _ _)).same began.1
+    · exact (h.withEmitted ended task.key _ (beginRows_prefix _ task _)
+        (beginRows_traced (reach task.key) (h task.key) _ task _)).same isE
   | ended result attempt => exact (h.finishLife ended result.task.key).same rfl
   | deferred task cause => exact (h.finishLife ended task.key).same rfl
   | asked task number => rw [handle_asked]; exact h.same rfl
@@ -152,7 +148,7 @@ theorem TracedKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Trac
       env _ _
 
 theorem TracedKept.notify {cfg : PipelineConfig} {s : PipelineState} (h : TracedKept cfg s) (key : Key)
-    (id : Option String) (text : String) : TracedKept cfg (s.notify cfg key id text) := by
+    (id : NoticeId) (text : String) : TracedKept cfg (s.notify cfg key id text) := by
   rcases notify_cases cfg s key id text with is | is <;> rw [is]
   · obtain ⟨e, p, c, n⟩ := readNotices_fields { s with notes := (s.notify cfg key id text).notes } cfg key
     exact h.same e n p c
@@ -179,7 +175,7 @@ theorem TracedKept.emit {cfg : PipelineConfig} {s : PipelineState} (h : TracedKe
 
 theorem TracedKept.question {cfg : PipelineConfig} {s : PipelineState} (h : TracedKept cfg s) (key : Key)
     (attempt : Nat) (session : String) (same : Nat → Bool) :
-    TracedKept cfg (s.withEmitted cfg key fun log => (Emitted.ask (cfg.maxAsks key) attempt session same log).1) :=
+    TracedKept cfg (s.withEmitted cfg key fun log => (Emitted.ask (cfg.maxEmitted key) attempt session same log).1) :=
   ⟨h.1.withEmitted h.2.2.2 key _ (Emitted.ask_prefix _ attempt session same) ((h.1 key).ask _ attempt session same),
     h.2.question key attempt session same⟩
 
@@ -210,9 +206,8 @@ theorem Reachable.tracedKept {cfg : PipelineConfig} {began : PipelineState} {ids
   | endStuck env _ _ ih => exact ih.drive env _ _
   | cancelRest env _ ih => exact ih.drive env _ _
   | closeRest env _ ih => exact ih.drive env _ _
-  | iterate env _ _ _ _ ih => exact ih.drive env _ _
-  | nextRow env _ _ _ ih => exact ih.drive env _ _
-  | closeRows env _ _ ih => exact ih.drive env _ _
+  | read env _ _ _ _ ih => exact ih.drive env _ _
+  | nextItem env _ _ _ ih => exact ih.drive env _ _
   | arrivals env _ _ _ _ ih => exact ih.drive env _ _
   | addSource env _ _ _ _ ih => exact ih.drive env _ _
   | nextArrival env _ _ _ ih => exact ih.drive env _ _
@@ -235,9 +230,6 @@ theorem Reachable.tracedKept {cfg : PipelineConfig} {began : PipelineState} {ids
   | handAnswer key session life number _ _ _ ih => exact ih.withNotices key _
   | answer key number text reached ih => exact (tracedKept_asksKeep cfg).answer ih.2.2.2 ih key number text
   | closeAsked env ready now lost reached ih => exact (tracedKept_asksKeep cfg).closeAsked ih.2.2.2 ih env ready now lost
-  | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
-  | nextAsk env _ _ _ ih => exact ih.drive env _ _
-  | closeAsks env _ _ ih => exact ih.drive env _ _
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive env _ _
   | @deadline _ _ s env call seconds inside _ ih =>
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
@@ -256,9 +248,9 @@ theorem Reachable.tracedKept {cfg : PipelineConfig} {began : PipelineState} {ids
       · rw [none, List.append_nil]; exact ih.1 key
       · rw [one]
         obtain ⟨written', held, whole⟩ := cutRow_of one
-        rcases emittedValid key row written' held whole with ⟨_, fingerprint, is⟩ | ⟨_, _, attempt, session, is⟩ | ⟨_, is⟩
+        rcases emittedValid key row written' held whole with ⟨_, _, fingerprint, is⟩ | ⟨_, _, attempt, session, is⟩ | ⟨_, is⟩
           | ⟨_, _, attempt, session, same, is⟩
-        · rw [is]; exact (ih.1 key).begin fingerprint
+        · rw [is]; exact (ih.1 key).begin fingerprint _
         · rw [is]; exact (ih.1 key).emit _ attempt session
         · rw [is]; exact (ih.1 key).finish
         · rw [is]; exact (ih.1 key).ask _ attempt session same
@@ -283,7 +275,7 @@ theorem Reachable.rows_origin {cfg : PipelineConfig} {began : PipelineState} {id
         ∧ Emitted.fingerprintOf life (s.emittedOf cfg key) = some f :=
   (h.emittedReach key).traced_origin (h.traced key) held
 
-/-- A resume reuses rows that sessions emitted under the fingerprint its row records. For a
+/-- A resume reuses rows that sessions emitted under the fingerprint their life began with. For a
 `finished` event of a `skipped` result in the queue's log of an invocation, of the task of key `k`,
 when the ids `uuid4` made in each invocation do not collide, the key's row in the invocation's
 `lastRows` is one the journal read as the invocation began; when the run did not record the task's
@@ -292,10 +284,8 @@ run recorded, the resume gives the task from its record and compares no fingerpr
 `cancelReplays`); and, whether the run recorded its cancel or not, when the row names a life `L` of
 the key's emitted rows: every row of `L` in the key's log, the rows a carry copied into it among
 them, is the row of that number, attempt and session of a life `L' ≤ L` where a session emitted it
-(it names no life it came from), and `L'` and `L` began with the fingerprint the row records
-(`Invocations.journalLives`, `Reachable.rows_origin`). So every row the flow code is given of the
-skipped task, the rows of the recorded life of a task given as cancelled among them, was emitted by
-a session of the task under the fingerprint its row records. -/
+(it names no life it came from), and `L'` and `L` began with one fingerprint
+(`Reachable.rows_origin`). -/
 theorem Invocations.skipped_reuses_carried {cfg : PipelineConfig}
     {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState}
     (chain : Invocations cfg done began) (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup)
@@ -305,26 +295,16 @@ theorem Invocations.skipped_reuses_carried {cfg : PipelineConfig}
     ∃ row, s.lastRows.find? (·.key == result.task.key) = some row ∧ row ∈ journalRows cfg.format began.journal
       ∧ (s.cancelReplays cfg result.task.key = false →
           ∃ env judgedTask, judged (s.resumeEnv cfg env) s.lastRows row result.task = some (judgedTask, row.fingerprint))
-      ∧ ∀ life, row.emittedLife = some life →
+      ∧ ∀ life, row.life = some life →
         ∀ i a session, (i, a, session) ∈ Emitted.rowsOf life (s.emittedOf cfg result.task.key) →
           ∃ life', life' ≤ life ∧ EmittedRow.emitted life' i a session none ∈ s.emittedOf cfg result.task.key
-            ∧ Emitted.fingerprintOf life' (s.emittedOf cfg result.task.key) = some row.fingerprint
-            ∧ Emitted.fingerprintOf life (s.emittedOf cfg result.task.key) = some row.fingerprint := by
+            ∧ ∃ f, Emitted.fingerprintOf life' (s.emittedOf cfg result.task.key) = some f
+              ∧ Emitted.fingerprintOf life (s.emittedOf cfg result.task.key) = some f := by
   obtain ⟨row, found, held, _, _, _, judgedOr, _⟩ := chain.skipped_reuses apart h here finished skipped
-  refine ⟨row, found, held, fun uncancelled => ?_, fun life names i a session rows => ?_⟩
-  · obtain ⟨env, judgedTask, fingerprint, _, judgedIs, rowIs, _⟩ := judgedOr.resolve_right fun ⟨replays, _⟩ => by
-      rw [uncancelled] at replays; cases replays
-    exact ⟨env, judgedTask, by rw [rowIs]; exact judgedIs⟩
-  obtain ⟨life', le, emitted, f, f', fL⟩ := h.rows_origin rows
-  have rowKey : row.key = result.task.key := by simpa using List.find?_some found
-  have atBegin := chain.journalLives apart row ((journalRows_endLine_prefix cfg.format began.journal).subset held)
-    life names
-  rw [rowKey] at atBegin
-  obtain ⟨added, grown, _⟩ := h.since.grows result.task.key
-  have now := Emitted.fingerprintOf_kept added atBegin
-  rw [← grown, fL] at now
-  cases now
-  exact ⟨life', le, emitted, f', fL⟩
+  refine ⟨row, found, held, fun uncancelled => ?_, fun _ _ _ _ _ rows => h.rows_origin rows⟩
+  obtain ⟨env, judgedTask, fingerprint, _, judgedIs, rowIs, _⟩ := judgedOr.resolve_right fun ⟨replays, _⟩ => by
+    rw [uncancelled] at replays; cases replays
+  exact ⟨env, judgedTask, by rw [rowIs]; exact judgedIs⟩
 
 end PipelineState
 

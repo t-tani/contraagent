@@ -3,17 +3,11 @@
 import type { NoticeRefusal, NoticeSender } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
 
-/** The task view that shows the rows a task emitted. */
-export const emittedRowsLabel = (): string => msg('Emitted rows');
-
-/** What emitted rows are, as the view's tooltip says it: a noun phrase and the code's name. */
-export const emittedRowsTip = (): string => msg('Rows emitted one by one before the task ended (emits)');
-
-/** A life of the task that holds no row. */
+/** A life of the task that holds no row, no question and no notice. */
 export const noEmittedRows = (): string => msg('No emitted rows');
 
-/** The column of when each row was emitted. */
-export const emittedAtHeader = (): string => msg('Emitted at');
+/** `1 emitted row`, `3 emitted rows`: how many rows a life of the task holds. */
+export const emittedRowsCount = (n: number): string => (n === 1 ? msg('1 emitted row') : msg(str`${n} emitted rows`));
 
 /** The column of the attempt that emitted a row, numbered from 1. */
 export const emittedAttemptHeader = (): string => msg('Attempt', { id: 'emitted-attempt', desc: 'Column: the attempt that emitted a row' });
@@ -25,11 +19,16 @@ export const emittedNumberHeader = (): string => msg('Number', { desc: "Column: 
 export const emittedValueHeader = (): string => msg('Value', { desc: 'Column: the whole value of an emitted row that is not an object' });
 
 /**
- * One life of a task's rows or notices, when it has more than one: the first start of the run
- * that ran it, or a later one. A resume's own part of an arrival order is headed the same way.
+ * One life of a task, when it has more than one: the first start of the run that ran it, or a
+ * later one, numbered by the life's number (`Resumed run 2`) when the task has more than one
+ * later one (`numbered`). A resume's own part of an arrival order is headed the same way.
  */
-export const lifeHeading = (life: number): string =>
-  life === 0 ? msg('First run', { desc: 'The rows or notices of the first start of the run that ran the task' }) : resumedRunText();
+export const lifeHeading = (life: number, numbered = false): string =>
+  life === 0
+    ? msg('First run', { desc: 'The rows, questions and notices of the first start of the run that ran the task' })
+    : numbered
+      ? msg(str`Resumed run ${life}`, { desc: 'The rows, questions and notices of a task in the start of the run after its Nth resume' })
+      : resumedRunText();
 
 /** What came in a start of the run after a resume: a life of rows or notices, the rest of an arrival order. */
 export const resumedRunText = (): string => msg('Resumed run');
@@ -38,16 +37,16 @@ export const resumedRunText = (): string => msg('Resumed run');
 export const carriedText = (): string =>
   msg('carried', { desc: 'A mark on an emitted row: a resumed run of the task kept it from the run of the task that the run stopped in' });
 
-/** Where a carried row was first emitted, as the mark's tooltip says it: `Emitted in First run (carried_from)`. */
-export const carriedTip = (life: number): string =>
-  msg(str`Emitted in ${lifeHeading(life)} (carried_from)`, {
+/** Where a carried row was first emitted, as the mark's tooltip says it, by the heading of that life: `Emitted in First run (carried_from)`. */
+export const carriedTip = (heading: string): string =>
+  msg(str`Emitted in ${heading} (carried_from)`, {
     desc: 'The tooltip of a carried row: the run of the task in which a session emitted it',
   });
 
 /** A life that has no end: the run's process stopped while the task ran. */
 export const cutLifeText = (): string => msg('The run stopped before this task ended');
 
-/** `1 notice`, `3 notices`: the heading of a task's notices. */
+/** `1 notice`, `3 notices`: how many notices a life of the task holds. */
 export const noticesCount = (n: number): string => (n === 1 ? msg('1 notice') : msg(str`${n} notices`));
 
 /** Who sent a notice: a person, or the flow's code. */

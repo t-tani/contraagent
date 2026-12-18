@@ -256,17 +256,12 @@ cost cap at a price it estimates, so the launch may spend more than its cost cap
 price is lower than the real one. The round's cost is then unknown, and a spend cap is charged
 as for any round of unknown cost.
 
-`max_emitted` (in a task table) caps the rows a task of a kind that emits rows may emit,
-its hops and attempts in one invocation of the run together. `max_asks` (in a task table)
-caps the questions a task of a kind that asks questions may ask in one life, counted as
-`max_emitted` counts rows. `max_notices` and `max_notice_length` (in a task table or
-`[defaults]`) cap the notices flow code sends one task: how many one life of the task holds,
-a person's with flow code's, and how many characters one has. A Python task's kind has a
-task table too, and it reads these three keys of it, `max_emitted`, `max_notices` and
-`max_notice_length`; `contraagent check` names any other key it gives, which bounds nothing.
-[Rows a task emits](tasks.md#rows-a-task-emits-while-it-runs),
-[the cap of questions](tasks.md#the-cap-and-the-records) and
-[Notices from flow code](tasks.md#notices-from-flow-code) say what a refusal does.
+`max_emitted` caps the rows and the questions together that a task of a kind that emits rows
+or asks questions sends in one life, its hops and attempts together. `max_notices` and `max_notice_length` cap the notices flow code sends one task: how
+many one life of the task holds, a person's with flow code's, and how many characters one has.
+The three are keys of a task table or of `[defaults]`. A Python task's kind has a task table
+too, and it reads these three keys of it; `contraagent check` names any other key it gives,
+which bounds nothing. [The caps](tasks.md#the-caps) says what a refusal does.
 
 `max_turns` caps a launch's turns. A turn is one response of the launch's model,
 one API call, with every tool call that the response asks for, whether the tool

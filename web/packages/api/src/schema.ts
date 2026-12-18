@@ -1074,13 +1074,14 @@ export type components = {
         };
         /**
          * EmittedLife
-         * @description One life of the task's emitted rows: one run of the task in one invocation of the run,
-         *     every attempt of it in that invocation included.
+         * @description The rows the task emitted in one of its lives: the task in one invocation of the run,
+         *     every attempt of it in that invocation included. A life's questions are `TaskAsk`s and its
+         *     notices `TaskNotice`s, which name it by the same number.
          */
         EmittedLife: {
             /**
              * Life
-             * @description the life's number, from 0
+             * @description the life's number, from 0, as the task's notices log numbers it (numbers may skip)
              */
             life: number;
             /**
@@ -1123,7 +1124,7 @@ export type components = {
         EmittedRow: {
             /**
              * Seq
-             * @description its number in its life, from 0, in the order emitted
+             * @description its number in its life, from 0, in the order emitted; a question is numbered apart (`TaskAsk.number`)
              */
             seq: number;
             /**
@@ -1889,10 +1890,8 @@ export type components = {
              * @default false
              */
             notified?: boolean;
-            /** Emitted Life */
-            emitted_life?: number | null;
-            /** Notices Life */
-            notices_life?: number | null;
+            /** Life */
+            life?: number | null;
             /**
              * Attempt Id
              * @default
@@ -2171,6 +2170,23 @@ export type components = {
              * @description when (ISO 8601)
              */
             at: string;
+        };
+        /**
+         * NoticePosition
+         * @description The id a notice of flow code has when flow code names none: the flow call that sent it
+         *     and its number among the notices that flow call sent to the task.
+         */
+        NoticePosition: {
+            /**
+             * Call
+             * @description the flow call that sent it (`FlowCallNode.id`); empty for one sent outside every flow call
+             */
+            call: string;
+            /**
+             * Number
+             * @description its number among the notices that flow call sent to the task, from 0
+             */
+            number: number;
         };
         /**
          * NoticesMessage
@@ -3397,7 +3413,7 @@ export type components = {
         TaskAsk: {
             /**
              * Life
-             * @description the life of the task's emitted rows it was asked in, from 0
+             * @description the life of the task it was asked in, from 0 (`EmittedLife.life`)
              */
             life: number;
             /**
@@ -3405,6 +3421,11 @@ export type components = {
              * @description its number among the questions of its life, from 0, in the order asked
              */
             number: number;
+            /**
+             * After
+             * @description how many rows of its life the task emitted before it: its place among them, in the order the task sent them
+             */
+            after: number;
             /**
              * Attempt
              * @description the attempt of the task that asked it, from 0
@@ -3627,7 +3648,7 @@ export type components = {
             notices?: components["schemas"]["TaskNotice"][];
             /**
              * Asks
-             * @description the questions it asked, in the order of the log, each with its answer; empty for a task whose kind asks none (the run feed's `asks`)
+             * @description the questions it asked, in the order of the log, each with its answer and its place among the rows of its life (`after`); empty for a task whose kind asks none (the run feed's `asks`)
              */
             asks?: components["schemas"]["TaskAsk"][];
             /** Task Detail Error */
@@ -3779,12 +3800,12 @@ export type components = {
             sender: "person" | "flow";
             /**
              * Id
-             * @description the id flow code gave it (`Pending.notify(id=)`); null for a notice with none
+             * @description of a notice of flow code, its id: the name flow code gave it (`Pending.notify(id=)`), else its position; null for a person's notice
              */
-            id?: string | null;
+            id?: string | components["schemas"]["NoticePosition"] | null;
             /**
              * Life
-             * @description the life of the task it was sent or refused in, from 0
+             * @description the life of the task it was sent or refused in, from 0 (`EmittedLife.life`)
              */
             life: number;
             /**
@@ -3809,7 +3830,7 @@ export type components = {
             length?: number | null;
             /**
              * Outcome
-             * @description of a notice of flow code, what became of it, as `SentNotice.outcome()` gives it: `handed` once a session of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither happened, and for a person's notice
+             * @description of a notice of flow code, what became of it, as `await sent` gives it (`SentNotice`): `handed` once a session of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither happened, and for a person's notice
              */
             outcome?: ("handed" | "untaken" | "ended" | "full" | "long" | "reused") | null;
         };

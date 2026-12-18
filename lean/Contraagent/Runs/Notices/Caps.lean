@@ -101,7 +101,7 @@ inductive Capped (m : Nat) : List NoticeRow → Prop
       Capped m log → Capped m (sendAnswer life question text ended log).1
   | handAnswer (log : List NoticeRow) (session : String) (life question : Nat) :
       Capped m log → Capped m (handAnswer session life question log).1
-  | notify (log : List NoticeRow) (l : Option Nat) (id : Option String) (text : String) (maxLength : Option Nat) :
+  | notify (log : List NoticeRow) (l : Option Nat) (id : NoticeId) (text : String) (maxLength : Option Nat) :
       Capped m log → (l = some (life log) ∨ closed log = true) → Capped m (notify l id text (some m) maxLength log).1
 
 theorem Capped.reachable {m : Nat} {log : List NoticeRow} (h : Capped m log) : Reachable log := by

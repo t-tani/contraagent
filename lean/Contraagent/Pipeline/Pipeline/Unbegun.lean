@@ -73,7 +73,7 @@ theorem reopen_quiet (log : List NoticeRow) : ∃ more, Notices.reopen log = log
   · exact ⟨[], by simp, by simp [Quiet]⟩
 
 /-- A notice of flow code with an id appends a sent notice, a refused one, or nothing. -/
-theorem notify_unhanded (l : Option Nat) (id : Option String) (text : String) (maxNotices maxLength : Option Nat)
+theorem notify_unhanded (l : Option Nat) (id : NoticeId) (text : String) (maxNotices maxLength : Option Nat)
     (log : List NoticeRow) : ∃ more, (Notices.notify l id text maxNotices maxLength log).1 = log ++ more ∧ Quiet more := by
   rcases Notices.notify_shapes l id text maxNotices maxLength log with same | ⟨_, _, _, more⟩ | ⟨_, more⟩
   · exact ⟨[], by simp [same], by simp [Quiet]⟩
@@ -206,7 +206,7 @@ theorem UnrunAll.place {cfg : PipelineConfig} {began s : PipelineState} (h : Unr
 
 /-- A notice of flow code: held, or rows none of which hands a notice. -/
 theorem UnrunAll.notify {cfg : PipelineConfig} {began s : PipelineState} (h : UnrunAll cfg began s)
-    (ended : s.LogsEnded) (key : Key) (id : Option String) (text : String) :
+    (ended : s.LogsEnded) (key : Key) (id : NoticeId) (text : String) :
     UnrunAll cfg began (s.notify cfg key id text) := by
   rcases notify_cases cfg s key id text with is | is <;> rw [is]
   · exact h.same rfl rfl rfl
@@ -222,14 +222,16 @@ theorem UnrunAll.handle {cfg : PipelineConfig} {began s : PipelineState} (h : Un
     simp only [PipelineState.handle]
     split
     · split
-      · exact (h.withEmitted ended task.key _ (Emitted.begin_prefix task.fingerprint) fun _ =>
-          ⟨[.began (Emitted.lives (s.emittedOf cfg task.key)) task.fingerprint], rfl,
-            fun _ mem => ⟨_, _, List.mem_singleton.mp mem⟩⟩).place
+      · refine (h.withEmitted ended task.key _ (Emitted.begin_prefix task.fingerprint _) fun _ => ?_).place
           (ended.withEmitted cfg _ _) task.key
+        rcases Emitted.begin_log task.fingerprint (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key)
+          with same | ⟨_, is⟩
+        · exact ⟨[], by rw [same, List.append_nil], fun _ mem => nomatch mem⟩
+        · exact ⟨[.began _ task.fingerprint], is, fun _ mem => ⟨_, _, List.mem_singleton.mp mem⟩⟩
       · exact h.place ended task.key
     · refine UnrunAll.place ?_ ?_ task.key
       · split
-        · exact (h.begin ended task.key _ (beginRows_prefix _ task)).same rfl rfl rfl
+        · exact (h.begin ended task.key _ (beginRows_prefix _ task _)).same rfl rfl rfl
         · exact h.same rfl rfl rfl
       · split
         · exact ((ended.withEmitted cfg _ _).same rfl rfl).same rfl rfl
@@ -343,9 +345,8 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
   | endStuck env _ reached ih => exact ih.drive reached.logsEnded env _ _
   | cancelRest env reached ih => exact ih.drive reached.logsEnded env _ _
   | closeRest env reached ih => exact ih.drive reached.logsEnded env _ _
-  | iterate env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
-  | nextRow env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
-  | closeRows env _ reached ih => exact ih.drive reached.logsEnded env _ _
+  | read env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
+  | nextItem env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
   | arrivals env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | addSource env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
   | nextArrival env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
@@ -381,9 +382,6 @@ theorem Reachable.unrunAll {cfg : PipelineConfig} {began : PipelineState} {ids :
       rw [begun] at un; cases un
   | answer key number text reached ih => exact (unrunAll_asksKeep cfg _).answer reached.logsEnded ih key number text
   | closeAsked env ready now lost reached ih => exact (unrunAll_asksKeep cfg _).closeAsked reached.logsEnded ih env ready now lost
-  | iterateAsks env _ _ reached _ ih => exact ih.drive reached.logsEnded env _ _
-  | nextAsk env _ _ reached ih => exact ih.drive reached.logsEnded env _ _
-  | closeAsks env _ reached ih => exact ih.drive reached.logsEnded env _ _
   | awaitOutcome env _ _ _ reached _ _ ih => exact ih.drive reached.logsEnded env _ _
   | @deadline _ _ s env call seconds inside reached ih =>
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
@@ -402,20 +400,15 @@ whose begin failed as it started, at every attempt of the invocation so far: the
 rows log is the one the invocation began with, with only `began` rows after it, those of begins
 that failed after their row reached the file, so its task emitted no row and no life of it
 ended; the key's notices log is the one the invocation began with, with rows after it none of
-which hands a notice, so no session of its task was handed a notice; and the journal row the run
-records of any result of it names no life. -/
+which hands a notice, so no session of its task was handed a notice. -/
 theorem Reachable.unbegun_unrun {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (key : Key) (notBegun : s.unbegun cfg key = true) :
     (∃ opened, s.emittedOf cfg key = began.emittedOf cfg key ++ opened
         ∧ ∀ row ∈ opened, ∃ life fingerprint, row = .began life fingerprint)
       ∧ (∃ added, s.noticesOf cfg key = began.noticesOf cfg key ++ added
-          ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added)
-      ∧ ∀ env result, result.task.key = key → (s.rowOf cfg env result).emittedLife = none := by
+          ∧ ∀ session point numbers, NoticeRow.handed session point numbers ∉ added) := by
   obtain ⟨⟨opened, em, onlyBegan⟩, added, is, quiet⟩ := h.unrunAll key notBegun
-  refine ⟨⟨opened, em, onlyBegan⟩, ⟨added, is, quiet⟩, fun env result same => ?_⟩
-  simp only [PipelineState.unbegun, Bool.and_eq_true, Option.isNone_iff_eq_none] at notBegun
-  show s.lifeOf cfg result.task.key = none
-  simp [lifeOf, same, notBegun.2]
+  exact ⟨⟨opened, em, onlyBegan⟩, ⟨added, is, quiet⟩⟩
 
 end PipelineState
 

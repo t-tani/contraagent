@@ -15,8 +15,8 @@ const PLACES = [
   ...['overview', 'tasks', 'journal', 'outputs', 'definitions', 'procs'].map((tab) => `/?run=docs&tab=${tab}`),
   '/?run=analyse&tab=overview',
   ...['transcript', 'input', 'output', 'definition'].map((view) => `/?run=docs&tab=stream&key=review-gamma&view=${view}`),
-  '/?run=survey&tab=stream&key=survey-billing&view=emitted',
-  '/?run=asks&tab=stream&key=review-cache&view=asks',
+  '/?run=survey&tab=stream&key=survey-billing&view=life',
+  '/?run=asks&tab=stream&key=review-cache&view=life',
   '/?page=trends',
 ];
 

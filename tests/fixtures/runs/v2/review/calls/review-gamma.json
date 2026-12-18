@@ -75,5 +75,6 @@
   },
   "cwd": "/work/review",
   "emits": null,
-  "asks": null
+  "asks": null,
+  "max_emitted": null
 }

@@ -4,19 +4,25 @@ the task is told of them, and what a resume reads of them (`emitted/<file_name(k
 
 A task whose kind declares emitted rows emits each through contraagent's MCP tool `emit`
 (an agent task) or `contraagent.emit` (a Python task), which checks the row against the
-kind's schema before it reaches `emit` here. A life of a task is what one invocation of the
-run does of it: the run begins one as the task's first attempt in that invocation starts
-(`begin`), and ends it as the task ends, with any result, before the result reaches the flow
-driver (`finish`). Lives are numbered from 0 by the `began` rows before them, so no life
-begins twice; the journal row of an attempt records the number of its life, and the `began` row
-the fingerprint of the task as it started it. The rows of one life continue across correction
-rounds, hops and attempts: a row is final once emitted, and none is taken back. A life that the
-run's end cut has no `ended` row, so a reader tells a complete life from a cut one
-(`complete`); of a task it skips, a resume reads the count of rows of the life its journal row
-names (`count_of`), which only a complete life has. A fresh
-hop or attempt is a new session of the coding agent, which holds none of what the sessions
-before it did; as it starts, it is told the rows of the current life (`told`), so that it
-does not emit them again, and a Python task's attempt reads them (`contraagent.emitted`).
+kind's schema before it reaches `emit` here. A life of a task is the task in one invocation of
+the run (`runs/notices.py`): it begins as the invocation first queues the task, and the
+task's notices log numbers it. The run begins it in this log as the task's first attempt in
+that invocation starts (`begin`), named by the life the notices log holds then
+(`notices.life_of`), and ends it as the task ends, with any result, before the result reaches
+the flow driver (`finish`). The `began` row names the life it begins and holds the fingerprint
+of the task as it started it; a row's life is the life its latest `began` row names. Numbers
+may skip (an invocation that queued the task and never started it), and a begin of the life
+that is current already writes nothing: the life goes on, so a begin retried after it wrote
+its row begins nothing twice. A begin of a life below the current one is refused
+(`ValueError`): the notices log never numbers a life below one it numbered before. The
+journal row of an attempt records the number of its life. The rows of one life continue
+across correction rounds, hops and attempts: a row is final once emitted, and none is taken
+back. A life that the run's end cut has no `ended` row, so a reader tells a complete life from
+a cut one (`complete`); of a task it skips, a resume reads the count of rows of the life its
+journal row names (`count_of`), which only a complete life has. A fresh hop or attempt is a
+new session of the coding agent, which holds none of what the sessions before it did; as it
+starts, it is told the rows of the current life (`told`), so that it does not emit them again,
+and a Python task's attempt reads them (`contraagent.emitted`).
 
 A life may begin as a carry of the current life (`carry`), as a task starts again in a later
 invocation of the run and its kind carries its rows: the new life begins, and the rows of the
@@ -24,17 +30,22 @@ life that was current are copied into it first, in order, each with its number, 
 its session, under the kind's cap (`max_emitted`) as emits append them, and each copy names the
 life it came from (`from`). The life carried from stays as it is, and its questions are not
 carried: a session that still needs an answer asks again. So a new session is told the carried
-rows, and the task goes on from them as a new attempt goes on in one invocation.
+rows, and the task goes on from them as a new attempt goes on in one invocation. A carry into
+the life that is current already writes nothing, as a begin does.
 
 An agent task whose kind declares questions (`asks=`) asks each through contraagent's MCP tool
 `ask`, which checks it against the kind's schema before it reaches `ask` here; flow code's
 answer comes in the task's notices log (`runs/notices.py`). A question is a row of
 the log too, numbered from 0 among the questions of its life, apart from the emitted rows: it
-changes no number of a row and no count of an `ended` row. It is refused as an emit is, under
-the kind's cap `max_asks`. A question equal to one the life holds (their JSON compared in a
+changes no number of a row and no count of an `ended` row. A reader knows how many rows of its
+life came before it in the log (`Asked.after`), so that flow code reads a task's rows and
+questions in the order the task sent them. One cap, the kind's `max_emitted`, bounds the rows
+and the questions of a life together: an emit and a question are refused `full` when the life
+holds that many of both. A question equal to one the life holds (their JSON compared in a
 canonical form, `same_json`) is not appended again: it is that one, so an agent that asks
-again with the same question is given that one's answer. A new session is told the questions of the current life (`told_asks`), and a
-resume gives the flow driver the count of the questions of a complete life (`asks_count_of`).
+again with the same question is given that one's answer. A new session is told the questions
+of the current life (`told_asks`), and a resume gives the flow driver where the questions of a
+complete life came among its rows (`asks_after_of`).
 
 Each change appends one row under the lock of the run's emitted rows (`files.folder_locked`,
 on `emitted/.lock`, so a reader of a log is never refused it), with the row on disk when it
@@ -43,10 +54,10 @@ log one after another. Before it reads the log, a change ends a last line whose 
 cut (`files.end_line`), so the rows it numbers by are what every later read reads. A row is
 one of four:
 
-    {"life": 0, "began": true, "fingerprint": "9f86d0...", "at": "..."}         the life 0 begins
-    {"life": 0, "seq": 0, "attempt": 0, "session": "0.1a2b3c", "row": {...}, "at": "..."}
-    {"life": 0, "ended": true, "count": 1, "at": "..."}                        the life 0 ended with 1 row
-    {"life": 0, "asked": true, "number": 0, "attempt": 0, "session": "0.1a2b3c", "question": {...}, "at": "..."}
+    {"life": 3, "began": true, "fingerprint": "9f86d0...", "at": "..."}         the life 3 begins
+    {"life": 3, "seq": 0, "attempt": 0, "session": "0.1a2b3c", "row": {...}, "at": "..."}
+    {"life": 3, "ended": true, "count": 1, "at": "..."}                        the life 3 ended with 1 row
+    {"life": 3, "asked": true, "number": 0, "attempt": 0, "session": "0.1a2b3c", "question": {...}, "at": "..."}
 
 The first holds the fingerprint of the task as it started the life (`Task.fingerprint`); no
 life carries from a life whose `began` row holds none. The second is
@@ -76,6 +87,7 @@ again is the first, whose answer it is given.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import os
 import threading
@@ -91,8 +103,8 @@ from contraagent._internal.runs.files import append_lines, folder_locked, iter_r
 @dataclass(frozen=True)
 class Carried:
     """A life that began as a carry (`EmittedLog.carry`): `life`, its number; `source`, the life
-    it was carried from, None when no life began before it; `copied`, how many rows were copied
-    into it, its rows 0 to `copied - 1`."""
+    it was carried from, None when no life began before it or `life` was current already;
+    `copied`, how many rows were copied into it, its rows 0 to `copied - 1`."""
 
     life: int
     source: int | None
@@ -150,7 +162,8 @@ class Ended:
 class Asked:
     """A question the task's coding agent asked, as its log holds it: the life it was asked
     in, its number among the questions of that life, the attempt and the session that asked
-    it, its JSON and when."""
+    it, its JSON and when; `after`, how many rows of its life came before it in the log (a
+    reader counts them; the row does not hold it)."""
 
     life: int
     number: int
@@ -158,6 +171,7 @@ class Asked:
     session: str
     question: Any
     at: str
+    after: int = 0
 
 
 def path_of(run_dir: str | os.PathLike[str], key: str, format: int = layout.FORMAT) -> Path:
@@ -192,13 +206,25 @@ def _parse_row(row: Mapping[str, Any]) -> Began | Emitted | Ended | Asked | None
 
 
 def parse(rows: Iterable[Mapping[str, Any]]) -> list[Began | Emitted | Ended | Asked]:
-    """The rows of an emitted rows log that `rows` hold, in their order; a row of another shape
-    is passed over."""
-    return [parsed for row in rows if (parsed := _parse_row(row)) is not None]
+    """The rows of an emitted rows log that `rows` hold, in their order, each question with how
+    many rows of its life came before it (`Asked.after`); a row of another shape is passed
+    over."""
+    held: dict[int, int] = {}
+    parsed: list[Began | Emitted | Ended | Asked] = []
+    for row in rows:
+        one = _parse_row(row)
+        if isinstance(one, Emitted):
+            held[one.life] = held.get(one.life, 0) + 1
+        elif isinstance(one, Asked):
+            one = dataclasses.replace(one, after=held.get(one.life, 0))
+        if one is not None:
+            parsed.append(one)
+    return parsed
 
 
 def _room(max_emitted: int | None, held: int) -> bool:
-    """Whether a life that holds `held` rows has room for one more under `max_emitted` (None: no cap)."""
+    """Whether a life that holds `held` rows and questions has room for one more under
+    `max_emitted` (None: no cap)."""
     return max_emitted is None or held < max_emitted
 
 
@@ -221,10 +247,10 @@ def _append(log: Path, row: dict[str, Any]) -> None:
 class EmittedLog:
     """One task's emitted rows log, read by its place (`files.read_on`): each read reads the
     complete lines appended since the one before, and keeps what the description reads of the
-    log (`lean/Contraagent/Runs/Emitted.lean`): how many lives began (`lives`), the life the
-    last `began` row names (`currentLife`) and the fingerprint it holds (`beganWith`), the rows
-    of each life (`rowsOf`), the questions of each life (`asksOf`) and the count of its first
-    `ended` row (`endsOf`). A log that was replaced or written anew is read again from
+    log (`lean/Contraagent/Runs/Emitted.lean`): the life the last `began` row names
+    (`currentLife`) and the fingerprint it holds (`beganWith`), the rows of each life
+    (`rowsOf`), the questions of each life (`asksOf`), each with how many rows of its life came
+    before it, and the count of its first `ended` row (`endsOf`). A log that was replaced or written anew is read again from
     its start, and an absent one is empty. So a holder that reads one log again and again (the
     run's poll, the `emit` tool of a session, the attempt of a Python task) reads each row once,
     and N rows cost it time linear in N, where reading the whole log each time would cost N².
@@ -240,7 +266,6 @@ class EmittedLog:
         self.path = Path(log)
         self._lock = threading.Lock()  # the threads that share it read and change it one after another
         self._place: files.Place | None = None
-        self._lives = 0
         self._current: int | None = None
         self._began_with: str | None = None
         self._rows: dict[int, list[Emitted]] = {}
@@ -255,16 +280,16 @@ class EmittedLog:
         except FileNotFoundError:
             lines, place, again = [], None, True
         if again:
-            self._lives, self._current, self._began_with, self._rows, self._asks, self._ends = 0, None, None, {}, {}, {}
+            self._current, self._began_with, self._rows, self._asks, self._ends = None, None, {}, {}, {}
         self._place = place
         for row in parse(iter_rows(lines)):
             if isinstance(row, Began):
-                self._lives += 1
                 self._current, self._began_with = row.life, row.fingerprint
             elif isinstance(row, Emitted):
                 self._rows.setdefault(row.life, []).append(row)
             elif isinstance(row, Asked):
-                self._asks.setdefault(row.life, []).append(row)
+                after = len(self._rows.get(row.life, ()))
+                self._asks.setdefault(row.life, []).append(dataclasses.replace(row, after=after))
             else:
                 self._ends.setdefault(row.life, row.count)
 
@@ -341,13 +366,14 @@ class EmittedLog:
             self._read()
             return self._ends.get(life)
 
-    def asks_count_of(self, life: int) -> int | None:
+    def asks_after_of(self, life: int) -> list[int] | None:
         """What a resume gives the flow driver of the questions of a task it skips, whose last
-        journal row names `life` (`asksCountOf`): the number of questions of that life, when the
-        life is complete; None when it is not."""
+        journal row names `life` (`asksAfterOf`): for each question of that life, in order, how
+        many rows of the life came before it (`Asked.after`), when the life is complete; None
+        when it is not."""
         with self._lock:
             self._read()
-            return len(self._asks.get(life, ())) if life in self._ends else None
+            return [question.after for question in self._asks.get(life, ())] if life in self._ends else None
 
     # The changes, each one appended row under the lock.
 
@@ -360,33 +386,44 @@ class EmittedLog:
             self._read()
             yield
 
-    def begin(self, fingerprint: str = "") -> int:
-        """Begin a new life of the task (`begin`), which starts with the fingerprint `fingerprint`
-        ("": none known): its number, the number of lives that began before it. A life that
-        began before and did not end stays cut."""
+    def begin(self, fingerprint: str, life: int) -> int:
+        """Begin the life `life` of the task (`begin`), the life its notices log holds as the
+        task starts, which starts with the fingerprint `fingerprint` ("": none known): `life`.
+        When `life` is the current life already, nothing is written and it goes on; a life that
+        began before and did not end stays cut. `ValueError` when `life` is below the current
+        life, and nothing is written."""
         with self._locked():
-            return self._begin(fingerprint)
+            self._begin(fingerprint, life)
+            return life
 
-    def _begin(self, fingerprint: str) -> int:
-        life = self._lives
+    def _begin(self, fingerprint: str, life: int) -> bool:
+        """Whether the life `life` began now: False when it is the current life already."""
+        if self._current is not None and life <= self._current:
+            if life == self._current:
+                return False
+            raise ValueError(f"life {life} cannot begin: life {self._current} began before")
         _append(self.path, {"life": life, "began": True, "fingerprint": fingerprint})
         self._read()
-        return life
+        return True
 
-    def carry(self, fingerprint: str, *, max_emitted: int | None) -> Carried:
-        """Begin a new life of the task, which starts with the fingerprint `fingerprint`, as a
-        carry of the current life (`carry`): the new life begins (`begin`), then each row of the
+    def carry(self, fingerprint: str, life: int, *, max_emitted: int | None) -> Carried:
+        """Begin the life `life` of the task, which starts with the fingerprint `fingerprint`, as
+        a carry of the current life (`carry`): the new life begins (`begin`), then each row of the
         life that was current (`told`) is copied into it, in order, with its number, its attempt
         and its session, as an emit appends a row under the cap `max_emitted` (None: no cap), with
         the life it came from (`from`). The life carried from stays as it is, ended or cut, and
-        its questions are not carried. A carry of a log in which no life began is a begin. The
-        copies are appended one by one: one whose append fails ends the carry with the rows
-        copied before it, as a carry under a lower cap would, and its `OSError` is raised as
-        `CarryCut`, which holds what was carried."""
+        its questions are not carried. A carry of a log in which no life began is a begin. A
+        carry into the current life writes nothing, as a begin does: it gives the life, no source,
+        and the copies the life holds. The copies are appended one by one: one whose append fails
+        ends the carry with the rows copied before it, as a carry under a lower cap would, and its
+        `OSError` is raised as `CarryCut`, which holds what was carried. `ValueError` as a begin
+        raises it."""
         with self._locked():
             source = self._current
             rows = list(self._rows.get(source, ())) if source is not None else []
-            life = self._begin(fingerprint)
+            if not self._begin(fingerprint, life):
+                copied = sum(1 for row in self._rows.get(life, ()) if row.carried_from is not None)
+                return Carried(life, None, copied)
             copied = 0
             for row in rows:
                 if not _room(max_emitted, copied):
@@ -405,7 +442,7 @@ class EmittedLog:
         `attempt` into the current life, under the cap `max_emitted` of the task's kind (None: no
         cap): its number in that life, the number of rows the life held; or why it is refused,
         and nothing is written: `not_begun` when no life began, `ended` when the current life
-        ended, `full` when it holds `max_emitted` rows."""
+        ended, `full` when it holds `max_emitted` rows and questions together."""
         if not self.path.exists():
             return "not_begun"
         with self._locked():
@@ -415,15 +452,16 @@ class EmittedLog:
             if life in self._ends:
                 return "ended"
             held = len(self._rows.get(life, ()))
-            if not _room(max_emitted, held):
+            if not _room(max_emitted, held + len(self._asks.get(life, ()))):
                 return "full"
             _append(self.path, {"life": life, "seq": held, "attempt": attempt, "session": session, "row": row_json})
             return held
 
-    def ask(self, question_json: Any, *, max_asks: int | None, attempt: int, session: str) -> int | Refusal:
+    def ask(self, question_json: Any, *, max_emitted: int | None, attempt: int, session: str) -> int | Refusal:
         """Ask a question (`ask`, the MCP tool `ask`), whose JSON is `question_json`, of the
         session `session` of the attempt `attempt` into the current life, under the cap
-        `max_asks` of the task's kind (None: no cap): the number of the question whose answer
+        `max_emitted` of the task's kind, which bounds its rows and questions together (None: no
+        cap): the number of the question whose answer
         the tool asks for, or why it is refused, as an emit is (`not_begun`, `ended`, `full`),
         and nothing is written. When the life holds a question with the same JSON (`same_json`),
         that question's number, and nothing is written; else the number of questions the life
@@ -441,7 +479,7 @@ class EmittedLog:
             for question in held:
                 if canonical(question.question) == asked:
                     return question.number
-            if not _room(max_asks, len(held)):
+            if not _room(max_emitted, len(held) + len(self._rows.get(life, ()))):
                 return "full"
             number = len(held)
             _append(
@@ -489,14 +527,14 @@ def told_asks(log: str | os.PathLike[str]) -> list[Asked]:
     return list(EmittedLog(log).told_asks())
 
 
-def asks_count_of(log: str | os.PathLike[str], life: int) -> int | None:
-    """`EmittedLog.asks_count_of` of the log at `log`."""
-    return EmittedLog(log).asks_count_of(life)
+def asks_after_of(log: str | os.PathLike[str], life: int) -> list[int] | None:
+    """`EmittedLog.asks_after_of` of the log at `log`."""
+    return EmittedLog(log).asks_after_of(life)
 
 
-def ask(log: str | os.PathLike[str], question_json: Any, *, max_asks: int | None, attempt: int, session: str) -> int | Refusal:
+def ask(log: str | os.PathLike[str], question_json: Any, *, max_emitted: int | None, attempt: int, session: str) -> int | Refusal:
     """`EmittedLog.ask` of the log at `log`."""
-    return EmittedLog(log).ask(question_json, max_asks=max_asks, attempt=attempt, session=session)
+    return EmittedLog(log).ask(question_json, max_emitted=max_emitted, attempt=attempt, session=session)
 
 
 def complete(log: str | os.PathLike[str], life: int) -> bool:
@@ -514,14 +552,14 @@ def began_with(log: str | os.PathLike[str]) -> str | None:
     return EmittedLog(log).began_with()
 
 
-def begin(log: str | os.PathLike[str], fingerprint: str = "") -> int:
+def begin(log: str | os.PathLike[str], fingerprint: str, life: int) -> int:
     """`EmittedLog.begin` of the log at `log`."""
-    return EmittedLog(log).begin(fingerprint)
+    return EmittedLog(log).begin(fingerprint, life)
 
 
-def carry(log: str | os.PathLike[str], fingerprint: str, *, max_emitted: int | None) -> Carried:
+def carry(log: str | os.PathLike[str], fingerprint: str, life: int, *, max_emitted: int | None) -> Carried:
     """`EmittedLog.carry` of the log at `log`."""
-    return EmittedLog(log).carry(fingerprint, max_emitted=max_emitted)
+    return EmittedLog(log).carry(fingerprint, life, max_emitted=max_emitted)
 
 
 def emit(log: str | os.PathLike[str], row_json: Any, *, max_emitted: int | None, attempt: int, session: str) -> int | Refusal:

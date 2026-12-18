@@ -95,14 +95,14 @@ theorem endCall_returned (s : FlowDriverState) (call : FlowCallPath) :
     · simp only [over, Bool.false_eq_true, ↓reduceIte, FlowCallState.letsGo]
       have agree : ∀ p,
           (({ ({ (s.setCall call fun c => { c with state := FlowCallState.closed }) with
-                running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-                arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :
+                running := s.running - 1, readers := closeReadersOf s.readers call,
+                arrivalsMade := closeArrivalsOf s.arrivalsMade call } :
               FlowDriverState) with
               calls := (s.setCall call fun c => { c with state := FlowCallState.returned }).calls } :
             FlowDriverState).callOf p).any (·.state.letsGo)
           = (({ (s.setCall call fun c => { c with state := FlowCallState.closed }) with
-                running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-                arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call } :
+                running := s.running - 1, readers := closeReadersOf s.readers call,
+                arrivalsMade := closeArrivalsOf s.arrivalsMade call } :
               FlowDriverState).callOf p).any (·.state.letsGo) := by
         intro p
         have returned := callOf_ended s call .returned p
@@ -111,8 +111,8 @@ theorem endCall_returned (s : FlowDriverState) (call : FlowCallPath) :
         exact returned.trans closed.symm
       have each := cancelEach_calls (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b))
         { (s.setCall call fun c => { c with state := FlowCallState.closed }) with
-          running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
-          arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }
+          running := s.running - 1, readers := closeReadersOf s.readers call,
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call }
         (s.setCall call fun c => { c with state := FlowCallState.returned }).calls agree
       exact ⟨congrArg (·.cancels) each, congrArg (·.toCancel) each, congrArg (·.creators) each⟩
 

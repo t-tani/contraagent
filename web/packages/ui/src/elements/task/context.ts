@@ -7,14 +7,12 @@ import {
   isPython,
   outcomeOf,
   runRelative,
-  type EmittedLife,
   type JournalRow,
   type LaunchEvent,
   type Outcome,
   type Plan,
   type TaskAsk,
   type TaskDetail,
-  type TaskNotice,
   type TaskOutcome,
   type UpstreamTask,
 } from '@contraagent/api';
@@ -45,10 +43,6 @@ export interface TaskContext {
   exported?: boolean;
   /** The run is a replay that also launched (`mixedReplay`): each attempt played from its recording is marked. */
   replayMarks?: boolean;
-  /** The rows the task emitted, by life: its detail's, with those the run feed brought since. */
-  emitted: readonly EmittedLife[];
-  /** The notices sent to the task: the run feed's, else its detail's. */
-  notices: readonly TaskNotice[];
   /** The questions the task asked, with their answers: the run feed's, else its detail's. */
   asks: readonly TaskAsk[];
   /** The run is live: a task may still be sent notices or emit rows. */

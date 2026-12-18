@@ -3,10 +3,10 @@
   "$comment": "One line of `emitted/<key>.jsonl`, the log of one task, in a run directory of run format 2.",
   "$defs": {
     "LifeBegan": {
-      "description": "A life of the task's emitted rows began, as the task first started in an invocation of\nthe run: it is the current life until the next such line. It may begin as a carry of the\nlife before it, whose rows it holds first, copied, each with `from`.",
+      "description": "The task's life began in its emitted rows log, as the task first started in an invocation\nof the run: it is the current life until the next such line. It may begin as a carry of the\nlife before it, whose rows it holds first, copied, each with `from`.",
       "properties": {
         "life": {
-          "description": "the life's number, from 0: how many lives began before it",
+          "description": "the life's number, as the task's notices log numbers it as the task starts (numbers may skip)",
           "minimum": 0,
           "title": "Life",
           "type": "integer"

@@ -115,9 +115,10 @@ REFILL = "the file it fills in (output_of) is not as the earlier attempts left i
 #: after that row and the run ended before the attempt did (`journal.unfinished_keys`).
 UNFINISHED = "an attempt after its last finished one did not finish"
 
-#: Why a resume runs a task again whose journal row matches it, when the life of its emitted
-#: rows that the row names has no `ended` row (journal `emitted_life`, `runs.emitted.count_of`):
-#: the flow would not know how many of the task's rows it is given.
+#: Why a resume runs a task again whose journal row matches it, when its kind emits rows or asks
+#: questions and the life the row names has no `ended` row in its emitted rows log (journal
+#: `life`, `runs.emitted.count_of`): the flow would not know how many of the task's rows it is
+#: given.
 EMITTED_CUT = "the rows it emitted have no end: their count is not known"
 
 #: How a resume reads the emitted rows logs of a run (`ResumeEnv.emittedCount`): of the task of
@@ -145,65 +146,69 @@ def emitted_counts(run_dir: Path) -> EmittedCount:
     return count
 
 
-def asks_counts(run_dir: Path) -> EmittedCount:
-    """The counts of questions a resume reads of the emitted rows logs of the run in `run_dir`
-    (`asksCounts`): of the life `life` of the task `key`, the number of questions it asked, when
-    the life has an `ended` row (`runs.emitted.asks_count_of`), as the log is when asked; None
-    when it has none, the task has no log, or the log cannot be read."""
+#: How a resume reads where the questions of a life came among its rows (`ResumeEnv.asksAfter`):
+#: of the task of a key and a life, for each question of that life, in order, how many of its
+#: rows came before it; None when the life has no `ended` row.
+AsksAfter = Callable[[str, int], list[int] | None]
 
-    def count(key: str, life: int) -> int | None:
+
+def asks_after(run_dir: Path) -> AsksAfter:
+    """Where the questions of a life came among its rows, as a resume reads the emitted rows logs
+    of the run in `run_dir` (`asksAfter`): of the life `life` of the task `key`, for each
+    question, how many rows came before it, when the life has an `ended` row
+    (`runs.emitted.asks_after_of`), as the log is when asked; None when it has none, the task
+    has no log, or the log cannot be read."""
+
+    def after(key: str, life: int) -> list[int] | None:
         try:
-            return emitted.asks_count_of(emitted.path_of(run_dir, key), life)
+            return emitted.asks_after_of(emitted.path_of(run_dir, key), life)
         except OSError:
             return None
 
-    return count
+    return after
 
 
 def named_life(row: Mapping[str, Any]) -> int | None:
-    """The life of its task's emitted rows that a journal row names (`emitted_life`), a whole
-    number; None for a row that names none, as of a kind that emits no rows or of an earlier
-    release, and for a value that is no whole number."""
-    life = row.get("emitted_life")
+    """The life of its task that a journal row names (`life`), a whole number; None for a row
+    that names none, as of an earlier release, and for a value that is no whole number."""
+    life = row.get("life")
     return life if isinstance(life, int) and not isinstance(life, bool) and life >= 0 else None
 
 
-def notices_life(row: Mapping[str, Any]) -> int | None:
-    """The life of its task's notices that a journal row names (`notices_life`), a whole number;
-    None for a row that names none, as of an earlier release, and for a value that is no whole
-    number."""
-    life = row.get("notices_life")
-    return life if isinstance(life, int) and not isinstance(life, bool) and life >= 0 else None
-
-
-def _emitted_known(row: Mapping[str, Any], key: str, emitted_count: EmittedCount | None) -> bool:
-    """Whether a resume knows how many rows `row`'s attempt of the task `key` emitted
-    (`emittedKnown`): always for a row that names no life, and for one that names a life, when
-    that life has an `ended` row. A value that is no whole number is a life whose count is not
-    known."""
-    if row.get("emitted_life") is None:
+def _emitted_known(row: Mapping[str, Any], task: Task, emitted_count: EmittedCount | None, emits: Callable[[Task], bool] | None) -> bool:
+    """Whether a resume knows how many rows `row`'s attempt of `task` emitted (`emittedKnown`):
+    always for a task whose kind emits no rows and asks no questions (`emits`), and for a row
+    that names no life, as of an earlier release; else when the life it names has an `ended`
+    row in the task's emitted rows log. A value that is no whole number is a life whose count is
+    not known."""
+    if emits is None or not emits(task) or row.get("life") is None:
         return True
     life = named_life(row)
-    return life is not None and emitted_count is not None and emitted_count(key, life) is not None
+    return life is not None and emitted_count is not None and emitted_count(task.key, life) is not None
 
 
 def skipped_emitted(last: Mapping[str, Mapping[str, Any]], key: str, emitted_count: EmittedCount | None) -> int:
     """How many rows a resume gives the flow of the task `key`, which it skips
-    (`skippedResult`), given each key's last journal row (`last`): the count of the life of
-    its emitted rows that the row names (`emitted_count`), so the flow gets the rows that
-    were recorded; 0 for a row that names no life, as of a kind that emits no rows."""
+    (`skippedResult`), given each key's last journal row (`last`): the count of the life that
+    the row names (`emitted_count`), so the flow gets the rows that were recorded; 0 for a row
+    that names no life, and for a task with no rows of that life, as of a kind that emits no
+    rows."""
     row = last.get(key)
     life = named_life(row) if row is not None else None
     count = emitted_count(key, life) if life is not None and emitted_count is not None else None
     return count if count is not None else 0
 
 
-def skipped_asks(last: Mapping[str, Mapping[str, Any]], key: str, asks_count: EmittedCount | None) -> int:
-    """How many questions a resume gives the flow of the task `key`, which it skips
-    (`skippedResult`), counted as `skipped_emitted` counts its rows (`asks_count`, `asksCounts`),
-    so the flow gets the questions that were recorded, before the result; 0 for a row that names
-    no life."""
-    return skipped_emitted(last, key, asks_count)
+def skipped_asks(last: Mapping[str, Mapping[str, Any]], key: str, after: AsksAfter | None) -> list[int]:
+    """Where the questions came among the rows that a resume gives the flow of the task `key`,
+    which it skips (`skippedResult`): for each question of the life its last journal row names,
+    how many rows came before it (`after`, `asksAfter`), so the flow gets the questions that were
+    recorded among the rows, in the order the task sent them, before the result; none for a row
+    that names no life."""
+    row = last.get(key)
+    life = named_life(row) if row is not None else None
+    positions = after(key, life) if life is not None and after is not None else None
+    return positions if positions is not None else []
 
 
 def finished_before(row: dict[str, Any] | None, task: Task, fingerprint: str | None = None) -> bool:
@@ -262,6 +267,7 @@ def resume_skip(
     warn: Callable[[str], None] | None = None,
     unfinished: Collection[str] = (),
     emitted_count: EmittedCount | None = None,
+    emits: Callable[[Task], bool] | None = None,
 ) -> Callable[[Task], bool]:
     """What a resume skips, given each key's last journal row: a task `finished_before`.
     A task given the output of a task whose last result was `partial` is skipped only when
@@ -289,13 +295,13 @@ def resume_skip(
     person or by flow code, are part of its record, not inputs the resume compares, and the
     row's `notified` is not read. Flow code that runs again sends them again; once the queue
     reported the skip, they reach a life that ended: a notice whose id the life the row names
-    (`notices_life`) holds, of the same text, gives that notice's outcome, and any other is
-    refused (`runs.notices`).
+    (`life`) holds, of the same text, gives that notice's outcome, and any other is refused
+    (`runs.notices`).
 
-    A task whose row names a life of its emitted rows (journal `emitted_life`) runs again
-    when that life has no `ended` row (`EMITTED_CUT`), for the flow is given the count of a
-    skipped task's rows. `emitted_count(key, life)`: that count, None for a life with no
-    `ended` row (`emitted_counts`); without it, no life has one. A task that is not skipped
+    A task whose kind emits rows or asks questions (`emits`) runs again when the life its row
+    names (journal `life`) has no `ended` row in its emitted rows log (`EMITTED_CUT`), for the
+    flow is given the count of a skipped task's rows. `emitted_count(key, life)`: that count,
+    None for a life with no `ended` row (`emitted_counts`); without it, no life has one. A task that is not skipped
     is noted with the first of these that holds: an attempt that the run's end cut, an output
     that does not read, emitted rows with no end; then the others (`REFILL`,
     `rerun_reason`). `lean/Contraagent/Execution/Run.lean` describes this (`resumeSkip`)."""
@@ -320,7 +326,7 @@ def resume_skip(
         finished = not refill and finished_before(row, task, fingerprint)
         cut = finished and task.key in unfinished
         unread = finished and not cut and reads is not None and not reads(task)
-        uncounted = finished and not cut and not unread and not _emitted_known(row, task.key, emitted_count)
+        uncounted = finished and not cut and not unread and not _emitted_known(row, task, emitted_count, emits)
         if finished and not (cut or unread or uncounted):
             skipped.add(task.key)
             return True
@@ -569,9 +575,8 @@ class Run:
         # it may run there, in seconds since the epoch (`_stop_left`): the task's next start
         # waits until then (`_wait_lost`).
         self._lost: dict[str, tuple[str, float]] = {}
-        # The life of each task's emitted rows that began in this invocation of the run, by key
-        # (`_begin_life`): only those lives does it end, only theirs are polled, and a journal
-        # row names no other (`Journal.life_of`).
+        # The life of each task whose emitted rows log began it in this invocation of the run, by
+        # key (`_begin_life`): only those lives does it end, and only theirs are polled.
         self._lives: dict[str, int] = {}
         # Of each task whose life of emitted rows began in this invocation as a carry of the life
         # before it (`_begin_life`), what it carried: the life it came from and how many rows.
@@ -610,7 +615,6 @@ class Run:
         self._on_stop: Callable[[], None] | None = None
         # Asked the reason of the cancel the run recorded of a key, None for none (`_Wiring.cancel_of`).
         self._cancel_of: Callable[[str], str | None] | None = None
-        self.journal.life_of = self._lives.get
         if lock:
             self._acquire()
             self._teardown_callbacks.append(self._close_notices_left)  # a Python task reading its notices ends
@@ -918,7 +922,6 @@ class Run:
             try:
                 emitted.EmittedLog(emitted.path_of(self.dir, key)).finish()
                 held = notices.read(notices.path_of(self.dir, key))
-                life = marker.get("life")
                 row = JournalRow(
                     ts=now_iso("milliseconds"),
                     run_id=self.run_id,
@@ -935,8 +938,7 @@ class Run:
                     fingerprint_parts=dict(marker.get("fingerprint_parts") or {}),
                     outside=str(marker.get("outside") or ""),
                     notified=held.notified,
-                    emitted_life=life if type(life) is int else None,
-                    notices_life=held.life,
+                    life=held.life,
                     attempt_id=uuid.uuid4().hex,
                     flow_call=marker.get("flow_call"),
                 )
@@ -1162,7 +1164,7 @@ class Run:
         """Journal a task this run took over from run `run_id`, which it resumes from: the row
         of its skipped result, with the fingerprint, its parts, the outside state, the digest
         of the file it fills in and that file (`output_of_after`, `output_of_file`) and the
-        life of its emitted rows (`emitted_life`) of `earlier`, that run's last row of the
+        life (`life`) of `earlier`, that run's last row of the
         task, and `resumed_from`. A row that cannot be written is said as `record_attempt`
         says it."""
         key = result.task.key
@@ -1174,11 +1176,9 @@ class Run:
                     "outside": str(earlier.get("outside") or ""),
                     "output_of_after": str(earlier.get("output_of_after") or ""),
                     "output_of_file": str(earlier.get("output_of_file") or ""),
-                    # The life whose rows the flow was given (`skipped_emitted`), not the copied log's current one.
-                    "emitted_life": named_life(earlier),
-                    # The life of its notices that row names: the copied log holds it, and the ids of
-                    # the notices flow code sends the task again take effect in it.
-                    "notices_life": notices_life(earlier),
+                    # The life that row names, not the copied logs' current one: the flow was given its rows
+                    # (`skipped_emitted`), and the ids of the notices flow code sends the task again take effect in it.
+                    "life": named_life(earlier),
                     # The attempt it takes over: an `Arrivals` that named it in that run's record follows it.
                     "attempt_id": str(earlier.get("attempt_id") or ""),
                     "resumed_from": run_id,
@@ -1455,6 +1455,7 @@ class Run:
                 warn=lambda line: self._log(logging.WARNING, line),
                 unfinished=self._unfinished,
                 emitted_count=emitted_counts(self.dir),
+                emits=self.journal.emits,
             )
         self._cap_of = lambda task: runner.config(task).max_concurrent
         q = WorkQueue(
@@ -1665,30 +1666,34 @@ class Run:
             notices.reopen(log, ended=ended)
 
     def _begin_life(self, task: Task) -> None:
-        """The task starts, and no life of its emitted rows began in this invocation: when its
-        kind emits rows (`Journal.emits`), a new life of them begins, with the fingerprint the
-        task starts with, into which its sessions emit; `_lives` holds its number. It begins as a
-        carry of the log's current life (`runs.emitted.carry`) when `carries` holds, under its
-        kind's cap (`_max_emitted_of`): the rows of that life are copied into the new one
+        """The task starts, and its emitted rows log did not begin its life in this invocation:
+        when its kind emits rows or asks questions (`Journal.emits`), the log begins the life its
+        notices log holds now (`runs.notices.life_of`), the task in this invocation, with the
+        fingerprint the task starts with, into which its sessions emit; `_lives` holds its
+        number. A begin of the life the log holds already writes nothing: it goes on. It begins
+        as a carry of the log's current life (`runs.emitted.carry`) when `carries` holds, under
+        its kind's cap (`_max_emitted_of`): the rows of that life are copied into the new one
         first, which its sessions are told and the poll gives the flow from 0, and `_carried`
         notes what it carried; else it is a plain begin (`runs.emitted.begin`). A life that
-        cannot begin is said and counted (`_record_failed`), and the task does not start
-        (`_mark_started`): its rows would have no life to go to, and its journal row none to
-        name. A later start of it tries again. A carry whose copy of a row cannot be appended
-        is said and counted, and the task starts with the rows copied before it."""
+        cannot begin, the notices log unread included, is said and counted (`_record_failed`),
+        and the task does not start (`_mark_started`): its rows would have no life to go to, and
+        its journal row none to name. A later start of it tries again. A carry whose copy of a
+        row cannot be appended is said and counted, and the task starts with the rows copied
+        before it."""
         self._unbegun.pop(task.key, None)
         if self.journal.emits is None or not self.journal.emits(task):
             return
         log = emitted.EmittedLog(emitted.path_of(self.dir, task.key))
         cap = self._max_emitted_of(task) if self._max_emitted_of is not None else None
         try:
+            life = notices.life_of(notices.path_of(self.dir, task.key))
             if carries(task, log.began_with()):
-                carried = log.carry(task.fingerprint, max_emitted=cap)
+                carried = log.carry(task.fingerprint, life, max_emitted=cap)
                 self._lives[task.key], self._carried[task.key] = carried.life, carried
-                if carried.copied:
+                if carried.copied and carried.source is not None:
                     self._log(logging.INFO, f"[carry] {task.key}: goes on from {carried.copied} rows of life {carried.source}")
             else:
-                self._lives[task.key] = log.begin(task.fingerprint)
+                self._lives[task.key] = log.begin(task.fingerprint, life)
         except emitted.CarryCut as cut:
             self._lives[task.key], self._carried[task.key] = cut.carried.life, cut.carried
             self._record_failed(layout.EMITTED, cut, task.key, log.path)
@@ -1878,11 +1883,10 @@ class Run:
             "started_at": now_iso("milliseconds"),
             "journal_rows": rows,
             # What a resume records of the attempt when the run's end cuts it after its cancel
-            # (`_close_cut_cancels`): the life of its emitted rows, and the number of its start
-            # among those of the invocation, which orders the rows.
+            # (`_close_cut_cancels`): the number of its start among those of the invocation,
+            # which orders the rows.
             "id": task.id,
             "attempt": task.attempt,
-            "life": self._lives.get(task.key),
             "start_number": self._starts.get(task.key),
             "fingerprint": task.fingerprint,
             "fingerprint_parts": dict(task.fingerprint_parts),

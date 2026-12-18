@@ -27,10 +27,13 @@ open Contraagent
 given: a person's notice under no cap otherwise), `take` (with `session` and `point`), `ask`
 (a round of a Python task's iteration, with `session`), `notified` (whether flow code sent the
 current life a notice; it changes nothing), `close`, `reopen`, `answer` (an answer to the
-question `question` of the emitted life `life` with `text`; `ended`: the run knows the life that
-asked ended), `handAnswer` (the tool `ask` of `session` asks for the answer to the question
-`question` of the emitted life `life`) or `toldAnswers` (what a new session of the emitted life
-`life` is told of the answers; it changes nothing). `life` is 0 when it is missing. -/
+question `question` of the life `life` with `text`; `ended`: the run knows the life that asked
+ended), `handAnswer` (the tool `ask` of `session` asks for the answer to the question `question`
+of the life `life`), `toldAnswers` (what a new session of the life `life` is told of the answers;
+it changes nothing), `notify` (a notice of flow code with `text` and its `id`, a name as a string
+or a position as `{"call": call, "number": number}`, whose id takes effect in `life`, else in the
+current life) or `outcome` (what became of the notice `number`; it changes nothing). `life` is 0
+when it is missing, but for `notify`. -/
 structure Step where
   op : String
   text : Option String := none
@@ -42,7 +45,7 @@ structure Step where
   question : Option Nat := none
   life : Option Nat := none
   ended : Option Bool := none
-  id : Option String := none
+  id : Option Json := none
   number : Option Nat := none
   deriving FromJson
 
@@ -89,7 +92,19 @@ def outcomeName : NoticeOutcome → String
 def outcomeNames : List String :=
   [NoticeOutcome.handed, .untaken, .refused .ended, .refused .full, .refused .long, .refused .reused].map outcomeName
 
-/-- The question an answer names, as JSON: its life in the emitted rows log and its number. -/
+/-- The id of a notice of flow code, from its JSON: a name as a string, a position as
+`{"call": call, "number": number}`. -/
+def idOf : Json → NoticeId
+  | .str name => .named name
+  | json =>
+    .position ((json.getObjValAs? String "call").toOption.getD "") ((json.getObjValAs? Nat "number").toOption.getD 0)
+
+/-- The JSON of an id, as `idOf` reads it. -/
+def idJson : NoticeId → Json
+  | .named name => Json.str name
+  | .position call number => Json.mkObj [("call", Json.str call), ("number", toJson number)]
+
+/-- The question an answer names, as JSON: its life and its number. -/
 def questionJson (q : Nat × Nat) : Json :=
   Json.arr #[toJson q.1, toJson q.2]
 
@@ -112,9 +127,9 @@ def rowJsonBare : NoticeRow → Json
 
 /-- A row as JSON: a row of a notice with an id ends with `{"id": id}`. -/
 def rowJson (row : NoticeRow) : Json :=
-  let withId (id : String) : Json :=
+  let withId (id : NoticeId) : Json :=
     match rowJsonBare row with
-    | .arr items => .arr (items.push (Json.mkObj [("id", id)]))
+    | .arr items => .arr (items.push (Json.mkObj [("id", idJson id)]))
     | other => other
   match row with
   | .sent _ _ _ (some id) => withId id
@@ -146,7 +161,8 @@ def play (log : List NoticeRow) (step : Step) : List NoticeRow × Json :=
   | "notify" =>
     -- The id takes effect in `life` when the step names one (a task a resume skipped), else in
     -- the current life; the answer is the ticket: a number, or the name of the refusal.
-    let (log, ticket) := Notices.notify (some (step.life.getD (Notices.life log))) step.id (step.text.getD "")
+    let (log, ticket) := Notices.notify (some (step.life.getD (Notices.life log))) ((step.id.map idOf).getD (.named ""))
+      (step.text.getD "")
       step.maxNotices step.maxLength log
     (log, match ticket with | .ok n => toJson n | .error reason => toJson (refusalName reason))
   | "outcome" =>

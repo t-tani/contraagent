@@ -128,7 +128,7 @@ def test_the_rows_a_task_emits_on_a_worker_reach_flow_code(tmp_path: Path, cache
 
     async def flow():
         pending = emitter("a")
-        async for row in pending.emitted():
+        async for row in pending:
             rows.append(row)
         got.append(await pending)
 
@@ -193,7 +193,7 @@ def test_a_question_asked_on_a_worker_is_answered_and_the_agent_goes_on(tmp_path
 
     async def flow():
         pending = asker("a")
-        async for ask in pending.asks():
+        async for ask in pending:
             ask.answer(Choice(choice="the first"))
         got.append(await pending)
 
@@ -238,7 +238,7 @@ def test_a_notice_handed_to_an_agent_on_a_worker_has_the_outcome_handed(tmp_path
         pending = noticed("a")
         sent = pending.notify("use the second file")
         await pending
-        outcomes.append(await sent.outcome())
+        outcomes.append(await sent)
 
     report, _ = _run(tmp_path, cache, place, "noticed", flow, FAKE_DO="prompt")
     assert report.ok, _why(report)

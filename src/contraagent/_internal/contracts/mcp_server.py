@@ -13,7 +13,7 @@ not check: a tool result with `isError` that says what is wrong, so the agent co
 and calls the tool again. A row that checks is appended to the task's emitted rows log
 (`runs.emitted.EmittedLog.emit`, which the server keeps, so each emit reads only what was
 appended since the one before), as the row of the session and the attempt, under the kind's
-cap (`max_emitted`), and the tool answers its number; when the log refuses it (`not_begun`,
+cap (`max_emitted`, which counts its rows and questions together), and the tool answers its number; when the log refuses it (`not_begun`,
 `ended`, `full`), the tool says why, in words the agent can act on (`Emitter.emit`). The stub
 agent (`contraagent.testing`) emits its scripted rows through the same `Emitter`.
 
@@ -103,11 +103,11 @@ _TOOL_INSTRUCTIONS = {
 }
 
 #: The words of each refusal of the emitted rows log (`runs.emitted.Refusal`), after "The row
-#: was not emitted: ". `{cap}` is the kind's `max_emitted`.
+#: was not emitted: ". `{cap}` is the kind's `max_emitted`, which counts rows and questions together.
 REFUSED: Mapping[emitted.Refusal, str] = {
     "not_begun": "the run takes no rows from this task now. Emit no more rows, and go on with the task.",
     "ended": "the run has ended this task, so it takes no more rows from it. Stop: your work on this task is over.",
-    "full": "this task has emitted {cap} rows, the most it may (`max_emitted`). Emit no more rows, and finish the task.",
+    "full": "this task has sent {cap} rows and questions, the most it may (`max_emitted`). Emit no more rows, and finish the task.",
 }
 
 
@@ -236,7 +236,7 @@ class Emitter:
         try:
             seq = self._log.emit(
                 row.model_dump(mode="json", by_alias=True),
-                max_emitted=self.emits.max_emitted,
+                max_emitted=self.call.max_emitted,
                 attempt=self.attempt,
                 session=self.session,
             )
@@ -244,15 +244,15 @@ class Emitter:
             return Answer(f"The row was not emitted: contraagent could not write it ({exc}). Call `emit` again with the same row.", True)
         if isinstance(seq, int):
             return Answer(f"Emitted as row {seq}.", False, seq)
-        return Answer("The row was not emitted: " + REFUSED[seq].format(cap=self.emits.max_emitted), True)
+        return Answer("The row was not emitted: " + REFUSED[seq].format(cap=self.call.max_emitted), True)
 
 
 #: The words of each refusal of a question (`runs.emitted.Refusal`), after "The question was not
-#: asked: ". `{cap}` is the kind's `max_asks`.
+#: asked: ". `{cap}` is the kind's `max_emitted`, which counts rows and questions together.
 ASK_REFUSED: Mapping[emitted.Refusal, str] = {
     "not_begun": "the run takes no questions from this task now. Go on with the task without an answer.",
     "ended": "the run has ended this task, so it answers no more questions. Stop: your work on this task is over.",
-    "full": "this task has asked {cap} questions, the most it may (`max_asks`). Ask no more, and go on with the task.",
+    "full": "this task has sent {cap} rows and questions, the most it may (`max_emitted`). Ask no more, and go on with the task.",
 }
 
 #: What the tool says of an answer with no value (`runs.notices.NO_READER`, `NO_ANSWER`), after
@@ -357,14 +357,14 @@ class Asker:
         try:
             number = self._log.ask(
                 question.model_dump(mode="json", by_alias=True),
-                max_asks=self.asks.max_asks,
+                max_emitted=self.call.max_emitted,
                 attempt=self.attempt,
                 session=self.session,
             )
         except OSError as exc:
             return Answer(f"The question was not asked: contraagent could not write it ({exc}). {again}", True)
         if not isinstance(number, int):
-            return Answer("The question was not asked: " + ASK_REFUSED[number].format(cap=self.asks.max_asks), True)
+            return Answer("The question was not asked: " + ASK_REFUSED[number].format(cap=self.call.max_emitted), True)
         life = self._log.current_life()  # the life that holds it: no life begins while the task runs
         if life is None:
             return Answer("The question was not asked: " + ASK_REFUSED["not_begun"], True)

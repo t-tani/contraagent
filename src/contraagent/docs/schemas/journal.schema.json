@@ -1118,7 +1118,7 @@
       "title": "Notified",
       "type": "boolean"
     },
-    "emitted_life": {
+    "life": {
       "anyOf": [
         {
           "type": "integer"
@@ -1128,19 +1128,7 @@
         }
       ],
       "default": null,
-      "title": "Emitted Life"
-    },
-    "notices_life": {
-      "anyOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Notices Life"
+      "title": "Life"
     },
     "attempt_id": {
       "default": "",

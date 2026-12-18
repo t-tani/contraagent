@@ -24,10 +24,10 @@ unless flow code creates a task or a flow call in it (`Reachable.settles`, with 
 once its time passes, and wakes it (`Pipeline/Pipeline/Deadlines.lean`).
 
 A run whose flow code creates a bounded number of tasks and of flow calls, and whose tasks
-emit a bounded number of rows, therefore ends: the queue's own work and the driver's are
-bounded by the tasks the graph made and the caps of their rows (`Reachable.work_bounded` in
-`Pipeline/Pipeline/Work.lean`), and each settle after both ends the flow calls or brings new
-work.
+emit a bounded number of rows, therefore ends: the queue's own work and the results and rows
+the driver gives are bounded by the tasks the graph made and the caps of their rows
+(`Reachable.work_bounded` in `Pipeline/Pipeline/Work.lean`), and each settle after both ends the
+flow calls or brings new work.
 -/
 
 namespace Contraagent
@@ -89,7 +89,7 @@ theorem Reachable.settles {cfg : PipelineConfig} {began : PipelineState} {ids : 
     {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
     (attached : s.driver.attached = true)
     (queued : s.queue.queued = []) (running : s.queue.running = []) (settling : s.queue.settling = [])
-    (results : s.driver.results = []) (replayed : s.driver.replayed = []) (kept : s.driver.emittedKept = [])
+    (results : s.driver.results = []) (replayed : s.driver.replayed = []) (kept : s.driver.kept = [])
     (alive : s.driver.alive = true) (deadlines : s.driver.deadlinePending = false) :
     (s.driver.closeStuck false).2 = true
       ∧ ∀ t, FlowDriverState.Unwinds (s.driver.closeStuck false).1 t → (t.endStuck false).alive = false := by

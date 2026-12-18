@@ -1061,10 +1061,10 @@ class Monitor:
         self, run: str, nodes: list[dict[str, Any]], last: Mapping[str, dict[str, Any]], watched: list[tuple[str, int]]
     ) -> list[str]:
         """The keys of the tasks that wait for the answer to a question (plan state `asked`):
-        of the nodes that do not run, each whose current life of emitted rows (the one its last
-        `began` row names) has not ended and holds a question to which its notices log holds no
+        of the nodes that do not run, each whose current life in its emitted rows log (the one its
+        last `began` row names) has not ended and holds a question to which its notices log holds no
         answer, sent or refused, asked by an attempt that the journal holds no row of: past the
-        last attempt of the journal row that names that life (`emitted_life`). The notices log
+        last attempt of the journal row that names that life (`life`). The notices log
         of each, with its size before it was read, goes to `watched`: an answer appended to it
         changes the task's state."""
         logs = set(self.source.logs(run))
@@ -1079,7 +1079,7 @@ class Monitor:
             if not began or any(isinstance(r, emitted.Ended) and r.life == began[-1] for r in rows):
                 continue
             life, j = began[-1], last.get(key)
-            done = int(j.get("attempt") or 0) if j is not None and j.get("emitted_life") == life else -1
+            done = int(j.get("attempt") or 0) if j is not None and j.get("life") == life else -1
             asked = {(r.life, r.number) for r in rows if isinstance(r, emitted.Asked) and r.life == life and r.attempt > done}
             if not asked:
                 continue
@@ -1782,13 +1782,18 @@ def notice_timeline(log: notices.NoticeLog) -> list[dict[str, Any]]:
         while i < len(refused) and refused[i].sent_before <= place:
             r = refused[i]
             refusal = {"refused": r.reason, "length": r.length, "outcome": log.outcome(r.reason)}
-            out.append({"number": None, "text": r.text, "sender": "flow", "id": r.id, "life": r.life, "at": r.at, **refusal})
+            out.append({"number": None, "text": r.text, "sender": "flow", "id": _id_json(r.id), "life": r.life, "at": r.at, **refusal})
             i += 1
         if n is not None and n.answers is None:
-            sent = {"number": n.number, "text": n.text, "sender": n.sender, "id": n.id, "life": n.life, "at": n.at}
+            sent = {"number": n.number, "text": n.text, "sender": n.sender, "id": _id_json(n.id), "life": n.life, "at": n.at}
             outcome = log.outcome(n.number) if n.sender == "flow" else None
             out.append({**sent, "handed": handed.get(n.number, []), "outcome": outcome})
     return out
+
+
+def _id_json(id: notices.NoticeId | None) -> str | dict[str, str | int] | None:
+    """A notice's id as `api.TaskNotice.id` holds it: a name as it is, a position as an object."""
+    return None if id is None else notices.id_json(id)
 
 
 def _answer_value(text: str) -> dict[str, Any]:
@@ -1803,8 +1808,9 @@ def _answer_value(text: str) -> dict[str, Any]:
 
 
 def ask_timeline(asked: Iterable[emitted.Asked], log: notices.NoticeLog) -> list[dict[str, Any]]:
-    """A task's questions (`asked`, in the order of its emitted rows log), each with its answer
-    in its notices log (`api.TaskAsk`): the first notice sent that names the question's life and
+    """A task's questions (`asked`, in the order of its emitted rows log), each with its place
+    among the rows of its life and its answer in its notices log (`api.TaskAsk`): the first
+    notice sent that names the question's life and
     number, with the sessions the `ask` tool handed it to; else the first refused one that names
     them; else none."""
     handed: dict[int, list[dict[str, Any]]] = {}
@@ -1825,14 +1831,14 @@ def ask_timeline(asked: Iterable[emitted.Asked], log: notices.NoticeLog) -> list
             answer = {"number": n.number, **_answer_value(n.text), "at": n.at, "handed": handed.get(n.number, []), "refused": None}
         elif (r := refused.get((q.life, q.number))) is not None:
             answer = {"number": None, **_answer_value(r.text), "at": r.at, "handed": [], "refused": r.reason}
-        where = {"life": q.life, "number": q.number, "attempt": q.attempt, "session": q.session, "at": q.at}
+        where = {"life": q.life, "number": q.number, "after": q.after, "attempt": q.attempt, "session": q.session, "at": q.at}
         out.append({**where, "question": q.question, "answer": answer})
     return out
 
 
 def answered_questions(log: notices.NoticeLog) -> set[tuple[int, int]]:
-    """The questions a notices log holds an answer to, sent or refused, by the life of the
-    emitted rows they were asked in and their number there."""
+    """The questions a notices log holds an answer to, sent or refused, by the life they were
+    asked in and their number there."""
     return {n.answers for n in log.notices if n.answers is not None} | {r.answers for r in log.refused if r.answers is not None}
 
 

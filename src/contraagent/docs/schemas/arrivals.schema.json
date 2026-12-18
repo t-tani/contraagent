@@ -134,7 +134,7 @@
         }
       ],
       "default": null,
-      "description": "of a question the task asked (`Pending.asks()`), its number among the questions of its life, from 0; absent for any other item",
+      "description": "of a question the task asked (read with `async for` over its `Pending`), its number among the questions of its life, from 0; absent for any other item",
       "title": "Ask"
     },
     "deadline": {
@@ -168,7 +168,7 @@
           "type": "null"
         }
       ],
-      "description": "what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of a task a resume skipped, of its last journal row), a string; of a row or a question, the life of the task's emitted rows it is in, a number; of an outcome, the ticket of its notice: its number in the task's notices log, as `{\"notice\": n}`, or the refusal it got as it was sent, as `{\"notice\": \"ended\"}`; of a time box's deadline, the box's number, as `{\"deadline\": n}`; null when the run knew none. A resume takes the item from the record only when the task it skips gives that attempt, or that life, an outcome once the run gave it and its notice has that ticket, and a deadline once the run gave it or as the record names it",
+      "description": "what the item is of: of a result, the `attempt_id` of the journal row the run made of its attempt (of a task a resume skipped, of its last journal row), a string; of a row or a question, the life of the task it is in, a number; of an outcome, the ticket of its notice: its number in the task's notices log, as `{\"notice\": n}`, or the refusal it got as it was sent, as `{\"notice\": \"ended\"}`; of a time box's deadline, the box's number, as `{\"deadline\": n}`; null when the run knew none. A resume takes the item from the record only when the task it skips gives that attempt, or that life, an outcome once the run gave it and its notice has that ticket, and a deadline once the run gave it or as the record names it",
       "title": "Mark"
     },
     "at": {

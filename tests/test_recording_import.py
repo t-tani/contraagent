@@ -249,7 +249,7 @@ survey = agent_task("survey", instructions="Survey the unit.", output=Note, emit
 
 async def surveyed():
     s = survey("alpha")
-    return [f.id async for f in s.emitted()], (await s).title
+    return [f.id async for f in s], (await s).title
 
 
 def test_an_imported_recording_emits_the_rows_of_the_life_its_journal_row_names(tmp_path):

@@ -30,17 +30,14 @@ import { taskHeader, taskWho } from './header.js';
 import { noTranscript } from './panes/transcript.js';
 import { inputPane, outputPane } from './panes/io.js';
 import { definitionPane } from './panes/definition.js';
-import { emittedPane } from './panes/emitted.js';
-import { asksPane } from './panes/asks.js';
-import { emittedRowsLabel, emittedRowsTip } from '../../words/emitted.js';
-import { asksLabel, asksTip } from '../../words/asks.js';
+import { itemCount, lifePane, livesOf, type Life } from './panes/life.js';
+import { lifeViewLabel, lifeViewTip } from '../../words/life.js';
 import { taskViewStyles } from './styles.js';
 
 /** Each view's tab label, in the current locale (call at render time). */
 const viewLabel = (): Record<TaskView, string> => ({
   transcript: msg('Transcript'),
-  emitted: emittedRowsLabel(),
-  asks: asksLabel(),
+  life: lifeViewLabel(),
   input: msg('Input'),
   output: msg('Output', { id: 'view-output', desc: 'Tab: the files a task wrote' }),
   definition: msg('Definition'),
@@ -49,8 +46,7 @@ const viewLabel = (): Record<TaskView, string> => ({
 /** How the transcript is drawn beside each view: whole on its own view, only its round picker beside the input, hidden beside the others. */
 const TRANSCRIPT_MODE: Record<TaskView, CaTranscript['mode']> = {
   transcript: 'full',
-  emitted: 'none',
-  asks: 'none',
+  life: 'none',
   input: 'tabs',
   output: 'none',
   definition: 'none',
@@ -58,13 +54,13 @@ const TRANSCRIPT_MODE: Record<TaskView, CaTranscript['mode']> = {
 
 /**
  * One task: a short header (its name, how it ended, a line of facts); the rest
- * about it (who ran it, every finished attempt, the notices sent to it), beside the
- * views on a wide view and under the facts line, while open, on a narrow one; and
- * the views of it: the transcript (live), the rows it emitted (live, for a task
- * that emits rows), the questions it asked the flow code with their answers (live,
- * for a task that asked one), its input (params, upstream outputs, declared inputs, the
- * prompt), its output (files against their contracts, the result, who uses it)
- * and its definition. Sends `ca-navigate` with `view` or `round`, and
+ * about it (who ran it, every finished attempt), beside the views on a wide view and
+ * under the facts line, while open, on a narrow one; and the views of it: the
+ * transcript (live), what it sent and was sent while it ran, one life at a time (live,
+ * for a task that emitted rows, asked the flow code a question or was sent a notice:
+ * its rows, its questions with their answers and its notices, in the order sent), its
+ * input (params, upstream outputs, declared inputs, the prompt), its output (files
+ * against their contracts, the result, who uses it) and its definition. Sends `ca-navigate` with `view` or `round`, and
  * `ca-open-task` for a linked task.
  *
  * @fires ca-navigate - `{view}` or `{round}`: another view or round of this task
@@ -109,8 +105,10 @@ export class CaTaskView extends LitElement {
   @state() private more = false;
   /** What happened to every task of the run (`deriveRun` of `journal` and `plan`), by key. */
   private outcomes: ReadonlyMap<string, TaskOutcome> = new Map();
-  /** The task's rows (its detail's and the feed's) and what they were made of: made again only when one changed. */
-  private lives: { from: readonly unknown[]; value: EmittedLife[] } = { from: [], value: [] };
+  /** The task's lives (its detail's rows, questions and notices with those the feed brought) and what they were made of: made again only when one changed. */
+  private lives: { from: readonly unknown[]; value: Life[] } = { from: [], value: [] };
+  /** The life the reader chose to see; null shows the latest. */
+  @state() private shownLife: number | null = null;
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has('run') || changed.has('taskKey') || changed.has('client')) {
@@ -118,27 +116,27 @@ export class CaTaskView extends LitElement {
       this.launches = [];
       this.shownRound = -1;
       this.rounds = [];
+      this.shownLife = null;
     }
     this.outcomes = this.plan ? deriveRun(this.journal, this.plan).outcomes : new Map<string, TaskOutcome>();
     const d = this.detail.value;
-    const fed = this.taskKey ? this.emitted[this.taskKey] : undefined;
-    const from = [d?.emitted, fed];
-    if (from.some((x, i) => x !== this.lives.from[i])) this.lives = { from, value: mergeEmitted(d?.emitted ?? [], fed ?? []) };
-  }
-
-  /** The questions the task asked: the run feed's, else its detail's. */
-  private asksOf(d: TaskDetail): readonly TaskAsk[] {
-    return this.asks[d.key] ?? d.asks ?? [];
+    const key = this.taskKey;
+    const fed = key ? this.emitted[key] : undefined;
+    const asks = (key ? this.asks[key] : undefined) ?? d?.asks ?? [];
+    const notices = (key ? this.notices[key] : undefined) ?? d?.notices ?? [];
+    const from = [d?.emitted, fed, asks, notices];
+    if (from.some((x, i) => x !== this.lives.from[i])) {
+      this.lives = { from, value: livesOf(mergeEmitted(d?.emitted ?? [], fed ?? []), asks, notices) };
+    }
   }
 
   /**
    * The view shown: a Python task has no transcript, so it opens on its output, or, when its last
-   * attempt raised, on its definition, where the source marks the line; a task that emits no rows,
-   * or asked no question, has no view of them.
+   * attempt raised, on its definition, where the source marks the line; a task that emitted no rows,
+   * asked no question and was sent no notice has no life view.
    */
   private shownView(d: TaskDetail): TaskView {
-    const none = (this.view === 'emitted' && !this.lives.value.length) || (this.view === 'asks' && !this.asksOf(d).length);
-    const view = none ? 'transcript' : this.view;
+    const view = this.view === 'life' && !this.lives.value.length ? 'transcript' : this.view;
     if (view !== 'transcript' || !isPy(d) || d.stream) return view;
     return d.rows[d.rows.length - 1]?.raised?.line ? 'definition' : 'output';
   }
@@ -168,9 +166,7 @@ export class CaTaskView extends LitElement {
       rounds: this.rounds,
       exported: this.exported,
       replayMarks: this.replayMarks,
-      emitted: this.lives.value,
-      notices: this.notices[key] ?? d.notices ?? [],
-      asks: this.asksOf(d),
+      asks: this.lives.value.flatMap((l) => l.asks),
       runLive: this.live,
     };
     const view = this.shownView(d);
@@ -208,10 +204,8 @@ export class CaTaskView extends LitElement {
     const io = d.io;
     const py = isPy(d) && !d.stream;
     const lives = this.lives.value;
-    const asks = this.asksOf(d);
     const n: Partial<Record<TaskView, number>> = {
-      emitted: lives.reduce((sum, l) => sum + l.rows.length, 0),
-      asks: asks.length,
+      life: itemCount(lives),
       input:
         new Set([
           ...io.inputs.map((o) => o.path),
@@ -220,16 +214,14 @@ export class CaTaskView extends LitElement {
         ]).size + Object.keys(io.params).length,
       output: io.outputs.length,
     };
-    const shown = TASK_VIEWS.filter(
-      (id) => !(py && id === 'transcript') && (id !== 'emitted' || lives.length) && (id !== 'asks' || asks.length),
-    );
+    const shown = TASK_VIEWS.filter((id) => !(py && id === 'transcript') && (id !== 'life' || lives.length));
     // Tab comes into the list on the selected view; the arrow keys, Home and End move between the views.
     this.viewFocus.current = Math.max(0, shown.indexOf(view));
     return html`<div class="tviews" role="tablist" aria-label=${msg('Task detail')} data-scroll="x">
       ${shown.map((id) => {
         const label = viewLabel()[id];
         return html`<button type="button" role="tab" id=${`tv-${id}`} aria-selected=${id === view ? 'true' : 'false'} aria-controls="tv-body" class="tview ${id === view ? 'sel' : ''}"
-          title=${id === 'emitted' ? emittedRowsTip() : id === 'asks' ? asksTip() : nothing} @click=${() => emit(this, 'ca-navigate', { view: id })}>
+          title=${id === 'life' ? lifeViewTip() : nothing} @click=${() => emit(this, 'ca-navigate', { view: id })}>
           ${label}${n[id] ? html`<span class="badge">${n[id]}</span>` : nothing}
         </button>`;
       })}
@@ -237,8 +229,7 @@ export class CaTaskView extends LitElement {
   }
 
   private renderPane(c: TaskContext, view: TaskView) {
-    if (view === 'emitted') return emittedPane(c);
-    if (view === 'asks') return asksPane(c);
+    if (view === 'life') return lifePane(c, this.lives.value, this.shownLife, (life) => (this.shownLife = life));
     if (view === 'input') return inputPane(c);
     if (view === 'output') return outputPane(c);
     return definitionPane(c);

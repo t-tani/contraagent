@@ -3,7 +3,8 @@
 `survey` reads the code of one unit and emits each finding as a row as soon as it has it
 (`emits=Finding`). `quorum` reads the rows of every survey through one `contraagent.arrivals`,
 in the order they come, and adds a `verify` task for each finding to the same `Arrivals`, so
-that the verdicts come in that order too. Once `enough` verdicts say real, it leaves the
+that the verdicts come in that order too. A survey's own result comes after its rows, as the
+item that is the survey's `Pending`, and `quorum` passes over it. Once `enough` verdicts say real, it leaves the
 `async with` block: the surveys and the verify tasks that still run are called with
 `.options(cancel_unawaited=True)`, and nothing waits for them any more, so they are cancelled.
 
@@ -66,10 +67,12 @@ async def quorum(units: list[str], enough: int = 3) -> list[str]:
     say are real; fewer when the surveys find fewer."""
     surveys = [survey.options(cancel_unawaited=True)(unit) for unit in units]
     real: list[str] = []
-    async with contraagent.arrivals(*(s.emitted() for s in surveys)) as arrived:
-        async for _, item in arrived:
+    async with contraagent.arrivals(*surveys) as arrived:
+        async for source, item in arrived:
             if isinstance(item, Finding):  # a row of a survey: verify it, as one more source
                 arrived.add(verify.options(cancel_unawaited=True)(item.id, VerifyParams(finding=item)))
+                continue
+            if source in surveys:  # a survey's own result, after its rows
                 continue
             checked: Pending[Verdict] = item  # a verify task's result, done
             try:

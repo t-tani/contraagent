@@ -95,7 +95,7 @@ theorem FlowHeld.calm {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (row
 
 /-- A notice of flow code, or an answer, sent while the current life goes on. -/
 theorem FlowHeld.flow {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (text : String) (answers : Option (Nat × Nat))
-    (id : Option String) (open_ : Notices.closed L = false) : FlowHeld B (L ++ [.sent .flow text answers id]) c := by
+    (id : Option NoticeId) (open_ : Notices.closed L = false) : FlowHeld B (L ++ [.sent .flow text answers id]) c := by
   obtain ⟨Y, Z, is, noFlow, noLife⟩ := h.split
   refine ⟨⟨Y, Z ++ [.sent .flow text answers id], by rw [is]; simp, noFlow, by simpa using noLife⟩, fun _ ended => ?_⟩
   simp [Notices.closed_append_row, open_, Notices.ends] at ended
@@ -184,7 +184,7 @@ theorem FlowHeld.reopen {B L : List NoticeRow} (h : FlowHeld B L 0) (c' : Nat) :
 
 /-- A notice of flow code with an id: refused and recorded, or sent while the current life goes
 on. -/
-theorem FlowHeld.notify {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (l : Option Nat) (id : Option String)
+theorem FlowHeld.notify {B L : List NoticeRow} {c : Nat} (h : FlowHeld B L c) (l : Option Nat) (id : NoticeId)
     (text : String) (maxNotices maxLength : Option Nat) : FlowHeld B (Notices.notify l id text maxNotices maxLength L).1 c := by
   rcases Notices.notify_shapes l id text maxNotices maxLength L with same | ⟨_, _, _, more⟩ | ⟨accepted, more⟩
   · rw [same]; exact h
@@ -433,15 +433,12 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
   | closeRest env reached ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.closeRest env reached).queued_once apart)
-  | iterate env call key reached holds ih =>
+  | read env call key reached holds ih =>
     intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.iterate env call key reached holds).queued_once apart)
-  | nextRow env call id reached ih =>
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.read env call key reached holds).queued_once apart)
+  | nextItem env call id reached ih =>
     intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.nextRow env call id reached).queued_once apart)
-  | closeRows env id reached ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.closeRows env id reached).queued_once apart)
+    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ ((Reachable.nextItem env call id reached).queued_once apart)
   | arrivals env call sources reached holds ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
@@ -519,18 +516,6 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
     intro apart; exact (flowsHeld_asksKeep cfg _).answer reached.logsEnded (ih apart) key number text
   | closeAsked env ready now lost reached ih =>
     intro apart; exact (flowsHeld_asksKeep cfg _).closeAsked reached.logsEnded (ih apart) env ready now lost
-  | iterateAsks env call key reached holds ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
-      ((Reachable.iterateAsks env call key reached holds).queued_once apart)
-  | nextAsk env call id reached ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
-      ((Reachable.nextAsk env call id reached).queued_once apart)
-  | closeAsks env id reached ih =>
-    intro apart
-    exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
-      ((Reachable.closeAsks env id reached).queued_once apart)
   | awaitOutcome env call i note reached held holds ih =>
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
@@ -654,7 +639,7 @@ neither started nor ended in it (`holds`), is held, not written: the step change
 nor anything but `notes`, which gains the notice with no ticket, and what the run read of the key's
 log, with the waits for the outcomes it knows then (`readNotices`). Flow code's handle of the notice
 is its place in `notes`. -/
-theorem notify_held (cfg : PipelineConfig) (s : PipelineState) (key : Key) (id : Option String) (text : String)
+theorem notify_held (cfg : PipelineConfig) (s : PipelineState) (key : Key) (id : NoticeId) (text : String)
     (holding : s.holds key = true) :
     s.notify cfg key id text = PipelineState.readNotices { s with notes := s.notes ++ [⟨key, id, text, none⟩] } cfg key := by
   unfold PipelineState.notify

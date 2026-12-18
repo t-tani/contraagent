@@ -56,8 +56,7 @@ credential = "personal"             # without it: "ambient", the host's own setu
 # timeout_s = 900                   # seconds per launch (default 600)
 # max_budget_usd = 1.0              # cost per launch, on a metered credential
 # max_spend_usd = 3.0               # cost per task, every launch of it together
-# max_emitted = 100                 # the most rows a task of a kind that emits rows emits; Python tasks too
-# max_asks = 10                     # the most questions a task of a kind that asks them asks
+# max_emitted = 100                 # the most rows and questions a task of a kind that emits rows or asks questions sends in one life; Python tasks too
 # stall_s = 600                     # stop a launch whose transcript is silent this long
 # context_budget = 200000           # stop a launch once one call's input passes this many tokens
 # context_warn_pct = 80             # context_warn_pct of every kind with a context_budget and none of its own
@@ -95,8 +94,7 @@ max_turns = 20                      # turns per launch (default 50); outranks ag
 timeout_s = 600                     # seconds per launch (default 600)
 max_budget_usd = 2.0                # cost per launch, as the coding agent reports it, on a metered credential (a launch on a subscription costs 0)
 max_spend_usd = 6.0                 # cost per task: every round of every hop of every attempt together; once spent, none launches again
-# max_emitted = 50                  # for a kind that emits rows (agent_task(emits=)): the most rows a task emits, its hops and attempts together
-# max_asks = 5                      # for a kind that asks questions (agent_task(asks=)): the most questions a task asks, its hops and attempts together
+# max_emitted = 50                  # for a kind that emits rows or asks questions (agent_task(emits=, asks=)): the most rows and questions together a task sends in one life, its hops and attempts together
 # max_notices = 20                  # the most notices a task holds in one life; past it flow code's are refused (a person's never are)
 # max_notice_length = 2000          # the most characters of one notice of flow code
 stall_s = 300                       # stop a launch whose transcript is silent this long

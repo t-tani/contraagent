@@ -318,6 +318,8 @@ Contraagent.PipelineState.Promises.not_keep_starts_over
 Contraagent.PipelineState.Promises.run_again_not_skipped
 Contraagent.PipelineState.Promises.rows_carried
 Contraagent.PipelineState.Promises.carried_reread
+Contraagent.PipelineState.Promises.reader_in_order
+Contraagent.PipelineState.Promises.one_life
 Contraagent.PipelineState.Promises.spend_recorded
 Contraagent.PipelineState.Promises.launch_cost
 Contraagent.PipelineState.Promises.run_spend_bounded

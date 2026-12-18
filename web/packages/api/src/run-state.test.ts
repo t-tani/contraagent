@@ -59,6 +59,7 @@ describe('reduceRun', () => {
     const ask = (number: number, answered: boolean): TaskAsk => ({
       life: 0,
       number,
+      after: 0,
       attempt: 0,
       session: '0.a',
       at: '',
