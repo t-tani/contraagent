@@ -17,7 +17,7 @@ from contraagent._internal import docs
 from contraagent._internal.contracts.calls import CallFile
 from contraagent._internal.execution import file_schemas
 from contraagent._internal.routing import config as config_module
-from contraagent._internal.routing.config_schema import DefaultsTable, PipelineFile, TaskTable
+from contraagent._internal.routing.config_schema import DefaultsTable, PipelineFile, RunTable, TaskTable
 from contraagent._internal.runs import layout
 from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, fails, writes_example
@@ -44,6 +44,7 @@ def _aliases(model: type[BaseModel]) -> set[str]:
 
 def test_the_config_schema_names_the_keys_the_loader_accepts():
     assert _aliases(PipelineFile) == set(config_module.TABLES)
+    assert _aliases(RunTable) == {*config_module.RUN_KEYS, "_comment"}
     assert _aliases(DefaultsTable) == {*config_module.DEFAULTS_KEYS, "_comment"}
     assert _aliases(TaskTable) == {*config_module.TASK_KEYS, "_comment"}
 

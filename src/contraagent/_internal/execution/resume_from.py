@@ -35,7 +35,7 @@ items come from tasks it skips), `cancels.jsonl` (the tasks the earlier run canc
 the new run cancels as they are queued) and `deadlines.jsonl` (the time of each deadline the
 earlier run's flow code made, which the new run's deadlines take). The new run's `run.json`
 takes the first start of the earlier run's chain of runs as its own (`chain_started_at`), so the
-run's deadline counted from it (`Pipeline(deadline_from="chain_start")`) holds across the chain; its
+run's deadline counted from it (`[run] deadline_from = "chain_start"`) holds across the chain; its
 own first start (`first_started_at`) is its own. A copied log's last line
 cut short is ended, as a resume ends its own (`runs.emitted.end_line`, `runs.notices.end_line`,
 `runs.checkpoints.end_line`),

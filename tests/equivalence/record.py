@@ -174,6 +174,14 @@ def _repository(work: Path) -> None:
         subprocess.run(["git", *args], cwd=work, check=True, capture_output=True)
 
 
+def _one_at_a_time(options: dict[str, Any]) -> None:
+    """One task at a time: the run table's `max_concurrent` from 0.15, `Pipeline`'s argument before."""
+    if "max_concurrent" in inspect.signature(Pipeline).parameters:
+        options["max_concurrent"] = 1
+    else:
+        options["config"] = {"run": {"max_concurrent": 1}}
+
+
 def _pipeline(flow: Flow, work: Path) -> Pipeline:
     """The pipeline the example's tests build: its `pipeline()` factory when it has one."""
     module = _module(flow)
@@ -188,14 +196,14 @@ def _pipeline(flow: Flow, work: Path) -> Pipeline:
         options["stub"] = StubAgent(APPROVE, default=writes_example())
     elif flow.scenario == "block":
         options["stub"] = StubAgent(BLOCK)
-        options["max_concurrent"] = 1  # the security probe runs first, the others wait in the queue
+        _one_at_a_time(options)  # the security probe runs first, the others wait in the queue
     elif flow.scenario == "git":
         _repository(work)
         options["stub"] = StubAgent(default=writes_example(), execute=["worktree", "land", "remove_worktree"])
     elif flow.scenario == "serial":
         _repository(work)
         options["stub"] = StubAgent(default=writes_example(), execute=["worktree"])
-        options["max_concurrent"] = 1  # the first attempt ends before the other launches
+        _one_at_a_time(options)  # the first attempt ends before the other launches
     elif flow.scenario == "demo":
         from contraagent.docs.examples.demo import test_demo
 

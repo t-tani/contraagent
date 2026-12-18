@@ -868,13 +868,11 @@ def test_a_result_deferred_after_a_retried_attempt_is_marked_with_no_attempt(tmp
     monkeypatch.setattr(RetryingRunner, "backoff", staticmethod(backoff))
     agent = StubAgent({"fund-a": [fails(Stop.API_ERROR), writes(Report(count=1))], "fund-b": spends})
     run = Pipeline(
-        PipelineConfig({}),
+        {"run": {"max_concurrent": 2, "max_run_spend_usd": 1.0}},
         runs_dir=tmp_path / "runs",
         backends=agent.backends(),
         cwd=tmp_path,
         progress=lambda line: None,
-        max_concurrent=2,
-        max_run_spend_usd=1.0,
     ).run(flow, run_id="r")
     assert run.value == 2
     assert [(r["key"], r["stop"]) for r in journal_rows(run.run_dir)] == [("fund-a", "api_error"), ("fund-b", "completed")]
@@ -1087,7 +1085,7 @@ def test_a_resume_chooses_anew_from_the_first_row_of_a_survey_that_runs_again_an
     anew = PipelineConfig({})
     anew_survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, on_resume="start_over", table=BUDGET)
     surveys_anew = quorum_of(anew_survey)
-    one_at_a_time = Pipeline(anew, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, max_concurrent=1)
+    one_at_a_time = Pipeline({"run": {"max_concurrent": 1}}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path)
     first = one_at_a_time.run(surveys_anew, run_id="r")
     assert len(first.value) == 2 and sorted(result.task.key for result in first.failed) == ["survey-a", "survey-b"]
     before = log_rows(first.run_dir)

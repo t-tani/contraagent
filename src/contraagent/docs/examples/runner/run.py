@@ -4,12 +4,13 @@
     python -m contraagent.docs.examples.runner.run alpha beta gamma --resume
 
 `contraagent run` takes the flow, its arguments (`--kwargs`), the config, an agent or
-model override, the run id, `--resume`, the runs directory, the preflight policy, and
-the stub, record and replay options. A function or an object cannot be given on a
-command line, so these `Pipeline` arguments need a program: `row_extras` (a journal
-column of the pipeline's own), `quota_rule`, `scopes`, `enrichers`, `backends`, `env`,
-`services`, `mcp_servers`, `progress`, a credential override (`Overrides(credential=)`), `max_concurrent`, `cwd`,
-`keep_transcripts` and the queue's options (`deadline_s`, ...).
+model override, the run id, `--resume`, the runs directory, the preflight policy, the
+run's deadline, and the stub, record and replay options. A function or an object cannot
+be given on a command line, so these `Pipeline` arguments need a program: `row_extras` (a
+journal column of the pipeline's own), `quota_rule`, `scopes`, `enrichers`, `backends`,
+`env`, `services`, `mcp_servers`, `progress`, a credential override
+(`Overrides(credential=)`) and `cwd`. The settings of the whole run, such as how many tasks
+run at once, are the config's run table, `[run]`, for a program and the command line alike.
 """
 
 from __future__ import annotations
@@ -69,7 +70,6 @@ def main(argv: list[str] | None = None, *, backends: Mapping[str, Backend] | Non
         backends=backends,
         row_extras=severity_column(runs_dir, args.run_id),
         quota_rule=rest_past_80,
-        max_concurrent=2,
     )
     report = pipeline.run(reviews, units=args.units, run_id=args.run_id, resume=args.resume)
     for key, result in report.results.items():

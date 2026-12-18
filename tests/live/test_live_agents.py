@@ -29,6 +29,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -43,6 +44,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 
 from contraagent import Pipeline, agent_task, python_task  # noqa: E402
 from contraagent.backends import ClaudeBackend, CodexBackend, OmpBackend, OpencodeBackend  # noqa: E402
+from contraagent.config import PipelineConfig  # noqa: E402
 from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import new_plugin  # noqa: E402
 
@@ -153,10 +155,9 @@ def run_all(ws):
             handles[unit] = task(unit, Doc(path=f"in/{unit}.md"))
 
     pipeline = Pipeline(
-        ws / "pipeline.toml",
+        _with_run(ws / "pipeline.toml", max_concurrent=4),
         runs_dir=ws / "runs",
         cwd=ws,
-        max_concurrent=4,
         backends={name: cls() for name, cls in BACKENDS.items()},
         progress=print,
     )
@@ -535,12 +536,9 @@ def flow_runs(ws):
         config = ws / f"review-{agent}.toml"
         config.write_text(FLOW_CONFIG.format(agent=agent, model=model))
         pipeline = Pipeline(
-            config,
+            _with_run(config, max_concurrent=2, max_passes=4, overdue_s=5),
             runs_dir=ws / "runs",
             cwd=ws,
-            max_concurrent=2,
-            max_passes=4,
-            overdue_s=5,  # overdue tasks first, and the starvation guard, on a real run
             backends={name: cls() for name, cls in BACKENDS.items()},
             progress=print,
         )
@@ -723,3 +721,9 @@ def test_monitor_serves_the_flow_and_its_loops(flow_runs, agent):
     for agent_name, data in flow_runs.items():
         totals[agent_name] = sum(r.get("cost_usd") or 0 for s in data["steps"] for r in s["journal"])
     print(f"  cost of the review flows by agent (USD): { {k: round(v, 4) for k, v in totals.items()} }")
+
+
+def _with_run(path: Path, **run: Any) -> PipelineConfig:
+    """The config file at `path` with the run table `run` (`[run]`)."""
+    config = PipelineConfig.load(path)
+    return PipelineConfig({**config.raw, "run": run}, config.path)

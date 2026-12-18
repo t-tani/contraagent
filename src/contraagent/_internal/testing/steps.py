@@ -44,7 +44,7 @@ class RunStep(BaseModel):
     first_started_at: str | None = None
     #: The first start of the run's chain of runs, ISO 8601 as `run.json` writes it (`start`,
     #: `resume`): the run's own first start, or, of a run that resumes from another, that run's
-    #: chain's (`Pipeline(deadline_from="chain_start")` counts from it).
+    #: chain's (`[run] deadline_from = "chain_start"` counts from it).
     chain_started_at: str | None = None
     #: The config file the invocation runs with (`start`, `resume`): its path, absolute (None for
     #: a config built in code), and the SHA-256 of its tables as canonical JSON, which tells two

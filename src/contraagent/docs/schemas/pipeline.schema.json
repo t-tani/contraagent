@@ -238,7 +238,7 @@
     },
     "DefaultsTable": {
       "additionalProperties": false,
-      "description": "`[defaults]`: run-wide routing, and what every kind without its own takes.",
+      "description": "`[defaults]`: the default of every key of a task table, for each kind whose table does not\ngive it; `[[defaults.fallbacks]]` is the failover chain of every kind without its own.",
       "properties": {
         "_comment": {
           "description": "a comment; never read",
@@ -279,13 +279,35 @@
           "description": "the failover chain; block order is hop order",
           "title": "Fallbacks"
         },
-        "max_passes": {
-          "minimum": 1,
-          "type": "integer",
-          "description": "the passes each `while` loop of flow code may make",
-          "title": "Max Passes"
+        "confinement": {
+          "$ref": "#/$defs/ConfinementTable"
         },
-        "max_run_spend_usd": {
+        "disallowed_tools": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "tools its launches may not use: \"WebFetch\", \"Bash(git push:*)\"",
+          "title": "Disallowed Tools"
+        },
+        "safety_stop_failover": {
+          "items": {
+            "enum": [
+              "response",
+              "tool"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "description": "the parts of a launch whose safety stop moves a launch that ended well to the next hop of the chain",
+          "title": "Safety Stop Failover"
+        },
+        "max_turns": {
+          "type": "integer",
+          "description": "turns per launch, a turn being one response of the model (50)",
+          "title": "Max Turns"
+        },
+        "timeout_s": {
           "anyOf": [
             {
               "exclusiveMinimum": 0,
@@ -296,55 +318,116 @@
               "type": "number"
             }
           ],
-          "description": "the run spend cap: the most every launch of the run may cost together, across its resumes, in USD",
-          "title": "Max Run Spend Usd"
+          "description": "seconds per launch (600)",
+          "title": "Timeout S"
         },
-        "deadline_s": {
-          "exclusiveMinimum": 0,
-          "type": "number",
-          "description": "the run's deadline, in seconds from the start it counts from (deadline_from); none without it",
-          "title": "Deadline S"
-        },
-        "deadline_from": {
-          "enum": [
-            "start",
-            "first_start",
-            "chain_start"
+        "max_budget_usd": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
           ],
-          "type": "string",
-          "description": "where the run's deadline counts from: \"start\", the start of each invocation; \"first_start\", the run's first start, kept across its resumes; or \"chain_start\", the first start of its chain of runs, which a run that resumes from another takes from that run (\"start\")",
-          "title": "Deadline From"
+          "title": "Max Budget Usd"
         },
-        "preflight": {
-          "enum": [
-            "substitute",
-            "stop",
-            "off"
+        "max_spend_usd": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
           ],
-          "type": "string",
-          "title": "Preflight"
+          "description": "the most a task's launches may cost together, every round of every hop of every attempt, in USD",
+          "title": "Max Spend Usd"
         },
-        "claim_capacity": {
-          "additionalProperties": {
-            "anyOf": [
-              {
-                "minimum": 0,
-                "type": "integer"
-              },
-              {
-                "$ref": "#/$defs/PerTaskTable"
-              }
-            ]
-          },
-          "type": "object",
-          "description": "how many running tasks may claim each name, by the name or an fnmatch pattern",
-          "title": "Claim Capacity"
+        "max_emitted": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "the most rows a task of a kind that emits rows (`agent_task(emits=)`) may emit, its hops and attempts together",
+          "title": "Max Emitted"
+        },
+        "max_asks": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "the most questions a task of a kind that asks them (`agent_task(asks=)`) may ask, its hops and attempts together",
+          "title": "Max Asks"
+        },
+        "stall_s": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Stall S"
+        },
+        "context_budget": {
+          "type": "integer",
+          "title": "Context Budget"
         },
         "context_warn_pct": {
           "maximum": 99,
           "minimum": 1,
           "type": "integer",
           "title": "Context Warn Pct"
+        },
+        "max_denials": {
+          "type": "integer",
+          "title": "Max Denials"
+        },
+        "max_concurrent": {
+          "type": "integer",
+          "title": "Max Concurrent"
+        },
+        "retries": {
+          "type": "integer",
+          "title": "Retries"
+        },
+        "retry_backoff_base": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "title": "Retry Backoff Base"
+        },
+        "max_corrections": {
+          "maximum": 20,
+          "minimum": 0,
+          "type": "integer",
+          "title": "Max Corrections"
+        },
+        "max_continuations": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer",
+          "title": "Max Continuations"
+        },
+        "max_turns_growth": {
+          "anyOf": [
+            {
+              "maximum": 10.0,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "maximum": 10.0,
+              "minimum": 1,
+              "type": "number"
+            }
+          ],
+          "title": "Max Turns Growth"
         },
         "max_notices": {
           "minimum": 1,
@@ -638,6 +721,191 @@
         "type"
       ],
       "title": "Pool",
+      "type": "object"
+    },
+    "RunTable": {
+      "additionalProperties": false,
+      "description": "`[run]`, the run table: the settings of the whole run, not of a kind.",
+      "properties": {
+        "_comment": {
+          "description": "a comment; never read",
+          "title": "Comment"
+        },
+        "max_concurrent": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "tasks running at once, across kinds (4)",
+          "title": "Max Concurrent"
+        },
+        "max_passes": {
+          "minimum": 1,
+          "type": "integer",
+          "description": "the passes each `while` loop of flow code may make (10)",
+          "title": "Max Passes"
+        },
+        "max_run_spend_usd": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "the run spend cap: the most every launch of the run may cost together, across its resumes, in USD",
+          "title": "Max Run Spend Usd"
+        },
+        "deadline_s": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "the run's deadline, in seconds from the start it counts from (deadline_from); none without it",
+          "title": "Deadline S"
+        },
+        "deadline_from": {
+          "enum": [
+            "start",
+            "first_start",
+            "chain_start"
+          ],
+          "type": "string",
+          "description": "where the run's deadline counts from: \"start\", the start of each invocation; \"first_start\", the run's first start, kept across its resumes; or \"chain_start\", the first start of its chain of runs, which a run that resumes from another takes from that run (\"start\")",
+          "title": "Deadline From"
+        },
+        "grace_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "how long past the deadline the finishing kinds still launch (900)",
+          "title": "Grace S"
+        },
+        "slack_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "from how long before the deadline the queue orders for it (a quarter of deadline_s)",
+          "title": "Slack S"
+        },
+        "finishing_kinds": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "the kinds that still launch past the deadline, first as it nears",
+          "title": "Finishing Kinds"
+        },
+        "overdue_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "how long a task that can start may wait before it comes first (600)",
+          "title": "Overdue S"
+        },
+        "retry_wait_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "the wait before the one retry of a task that ended api_error, no_output or launch_failed (60)",
+          "title": "Retry Wait S"
+        },
+        "throttle_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "how long two rate_limited ends in a row halve the tasks running at once (300)",
+          "title": "Throttle S"
+        },
+        "claim_capacity": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "$ref": "#/$defs/PerTaskTable"
+              }
+            ]
+          },
+          "type": "object",
+          "description": "how many running tasks may claim each name, by the name or an fnmatch pattern",
+          "title": "Claim Capacity"
+        },
+        "service_cooloff_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "minimum": 0,
+              "type": "number"
+            }
+          ],
+          "description": "the seconds after a failed start of a service before a task tries it again; none: never in the run",
+          "title": "Service Cooloff S"
+        },
+        "preflight": {
+          "enum": [
+            "substitute",
+            "stop",
+            "off"
+          ],
+          "type": "string",
+          "description": "probe every route before the first task (\"off\")",
+          "title": "Preflight"
+        },
+        "keep_transcripts": {
+          "type": "boolean",
+          "description": "write each launch's stream file (true)",
+          "title": "Keep Transcripts"
+        }
+      },
+      "title": "RunTable",
       "type": "object"
     },
     "Subscription": {
@@ -1141,6 +1409,9 @@
     "_comment": {
       "description": "a comment; never read",
       "title": "Comment"
+    },
+    "run": {
+      "$ref": "#/$defs/RunTable"
     },
     "defaults": {
       "$ref": "#/$defs/DefaultsTable"

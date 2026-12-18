@@ -17,10 +17,10 @@ from pydantic import BaseModel
 
 import contraagent
 from contraagent import Ask, ContraagentError, Deadline, Pipeline, Task, TaskResult, agent_task, python_task
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent._internal.runs import arrivals as arrivals_log
 from contraagent._internal.runs import files, layout, notices
 from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, NoticeMark, RecordedArrival
-from contraagent.config import PipelineConfig
 from contraagent.engine import FlowDriver
 from contraagent.testing import StubAgent, asks, writes
 from flow_run import GivenRun, driver_in
@@ -377,9 +377,8 @@ def slow(unit: str, seconds: float = 0.0) -> int:
 
 def pipeline(tmp_path: Path, agent: StubAgent | None = None, **kw: Any) -> Pipeline:
     agent = agent or StubAgent({})
-    return Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw
-    )
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def log_rows(path: Path) -> list[dict]:

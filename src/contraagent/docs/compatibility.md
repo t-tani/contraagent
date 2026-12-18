@@ -158,7 +158,7 @@ last run.
 | the arrivals (`arrivals.jsonl`) | copied, the cut last line ended |
 | the cancels (`cancels.jsonl`) | copied, the cut last line ended |
 | the deadlines (`deadlines.jsonl`) | copied, the cut last line ended |
-| the first start of the chain of runs (`run.json` `chain_started_at`) | copied: a deadline counted from it (`deadline_from="chain_start"`) holds across the chain; the new run's own first start (`first_started_at`) is its own |
+| the first start of the chain of runs (`run.json` `chain_started_at`) | copied: a deadline counted from it (`deadline_from = "chain_start"`) holds across the chain; the new run's own first start (`first_started_at`) is its own |
 | the outputs (`out/`), `pipeline/`, `definitions/` | copied |
 | `contracts/<key>.json`, `calls/<key>.json` | copied for each task the new run skips, as flow code is given its result |
 | the spend (`spend.jsonl`) | copied, the cut last line ended, and each reservation that the earlier run's end left with no charge charged at its amount, as a resume charges it: the new run's run spend cap counts what every run of the chain spent, under the new run's own `max_run_spend_usd` |

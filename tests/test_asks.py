@@ -482,12 +482,7 @@ def test_a_task_that_waits_for_an_answer_holds_no_slot(tmp_path):
 
     agent = StubAgent({"review": reply})
     report = Pipeline(
-        PipelineConfig({}),
-        runs_dir=tmp_path / "runs",
-        backends=agent.backends(),
-        cwd=tmp_path,
-        progress=lambda line: None,
-        max_concurrent=1,
+        {"run": {"max_concurrent": 1}}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None
     ).run(flow, run_id="r")
     assert report.ok, report.failed
     assert report.value == "{'passed': True, 'output': ''}"
@@ -901,12 +896,7 @@ def test_an_answer_round_whose_reservation_is_not_written_fails_its_launch(tmp_p
 
     agent = StubAgent({"budgeted": reply})
     report = Pipeline(
-        PipelineConfig({}),
-        runs_dir=tmp_path / "runs",
-        backends=agent.backends(),
-        cwd=tmp_path,
-        progress=lambda line: None,
-        max_run_spend_usd=10,
+        {"run": {"max_run_spend_usd": 10}}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None
     ).run(flow, run_id="r")
     first = next(r for r in files.read_rows(report.run_dir / layout.JOURNAL) if r["key"] == "budgeted-a")
     assert first["stop"] == "launch_failed" and "the run's spend log could not be written" in first["reason"]

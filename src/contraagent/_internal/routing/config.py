@@ -1,11 +1,13 @@
 """Pipeline configuration: one TOML file.
 
-    [defaults]              run-wide routing: agent, model, effort, credential, model_failover;
-                            max_passes; max_run_spend_usd; the run's deadline, deadline_s and
-                            deadline_from; preflight; context_warn_pct; and the caps of flow
-                            code's notices, max_notices and max_notice_length
-    [defaults.claim_capacity]  how many running tasks may claim each name: a number, or a
+    [run]                   the run table: the settings of the whole run (see RUN_KEYS):
+                            max_concurrent, max_passes, max_run_spend_usd, the run's deadline
+                            and how the queue orders for it, the retry and throttle waits,
+                            preflight, keep_transcripts, service_cooloff_s
+    [run.claim_capacity]    how many running tasks may claim each name: a number, or a
                             table of what one needs of the host (`PerTask`)
+    [defaults]              the default of every key of a task table, for each kind whose
+                            table gives none (see TASK_KEYS)
     [[defaults.fallbacks]]  the failover chain every kind without its own shares
     [tasks.<kind>]          a task table: one kind's routing and budgets (see profile.TASK_TABLE_KEYS),
                             and optionally its own [[tasks.<kind>.fallbacks]] chain
@@ -41,6 +43,7 @@ from contraagent._internal.backends.launch import (
     is_spend_cap,
     is_timeout,
 )
+from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S
 from contraagent._internal.errors import ContraagentError, did_you_mean
 from contraagent._internal.routing.kind_config import (
     MAX_CONTINUATIONS_LIMIT,
@@ -61,7 +64,7 @@ class ConfigError(ContraagentError, ValueError):
 
 #: The top-level tables of a pipeline config. `[pipeline.<name>]` are the pipeline tables:
 #: a pipeline's own, read by its code (`PipelineConfig.table`), their keys never checked.
-TABLES = ("defaults", "tasks", "credentials", "workers", "pipeline", "_comment")
+TABLES = ("run", "defaults", "tasks", "credentials", "workers", "pipeline", "_comment")
 
 #: The routing keys of `[defaults]` and of a task table: where a kind runs.
 ROUTING_KEYS = ("agent", "model", "effort", "credential", "model_failover", "fallbacks")
@@ -75,20 +78,6 @@ NOTICE_KEYS = ("max_notices", "max_notice_length")
 MAX_NOTICES = 100
 MAX_NOTICE_LENGTH = 4000
 
-#: The keys of `[defaults]` (and `_comment`, anywhere).
-DEFAULTS_KEYS = (
-    *ROUTING_KEYS,
-    "worker",
-    "max_passes",
-    "max_run_spend_usd",
-    "deadline_s",
-    "deadline_from",
-    "preflight",
-    "claim_capacity",
-    "context_warn_pct",
-    *NOTICE_KEYS,
-)
-
 #: The keys of a task table beside `TASK_TABLE_KEYS` (and `_comment`).
 TASK_ROUTING_KEYS = (*ROUTING_KEYS, "worker", "confinement", "disallowed_tools", "safety_stop_failover")
 
@@ -101,14 +90,49 @@ TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *NOTICE_KEYS)
 #: keys bound nothing of it.
 PYTHON_TASK_KEYS = ("max_emitted", *NOTICE_KEYS)
 
+#: The keys of `[defaults]`: every key of a task table, each the default of every kind whose
+#: table does not give it (`[[defaults.fallbacks]]`, the failover chain of every kind without its own).
+DEFAULTS_KEYS = TASK_KEYS
+
+#: How many `while` passes flow code may make, when the run table gives no `max_passes`.
+MAX_PASSES = 10
+
+#: The keys of the run table (`[run]`), each with the value a run takes when the table does not
+#: give it (`PipelineConfig.run_table`): the settings of the whole run, not of a kind.
+RUN_DEFAULTS: dict[str, Any] = {
+    "max_concurrent": 4,
+    "max_passes": MAX_PASSES,
+    "max_run_spend_usd": None,
+    "deadline_s": None,
+    "deadline_from": "start",
+    "grace_s": GRACE_S,
+    "slack_s": None,
+    "finishing_kinds": (),
+    "overdue_s": OVERDUE_S,
+    "retry_wait_s": RETRY_WAIT_S,
+    "throttle_s": THROTTLE_S,
+    "claim_capacity": {},
+    "service_cooloff_s": None,
+    "preflight": "off",
+    "keep_transcripts": True,
+}
+RUN_KEYS = tuple(RUN_DEFAULTS)
+
+#: The keys of the run table that are a number of seconds, 0 or more.
+_RUN_SECONDS = ("grace_s", "slack_s", "overdue_s", "retry_wait_s", "throttle_s", "service_cooloff_s")
+
 #: The keys that this release does not read and a config file may still give, as 0.14.0 or a
-#: build before this release read them, by table (`tasks`, `workers`): where each went. A file
-#: that gives one is refused with that, not with a guess at a near key.
+#: build before this release read them, by table (`tasks`, `defaults`, `workers`): where each
+#: went. A file that gives one is refused with that, not with a guess at a near key.
 RENAMED_KEYS: dict[str, dict[str, str]] = {
     "tasks": {
         "partial_on": "moved to the declaration, agent_task(partial_on=)",
         "keep_failed_changes": "moved to the declaration, agent_task(keep_failed_changes=)",
         "carry_emitted": 'moved to the declaration, agent_task(on_resume="start_over")',
+    },
+    "defaults": {
+        key: "moved to the run table, [run]"
+        for key in ("max_passes", "max_run_spend_usd", "deadline_s", "deadline_from", "preflight", "claim_capacity")
     },
     "workers": {"grace_s": "renamed to timeout_grace_s"},
 }
@@ -148,7 +172,7 @@ class TaskTable(TypedDict, total=False):
     a launch once one call's input passes this many tokens. `context_warn_pct`: warn once a
     launch's peak context passes this percent of `context_budget` (1 to 99); the launch goes on.
     `max_denials`: stop a launch after this many permission denials.
-    `max_concurrent`: tasks of this kind running at once (`Pipeline(max_concurrent=)` caps the run).
+    `max_concurrent`: tasks of this kind running at once (the run table's `max_concurrent` caps the run).
     `retries`: fresh-session attempts after the first, each after one that made no progress
     (default 2); `retry_backoff_base`: the seconds before the first of them, doubled per attempt.
     `max_corrections`: 0 to 20 (default 3): how many times in all an output that fails its checks
@@ -242,10 +266,12 @@ class WorkerSpec:
 
 
 def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, ...] = (), renamed: Mapping[str, str] | None = None) -> str:
-    """`elsewhere`: keys of another table, named when an unknown key is close to one of them.
+    """`elsewhere`: keys of another table, named when an unknown key is close to one of them:
+    the run table's in a task table or `[defaults]`, a task table's in another table.
     `renamed`: the keys of this table that this release no longer reads (`RENAMED_KEYS`), each named
     with where it went."""
     named = sorted(k for k in allowed if k != "_comment")
+    other = "a [run] key" if set(elsewhere) == set(RUN_KEYS) else "a [tasks.<kind>] key"
 
     def hint(k: str) -> str:
         if renamed and k in renamed:
@@ -253,7 +279,7 @@ def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, 
         if guess := did_you_mean(k, named):
             return guess
         close = difflib.get_close_matches(k, elsewhere, n=1, cutoff=0.6)
-        return f" ({close[0]} is a [tasks.<kind>] key)" if close else ""
+        return f" ({close[0]} is {other})" if close else ""
 
     keys = ", ".join(f"{k!r}{hint(k)}" for k in sorted(unknown))
     return f"{where} has unknown keys {keys}; expected {', '.join(named)}"
@@ -376,7 +402,7 @@ def _path_problem(path: str, *, pattern: bool) -> str:
 #: What a `context_warn_pct` that is not one says.
 WARN_PCT_RANGE = "is not a whole percent from 1 to 99"
 
-#: Where the run's deadline counts from (`Pipeline(deadline_from=)`): the start of each
+#: Where the run's deadline counts from (`[run] deadline_from`): the start of each
 #: invocation, the run's first start, or the first start of its chain of runs.
 DEADLINE_FROM = ("start", "first_start", "chain_start")
 
@@ -428,6 +454,15 @@ def _is_growth(value: object) -> bool:
 def is_deadline_s(value: object) -> bool:
     """A run's `deadline_s`: a finite number of seconds above 0."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+
+
+#: What a number of seconds of the run table that is not one says.
+SECONDS_RANGE = "is not a finite number of seconds, 0 or more"
+
+
+def _is_seconds(value: object) -> bool:
+    """A number of seconds of the run table: finite, 0 or more."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0
 
 
 def _is_warn_pct(value: object) -> bool:
@@ -539,83 +574,125 @@ class PipelineConfig:
                 _problem(errors, f"{self.source}: pipeline.{name} = {value!r} is not a table; write [pipeline.{name}]")
 
     def defaults(self, errors: list[str] | None = None) -> dict[str, Any]:
-        """`[defaults]`: the run-wide routing default (agent, model, effort, credential,
-        model_failover), `max_passes` (`Pipeline(max_passes=)`), `max_run_spend_usd` (the run
-        spend cap, `Pipeline(max_run_spend_usd=)`), `deadline_s` and `deadline_from` (the run's
-        deadline, `Pipeline(deadline_s=, deadline_from=)`), `preflight`
-        (`Pipeline(preflight=)`: `substitute`, `stop` or `off`), `context_warn_pct` (the warning
-        of every kind with a `context_budget` and none of its own). Its failover chain,
-        `[[defaults.fallbacks]]`, is read by `fallbacks()`. `max_notices` and `max_notice_length`:
-        the caps of the notices flow code sends a task of a kind without its own (`notice_caps`).
-        An unknown key raises; with `errors`, it is appended there and the rest still read."""
-        entry = _section(self.raw, "defaults")
-        allowed = set(DEFAULTS_KEYS)
-        unknown = set(entry) - allowed - {"_comment"}
-        if unknown:
-            _problem(errors, f"{self.source}: {_unknown_keys('[defaults]', unknown, allowed, tuple(TASK_TABLE_KEYS))}")
-        out: dict[str, str | bool | int | float] = {
-            k: str(entry[k]) for k in ("agent", "model", "effort", "credential", "worker") if entry.get(k) not in (None, "")
-        }
-        if entry.get("model_failover") is not None:
-            out["model_failover"] = _as_bool(self.source, "[defaults]", entry["model_failover"])
-        if entry.get("max_passes") is not None:
-            value = entry["max_passes"]
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-                _problem(errors, f"{self.source}: [defaults].max_passes = {value!r} is not a positive integer")
-            else:
-                out["max_passes"] = value
-        if entry.get("max_run_spend_usd") is not None:
-            value = entry["max_run_spend_usd"]
-            if is_spend_cap(value):
-                out["max_run_spend_usd"] = value
-            else:
-                _problem(errors, f"{self.source}: [defaults].max_run_spend_usd = {value!r} {SPEND_RANGE}")
-        if entry.get("deadline_s") is not None:
-            value = entry["deadline_s"]
-            if is_deadline_s(value):
-                out["deadline_s"] = value
-            else:
-                _problem(errors, f"{self.source}: [defaults].deadline_s = {value!r} {DEADLINE_S_RANGE}")
-        if entry.get("deadline_from") is not None:
-            value = entry["deadline_from"]
-            if value in DEADLINE_FROM:
-                out["deadline_from"] = value
-            else:
-                _problem(errors, f"{self.source}: [defaults].deadline_from = {value!r} {DEADLINE_FROM_RANGE}")
-        if entry.get("context_warn_pct") is not None:
-            value = entry["context_warn_pct"]
-            if not _is_warn_pct(value):
-                _problem(errors, f"{self.source}: [defaults].context_warn_pct = {value!r} {WARN_PCT_RANGE}")
-            else:
-                out["context_warn_pct"] = value
-        for key in NOTICE_KEYS:
-            if entry.get(key) is None:
+        """`[defaults]`: the default of every key of a task table, checked as a task table is
+        (`task_tables`), for each kind whose task table does not give the key. Its failover chain,
+        `[[defaults.fallbacks]]`, is read by `fallbacks()`. A malformed or unknown key raises; with
+        `errors`, it is appended there and the rest still read."""
+        entry = {key: value for key, value in _section(self.raw, "defaults").items() if key != "fallbacks"}
+        return self._task_table("defaults", entry, errors)
+
+    def run_table(self, errors: list[str] | None = None) -> dict[str, Any]:
+        """`[run]`, the run table: the settings of the whole run, each key of `RUN_KEYS`, a key
+        the table does not give at its default (`RUN_DEFAULTS`). A program gives them in the
+        same shape, `Pipeline(config={"run": {...}})`; `contraagent run --preflight`,
+        `--deadline-s` and `--deadline-from` replace the file's.
+
+        `max_concurrent` (4): tasks running at once, across kinds; a kind's own `max_concurrent`
+        (`[tasks.<kind>]`, `[defaults]`) caps it further.
+        `max_passes` (10): how many passes a `while` loop of flow code may make: a task call, or
+        the creation of a child flow call, in a later pass raises `TooManyPasses`. An `async def`
+        function's `@max_passes(n)` bounds its own `while` loops in place of it.
+        `max_run_spend_usd` (none): the run spend cap, USD above 0: the most every launch of the
+        run may cost together, across every invocation of the run and every run it resumes
+        from, as the coding agents report it. Each launch round reserves what it may spend
+        first, and waits while other launches hold what it needs; once the run spent its cap no
+        launch begins, and the tasks not yet run are deferred (`run_spend`), to run on a resume
+        with a larger cap or none. A resume counts what the earlier invocations spent
+        (`spend.jsonl`), and a run resumed from another (`resume_from`) what that run spent,
+        which it copies; the cap is this invocation's, and what was spent stays spent. A launch
+        on a flat-rate login (a subscription) costs 0 and reserves 0. On a metered credential
+        (a key, a gateway), a kind needs a `max_spend_usd` or a `max_budget_usd`, and runs only
+        on routes that report what each call cost: not on a coding agent that reports no cost,
+        nor on one that reports 0 for every call of the route's model (a credential's
+        `billing`, else `Backend.metered`; `contraagent docs routing`, Budgets).
+        `deadline_s` (none): the run's deadline, in seconds above 0 from the start that
+        `deadline_from` names. Past it only the `finishing_kinds` (a list of kinds; none) still
+        launch, until `grace_s` (900) seconds after the later of the deadline and the start of
+        the invocation, so an invocation that begins past the deadline launches them for a
+        whole `grace_s`; every other task is deferred, and flow code that awaits one receives
+        `TaskDeferred`, past the grace window too, so it can do its clean-up. Flow code reads
+        the deadline as an item of an `Arrivals` (`contraagent.deadline()`).
+        `deadline_from` (`"start"`): the start of each invocation, so a resume has the whole
+        `deadline_s` again (`run.json` `started_at`); `"first_start"`, the run's first start,
+        so the deadline holds across its resumes (`run.json` `first_started_at`);
+        `"chain_start"`, the first start of its chain of runs, which a run that resumes from
+        another (`resume_from`) takes from that run, so the deadline holds across every run of
+        the chain (`run.json` `chain_started_at`).
+        `slack_s` (a quarter of `deadline_s`): from `deadline_s - slack_s` on the tasks are
+        ordered for the deadline: `finishing_kinds` first, then the shortest remaining work.
+        `overdue_s` (600): how long a task that can start may wait before it comes first.
+        `retry_wait_s` (60): the wait before the one retry of a task that ended `api_error`,
+        `no_output` or `launch_failed`. `throttle_s` (300): how long two `rate_limited` ends in
+        a row halve the tasks running at once.
+        `claim_capacity` (none), the table `[run.claim_capacity]`: how many running tasks may
+        claim each name at once, by the name or an `fnmatch` pattern (`"heavy*" = 2`: each name
+        it matches, two tasks at a time), each a non-negative integer or a table of what one
+        task needs of the host (`index = { memory_mb = 1500, cores = 1 }`, a `PerTask`); a name
+        no entry gives is claimed by one at a time.
+        `service_cooloff_s` (none): the seconds after a failed start of a service before the
+        first task that claims its name tries the start again; none, never in the run.
+        `preflight` (`"off"`): before the first task, probe every route once (a launch each, so
+        it spends a little), drop the ones that cannot answer, and for a kind left with no
+        route `"substitute"` (run it on the first route that answered, of its own credential),
+        `"stop"` (raise `PreflightStopped`; nothing launches), or `"off"` (no probe). `run.json`
+        records what it did (`preflight`, a `PreflightRecord`).
+        `keep_transcripts` (true): write each launch's stream file (`streams/<key>.stream.jsonl`).
+        Each other number of seconds is 0 or more.
+
+        A malformed or unknown key raises; with `errors`, it is appended there and the rest
+        still read, at its default."""
+        entry = _section(self.raw, "run")
+        where = f"{self.source}: [run]"
+        if "run" in self.raw and not isinstance(self.raw["run"], dict):
+            _problem(errors, f"{self.source}: run = {self.raw['run']!r} is not a table; write [run]")
+        if unknown := set(entry) - set(RUN_KEYS) - {"_comment"}:
+            _problem(errors, f"{self.source}: {_unknown_keys('[run]', unknown, RUN_KEYS, tuple(TASK_KEYS))}")
+        out = dict(RUN_DEFAULTS)
+        for key in ("max_concurrent", "max_passes"):
+            value = entry.get(key)
+            if value is None:
                 continue
-            if _is_whole_cap(entry[key]):
-                out[key] = entry[key]
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                _problem(errors, f"{where}.{key} = {value!r} is not a positive integer")
             else:
-                _problem(errors, f"{self.source}: [defaults].{key} = {entry[key]!r} {NOTICE_CAP_RANGE}")
+                out[key] = value
+        checks = (
+            ("max_run_spend_usd", is_spend_cap, SPEND_RANGE),
+            ("deadline_s", is_deadline_s, DEADLINE_S_RANGE),
+            ("deadline_from", lambda v: v in DEADLINE_FROM, DEADLINE_FROM_RANGE),
+            *((key, _is_seconds, SECONDS_RANGE) for key in _RUN_SECONDS),
+            ("keep_transcripts", lambda v: isinstance(v, bool), "is not a boolean; write true or false"),
+        )
+        for key, holds, says in checks:
+            value = entry.get(key)
+            if value is None:
+                continue
+            if holds(value):
+                out[key] = value
+            else:
+                _problem(errors, f"{where}.{key} = {value!r} {says}")
+        kinds = entry.get("finishing_kinds")
+        if kinds is not None:
+            if isinstance(kinds, list | tuple) and all(isinstance(k, str) and k for k in kinds):
+                out["finishing_kinds"] = tuple(kinds)
+            else:
+                _problem(errors, f"{where}.finishing_kinds = {kinds!r} is not a list of kinds")
         if entry.get("preflight") is not None:
             from contraagent._internal.routing.preflight import check_policy
 
             try:
-                out["preflight"] = check_policy(entry["preflight"], f"{self.source}: [defaults].preflight")
+                out["preflight"] = check_policy(entry["preflight"], f"{where}.preflight")
             except ValueError as exc:
                 _problem(errors, str(exc))
+        out["claim_capacity"] = self._claim_capacity(entry.get("claim_capacity", {}), errors)
         return out
 
-    def claim_capacity(self, errors: list[str] | None = None) -> dict[str, int | PerTask]:
-        """`[defaults.claim_capacity]`: how many running tasks may claim each name at once, by
-        the name or an `fnmatch` pattern (`"heavy*" = 2`: each name it matches, two tasks at a
-        time), each a non-negative integer or a table of what one task needs of the host
-        (`index = { memory_mb = 1500, cores = 1 }`, a `PerTask`); a name no entry gives is
-        claimed by one at a time. `Pipeline(claim_capacity=)` outranks it, key by key. A
-        malformed entry raises; with `errors`, it is appended there and the rest still read."""
-        entry = _section(self.raw, "defaults").get("claim_capacity", {})
+    def _claim_capacity(self, entry: object, errors: list[str] | None) -> dict[str, int | PerTask]:
+        """`[run.claim_capacity]`, each entry a non-negative integer or a `PerTask` (`run_table`)."""
         if not isinstance(entry, dict):
-            _problem(errors, f"{self.source}: [defaults].claim_capacity must be a table of name = capacity")
+            _problem(errors, f"{self.source}: [run].claim_capacity must be a table of name = capacity")
             return {}
-        where = f"{self.source}: [defaults.claim_capacity]"
+        where = f"{self.source}: [run.claim_capacity]"
         out: dict[str, int | PerTask] = {}
         for name, value in entry.items():
             if isinstance(value, dict):
@@ -640,26 +717,26 @@ class PipelineConfig:
         """
         out: dict[str, dict[str, Any]] = {}
         for kind, entry in _section(self.raw, "tasks").items():
-            table = self._task_table(kind, entry, errors)
+            table = self._task_table(f"tasks.{kind}", entry, errors)
             if table:
                 out[kind] = table
         return out
 
-    def _task_table(self, kind: str, entry: object, errors: list[str] | None) -> dict[str, Any]:
+    def _task_table(self, path: str, entry: object, errors: list[str] | None) -> dict[str, Any]:
+        """The checked keys of the task table at `path` (`tasks.<kind>`, or `defaults`)."""
         routing = ("agent", "model", "effort", "credential", "worker")
         allowed = set(TASK_KEYS) | {"_comment"}
         named = ", ".join(sorted(allowed - {"_comment"}))
         if not isinstance(entry, dict):
-            _problem(errors, f"{self.source}: [tasks.{kind}] must be a table with any of {named}")
+            _problem(errors, f"{self.source}: [{path}] must be a table with any of {named}")
             return {}
         unknown = set(entry) - allowed
         if unknown:
-            _problem(
-                errors, f"{self.source}: {_unknown_keys(f'[tasks.{kind}]', unknown, allowed - {'_comment'}, renamed=RENAMED_KEYS['tasks'])}"
-            )
+            renamed = RENAMED_KEYS[path.split(".", 1)[0]]
+            _problem(errors, f"{self.source}: {_unknown_keys(f'[{path}]', unknown, allowed - {'_comment'}, RUN_KEYS, renamed)}")
         table = {k: entry[k] for k in routing if entry.get(k) not in (None, "")}
         if entry.get("model_failover") is not None:
-            table["model_failover"] = _as_bool(self.source, f"[tasks.{kind}]", entry["model_failover"])
+            table["model_failover"] = _as_bool(self.source, f"[{path}]", entry["model_failover"])
         for key in NOTICE_KEYS:
             val = entry.get(key)
             if val is None:
@@ -667,7 +744,7 @@ class PipelineConfig:
             if _is_whole_cap(val):
                 table[key] = val
             else:
-                _problem(errors, f"{self.source}: [tasks.{kind}].{key} = {val!r} {NOTICE_CAP_RANGE}")
+                _problem(errors, f"{self.source}: [{path}].{key} = {val!r} {NOTICE_CAP_RANGE}")
         for key, want in TASK_TABLE_KEYS.items():
             val = entry.get(key)
             if val is None:
@@ -676,26 +753,26 @@ class PipelineConfig:
             if isinstance(val, bool) or not isinstance(val, wants):
                 _problem(
                     errors,
-                    f"{self.source}: [tasks.{kind}].{key} = {val!r} is not a number (wanted {' or '.join(w.__name__ for w in wants)})",
+                    f"{self.source}: [{path}].{key} = {val!r} is not a number (wanted {' or '.join(w.__name__ for w in wants)})",
                 )
                 continue
             table[key] = val
         if "timeout_s" in table and not is_timeout(table["timeout_s"]):
-            _problem(errors, f"{self.source}: [tasks.{kind}].timeout_s = {table.pop('timeout_s')!r} {TIMEOUT_RANGE}")
+            _problem(errors, f"{self.source}: [{path}].timeout_s = {table.pop('timeout_s')!r} {TIMEOUT_RANGE}")
         if "context_warn_pct" in table and not _is_warn_pct(table["context_warn_pct"]):
-            _problem(errors, f"{self.source}: [tasks.{kind}].context_warn_pct = {table.pop('context_warn_pct')!r} {WARN_PCT_RANGE}")
+            _problem(errors, f"{self.source}: [{path}].context_warn_pct = {table.pop('context_warn_pct')!r} {WARN_PCT_RANGE}")
         if "max_spend_usd" in table and not is_spend_cap(table["max_spend_usd"]):
-            _problem(errors, f"{self.source}: [tasks.{kind}].max_spend_usd = {table.pop('max_spend_usd')!r} {SPEND_RANGE}")
+            _problem(errors, f"{self.source}: [{path}].max_spend_usd = {table.pop('max_spend_usd')!r} {SPEND_RANGE}")
         if "max_emitted" in table and not _is_emitted_cap(table["max_emitted"]):
-            _problem(errors, f"{self.source}: [tasks.{kind}].max_emitted = {table.pop('max_emitted')!r} {EMITTED_RANGE}")
+            _problem(errors, f"{self.source}: [{path}].max_emitted = {table.pop('max_emitted')!r} {EMITTED_RANGE}")
         if "max_asks" in table and not _is_emitted_cap(table["max_asks"]):
-            _problem(errors, f"{self.source}: [tasks.{kind}].max_asks = {table.pop('max_asks')!r} {EMITTED_RANGE}")
+            _problem(errors, f"{self.source}: [{path}].max_asks = {table.pop('max_asks')!r} {EMITTED_RANGE}")
         if "max_corrections" in table and not _is_corrections(table["max_corrections"]):
-            _problem(errors, f"{self.source}: [tasks.{kind}].max_corrections = {table.pop('max_corrections')!r} {CORRECTIONS_RANGE}")
+            _problem(errors, f"{self.source}: [{path}].max_corrections = {table.pop('max_corrections')!r} {CORRECTIONS_RANGE}")
         if "max_continuations" in table and not _is_continuations(table["max_continuations"]):
-            _problem(errors, f"{self.source}: [tasks.{kind}].max_continuations = {table.pop('max_continuations')!r} {CONTINUATIONS_RANGE}")
+            _problem(errors, f"{self.source}: [{path}].max_continuations = {table.pop('max_continuations')!r} {CONTINUATIONS_RANGE}")
         if "max_turns_growth" in table and not _is_growth(table["max_turns_growth"]):
-            _problem(errors, f"{self.source}: [tasks.{kind}].max_turns_growth = {table.pop('max_turns_growth')!r} {GROWTH_RANGE}")
+            _problem(errors, f"{self.source}: [{path}].max_turns_growth = {table.pop('max_turns_growth')!r} {GROWTH_RANGE}")
         denied = entry.get("disallowed_tools")
         if denied is not None:
             ok = isinstance(denied, list)
@@ -703,7 +780,7 @@ class PipelineConfig:
             if bad:
                 _problem(
                     errors,
-                    f"{self.source}: [tasks.{kind}].disallowed_tools must be a list of tools or tool patterns "
+                    f"{self.source}: [{path}].disallowed_tools must be a list of tools or tool patterns "
                     f'("WebFetch", "Bash(git push:*)"), not {", ".join(repr(b) for b in bad)}',
                 )
             else:
@@ -714,7 +791,7 @@ class PipelineConfig:
             if bad:
                 _problem(
                     errors,
-                    f"{self.source}: [tasks.{kind}].safety_stop_failover must be a list of "
+                    f"{self.source}: [{path}].safety_stop_failover must be a list of "
                     f"{' and '.join(repr(p) for p in SAFETY_STOP_FAILOVER)}, not {', '.join(repr(b) for b in bad)}",
                 )
             else:
@@ -723,7 +800,7 @@ class PipelineConfig:
         if confinement is not None:
             found = _confinement_problems(confinement)
             for problem in found:
-                _problem(errors, f"{self.source}: [tasks.{kind}.confinement] {problem}")
+                _problem(errors, f"{self.source}: [{path}.confinement] {problem}")
             if not found:
                 table["confinement"] = {
                     key: dict(confinement[key]) if key == "mount" else confinement[key] if key == "add_ons" else list(confinement[key])
@@ -733,7 +810,7 @@ class PipelineConfig:
         fb = entry.get("fallbacks")
         if fb is not None:
             if not isinstance(fb, list):
-                _problem(errors, f"{self.source}: [tasks.{kind}].fallbacks must be an array of tables, written [[tasks.{kind}.fallbacks]]")
+                _problem(errors, f"{self.source}: [{path}].fallbacks must be an array of tables, written [[{path}.fallbacks]]")
             else:
                 table["fallbacks"] = fb
         return table

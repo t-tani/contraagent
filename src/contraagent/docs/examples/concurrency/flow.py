@@ -2,7 +2,7 @@
 
 `measure` is a long computation on this host, and `summarize` an agent task, which
 mostly waits on a remote model. Every running task takes one of the run's slots
-(`Pipeline(max_concurrent=)`), so without a bound of their own, measurements could take
+(the run table's `max_concurrent`), so without a bound of their own, measurements could take
 every slot and keep the summaries waiting. Every `measure` claims `local`, and
 `CLAIM_CAPACITY` lets two tasks hold it at once: at most two of the six slots compute,
 so four summaries always run at once beside them. `measure` runs its computation in a
@@ -60,5 +60,7 @@ def reports(units: list[str]):
 
 
 def pipeline(**options: Any) -> Pipeline:
-    """Six slots, of which the measurements take at most two."""
-    return Pipeline(max_concurrent=MAX_CONCURRENT, claim_capacity=CLAIM_CAPACITY, **options)
+    """Six slots, of which the measurements take at most two: the run table, as `[run]` of a
+    config file gives it."""
+    run = {"max_concurrent": MAX_CONCURRENT, "claim_capacity": CLAIM_CAPACITY}
+    return Pipeline({"run": run}, **options)

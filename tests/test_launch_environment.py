@@ -63,12 +63,10 @@ def run(tmp_path, backends, config=None, note="a note"):
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     pipeline = Pipeline(
-        PipelineConfig(config or {}),
+        PipelineConfig({**(config or {}), "run": {"retry_wait_s": 0}}),
         runs_dir=tmp_path / "runs",
         backends=backends,
         cwd=work,
-        preflight="off",
-        retry_wait_s=0,
         progress=lambda line: None,
     )
     handle = {}

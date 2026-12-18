@@ -17,6 +17,7 @@ from pydantic import BaseModel
 import contraagent
 from contraagent import Pipeline, RoutingError, TaskDeferred, TaskFailed, TooManyPasses, agent_task, python_task
 from contraagent._internal.cli import main
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent.config import PipelineConfig
 from contraagent.docs.examples.review import flow as example
 from contraagent.testing import StubAgent, fails, writes_nothing
@@ -87,7 +88,9 @@ def stub(passes: dict[str, int] | None = None, **script) -> StubAgent:
 
 
 def pipeline(tmp_path, agent, **kw):
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
+    """A pipeline whose `kw` of the run table (`RUN_KEYS`) go into its config's `[run]`."""
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def plan_rows(report):
@@ -395,8 +398,8 @@ def test_the_run_deadline_counts_from_each_start_or_from_the_first(tmp_path):
     assert pipeline(tmp_path, agent, deadline_s=7200, deadline_from="first_start").run(flow, "d", run_id="r", resume=True).value == "d"
     info = json.loads(path.read_text())
     assert info["first_started_at"] == hour_ago and info["started_at"] > hour_ago  # each start kept the first one
-    with pytest.raises(ValueError, match="deadline_from"):
-        pipeline(tmp_path, agent, deadline_from="first")  # type: ignore[arg-type]
+    with pytest.raises(RoutingError, match=r"\[run\]\.deadline_from = 'first'"):
+        pipeline(tmp_path, agent, deadline_from="first").run(flow, "g", run_id="r", resume=True)
 
 
 def _first_started_an_hour_ago(run_dir: Path) -> str:
@@ -422,14 +425,13 @@ def test_the_run_deadline_comes_from_the_config_and_the_command_line(tmp_path, c
 
     agent = stub()
     _first_started_an_hour_ago(pipeline(tmp_path, agent).run(flow, "a", run_id="r").run_dir)
-    config = PipelineConfig({"defaults": {"deadline_s": 600, "deadline_from": "first_start"}})
 
-    def configured(**kw):
-        return Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
+    def configured(**run):
+        config = PipelineConfig({"run": {"deadline_s": 600, "deadline_from": "first_start", **run}})
+        return Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
     late = configured().run(flow, "b", run_id="r", resume=True)
     assert late.results["summarize-b"].stop == "deferred" and late.results["summarize-b"].cause.cause == "deadline"
-    # Pipeline's arguments outrank the config's keys.
     assert configured(deadline_from="start").run(flow, "c", run_id="r", resume=True).value == "c"
     assert configured(deadline_s=7200).run(flow, "d", run_id="r", resume=True).value == "d"
 
@@ -455,6 +457,21 @@ def test_the_run_deadline_comes_from_the_config_and_the_command_line(tmp_path, c
         assert "1 deferred" in capsys.readouterr().out  # the new task, past the deadline and its grace window
         sys.modules.pop("steps", None)
         assert main([*argv, "--deadline-from", "start"]) == 0
+        # A flag replaces the run table's key of the config file, and keeps the others.
+        (tmp_path / "pipeline.toml").write_text('[run]\ndeadline_s = 600\ndeadline_from = "first_start"\n')
+        (tmp_path / "steps.py").write_text(
+            "from contraagent import python_task\n"
+            "@python_task\ndef later(n: int) -> int:\n    return n\n"
+            "async def flow():\n    return await later(1)\n"
+        )
+        configured = ["run", "steps.py:flow", "--run-id", "cli", "--resume", "--config", "pipeline.toml"]
+        sys.modules.pop("steps", None)
+        assert main(configured) == 1
+        sys.modules.pop("steps", None)
+        assert main([*configured, "--deadline-from", "start"]) == 0
+        capsys.readouterr()
+        assert main([*configured, "--deadline-s", "-1"]) == 1
+        assert "--deadline-s -1 is not a finite number of seconds above 0" in capsys.readouterr().out
     finally:
         sys.modules.pop("steps", None)
 
@@ -463,10 +480,8 @@ def test_the_run_deadline_comes_from_the_config_and_the_command_line(tmp_path, c
                                             ("deadline_from", "first")])  # fmt: skip
 def test_a_run_deadline_that_is_none_is_refused(key, value):
     errors: list[str] = []
-    PipelineConfig({"defaults": {key: value}}).defaults(errors)
-    assert len(errors) == 1 and f"[defaults].{key}" in errors[0]
-    with pytest.raises(ValueError, match=key):
-        Pipeline(None, **{key: value})
+    PipelineConfig({"run": {key: value}}).run_table(errors)
+    assert len(errors) == 1 and f"[run].{key}" in errors[0]
 
 
 def test_a_run_resumed_from_another_counts_its_deadline_from_its_chain_s_first_start_or_its_own(tmp_path):
@@ -655,13 +670,11 @@ def test_too_many_passes_raises_at_the_call(tmp_path):
     assert sorted(k for k in rep.results if k.startswith("review")) == ["review-u", "review-u~2", "review-u~3"]
 
 
-def test_max_passes_comes_from_the_config_defaults(tmp_path):
-    agent = stub()
-    config = PipelineConfig({"defaults": {"max_passes": 2}})
-    assert Pipeline(config, backends=agent.backends()).max_passes == 2
-    assert Pipeline(None, backends=agent.backends()).max_passes == 10
-    with pytest.raises(ValueError, match="max_passes = 0 is not a positive integer"):
-        PipelineConfig({"defaults": {"max_passes": 0}}).defaults()
+def test_max_passes_comes_from_the_run_table():
+    assert PipelineConfig({"run": {"max_passes": 2}}).run_table()["max_passes"] == 2
+    assert PipelineConfig().run_table()["max_passes"] == 10
+    with pytest.raises(ValueError, match=r"\[run\]\.max_passes = 0 is not a positive integer"):
+        PipelineConfig({"run": {"max_passes": 0}}).run_table()
 
 
 def test_a_key_created_by_two_flow_calls_needs_key(tmp_path):

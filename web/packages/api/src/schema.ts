@@ -2606,7 +2606,7 @@ export type components = {
         PreflightRecord: {
             /**
              * Policy
-             * @description `Pipeline(preflight=)`; `off`: no route was probed
+             * @description the run table's `preflight`; `off`: no route was probed
              * @enum {string}
              */
             policy: "substitute" | "stop" | "off";

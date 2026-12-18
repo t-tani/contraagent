@@ -16,19 +16,21 @@ flags), the kind's `[tasks.<kind>]` table, the declaration's `table=`, `[default
 built-in default. A credential has one more place, the task call (below): it sits
 under the overrides and over the kind's table.
 
-`[defaults]` takes the routing keys (`agent`, `model`, `effort`, `credential`,
-`model_failover`, `fallbacks`), the worker every kind without its own runs on
-(`worker`, [Workers](workers.md)), the run's own settings (`max_passes`, `max_run_spend_usd`,
-`preflight`, `claim_capacity`, and the run's deadline, `deadline_s` and `deadline_from`, of
-[time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)) and the default of every kind that gives none (`context_warn_pct`, and
-`max_notices` and `max_notice_length`, the caps of the notices flow code sends a task),
-nothing else. A budget (`max_turns`, `timeout_s`, `max_budget_usd`,
-`max_corrections`, ...) is a kind's: it goes in `[tasks.<kind>]` or `agent_task(..., table=)`,
-and `[defaults]` refuses it.
+`[defaults]` takes every key of a task table. Each is the default of every kind whose task
+table, in the file or in its declaration, does not give the key: where the kind runs (`agent`,
+`model`, `effort`, `credential`, `model_failover`, the worker, [Workers](workers.md)), its
+budgets (`max_turns`, `timeout_s`, `max_spend_usd`, `max_corrections`, ...), its caps
+(`max_concurrent`, `max_notices`, `max_notice_length`, ...) and its `confinement`, under
+each kind's own, key by key. `[[defaults.fallbacks]]` is the failover chain of every kind
+without its own. A `context_warn_pct` in `[defaults]` reaches only a kind with a
+`context_budget`. A Python task's kind reads only `max_emitted`, `max_notices` and
+`max_notice_length` of it.
 
 A key that an earlier release read and this one does not is refused with where it went:
-a worker's `grace_s` is `timeout_grace_s`, and a task table's `partial_on` and
-`keep_failed_changes` are arguments of `agent_task` alone.
+a worker's `grace_s` is `timeout_grace_s`, a task table's `partial_on` and
+`keep_failed_changes` are arguments of `agent_task` alone, and the settings of the whole run
+that `[defaults]` held (`max_passes`, `preflight`, `claim_capacity`, ...) are keys of
+[the run table](#the-run-table).
 
 Refused before anything launches: an effort the coding agent's CLI does not accept, an unknown agent in a chain,
 under a [spend cap or a run spend cap](#budgets) a hop on a metered credential whose coding
@@ -45,6 +47,32 @@ the config a check is given) with
 contraagent never checks the keys inside; a `pipeline.<name>` that is not a table is
 refused. Any other top-level table is refused before
 anything launches.
+
+## The run table
+
+The run table, `[run]`, holds the settings of the whole run, not those of a kind. A program
+gives them in the same shape, as a mapping, `Pipeline(config={"run": {"max_concurrent": 2}})`.
+The command line's `--preflight`, `--deadline-s` and `--deadline-from` replace the file's.
+A malformed or unknown key is refused before anything launches, with every other problem of
+the config. The docstring of `PipelineConfig.run_table` and [the reference
+file](#every-table-and-key) give each key's values and default.
+
+- `max_concurrent` (4): how many tasks run at once, across kinds
+  ([Concurrency](tasks.md#concurrency-how-many-tasks-run-at-once)). A kind's own
+  `max_concurrent` caps that kind further.
+- `max_passes` (10): how many passes a `while` loop of flow code may make
+  ([Loops and passes](tasks.md#loops-and-passes)).
+- `max_run_spend_usd`: the [run spend cap](#budgets).
+- `deadline_s`, `deadline_from`, `grace_s`, `finishing_kinds` and `slack_s`: the run's
+  deadline ([time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)).
+- `overdue_s`, `retry_wait_s` and `throttle_s`: how long a task that can start waits before
+  it comes first, the wait before a retry, and how long rate limits halve the tasks at once.
+- `claim_capacity`: how many tasks hold each claimed name at once, the table
+  `[run.claim_capacity]` ([Claims](tasks.md#claims-one-task-at-a-time-on-a-name)).
+- `service_cooloff_s`: how long after a service failed to start a task tries it again
+  ([Services](tasks.md#services-a-server-that-the-tasks-of-a-claim-share)).
+- `preflight`: the [preflight](#preflight) policy.
+- `keep_transcripts` (true): whether each launch writes its stream file.
 
 ## Budgets
 
@@ -133,7 +161,7 @@ is [unknown](concepts.md), not 0, the launch ends there when it runs under a cos
 task's spend cap is charged the cost cap the round ran under. The spend counts the attempts of
 one run: a resume that runs the task again starts its spend from nothing.
 
-`max_run_spend_usd` (in `[defaults]`, or `Pipeline(max_run_spend_usd=)`, which outranks it)
+`max_run_spend_usd` in [the run table](#the-run-table)
 caps what every launch of the run costs together, of every task and across every
 invocation of the run and every run it resumes from: the run spend cap. A spend cap bounds one task, so the cost of a run
 grows with the number of tasks its flow creates; the run spend cap bounds the run, and the
@@ -400,9 +428,8 @@ happens to a kind with no route left:
 | `stop` | the run raises `PreflightStopped`, naming each such kind and why each of its routes was dropped; nothing launches |
 | `off` | nothing is probed (the default) |
 
-`Pipeline(preflight="stop")`, `contraagent run --preflight stop`, or
-`preflight = "stop"` in `[defaults]`; the argument and the flag outrank the
-config. `run.json` records what the preflight did (`preflight`: the policy, the
+`preflight = "stop"` in [the run table](#the-run-table), or `contraagent run --preflight
+stop`, which replaces the file's. `run.json` records what the preflight did (`preflight`: the policy, the
 routes dropped and the kinds that held them, each kind moved from one route to
 another, each kind left as configured and why, and the kinds that stopped the
 run), and the monitor returns it with the run's plan (`Plan.preflight`).

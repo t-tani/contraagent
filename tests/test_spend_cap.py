@@ -153,7 +153,7 @@ def test_a_route_on_a_flat_rate_login_that_reports_a_cost_of_0_is_accepted_under
     the launch costs 0, so no cap of money refuses the route, the run's either."""
     backend, _ = priced_by_login(tmp_path)
     assert not backend.metered(AMBIENT, "openai/gpt-5.6-luna") and backend.zero_cost_problem(AMBIENT, "openai/gpt-5.6-luna")
-    config = PipelineConfig({"defaults": {"agent": "opencode", "model": "openai/gpt-5.6-luna", "max_run_spend_usd": 5}})
+    config = PipelineConfig({"run": {"max_run_spend_usd": 5}, "defaults": {"agent": "opencode", "model": "openai/gpt-5.6-luna"}})
     RoutingPlan.build(config, ["w"], {"opencode": backend}, declared={"w": {**BUDGET, **cap}})
 
 

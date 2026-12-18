@@ -28,6 +28,7 @@ import threading
 from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -43,6 +44,7 @@ from pydantic import BaseModel  # noqa: E402
 from contraagent import Pipeline, agent_task, python_task, restart_service  # noqa: E402
 from contraagent._internal.plugins import hooks  # noqa: E402
 from contraagent._internal.runs import files, notices  # noqa: E402
+from contraagent.config import PipelineConfig  # noqa: E402
 from contraagent.plugins import Plugin, new_plugin  # noqa: E402
 
 ROUTES = {
@@ -146,7 +148,7 @@ def test_a_task_asks_ends_its_turn_and_its_resumed_session_reads_the_answer(ws, 
             ask.answer(await give_word(f"{agent}-{ask.number}"))  # starts once the asking task gave its slot up
         return await pending
 
-    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=1, progress=print)
+    pipeline = Pipeline(_with_run(ws / "pipeline.toml", max_concurrent=1), runs_dir=ws / "runs", cwd=ws, progress=print)
     report = pipeline.run(flow, run_id=f"ask-{agent}")
     [row] = [r for r in journal(report.run_dir) if r["key"] == f"ask_{agent}-a"]
     output = _output(report.run_dir, f"ask_{agent}")
@@ -284,3 +286,9 @@ def test_a_task_asks_for_its_service_to_restart_and_its_answer_round_reaches_the
     assert output.get("word") == RESTARTED_WORD, output  # only the restarted server gives it
     assert [(e["event"], e.get("cause")) for e in events] == [("start", None), ("stop", "restart"), ("start", None), ("stop", "run_end")]
     assert row["attempt"] == 0 and row.get("answer_rounds") == 1, row  # the same attempt went on in its answer round
+
+
+def _with_run(path: Path, **run: Any) -> PipelineConfig:
+    """The config file at `path` with the run table `run` (`[run]`)."""
+    config = PipelineConfig.load(path)
+    return PipelineConfig({**config.raw, "run": run}, config.path)

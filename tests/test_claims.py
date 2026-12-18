@@ -272,14 +272,14 @@ def test_claims_leave_the_fingerprint_alone(tmp_path):
     assert fingerprint([]) == fingerprint(["topic:{unit}"])
 
 
-def test_the_config_holds_claim_capacities_and_the_pipeline_outranks_it(tmp_path):
-    config = PipelineConfig({"defaults": {"claim_capacity": {"topic:*": 1, "heavy": 2}}})
-    assert config.claim_capacity() == {"topic:*": 1, "heavy": 2}
-    p = Pipeline(config, runs_dir=tmp_path, backends=StubAgent().backends(), claim_capacity={"heavy": 3})
-    assert p.queue_options["claim_capacity"] == {"topic:*": 1, "heavy": 3}
+def test_the_run_table_holds_claim_capacities(tmp_path):
+    config = PipelineConfig({"run": {"claim_capacity": {"topic:*": 1, "heavy": 2}}})
+    assert config.run_table()["claim_capacity"] == {"topic:*": 1, "heavy": 2}
     with pytest.raises(ConfigError, match="is not a non-negative integer"):
-        PipelineConfig({"defaults": {"claim_capacity": {"topic:*": -1}}}).claim_capacity()
-    bad = PipelineConfig({"defaults": {"claim_capacity": {"topic:*": "one"}}})
+        PipelineConfig({"run": {"claim_capacity": {"topic:*": -1}}}).run_table()
+    with pytest.raises(ConfigError, match=r"'claim_capacity' \(moved to the run table, \[run\]\)"):
+        PipelineConfig({"defaults": {"claim_capacity": {"topic:*": 1}}}).defaults()
+    bad = PipelineConfig({"run": {"claim_capacity": {"topic:*": "one"}}})
     task = agent_task("t", instructions="x", output=Written, table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(RoutingError, match="claim_capacity"):
         Pipeline(bad, runs_dir=tmp_path / "r", backends=StubAgent({"t": written}).backends()).run(lambda: task("a"))
@@ -308,13 +308,11 @@ def test_the_claims_example_writes_each_topic_one_task_at_a_time(tmp_path):
         {"style": timed(written), "terms": timed(written), "merge": timed(written), "triage": timed(lambda launch: {"relevant": True})}
     )
     pipe = Pipeline(
-        None,
+        {"run": {"max_concurrent": 8, "claim_capacity": example.CLAIM_CAPACITY}},
         runs_dir=tmp_path / "runs",
         cwd=tmp_path,
         backends=agent.backends(),
         progress=lambda line: None,
-        max_concurrent=8,
-        claim_capacity=example.CLAIM_CAPACITY,
     )
     report = pipe.run(example.topics, names=["alpha", "beta"])
     assert report.ok, report.failed

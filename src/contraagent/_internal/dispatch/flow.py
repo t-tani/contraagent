@@ -493,7 +493,7 @@ class OnFlowCall(Protocol):
 #: (`FlowDriver.finish`). The queue waits for flow code that waits for something other than a
 #: task, such as a deadline, only until the grace window ends.
 PAST_GRACE = (
-    "the run's grace window (Pipeline(deadline_s=, grace_s=)) ended before this flow call returned: it waited "
+    "the run's grace window ([run] deadline_s and grace_s) ended before this flow call returned: it waited "
     "for something other than a task, such as a deadline, and the run waits for that only until its grace window ends"
 )
 
@@ -1922,7 +1922,7 @@ class FlowDriver:
             if time is None:
                 raise RuntimeError(
                     "contraagent.deadline() with no seconds is the run's deadline, and this run has none: give it one "
-                    "(Pipeline(deadline_s=), [defaults] deadline_s, contraagent run --deadline-s)"
+                    "([run] deadline_s in the config, or contraagent run --deadline-s)"
                 )
         elif (time := self._run.deadline_time(call.id, number)) is None:
             time = self._now() + timedelta(seconds=seconds)
@@ -2975,7 +2975,7 @@ def deadline(seconds: float | None = None) -> Deadline:
     The run writes its time before it returns; when that write fails, it raises the `OSError`, and
     makes no deadline.
 
-    With no seconds, it is the run's deadline (`Pipeline(deadline_s=)`, counted from the start
+    With no seconds, it is the run's deadline (`[run] deadline_s`, counted from the start
     `deadline_from` names): it arrives once the run's deadline in this invocation passed, and the
     run writes nothing, so a resume makes it again at the run's deadline of its own invocation.
     RuntimeError in a run with no deadline. A time box's deadline is not the run's.

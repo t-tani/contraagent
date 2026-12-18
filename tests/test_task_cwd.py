@@ -53,7 +53,7 @@ def tree(path: Path) -> Path:
 
 
 def pipeline(tmp_path, agent, **options) -> Pipeline:
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path / "repo", **options)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path / "repo", **options)
 
 
 def rows(report, name: str) -> list[dict]:

@@ -8,6 +8,7 @@ from dataclasses import replace
 from pydantic import BaseModel
 
 from contraagent import Pipeline, agent_task, python_task
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent.testing import StubAgent
 
 
@@ -20,7 +21,8 @@ class Note(BaseModel):
 
 
 def pipeline(tmp_path, **options) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None, **options)
+    run = {key: options.pop(key) for key in list(options) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None, **options)
 
 
 def rows(report) -> list[dict]:

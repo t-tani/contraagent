@@ -17,6 +17,7 @@ The haiku route is skipped when those variables are not set.
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -34,7 +35,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 
 from contraagent import Pipeline, agent_task  # noqa: E402
 from contraagent.backends import Launch, PiBackend  # noqa: E402
-from contraagent.config import Gateway, Limits, Subscription  # noqa: E402
+from contraagent.config import Gateway, Limits, PipelineConfig, Subscription  # noqa: E402
 from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import new_plugin  # noqa: E402
 
@@ -115,7 +116,7 @@ def run_all():
         for name, task in tasks.items():
             handles[name] = task(name, Doc(path=f"in/{name}.md"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=2, progress=print).run(live)
+    report = Pipeline(_with_run(ws / "pipeline.toml", max_concurrent=2), runs_dir=ws / "runs", cwd=ws, progress=print).run(live)
     mon = Monitor(ws / "runs")
     rows = {r["key"]: r for r in mon.journal("live")[0]}
     return {"report": report, "rows": rows, "handles": handles, "monitor": mon}
@@ -195,3 +196,9 @@ def test_limits_reach_pi(tmp_path):
         limits=Limits(timeout_s=120, max_budget_usd=0.0001),
     )
     assert PiBackend().run(launch).stop.value == "budget"
+
+
+def _with_run(path: Path, **run: Any) -> PipelineConfig:
+    """The config file at `path` with the run table `run` (`[run]`)."""
+    config = PipelineConfig.load(path)
+    return PipelineConfig({**config.raw, "run": run}, config.path)

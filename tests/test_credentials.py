@@ -252,9 +252,7 @@ def test_a_backend_whose_methods_take_no_directory_checks_and_runs_a_call_in_its
 
     def pipeline() -> Pipeline:
         backends = {"claude": agent}
-        return Pipeline(
-            config(tmp_path), runs_dir=tmp_path / "runs", backends=backends, cwd=tmp_path, preflight="off", progress=lambda line: None
-        )
+        return Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends=backends, cwd=tmp_path, progress=lambda line: None)
 
     flow = lambda: analyze.options(cwd="sub", credential="zdr")("u")
     assert pipeline().check(flow).ok

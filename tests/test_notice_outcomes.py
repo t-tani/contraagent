@@ -21,7 +21,6 @@ from contraagent._internal.contracts import mcp_server
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import arrivals, files, layout, notices
 from contraagent.backends import Stop
-from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, StubLaunch, fails, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}
@@ -64,7 +63,7 @@ def wait_for(ready, timeout: float = 10.0) -> bool:
 
 def pipeline(tmp_path: Path, agent: StubAgent) -> Pipeline:
     return Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, retry_wait_s=0
+        {"run": {"retry_wait_s": 0}}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None
     )
 
 

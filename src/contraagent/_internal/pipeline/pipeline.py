@@ -44,12 +44,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import GeneratorType
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import ValidationError
 
 from contraagent._internal.backends import Backend, create_backend, known_agents
-from contraagent._internal.backends.launch import SPEND_RANGE, is_spend_cap
 from contraagent._internal.contracts.input_file import checked_roots, missing_roots
 from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.entry import run_sync
@@ -63,7 +62,7 @@ from contraagent._internal.dispatch.flow import (
     never_awaited,
 )
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
-from contraagent._internal.dispatch.queue import GRACE_S, OVERDUE_S, RETRY_WAIT_S, THROTTLE_S, WorkQueue, summary_counts
+from contraagent._internal.dispatch.queue import WorkQueue, summary_counts
 from contraagent._internal.dispatch.task import (
     STOP_CANCELLED,
     STOP_DEFERRED,
@@ -97,20 +96,12 @@ from contraagent._internal.execution.runner import AgentRunner, RetryingRunner
 from contraagent._internal.execution.services import Service, Services
 from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.check import CheckReport, check_flow
-from contraagent._internal.pipeline.graph import MAX_PASSES, Graph, called_as, unfilled
+from contraagent._internal.pipeline.graph import Graph, called_as, unfilled
 from contraagent._internal.pipeline.reach import reachable
 from contraagent._internal.remote.confine import hello_row
 from contraagent._internal.remote.refusals import start_messages
 from contraagent._internal.remote.workers import Workers
-from contraagent._internal.routing.config import (
-    DEADLINE_FROM,
-    DEADLINE_FROM_RANGE,
-    DEADLINE_S_RANGE,
-    ConfigError,
-    PerTask,
-    PipelineConfig,
-    is_deadline_s,
-)
+from contraagent._internal.routing.config import PipelineConfig
 from contraagent._internal.routing.plan import (
     Overrides,
     RoutingError,
@@ -119,7 +110,7 @@ from contraagent._internal.routing.plan import (
     check_task_tables,
     notice_caps,
 )
-from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped, check_policy
+from contraagent._internal.routing.preflight import PreflightPolicy, PreflightStopped
 from contraagent._internal.routing.quota import QuotaRule
 from contraagent._internal.runs import arrivals, cancels, emitted, files, layout, notices, times
 from contraagent._internal.runs.arrivals import ArrivalItem, ArrivalRow, DeadlineMark, DeadlineRow, NoticeMark, RecordedArrival
@@ -1039,30 +1030,30 @@ def attempt_totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+#: The keys of the run table that the run's `WorkQueue` takes as they are (`PipelineConfig.run_table`).
+_QUEUE_KEYS = ("deadline_s", "grace_s", "slack_s", "finishing_kinds", "overdue_s", "retry_wait_s", "throttle_s")
+
+
 class Pipeline:
     """Runs flow functions: plain Python that calls `agent_task`s and `python_task`s."""
 
     def __init__(
         self,
-        config: PipelineConfig | str | Path | None = None,
+        config: PipelineConfig | Mapping[str, Any] | str | Path | None = None,
         *,
         runs_dir: str | Path = "runs",
         backends: Mapping[str, Backend] | None = None,
         overrides: Overrides = Overrides(),
         cwd: str | Path | None = None,
         input_roots: Mapping[str, str | os.PathLike[str]] | None = None,
-        max_concurrent: int = 4,
-        preflight: PreflightPolicy | None = None,
-        keep_transcripts: bool = True,
         env: Mapping[str, str] | None = None,
         progress: Callable[[str], None] | None = None,
-        max_passes: int | None = None,
-        max_run_spend_usd: float | None = None,
         quota_rule: QuotaRule | None = None,
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         row_extras: Callable[[TaskResult], dict[str, Any]] | None = None,
         mcp_servers: McpServers | None = None,
+        services: Mapping[str, Service] | None = None,
         stub: Any = None,
         record: str | Path | None = None,
         replay: str | Path | None = None,
@@ -1070,20 +1061,15 @@ class Pipeline:
         record_missing: bool = False,
         record_max_file_mb: float | None = None,
         record_exclude: Sequence[str] = (),
-        deadline_s: float | None = None,
-        deadline_from: Literal["start", "first_start", "chain_start"] | None = None,
-        grace_s: float = GRACE_S,
-        slack_s: float | None = None,
-        finishing_kinds: Sequence[str] = (),
-        overdue_s: float = OVERDUE_S,
-        claim_capacity: Mapping[str, int | PerTask] | None = None,
-        retry_wait_s: float = RETRY_WAIT_S,
-        throttle_s: float = THROTTLE_S,
-        services: Mapping[str, Service] | None = None,
-        service_cooloff_s: float | None = None,
     ) -> None:
-        """`config`: the TOML file (`[defaults]`, `[tasks.<kind>]`, `[[defaults.fallbacks]]`,
-        `[credentials.<name>]`); None runs on each task's declared defaults.
+        """`config`: the TOML file (`[run]`, `[defaults]`, `[tasks.<kind>]`,
+        `[[defaults.fallbacks]]`, `[credentials.<name>]`), a `PipelineConfig`, or a mapping of the
+        file's shape (`{"run": {"max_concurrent": 2}}`); None runs on each task's declared
+        defaults. Its run table, `[run]`, holds the settings of the whole run
+        (`PipelineConfig.run_table`): the tasks running at once, the passes of a `while` loop, the
+        run spend cap, the run's deadline and how the queue orders for it, the claim capacities,
+        the preflight and whether launches keep their transcripts. A malformed one is refused
+        with every other problem of the config, as the run starts (`RoutingError`).
         `runs_dir`: where each run's directory (`<runs_dir>/<run_id>/`) is written.
         `backends`: coding agent name -> `Backend`; default, every registered one
         (`contraagent.testing.StubAgent().backends()` in a test).
@@ -1097,36 +1083,9 @@ class Pipeline:
         `out/` (ValueError); each directory must be one when a run starts (ValueError, before
         anything is written). `run.json` records them (`input_roots`), and every coding agent
         is allowed to read them.
-        `max_concurrent`: tasks running at once, across kinds (a kind's own
-        `max_concurrent` caps it further).
-        `preflight`: before the first task, probe every route once (a launch each, so it
-        spends a little), drop the ones that cannot answer, and for a kind left with no
-        route `"substitute"` (run it on the first route that answered, of its own
-        credential), `"stop"` (raise `PreflightStopped`; nothing launches), or `"off"`
-        (no probe); default `[defaults] preflight`, else `"off"`. `run.json` records what
-        it did (`preflight`, a `PreflightRecord`).
-        `keep_transcripts`: write each launch's stream file (`streams/<key>.stream.jsonl`).
         `env`: extra variables for every launch (a tool's own API key: a chosen
         credential removes every other secret-looking variable from the child).
         `progress`: a function given each progress line instead of the `logging` module.
-        `max_passes`: how many passes a `while` loop of flow code may make: a task call, or
-        the creation of a child flow call, in a later pass raises `TooManyPasses`; default
-        `[defaults] max_passes`, else 10. An `async def` function's `@max_passes(n)` bounds
-        its own `while` loops in place of it.
-        `max_run_spend_usd`: the run spend cap, a number of USD above 0 (ValueError otherwise):
-        the most every launch of the run may cost together, across every invocation of the run
-        and every run it resumes from, as the coding agents report it; default `[defaults] max_run_spend_usd`, else none. Each
-        launch round reserves what it may spend first, and waits while other launches hold
-        what it needs; once the run spent its cap no launch begins, and the tasks not yet run
-        are deferred (`run_spend`), to run on a resume with a larger cap or none. A resume counts
-        what the earlier invocations spent (`spend.jsonl`), and a run resumed from another
-        (`resume_from`) what that run spent, which it copies; the cap is this invocation's, and
-        what was spent stays spent. A launch on a flat-rate login (a subscription)
-        costs 0 and reserves 0. On a metered credential (a key, a gateway), a kind needs a
-        `max_spend_usd` or a `max_budget_usd`, and runs only on routes that report what each call
-        cost: not on a coding agent that reports no cost, nor on one that reports 0 for every
-        call of the route's model (a credential's `billing`, else `Backend.metered`; `contraagent
-        docs routing`, Budgets).
         `quota_rule(credential, reading)`: a reason the credential rests now, or None, given its
         latest quota reading (`QuotaReading`), or the reason and when the rest ends
         (`(reason, datetime)`); beside the config's own caps
@@ -1182,42 +1141,17 @@ class Pipeline:
         the comparison does not enter it. A pattern cannot start with `!`: each one leaves
         paths out. A task's outputs and `changes=` are recorded all the same.
 
-        The rest schedule the run's tasks, as `WorkQueue` takes them:
-        `deadline_s`: the run's deadline, in seconds from its start, above 0 (ValueError
-        otherwise); default `[defaults] deadline_s`, else none. Past it only `finishing_kinds`
-        still launch, until `grace_s` seconds after the later of the deadline and the start of
-        the invocation, so an invocation that begins past the deadline launches them for a whole
-        `grace_s`; every other task is deferred, and flow code that awaits one receives
-        `TaskDeferred`, past the grace window too, so it can do its clean-up. Flow code reads the
-        deadline as an item of an `Arrivals` (`contraagent.deadline()`).
-        `deadline_from`: the start it counts from, default `[defaults] deadline_from`, else
-        `"start"`: the start of each invocation, so a resume has the whole `deadline_s` again
-        (`run.json` `started_at`); `"first_start"`, the run's first start, so the deadline holds
-        across its resumes (`run.json` `first_started_at`); `"chain_start"`, the first start of
-        its chain of runs, which a run that resumes from another (`resume_from`) takes from that
-        run, so the deadline holds across every run of the chain (`run.json` `chain_started_at`).
-        From `deadline_s - slack_s` on (default a quarter of `deadline_s`) the tasks are
-        ordered for the deadline: `finishing_kinds` first, then the shortest remaining work.
-        `overdue_s`: how long a task that can start may wait before it comes first.
-        `claim_capacity`: how many running tasks may hold each claimed name at once, by the
-        name or an `fnmatch` pattern; a value is a number or a `PerTask` (what one task that
-        claims the name needs of the host), another raises `ConfigError`. It outranks the
-        config's `[defaults.claim_capacity]` key by key.
-        `retry_wait_s`: the wait before the one retry of a task that ended `api_error`,
-        `no_output` or `launch_failed`. `throttle_s`: how long two `rate_limited` ends in a
-        row halve the tasks running at once.
-
         `services`: the service each claim name stands for (`Service`: a function of the
         name that returns a context manager), by the name or an `fnmatch` pattern, as
-        `claim_capacity` takes them. The first task that claims the name starts it, before
+        the run table's `claim_capacity` takes them. The first task that claims the name starts it, before
         its first attempt; every task that claims it shares it while it runs, as many at
-        once as the name's claim capacity lets; and it runs until the run ends, a run
+        once as the name's claim capacity lets (`[run.claim_capacity]`); and it runs until the run ends, a run
         that raises or is interrupted included, in this process, not in a launch. A Python
         task restarts it with `contraagent.restart_service(name)`. A task reaches it by its address: an agent
         task in its environment (`CONTRAAGENT_SERVICE_<NAME>`), a Python task by
         `contraagent.service_address(name)`. A start that raises fails each task that
-        claims the name, with stop `launch_failed`, for the rest of the run, or, with
-        `service_cooloff_s`, until that many seconds have passed since it failed: the
+        claims the name, with stop `launch_failed`, for the rest of the run, or, with the run
+        table's `service_cooloff_s`, until that many seconds have passed since it failed: the
         first task that claims the name after them tries the start again.
         `services.jsonl` records each start and
         stop. A stub run or a replay starts none for a task it plays: only a Python task
@@ -1225,9 +1159,15 @@ class Pipeline:
         services."""
         if config is None:
             config = PipelineConfig()
+        elif isinstance(config, Mapping):
+            config = PipelineConfig(dict(config))
         elif not isinstance(config, PipelineConfig):
             config = PipelineConfig.load(config)
         self.config = config
+        # A malformed run table is reported by the routing plan, with the rest of the config.
+        self._run: dict[str, Any] = config.run_table([])
+        # A replay that records nothing launches nothing, so it probes no route.
+        self._preflight: PreflightPolicy = "off" if replay is not None and not record_missing else self._run["preflight"]
         self.runs_dir: Path = Path(runs_dir)
         if stub is not None and backends is not None:
             raise TypeError("Pipeline: give stub= or backends=, not both (a stub run's coding agents are the stub's)")
@@ -1251,9 +1191,8 @@ class Pipeline:
             raise TypeError("Pipeline: record_missing= fills in a replay's recordings; give replay= the recordings directory")
         if replay is not None:
             given = [name for name, value in (("record", record), ("stub", stub)) if value is not None]
-            if not record_missing:  # with nothing to launch, a coding agent or a probe has no use
+            if not record_missing:  # with nothing to launch, a coding agent has no use
                 given += ["backends"] if backends is not None else []
-                given += ["preflight"] if preflight else []
             if given:
                 fills = " (record_missing records into the replay directory)" if record_missing else ""
                 raise TypeError(f"Pipeline: replay= plays recordings in place of the coding agents; not with {', '.join(given)}={fills}")
@@ -1276,59 +1215,15 @@ class Pipeline:
         self.cwd: Path = Path(cwd) if cwd else Path.cwd()
         #: The input roots by name, each directory absolute (`input_roots`).
         self.input_roots: dict[str, Path] = checked_roots(input_roots, self.cwd, "Pipeline")
-        self.max_concurrent = max_concurrent
-        # A malformed [defaults] preflight is reported by the routing plan, with the rest.
-        self.preflight: PreflightPolicy = check_policy(
-            preflight if preflight is not None else config.defaults([]).get("preflight", "off"), "Pipeline: preflight"
-        )
-        self.keep_transcripts = keep_transcripts
         self.progress = progress
         self.env: dict[str, str] = dict(env or {})
-        # A malformed [defaults] is reported with every other routing problem, by the routing plan.
-        self.max_passes: int = max_passes if max_passes is not None else int(config.defaults([]).get("max_passes", MAX_PASSES))
-        if max_run_spend_usd is not None and not is_spend_cap(max_run_spend_usd):
-            raise ValueError(f"Pipeline: max_run_spend_usd={max_run_spend_usd!r} {SPEND_RANGE}")
-        given_cap = max_run_spend_usd if max_run_spend_usd is not None else config.defaults([]).get("max_run_spend_usd")
-        #: The run spend cap: the most every launch of a run may cost together, in USD; None for none.
-        self.max_run_spend_usd: float | None = float(given_cap) if given_cap is not None else None
         self.quota_rule = quota_rule
         self.scopes: tuple[TaskScope, ...] = tuple(scopes)
         self.enrichers: tuple[ResultEnricher, ...] = tuple(enrichers)
         self.row_extras = row_extras
         self.mcp_servers: McpServers | None = mcp_servers
-        # A malformed [defaults.claim_capacity] is reported by the routing plan too.
-        given = dict(claim_capacity or {})
-        for name, value in given.items():
-            if not isinstance(value, PerTask) and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
-                raise ConfigError(f"Pipeline(claim_capacity=) {name!r} = {value!r} is not a non-negative integer or a PerTask")
-        capacity = {**config.claim_capacity([]), **given}
         #: The service each claim name or pattern stands for (`Service`).
         self.services: dict[str, Service] = _checked_services(services)
-        if service_cooloff_s is not None and (
-            isinstance(service_cooloff_s, bool) or not isinstance(service_cooloff_s, int | float) or service_cooloff_s < 0
-        ):
-            raise ValueError(f"Pipeline: service_cooloff_s={service_cooloff_s!r} is not a non-negative number of seconds")
-        #: The seconds after a failed start of a service before a task tries it again (None: never in the run).
-        self.service_cooloff_s: float | None = service_cooloff_s
-        if deadline_s is not None and not is_deadline_s(deadline_s):
-            raise ValueError(f"Pipeline: deadline_s={deadline_s!r} {DEADLINE_S_RANGE}")
-        if deadline_from is not None and deadline_from not in DEADLINE_FROM:
-            raise ValueError(f"Pipeline: deadline_from={deadline_from!r} {DEADLINE_FROM_RANGE}")
-        # A malformed [defaults] deadline is reported by the routing plan, with the rest.
-        defaults = config.defaults([])
-        # Where the run's deadline counts from (`deadline_from`).
-        self._deadline_from: Literal["start", "first_start", "chain_start"] = deadline_from or defaults.get("deadline_from", "start")
-        #: What the run's `WorkQueue` is given beside its runner (`Run.queue`).
-        self.queue_options: dict[str, Any] = dict(
-            deadline_s=deadline_s if deadline_s is not None else defaults.get("deadline_s"),
-            grace_s=grace_s,
-            slack_s=slack_s,
-            finishing_kinds=tuple(finishing_kinds),
-            overdue_s=overdue_s,
-            claim_capacity=capacity or None,
-            retry_wait_s=retry_wait_s,
-            throttle_s=throttle_s,
-        )
 
     def check(self, flow: Callable[..., Any], /, *args: Any, **kwargs: Any) -> CheckReport:
         """Build the task graph `run` would, and check everything that needs no launch.
@@ -1381,7 +1276,7 @@ class Pipeline:
         While the flow builds, `contraagent.pipeline_table` reads this pipeline's config
         as a run does; `contraagent.log` and `save` write into a temporary directory the
         check removes. Nothing is launched, no run directory is written and no token is spent. The one
-        check left to a run is the preflight (`Pipeline(preflight="stop")`), which probes
+        check left to a run is the preflight (`[run] preflight = "stop"`), which probes
         each route of the same kinds. The `CheckReport` holds every problem found."""
         return check_flow(self, flow, args, kwargs)
 
@@ -1529,13 +1424,13 @@ class Pipeline:
                     run.progress(line, warning=True)
             run.stop_on_signals()  # SIGTERM or Ctrl-C stops the agents too (on the main thread)
             run.update_info(flow=_name(flow))  # the runs of one flow: the monitor's forecast
-            run_spend = run._cap_spend(self.max_run_spend_usd)  # every launch of every invocation together
+            run_spend = run._cap_spend(self._run["max_run_spend_usd"])  # every launch of every invocation together
             services = Services(
                 self.services,
                 run.dir,
                 progress=lambda line, warning: run.progress(line, warning=warning),
                 plays=self._plays,
-                cooloff_s=self.service_cooloff_s,
+                cooloff_s=self._run["service_cooloff_s"],
                 on_record_failed=run._record_failed,
             )
             run.on_teardown(services.interrupted)  # SIGTERM or Ctrl-C stops them too
@@ -1555,11 +1450,12 @@ class Pipeline:
             if self.replay is not None:
                 run.update_info(stub=not self.replay.record_missing, replay=str(self.replay.directory.resolve()))
             run_dir = run.dir.resolve()  # call files and outputs are read from the agent's cwd
-            graph = Graph(run_dir / layout.OUT, max_passes=self.max_passes, cwd=self.cwd, input_roots=self.input_roots)
+            graph = Graph(run_dir / layout.OUT, max_passes=self._run["max_passes"], cwd=self.cwd, input_roots=self.input_roots)
             graph.tail = run.estimator().tail
             graph.stub, graph.run_id = self.stub, run.run_id
             graph.credential_override = self.overrides.credential
             graph.task_tables = self.config.task_tables([])  # a malformed table: the routing plan says
+            graph.default_table = self.config.defaults([])
             adapter = SpecAdapter(run.run_id, run_dir, self.cwd, mcp_servers=self.mcp_servers, input_roots=self.input_roots)
             recorder = None
             into = self.record or (self.replay.directory if self.replay is not None and self.replay.record_missing else None)
@@ -1632,8 +1528,9 @@ class Pipeline:
             resumes = resume or earlier is not None
             # The start the run's deadline counts from (`deadline_from`), and the deadline then, by
             # the wall clock: the queue's and the one flow code reads (`contraagent.deadline()`).
-            counts_from = {"start": run._started, "first_start": run._first_started, "chain_start": run._chain_started}[self._deadline_from]
-            deadline_s = self.queue_options["deadline_s"]
+            starts = {"start": run._started, "first_start": run._first_started, "chain_start": run._chain_started}
+            counts_from = starts[self._run["deadline_from"]]
+            deadline_s = self._run["deadline_s"]
             wiring = _Wiring(
                 run,
                 graph,
@@ -1695,7 +1592,6 @@ class Pipeline:
                         light=[kind for kind, spec in specs.items() if spec.light],
                         all_kinds=False,
                         cwd=self.cwd,
-                        max_run_spend_usd=self.max_run_spend_usd,
                     )
                     # The task calls so far that name a credential or a working directory, refused
                     # before anything launches.
@@ -1712,7 +1608,7 @@ class Pipeline:
                     if confined := start_messages(plan, {kind: spec.changes for kind, spec in specs.items()}, self.cwd, workers.hello):
                         raise RoutingError(*confined)
                     try:
-                        preflight = plan.preflight(self.preflight)
+                        preflight = plan.preflight(self._preflight)
                     except PreflightStopped as exc:
                         run.update_info(preflight=exc.record.model_dump(mode="json"))
                         raise
@@ -1721,8 +1617,8 @@ class Pipeline:
                     rests = run.credential_rests(
                         plan.credentials,
                         self.quota_rule,
-                        finishing_kinds=self.queue_options.get("finishing_kinds", ()),
-                        grace_s=self.queue_options.get("grace_s", GRACE_S),
+                        finishing_kinds=self._run["finishing_kinds"],
+                        grace_s=self._run["grace_s"],
                     )
                     enrichers = list(self.enrichers)
                     if self.replay is not None:
@@ -1738,7 +1634,7 @@ class Pipeline:
                         routers=plan.routers if not pure else {},
                         credentials=plan.credentials,
                         adapter=adapter,
-                        keep_transcripts=self.keep_transcripts,
+                        keep_transcripts=self._run["keep_transcripts"],
                         cwd=self.cwd,
                         input_roots=self.input_roots,
                         env=self.env,
@@ -1791,9 +1687,10 @@ class Pipeline:
                         )
                         if resume or earlier is not None
                         else None,
-                        max_concurrent=self.max_concurrent,
+                        max_concurrent=self._run["max_concurrent"],
                         started_at=counts_from,
-                        **self.queue_options,
+                        **{key: self._run[key] for key in _QUEUE_KEYS},
+                        claim_capacity=self._run["claim_capacity"] or None,
                     )
                     journaled = len(run.rows())
                     wiring.attach(driver, queue)  # the tasks created so far are queued
@@ -1870,7 +1767,6 @@ class Pipeline:
             light=[spec.kind] if spec.light else [],
             all_kinds=False,
             cwd=self.cwd,
-            max_run_spend_usd=self.max_run_spend_usd,
         )
         routed = copy.copy(plan)  # the new kind, and those routed before: they may share a worker
         routed.configs = {**{kind: rc for kind, rc in runner.configs.items() if kind not in plan.configs}, **plan.configs}

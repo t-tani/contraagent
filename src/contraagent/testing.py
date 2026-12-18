@@ -62,7 +62,7 @@ return value (`writes_nothing()`: no output; `fails()`: it raises), from the sam
 script; a callable reply is given a `StubTask`. The kinds in `execute` (names or
 `fnmatch` patterns, `"*"` for every kind) run their functions as in any run. Flow code runs in a stub run as in any run.
 
-A preflight's probe (`Pipeline(preflight=)`) completes on every route the stub plays; a
+A preflight's probe (the run table's `preflight`) completes on every route the stub plays; a
 route the stub's `catalogue()` does not list is dropped as it is for a coding agent.
 
 Under a name whose coding agent goes on with the launch when a stop hook objects

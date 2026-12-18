@@ -266,7 +266,7 @@ def spent_run(ws: Path, runs: dict[str, dict[str, Any]], agent: str) -> dict[str
     """`agent`'s run of `three` under CAP: its report and its files as the run left them."""
     if agent not in runs:
         note, count = kinds(ws, agent)
-        pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print, max_run_spend_usd=CAP)
+        pipeline = Pipeline(_with_run(ws / "pipeline.toml", max_run_spend_usd=CAP), runs_dir=ws / "runs", cwd=ws, progress=print)
         report = pipeline.run(three, note, count, run_id=f"spend-{agent}")
         files = kept(report.run_dir, agent)
         print(f"\n  {agent}: ends={report.value} summary run_spent_usd={report.summary.get('run_spent_usd')}")
@@ -398,12 +398,12 @@ def test_a_run_resumed_from_another_counts_what_it_spent_and_a_larger_cap_runs_t
     assert late, first["report"].value
     spent = first["report"].summary["run_spent_usd"]
     note, count = kinds(ws, agent)
-    same = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print, max_run_spend_usd=CAP)
+    same = Pipeline(_with_run(ws / "pipeline.toml", max_run_spend_usd=CAP), runs_dir=ws / "runs", cwd=ws, progress=print)
     held = same.run(three, note, count, run_id=f"spend-{agent}-held", resume_from=f"spend-{agent}")
     assert held.summary["deferred"] == [k[u] for u in late], held.summary
     assert held.summary["run_spent_usd"] == pytest.approx(spent, abs=1e-6)
     assert lines(held.run_dir / layout.SPEND) == first["spend"]  # it launched nothing
-    larger = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print, max_run_spend_usd=RESUME_CAP)
+    larger = Pipeline(_with_run(ws / "pipeline.toml", max_run_spend_usd=RESUME_CAP), runs_dir=ws / "runs", cwd=ws, progress=print)
     more = larger.run(three, note, count, run_id=f"spend-{agent}-more", resume_from=f"spend-{agent}-held")
     spend = lines(more.run_dir / layout.SPEND)
     print(f"\n  {agent} resumed from: ends={more.value} summary run_spent_usd={more.summary['run_spent_usd']}")
@@ -430,7 +430,7 @@ def test_a_resume_with_a_larger_cap_runs_the_deferred_tasks(ws, runs):
     assert late, first["report"].value
     spent = first["report"].summary["run_spent_usd"]
     note, count = kinds(ws, agent)
-    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print, max_run_spend_usd=RESUME_CAP)
+    pipeline = Pipeline(_with_run(ws / "pipeline.toml", max_run_spend_usd=RESUME_CAP), runs_dir=ws / "runs", cwd=ws, progress=print)
     again = pipeline.run(three, note, count, run_id=f"spend-{agent}", resume=True)
     files = kept(again.run_dir, agent)
     spend = files["spend"][len(first["spend"]) :]
@@ -469,7 +469,7 @@ def test_a_coding_agent_that_reports_no_cost_is_refused_under_a_run_spend_cap_on
     )
     uncapped = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).check(lambda: note("a"))
     assert uncapped.ok, uncapped.errors  # the kind is refused for the cap alone
-    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print, max_run_spend_usd=CAP)
+    pipeline = Pipeline(_with_run(ws / "pipeline.toml", max_run_spend_usd=CAP), runs_dir=ws / "runs", cwd=ws, progress=print)
     checked = pipeline.check(lambda: note("a"))
     assert not checked.ok and [e for e in checked.errors if refusal in e], checked.errors
     with pytest.raises(RoutingError) as raised:
@@ -509,7 +509,7 @@ def test_a_metered_route_that_reports_a_cost_of_0_is_refused_under_a_spend_cap(w
     own = f"the task caps its spend (max_spend_usd {COUNT_SPEND:g}), and {why}"
     assert not checked.ok and [e for e in checked.errors if own in e], checked.errors
     refusal = f"the run caps its spend (max_run_spend_usd {CAP:g}), and {why}"
-    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print, max_run_spend_usd=CAP)
+    pipeline = Pipeline(_with_run(ws / "pipeline.toml", max_run_spend_usd=CAP), runs_dir=ws / "runs", cwd=ws, progress=print)
     checked = pipeline.check(lambda: note("a"))
     assert not checked.ok and [e for e in checked.errors if refusal in e], checked.errors
     with pytest.raises(RoutingError) as raised:
@@ -538,7 +538,7 @@ def test_a_route_on_a_flat_rate_login_runs_under_every_money_cap_and_costs_0(ws,
         output=Note,
         table={"max_turns": 8, "timeout_s": 300, "retries": 0, **ROUTES[agent]},
     )
-    pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print, max_run_spend_usd=CAP)
+    pipeline = Pipeline(_with_run(ws / "pipeline.toml", max_run_spend_usd=CAP), runs_dir=ws / "runs", cwd=ws, progress=print)
     for task in (note, count, free):
         checked = pipeline.check(lambda task=task: task("a"))
         assert checked.ok, checked.errors
@@ -564,3 +564,9 @@ def test_a_route_on_a_flat_rate_login_runs_under_every_money_cap_and_costs_0(ws,
     assert report.summary["run_spent_usd"] == 0.0 and report.summary["list_price_usd"] == estimate
     for marker in run["markers"][key]:
         assert "may spend at most" not in marker["prompt"] and "--max-budget-usd" not in marker["argv"]
+
+
+def _with_run(path: Path, **run: Any) -> PipelineConfig:
+    """The config file at `path` with the run table `run` (`[run]`)."""
+    config = PipelineConfig.load(path)
+    return PipelineConfig({**config.raw, "run": run}, config.path)

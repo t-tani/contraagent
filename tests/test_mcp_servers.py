@@ -9,8 +9,8 @@ import pytest
 from pydantic import BaseModel
 
 from contraagent import Pipeline, agent_task
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent.backends import ClaudeBackend, CodexBackend, Launch, OmpBackend
-from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent
 
@@ -32,7 +32,8 @@ def plugin_dir(tmp_path):
 
 
 def run(tmp_path, agent, flow, **options):
-    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, **options)
+    run = {key: options.pop(key) for key in list(options) if key in RUN_KEYS}
+    pipeline = Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, **options)
     return pipeline.run(flow)
 
 

@@ -31,7 +31,6 @@ from pydantic import BaseModel
 import contraagent
 from contraagent import Pipeline, TaskDeferred, TaskFailed, agent_task, python_task
 from contraagent.backends import Stop
-from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent, asks, fails, writes
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}
@@ -380,12 +379,10 @@ def run(sc: dict[str, Any], root: Path) -> None:
 
     def pipeline(cap: float | None) -> Pipeline:
         return Pipeline(
-            PipelineConfig({}),
+            {"run": {"max_concurrent": sc["maxConcurrent"], "max_run_spend_usd": cap}},
             backends=stub.backends(),
             runs_dir=root / "runs",
             cwd=root,
-            max_concurrent=sc["maxConcurrent"],
-            max_run_spend_usd=cap,
             progress=lambda line: None,
         )
 

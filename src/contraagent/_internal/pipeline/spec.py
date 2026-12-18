@@ -671,7 +671,7 @@ def agent_task(
     credential that is, is the config's to say; a route that does not satisfy
     it, failover hops included, is refused before anything launches.
     `claims`: the names each of its tasks holds while it runs; one task holds a name at
-    a time, unless `claim_capacity` (`Pipeline(claim_capacity=)`, `[defaults.claim_capacity]`)
+    a time, unless the run table's `claim_capacity` (`[run.claim_capacity]`)
     allows more. A claim is a template: `{unit}`, `{kind}`, `{key}` (the task's key, `~n`
     included) and `{params.<name>}`, a field of the params model, which raises here when
     the model has no such field (a list gives one name per element; an empty list raises at

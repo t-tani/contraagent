@@ -2,7 +2,7 @@
 (`contraagent/docs/schemas/pipeline.schema.json`).
 
 `PipelineConfig` reads the file itself, with messages that name the table and the key;
-these models state the same tables and keys (`TABLES`, `DEFAULTS_KEYS`,
+these models state the same tables and keys (`TABLES`, `RUN_KEYS`, `DEFAULTS_KEYS`,
 `TASK_ROUTING_KEYS`, `TASK_TABLE_KEYS`, `NOTICE_KEYS`, the credential types), so an editor or a CI step
 can check a file with no contraagent installed.
 """
@@ -166,15 +166,20 @@ class WorkerTable(_Table):
     start_timeout_s: float | None = Field(None, ge=0, description="seconds the worker may take to answer once its command starts (120)")
 
 
-class DefaultsTable(_Routing):
-    """`[defaults]`: run-wide routing, and what every kind without its own takes."""
+#: A number of seconds of the run table: finite, 0 or more.
+Seconds = Union[Annotated[StrictInt, Field(ge=0)], Annotated[StrictFloat, Field(ge=0, allow_inf_nan=False)]]  # noqa: UP007
 
-    max_passes: StrictInt | None = Field(None, ge=1, description="the passes each `while` loop of flow code may make")
+
+class RunTable(_Table):
+    """`[run]`, the run table: the settings of the whole run, not of a kind."""
+
+    max_concurrent: StrictInt | None = Field(None, ge=1, description="tasks running at once, across kinds (4)")
+    max_passes: StrictInt | None = Field(None, ge=1, description="the passes each `while` loop of flow code may make (10)")
     max_run_spend_usd: SpendCap | None = Field(
         None, description="the run spend cap: the most every launch of the run may cost together, across its resumes, in USD"
     )
-    deadline_s: float | None = Field(
-        None, gt=0, description="the run's deadline, in seconds from the start it counts from (deadline_from); none without it"
+    deadline_s: Timeout | None = Field(
+        None, description="the run's deadline, in seconds from the start it counts from (deadline_from); none without it"
     )
     deadline_from: Literal["start", "first_start", "chain_start"] | None = Field(
         None,
@@ -182,13 +187,22 @@ class DefaultsTable(_Routing):
         'run\'s first start, kept across its resumes; or "chain_start", the first start of its chain of runs, which a '
         'run that resumes from another takes from that run ("start")',
     )
-    preflight: PreflightPolicy | None = None
+    grace_s: Seconds | None = Field(None, description="how long past the deadline the finishing kinds still launch (900)")
+    slack_s: Seconds | None = Field(None, description="from how long before the deadline the queue orders for it (a quarter of deadline_s)")
+    finishing_kinds: list[str] | None = Field(None, description="the kinds that still launch past the deadline, first as it nears")
+    overdue_s: Seconds | None = Field(None, description="how long a task that can start may wait before it comes first (600)")
+    retry_wait_s: Seconds | None = Field(
+        None, description="the wait before the one retry of a task that ended api_error, no_output or launch_failed (60)"
+    )
+    throttle_s: Seconds | None = Field(None, description="how long two rate_limited ends in a row halve the tasks running at once (300)")
     claim_capacity: dict[str, Annotated[StrictInt, Field(ge=0)] | PerTaskTable] | None = Field(
         None, description="how many running tasks may claim each name, by the name or an fnmatch pattern"
     )
-    context_warn_pct: WarnPct | None = None
-    max_notices: NoticeCap | None = Field(None, description="the most notices flow code may send one life of a task, with a person's")
-    max_notice_length: NoticeCap | None = Field(None, description="the most characters of one notice flow code sends")
+    service_cooloff_s: Seconds | None = Field(
+        None, description="the seconds after a failed start of a service before a task tries it again; none: never in the run"
+    )
+    preflight: PreflightPolicy | None = Field(None, description='probe every route before the first task ("off")')
+    keep_transcripts: StrictBool | None = Field(None, description="write each launch's stream file (true)")
 
 
 class _TaskRouting(_Routing):
@@ -231,9 +245,15 @@ class TaskTable(_TaskRouting):
     max_notice_length: NoticeCap | None = Field(None, description="the most characters of one notice flow code sends")
 
 
+class DefaultsTable(TaskTable):
+    """`[defaults]`: the default of every key of a task table, for each kind whose table does not
+    give it; `[[defaults.fallbacks]]` is the failover chain of every kind without its own."""
+
+
 class PipelineFile(_Table):
     """A pipeline config file (`pipeline.toml`)."""
 
+    run: RunTable | None = None
     defaults: DefaultsTable | None = None
     tasks: dict[str, TaskTable] | None = Field(None, description="the task tables, by kind")
     credentials: dict[str, AnyCredential] | None = Field(

@@ -314,25 +314,21 @@ class Pending[Out]
 class Pipeline
     def __init__(
         self,
-        config: PipelineConfig | str | Path | None = None,
+        config: PipelineConfig | Mapping[str, Any] | str | Path | None = None,
         *,
         runs_dir: str | Path = 'runs',
         backends: Mapping[str, Backend] | None = None,
         overrides: Overrides = Overrides(),
         cwd: str | Path | None = None,
         input_roots: Mapping[str, str | os.PathLike[str]] | None = None,
-        max_concurrent: int = 4,
-        preflight: PreflightPolicy | None = None,
-        keep_transcripts: bool = True,
         env: Mapping[str, str] | None = None,
         progress: Callable[[str], None] | None = None,
-        max_passes: int | None = None,
-        max_run_spend_usd: float | None = None,
         quota_rule: QuotaRule | None = None,
         scopes: Sequence[TaskScope] = (),
         enrichers: Sequence[ResultEnricher] = (),
         row_extras: Callable[[TaskResult], dict[str, Any]] | None = None,
         mcp_servers: McpServers | None = None,
+        services: Mapping[str, Service] | None = None,
         stub: Any = None,
         record: str | Path | None = None,
         replay: str | Path | None = None,
@@ -340,17 +336,6 @@ class Pipeline
         record_missing: bool = False,
         record_max_file_mb: float | None = None,
         record_exclude: Sequence[str] = (),
-        deadline_s: float | None = None,
-        deadline_from: Literal['start', 'first_start', 'chain_start'] | None = None,
-        grace_s: float = GRACE_S,
-        slack_s: float | None = None,
-        finishing_kinds: Sequence[str] = (),
-        overdue_s: float = OVERDUE_S,
-        claim_capacity: Mapping[str, int | PerTask] | None = None,
-        retry_wait_s: float = RETRY_WAIT_S,
-        throttle_s: float = THROTTLE_S,
-        services: Mapping[str, Service] | None = None,
-        service_cooloff_s: float | None = None,
     ) -> None
     backends: dict[str, Backend]
     def check(self, flow: Callable[..., Any], /, *args: Any, **kwargs: Any) -> CheckReport
@@ -359,15 +344,9 @@ class Pipeline
     enrichers: tuple[ResultEnricher, ...]
     env: dict[str, str]
     input_roots: dict[str, Path]
-    keep_transcripts
-    max_concurrent
-    max_passes: int
-    max_run_spend_usd: float | None
     mcp_servers: McpServers | None
     overrides
-    preflight: PreflightPolicy
     progress
-    queue_options: dict[str, Any]
     quota_rule
     record: Path | None
     record_exclude: tuple[str, ...]
@@ -396,7 +375,6 @@ class Pipeline
     ) -> RunReport
     runs_dir: Path
     scopes: tuple[TaskScope, ...]
-    service_cooloff_s: float | None
     services: dict[str, Service]
     stub
 
@@ -1139,7 +1117,6 @@ class PerTask
 @dataclass(frozen=True)
 class PipelineConfig
     def __init__(self, raw: dict[str, Any] = dict(), path: Path | None = None) -> None
-    def claim_capacity(self, errors: list[str] | None = None) -> dict[str, int | PerTask]
     def credentials(self) -> dict[str, Any]
     def defaults(self, errors: list[str] | None = None) -> dict[str, Any]
     def fallbacks(self) -> list[dict[str, Any]]
@@ -1147,6 +1124,7 @@ class PipelineConfig
     def load(cls, path: str | Path) -> PipelineConfig
     path: Path | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    def run_table(self, errors: list[str] | None = None) -> dict[str, Any]
     @property source: str
     def table(self, name: str) -> dict[str, Any]
     def task_tables(self, errors: list[str] | None = None) -> dict[str, dict[str, Any]]
@@ -3779,7 +3757,7 @@ class PreflightRecord(RecordModel)
     dropped: list[DroppedRoute] = Field(default_factory=list)
     kept: list[KeptKind] = Field(default_factory=list)
     model_config: ConfigDict = ConfigDict(extra='ignore')
-    policy: PreflightPolicy = Field(description='`Pipeline(preflight=)`; `off`: no route was probed')
+    policy: PreflightPolicy = Field(description="the run table's `preflight`; `off`: no route was probed")
     stopped: list[str] = Field(default_factory=list, description='the kinds with no route left that stopped the run (policy `stop`)')
     substituted: list[Substitution] = Field(default_factory=list)
 

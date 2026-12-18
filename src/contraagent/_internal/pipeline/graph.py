@@ -126,6 +126,7 @@ from contraagent._internal.execution.changes import overlap
 from contraagent._internal.pipeline import origin as origins
 from contraagent._internal.pipeline.loops import LoopCounter, bound, counting, is_while
 from contraagent._internal.remote.confine import names_git
+from contraagent._internal.routing.config import MAX_PASSES
 
 if TYPE_CHECKING:
     from contraagent._internal.dispatch.flow import FlowCall, FlowDriver
@@ -133,9 +134,6 @@ if TYPE_CHECKING:
 Out = TypeVar("Out")
 
 _logger = logging.getLogger(__name__)
-
-#: How many passes a `while` loop of flow code may make, by default.
-MAX_PASSES = 10
 
 _current: ContextVar[Graph | None] = ContextVar("contraagent_graph", default=None)
 
@@ -543,9 +541,11 @@ class Graph:
         self.confinement_of: Callable[[str], Confinement | None] | None = None
         #: The run-wide override's credential (`Overrides.credential`): it outranks a task call's.
         self.credential_override = ""
-        #: The config file's task tables by kind (`[tasks.<kind>]`), of which a Python task's
-        #: kind reads `max_emitted`, the cap of its rows (`python_max_emitted`).
+        #: The config file's task tables by kind (`[tasks.<kind>]`), and `[defaults]`, under each
+        #: of them, of which a Python task's kind reads `max_emitted`, the cap of its rows
+        #: (`python_max_emitted`).
         self.task_tables: Mapping[str, Mapping[str, Any]] = {}
+        self.default_table: Mapping[str, Any] = {}
         self.tail: Callable[[Task], float | None] | None = None
         self.stub: Any = None
         self.run_id = ""
@@ -912,8 +912,8 @@ class Graph:
 
     def python_max_emitted(self, kind: str) -> int | None:
         """The most rows a task of the Python kind `kind` may emit in one life: its task table's
-        `max_emitted` (`task_tables`); None: no cap."""
-        cap = self.task_tables.get(kind, {}).get("max_emitted")
+        `max_emitted` (`task_tables`), else `[defaults]`'s; None: no cap."""
+        cap = self.task_tables.get(kind, {}).get("max_emitted", self.default_table.get("max_emitted"))
         return cap if isinstance(cap, int) else None
 
     def spec_of(self, key: str) -> Any:
@@ -1042,7 +1042,7 @@ class Graph:
                     further = (
                         f"a larger @max_passes(n) on {frame.function}"
                         if own is not None
-                        else f"@max_passes(n) on {frame.function}, Pipeline(max_passes=) or [defaults] max_passes"
+                        else f"@max_passes(n) on {frame.function}, or [run] max_passes"
                     )
                     raise TooManyPasses(
                         f"{what}: pass {loop.pass_} of the loop at {frame.file}:{loop.line} is more than {whose} "
