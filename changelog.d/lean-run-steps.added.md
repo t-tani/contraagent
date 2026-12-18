@@ -1,7 +1,7 @@
 The Lean package speaks of a run as flow code observes it, so that another Lake project states
 its theorems without naming the state of the description. `RunStep` is a run step under the
 names `contraagent.testing.RunSteps` notes, the start and the finish of an attempt and a
-milestone included, and `ObservedRun` is a run up to some point with the run steps it made, read
+checkpoint of a Python task included, and `ObservedRun` is a run up to some point with the run steps it made, read
 through predicates: the start and the finish of an attempt, a task a resume skipped, the results
 flow code is given and gets, the tasks that run, the cancels the run holds, an end other than the
 flow's, a resume, and a later point of the same run (`ObservedRun.Later`). The promises of a

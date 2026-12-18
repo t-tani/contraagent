@@ -49,7 +49,7 @@ NAMES = (
     "notices",
     "emitted",
     "spend",
-    "remembered",
+    "checkpoints",
     "connection",
     "mirror",
     "worker",

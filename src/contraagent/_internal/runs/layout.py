@@ -88,9 +88,9 @@ STREAMS = "streams"
 NOTICES = "notices"
 #: The folder of the tasks' emitted rows logs (`emitted`), one for each task that began a life.
 EMITTED = "emitted"
-#: The folder of the Python tasks' remembered values logs (`remembered`), one for each task that
-#: remembered a value.
-REMEMBERED = "remembered"
+#: The folder of the Python tasks' checkpoints logs (`checkpoints`), one for each task that
+#: called `contraagent.checkpoint`.
+CHECKPOINTS = "checkpoints"
 CONTRACTS = "contracts"
 DEFINITIONS = "definitions"
 CALLS = "calls"
@@ -124,7 +124,7 @@ OWN = (
     STREAMS,
     NOTICES,
     EMITTED,
-    REMEMBERED,
+    CHECKPOINTS,
     CONTRACTS,
     DEFINITIONS,
     CALLS,
@@ -203,9 +203,9 @@ def emitted(key: str, format: int = FORMAT) -> str:
     return f"{EMITTED}/{file_name(key, format)}.jsonl"
 
 
-def remembered(key: str, format: int = FORMAT) -> str:
-    """The remembered values log of task `key` (`runs.remembered`), relative to the directory of a run of run format `format`."""
-    return f"{REMEMBERED}/{file_name(key, format)}.jsonl"
+def checkpoints(key: str, format: int = FORMAT) -> str:
+    """The checkpoints log of task `key` (`runs.checkpoints`), relative to the directory of a run of run format `format`."""
+    return f"{CHECKPOINTS}/{file_name(key, format)}.jsonl"
 
 
 def stream_name(log: str) -> str | None:

@@ -137,7 +137,7 @@ NEW = {
     "pages.triage": "the example of a Python task that emits rows and, on a retry, goes on from them (contraagent.emitted)",
     "quorum.quorum": "the example of arrival order: the findings of several surveys verified as they come (contraagent.arrivals)",
     "race.fastest.serial": "the example of a race: two attempts at one fix, each in a worktree, the first to end ok taken (arrivals)",
-    "remember.reports": "the example of work a Python task does once: one draft, whatever runs the task again (contraagent.remember)",
+    "checkpoint.reports": "the example of work a Python task does once: one draft, whatever runs the task again (contraagent.checkpoint)",
     "restart.build_all": "the example of a service restarted on request: a build asks flow code to restart it (restart_service)",
     "review.publish.approve": "the all-or-nothing example of keep going: one report only when every unit's loop got through (TaskGroup)",
     "worktrees.changes.git": "the example of a working directory of its own: each unit's change in a git worktree (.options(cwd=))",

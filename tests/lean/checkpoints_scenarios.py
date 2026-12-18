@@ -1,18 +1,19 @@
-"""Scenarios of the values a Python task remembers, played on `runs/remembered.py` and on the Lean
+"""Scenarios of the checkpoints of a Python task, played on `runs/checkpoints.py` and on the Lean
 specification.
 
-    uv run python tests/lean/remembered_scenarios.py     # rewrites tests/lean/remembered_scenarios.jsonl
+    uv run python tests/lean/checkpoints_scenarios.py    # rewrites tests/lean/checkpoints_scenarios.jsonl
 
-A scenario is the calls of `remember` that the runs of one task make, one after another, on one
+A scenario is the calls of `checkpoint` that the runs of one task make, one after another, on one
 log that is empty at first: each with its name, its fingerprint and its attempt, the value `fn`
 returns as JSON text (None when it raises), the rows other threads append while `fn` runs
-(`between`), and whether the row `remember` would append reaches the log (`written`: else the
-append raises `OSError`, as on a full disk); `lean/Conformance/Remembered.lean` has its fields.
+(`between`), and whether the row `checkpoint` would append reaches the log (`written`: else the
+append raises `OSError`, as on a full disk); `lean/Conformance/Checkpoints.lean` has its fields.
 `play` returns, of each call, what the task's function gets (the value as compact JSON text, None
-for an error) and whether `fn` was called, and the log's rows at the end, as the specification
-writes them (`lake exe contraagent-lean remembered`). `tests/lean/remembered_scenarios.jsonl`
-holds scenarios (`scenarios`) with what the specification answers for each;
-`tests/test_lean_scenarios.py` plays them on the code.
+for an error), whether `fn` was called and whether the value came from the record (as the call
+tells it, False for an error), and the log's rows at the end, as the specification writes them
+(`lake exe contraagent-lean checkpoints`). `tests/lean/checkpoints_scenarios.jsonl` holds scenarios
+(`scenarios`) with what the specification answers for each; `tests/test_lean_scenarios.py` plays
+them on the code.
 """
 
 from __future__ import annotations
@@ -26,12 +27,12 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from contraagent._internal.runs import checkpoints as checkpoints_log
 from contraagent._internal.runs import files
-from contraagent._internal.runs import remembered as remembered_log
 
-FILE = Path(__file__).with_name("remembered_scenarios.jsonl")
+FILE = Path(__file__).with_name("checkpoints_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.
-WHAT = "remembered"
+WHAT = "checkpoints"
 #: The scenarios of the committed file: `scenarios(SEED, COUNT)`.
 SEED, COUNT = 20261218, 300
 
@@ -49,7 +50,7 @@ def _compact(value: Any) -> str:
 
 
 def _rows(log: Path) -> list[list[Any]]:
-    return [[row.name, row.fingerprint, _compact(row.value), row.attempt] for row in remembered_log.read(log)]
+    return [[row.name, row.fingerprint, _compact(row.value), row.attempt] for row in checkpoints_log.read(log)]
 
 
 def _append(log: Path, rows: Iterable[dict[str, Any]]) -> None:
@@ -60,9 +61,9 @@ def _append(log: Path, rows: Iterable[dict[str, Any]]) -> None:
 
 
 def play(scenario: dict[str, Any]) -> dict[str, Any]:
-    """What `runs.remembered.remember` gives for each call of `scenario`, and the rows it leaves."""
+    """What `runs.checkpoints.checkpoint` gives for each call of `scenario`, and the rows it leaves."""
     refused = [False]
-    real = remembered_log.append_lines
+    real = checkpoints_log.append_lines
 
     def append_lines(path: Any, lines: Any, **kwargs: Any) -> None:
         if refused[0]:
@@ -70,11 +71,12 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         real(path, lines, **kwargs)
 
     answers: list[dict[str, Any]] = []
-    with tempfile.TemporaryDirectory() as folder, mock.patch.object(remembered_log, "append_lines", append_lines):
-        log = Path(folder) / "remembered" / "python_k.jsonl"
+    with tempfile.TemporaryDirectory() as folder, mock.patch.object(checkpoints_log, "append_lines", append_lines):
+        log = Path(folder) / "checkpoints" / "python_k.jsonl"
         log.parent.mkdir()  # as the first keep makes it, so another thread's rows have a folder
         for call in scenario["calls"]:
             called: list[bool] = []
+            reused: list[bool] = []
 
             def fn(call: dict[str, Any] = call, called: list[bool] = called) -> Any:
                 called.append(True)
@@ -84,14 +86,18 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
                 refused[0] = not call["written"]
                 return json.loads(call["value"])
 
+            def told(value: Any, came: bool, /, reused: list[bool] = reused) -> None:
+                reused.append(came)
+
             try:
-                got = remembered_log.remember(log, call["name"], call["fingerprint"], fn, attempt=call["attempt"], session="s")
+                name, fingerprint, attempt = call["name"], call["fingerprint"], call["attempt"]
+                got = checkpoints_log.checkpoint(log, name, fingerprint, fn, attempt=attempt, session="s", told=told)
                 answer: str | None = _compact(got)
             except (Raised, OSError):
                 answer = None
             finally:
                 refused[0] = False
-            answers.append({"answer": answer, "called": bool(called)})
+            answers.append({"answer": answer, "called": bool(called), "reused": reused == [True]})
         return {"answers": answers, "rows": _rows(log)}
 
 

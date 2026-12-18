@@ -33,8 +33,8 @@ def test_the_committed_schemas_are_current():
 
 def test_every_log_and_the_run_documents_have_a_schema():
     assert set(file_schemas.RECORDS) == {*layout.LOGS, layout.RUN_INFO, layout.CURSOR}
-    assert set(file_schemas.TASK_LOGS) == {layout.EMITTED, layout.NOTICES, layout.REMEMBERED}  # a log per task, one schema per folder
-    assert {"emitted.schema.json", "notices.schema.json", "remembered.schema.json"} <= set(file_schemas.schemas())
+    assert set(file_schemas.TASK_LOGS) == {layout.EMITTED, layout.NOTICES, layout.CHECKPOINTS}  # a log per task, one schema per folder
+    assert {"emitted.schema.json", "notices.schema.json", "checkpoints.schema.json"} <= set(file_schemas.schemas())
 
 
 def _aliases(model: type[BaseModel]) -> set[str]:
@@ -142,7 +142,7 @@ async def _flow(units: list[str]):
 
 
 def test_the_task_logs_schemas_take_every_line_their_writers_write(tmp_path):
-    from contraagent._internal.runs import emitted, notices, remembered
+    from contraagent._internal.runs import checkpoints, emitted, notices
 
     log = emitted.path_of(tmp_path, "survey-a")
     log.parent.mkdir()
@@ -156,9 +156,9 @@ def test_the_task_logs_schemas_take_every_line_their_writers_write(tmp_path):
     notices.send(told, "too long", sender="flow", max_length=3)
     notices.close(told)
     notices.reopen(told)
-    kept = remembered.path_of(tmp_path, "survey-a")
-    remembered.remember(kept, "token", "9f86d0", lambda: {"id": "t1"}, attempt=0, session="0.abc")
-    assert _check_run(tmp_path) == ["emitted/survey-a.jsonl", "notices/survey-a.jsonl", "remembered/survey-a.jsonl"]
+    kept = checkpoints.path_of(tmp_path, "survey-a")
+    checkpoints.checkpoint(kept, "token", "9f86d0", lambda: {"id": "t1"}, attempt=0, session="0.abc")
+    assert _check_run(tmp_path) == ["emitted/survey-a.jsonl", "notices/survey-a.jsonl", "checkpoints/survey-a.jsonl"]
     lines = {folder: (tmp_path / folder / "survey-a.jsonl").read_text().splitlines() for folder in file_schemas.TASK_LOGS}
 
     def shape(model: type[BaseModel], line: str) -> str:
@@ -169,7 +169,7 @@ def test_the_task_logs_schemas_take_every_line_their_writers_write(tmp_path):
     assert shapes == {
         layout.EMITTED: ["LifeBegan", "RowEmitted", "LifeEnded"],
         layout.NOTICES: ["NoticeSent", "NoticesHanded", "NoticeRefused", "NoticesClosed", "NoticesReopened"],
-        layout.REMEMBERED: ["RememberedLogRow"],
+        layout.CHECKPOINTS: ["CheckpointLogRow"],
     }
 
 
