@@ -575,7 +575,8 @@ class RowEmitted(RecordModel):
         ge=0,
         validation_alias=AliasChoices("from", "carried_from"),
         serialization_alias="from",
-        description="of a row copied from an earlier life, the life it was copied from, where a session emitted it; absent: a session emitted it here",
+        description="of a row copied from an earlier life, the life it was copied from, where a session emitted it; "
+        "absent: a session emitted it here",
     )
     at: str = _at()
 
