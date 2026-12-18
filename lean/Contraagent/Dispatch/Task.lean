@@ -81,18 +81,45 @@ structure Origin where
   givenFrom : List Key := []
   deriving DecidableEq, Repr
 
+/-- What a resume does with a task (`Task.on_resume`, as its kind declares it: `agent_task(on_resume=)`,
+`@python_task(on_resume=)`). `keep`: a resume skips the task when an earlier attempt finished it,
+and the task the run's end cut goes on from the rows it emitted. `startOver`: a resume skips it as
+for `keep`, and the task the run's end cut starts over, with none of the rows of its cut life; a
+kind with `changes` resumes so although it declares `keep`, as the rows its cut attempt emitted
+may rest on files that attempt left. `runAgain`: a resume runs it again even when an earlier
+attempt finished it. -/
+inductive OnResume where
+  | keep
+  | startOver
+  | runAgain
+  deriving DecidableEq, Repr
+
+namespace OnResume
+
+/-- The value as the code names it. -/
+def name : OnResume → String
+  | keep => "keep"
+  | startOver => "start_over"
+  | runAgain => "run_again"
+
+/-- Every value, in the order the code lists them (`OnResume`). -/
+def all : List OnResume := [keep, startOver, runAgain]
+
+end OnResume
+
 /-- One schedulable unit of work (`Task`). `id` is fresh for each task and names it in the
 queue's own bookkeeping; `key` is the identity of its work, which `after` names. `key` and
 `unit` are as the code leaves them once the task is built: neither is empty. `fingerprint`
 is empty for a task whose builder gives none, and `outside`, the digest of its outside
-state, for a task that declares none or before it is about to start. -/
+state, for a task that declares none or before it is about to start. `onResume`: what a resume
+does with it (`OnResume`). -/
 structure Task where
   kind : Kind
   unit : String
   after : List Key := []
   claims : List String := []
   timeBoxes : List TimeBox := []
-  rerunOnResume : Bool := false
+  onResume : OnResume := .keep
   estimateS : Option Duration := none
   tailS : Option Duration := none
   /-- A tie-breaker in the queue's order, higher first: only compared. -/

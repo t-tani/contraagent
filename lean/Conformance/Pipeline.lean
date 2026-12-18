@@ -6,6 +6,7 @@ import Conformance.Flow
 import Conformance.Notices
 import Conformance.Emitted
 import Conformance.Spend
+import Conformance.Run
 
 /-!
 # Runs that ran, played on the description of a run
@@ -465,7 +466,6 @@ structure ConfigSpec where
   maxLength : List (String × Option Nat)
   maxRunSpend : Option Int
   maxAsks : Option (List (String × Option Nat)) := none
-  carryEmitted : Option (List String) := none
   runDeadline : Option Int := none
   deriving FromJson
 
@@ -488,7 +488,6 @@ def ConfigSpec.config (c : ConfigSpec) : PipelineConfig where
   maxRunSpend := c.maxRunSpend
   runDeadline := c.runDeadline
   maxAsks key := ((c.maxAsks.getD []).lookup key).join
-  carryEmitted key := (c.carryEmitted.getD []).contains key
 
 structure OriginSpec where
   createdFrom : List String
@@ -502,7 +501,7 @@ structure TaskSpec where
   after : List String
   claims : List String
   timeBoxes : List BoxSpec
-  rerunOnResume : Bool
+  onResume : OnResume
   estimateS : Option Int
   tailS : Option Int
   priority : Int
@@ -519,7 +518,7 @@ structure TaskSpec where
 
 def TaskSpec.task (t : TaskSpec) : Task :=
   { kind := t.kind, unit := t.unit, after := t.after, claims := t.claims, timeBoxes := t.timeBoxes.map BoxSpec.box,
-    rerunOnResume := t.rerunOnResume, estimateS := t.estimateS, tailS := t.tailS, priority := t.priority,
+    onResume := t.onResume, estimateS := t.estimateS, tailS := t.tailS, priority := t.priority,
     attempt := t.attempt, id := t.id, key := t.key,
     origin := t.origin.map fun o => { createdFrom := o.createdFrom, givenFrom := o.givenFrom },
     fingerprint := t.fingerprint, fingerprintAtStart := t.fingerprintAtStart, outside := t.outside,

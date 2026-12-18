@@ -360,8 +360,8 @@ theorem handle_keyFrame (cfg : PipelineConfig) (env : PipelineEnv) {s : Pipeline
       · split
         · refine ⟨?_, ?_⟩
           · show (s.withEmitted cfg task.key
-              (beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task)).emittedOf cfg key = _
-            rw [emittedOf_change ended cfg task.key key _ (beginRows_prefix _ _ task)]
+              (beginRows (cfg.maxEmitted task.key) task)).emittedOf cfg key = _
+            rw [emittedOf_change ended cfg task.key key _ (beginRows_prefix _ task)]
             simp [other]
           · show ((s.beginLife cfg task).polled.lookup key).isSome = true
             simp only [beginLife, withPolled, lookup_set, other, ↓reduceIte]

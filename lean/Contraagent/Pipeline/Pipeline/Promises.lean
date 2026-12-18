@@ -65,9 +65,12 @@ The promises:
   (`resume_same_attempt`); the outcome of a notice refused as the record marks it is taken from the
   record at once, and flow code reads that refusal again (`resume_takes_refused`).
 - Emitted rows are on disk before flow code gets them (`rows_on_disk`), numbered 0, 1, … in each
-  life of each key (`rows_numbered`), and the rows of a life that an end cut are carried into the
-  next life at the same numbers (`rows_carried`), which reach flow code again on a resume that
-  follows its record (`carried_reread`).
+  life of each key (`rows_numbered`). A task whose `on_resume` is `keep` goes on from the rows of the
+  life an end cut (`keep_goes_on`): they are carried into the next life at the same numbers
+  (`rows_carried`), and reach flow code again on a resume that follows its record
+  (`carried_reread`). A task whose `on_resume` is `startOver` or `runAgain` starts over, with none of
+  them (`not_keep_starts_over`), and a resume never skips a task whose `on_resume` is `runAgain`
+  (`run_again_not_skipped`).
 - Every settle of a launch round records its cost, or that its cost is not known
   (`spend_recorded`); a launch's cost counts its subagents (`launch_cost`); and the run spend cap
   bounds what the launches truly cost (`run_spend_bounded`).
@@ -819,8 +822,72 @@ theorem rows_numbered {cfg : PipelineConfig} {began : PipelineState} {ids : List
 #guard_msgs in
 #print axioms rows_numbered
 
+/-- A task whose `on_resume` is `keep` goes on from the rows of the life an end cut. In a state an
+invocation reaches, as the task starts and begins its life of emitted rows (its key unbegun, the
+begin not failing), when the current life `source` of its key's log began with the fingerprint the
+task starts with: the run carries that life, noting the key with `source` (what `rows_carried` and
+`carried_reread` take); the poll gives the driver the rows of the life the start begins from 0; and
+that life holds first the rows of `source`, with their numbers, attempts and sessions, as many as the
+cap allows (`Emitted.carryCount`), which the first session of the task is told
+(`handle_keep_carries`, `handle_carry_rows`). -/
+theorem keep_goes_on {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) {env : PipelineEnv} {task : Task} {attempt running slots : Nat}
+    (unbegun : s.unbegun cfg task.key = true) (begins : env.beginFails task.key = false)
+    (keep : task.onResume = .keep)
+    (fingerprint : Emitted.beganWith (s.emittedOf cfg task.key) = some task.fingerprint) :
+    ∃ source count, Emitted.currentLife (s.emittedOf cfg task.key) = some source
+      ∧ (handle cfg env s (.start task attempt running slots)).carried = (task.key, source, count) :: s.carried
+      ∧ (handle cfg env s (.start task attempt running slots)).polled.lookup task.key = some 0
+      ∧ Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key))
+          ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key)
+        = (Emitted.rowsOf source (s.emittedOf cfg task.key)).take
+          (Emitted.carryCount (cfg.maxEmitted task.key) (Emitted.rowsOf source (s.emittedOf cfg task.key)).length)
+      ∧ Emitted.told ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key)
+        = (Emitted.rowsOf source (s.emittedOf cfg task.key)).take
+          (Emitted.carryCount (cfg.maxEmitted task.key) (Emitted.rowsOf source (s.emittedOf cfg task.key)).length) := by
+  obtain ⟨source, count, current, carried⟩ := handle_keep_carries (attempt := attempt) (running := running)
+    (slots := slots) unbegun begins keep fingerprint
+  obtain ⟨polled, _, rows, told, _⟩ := handle_carry_rows h.logsEnded h.emittedReach carried
+  exact ⟨source, count, current, carried, polled, rows, told⟩
+/-- info: 'Contraagent.PipelineState.Promises.keep_goes_on' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms keep_goes_on
+
+/-- A task whose `on_resume` is `startOver` or `runAgain` starts over. In a state an invocation
+reaches, as the task starts and begins its life of emitted rows (its key unbegun, the begin not
+failing), the run carries nothing, and the life the start begins holds no row: its first session is
+told none, and flow code gets none of the rows of the life before it (`handle_starts_over`). -/
+theorem not_keep_starts_over {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) {env : PipelineEnv} {task : Task} {attempt running slots : Nat}
+    (unbegun : s.unbegun cfg task.key = true) (begins : env.beginFails task.key = false)
+    (other : task.onResume ≠ .keep) :
+    (handle cfg env s (.start task attempt running slots)).carried = s.carried
+      ∧ Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key))
+          ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key) = []
+      ∧ Emitted.told ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key) = [] := by
+  obtain ⟨carried, _, rows, told⟩ := handle_starts_over (attempt := attempt) (running := running) (slots := slots)
+    h.logsEnded h.emittedReach unbegun begins (carries_not_keep other)
+  exact ⟨carried, rows, told⟩
+/-- info: 'Contraagent.PipelineState.Promises.not_keep_starts_over' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms not_keep_starts_over
+
+/-- A resume never skips a task whose `on_resume` is `runAgain`: whatever the journal holds of its
+key, the resume runs it again (`resumeSkip`, `resumeSkip_sound`). -/
+theorem run_again_not_skipped (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (task : Task)
+    (again : task.onResume = .runAgain) : (resumeSkip env rows s task).2 = false := by
+  cases skip : (resumeSkip env rows s task).2 with
+  | false => rfl
+  | true =>
+    obtain ⟨_, _, _, _, _, _, _, _, runs, _⟩ := resumeSkip_sound env rows s task skip
+    exact absurd again runs
+/-- info: 'Contraagent.PipelineState.Promises.run_again_not_skipped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms run_again_not_skipped
+
 /-- The rows of a life an end cut reach flow code again. Of a key the run carried `count` rows of from
-the life `source` in the current invocation: the key's life began in the invocation and is the
+the life `source` in the current invocation, as it does of a task whose `on_resume` is `keep`
+(`keep_goes_on`): the key's life began in the invocation and is the
 current one, after `source`; it holds at least `count` rows, so the poll gives each of them; and each
 row numbered below `count` is the row of that number of `source`, with its attempt and its session
 (`Reachable.carried`). -/

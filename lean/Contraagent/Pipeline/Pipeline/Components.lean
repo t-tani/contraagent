@@ -934,8 +934,8 @@ theorem Components.handle {cfg : PipelineConfig} {s : PipelineState} (h : Compon
       · exact h.place _
     · refine (Components.mark ?_ _ _).place _
       split
-      · exact ((h.withEmitted task.key _ (beginRows_prefix _ _ task)
-          (beginRows_reachable (h.emitted _) _ _ task rfl)).withPolled task.key 0).same rfl rfl rfl rfl rfl rfl
+      · exact ((h.withEmitted task.key _ (beginRows_prefix _ task)
+          (beginRows_reachable (h.emitted _) _ task rfl)).withPolled task.key 0).same rfl rfl rfl rfl rfl rfl
       · exact h
   | retry => exact h
   | throttle => exact h

@@ -614,7 +614,7 @@ own (`countsFrom_start`).
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
 exactly when its key's last row is ok and not `partial`, holds the fingerprint the task
-is judged by, the task does not rerun on resume, its output reads, no attempt of it was
+is judged by, the task's `on_resume` is not `runAgain`, its output reads, no attempt of it was
 cut by the run's end, and its row names no life of the task's emitted rows or one whose
 count is known (`resumeSkip_sound`, `resumeSkip_finished`). A finished attempt's result
 is final: the resume does not read what the row says of the notices and answers the
@@ -993,9 +993,9 @@ session of the task is told them (`carry_told`). Every life before the carry kee
 end, no question changes, and the carried life asks none (`carry_kept`). A carry of a log in which no
 life began is a begin (`carry_unbegun`). `Execution/Run/Carry.lean` proves the same of what the run
 appends as a task begins its life (`beginRows`), a carry when `carries` holds and a begin otherwise
-(`beginRows_reachable`, `beginRows_shape`, `beginRows_rows`), and that `carries` holds only when the
-kind carries, the task does not rerun on resume and the log's current life began with the task's
-fingerprint (`carries_holds`). The life it begins began with the task's fingerprint
+(`beginRows_reachable`, `beginRows_shape`, `beginRows_rows`), and that `carries` holds exactly when the
+task's `on_resume` is `keep` and the log's current life began with the task's fingerprint
+(`carries_holds`, `carries_of_keep`, `carries_not_keep`). The life it begins began with the task's fingerprint
 (`beginRows_fingerprint`), and a traced log stays traced (`beginRows_traced`).
 
 `Contraagent/Runs/Emitted/Traced.lean` proves where a carried row comes from. Each copy a carry makes
@@ -1025,16 +1025,16 @@ the next call with the same name and fingerprint calls `fn` again (`checkpoint_a
 
 `Contraagent/Pipeline/Pipeline/Carry.lean` proves what a run does when a task first starts in an
 invocation and its life of emitted rows begins as a carry of the cut life. A carry happens only when
-the key's life had not begun in the invocation, the begin did not fail, the kind carries, the task
-does not rerun on resume, and the current life of the key's log began with the fingerprint the task
-starts with (`handle_carries`). The rows it copies are rows of the log as the invocation began, of a
+the key's life had not begun in the invocation, the begin did not fail, the task's `on_resume` is
+`keep`, and the current life of the key's log began with the fingerprint the task starts with
+(`handle_carries`), and then it happens (`handle_keep_carries`). The rows it copies are rows of the log as the invocation began, of a
 life an earlier invocation began: a life the current invocation began that a carry could see is one a
 failed begin wrote, and it holds no row (`carried_earlier`). The key then has its entry in `polled` at
 0, so the poll gives the driver the rows of the life from 0, the carried ones first, each once and in
 order (`poll_next`); the life's rows are the carried rows, which the first session of the task is told,
-and what the run notes it carried counts them (`handle_carry_rows`). A kind that does not carry, and a
-task that does not meet the conditions, carries nothing: its task starts over in a life with no row
-(`handle_starts_over`, `handle_kind_starts_over`). In every state a run reaches, each carried row is the
+and what the run notes it carried counts them (`handle_carry_rows`). A task whose `on_resume` is
+`startOver` or `runAgain`, and one that does not meet the conditions, carries nothing: it starts over
+in a life with no row (`handle_starts_over`). In every state a run reaches, each carried row is the
 row of that number of the life it came from, which stays in the log, and the life it was carried into
 began in the invocation and holds it (`Reachable.carried`, from `Reachable.carriedKept`). The run marks a
 carried row by the life it came from (`markOf_carried`) and tells the driver how many rows it carried
@@ -1474,8 +1474,8 @@ recorded of an attempt, every byte of its line on disk, and not what a cut write
 call in the invocation made, with the id `uuid4` made for it there, or, for a task whose
 fingerprint is complete only as it starts, that task with the fingerprint, the outside state's
 digest and their parts a runner gave. The queue's skip accepted it: the row holds the
-fingerprint the task is judged by, the recorded attempt ended ok and not `partial`, the task
-does not rerun on resume, its key is not one whose attempt the end of the previous invocation
+fingerprint the task is judged by, the recorded attempt ended ok and not `partial`, the task's
+`on_resume` is not `runAgain`, its key is not one whose attempt the end of the previous invocation
 cut, so every in-flight marker of the key the resume read is followed by a row of the key, and
 its output reads. And no attempt of the task that the end of any earlier invocation cut, and
 none whose journal row could not be written, is one the resume goes by: every in-flight marker
@@ -1820,6 +1820,12 @@ these promises (`import Contraagent`), as
 - Flow code gets no more rows of a key than the key's emitted rows log holds of the life that counts
   (`rows_on_disk`).
 - The rows of each life of each key are numbered 0, 1, … in order (`rows_numbered`).
+- A task whose `on_resume` is `keep`, as it starts again with the fingerprint its cut life began
+  with, goes on from the rows of that life: the run carries them into the life it begins, which the
+  first session is told and the poll gives the driver from 0 (`keep_goes_on`).
+- A task whose `on_resume` is `startOver` or `runAgain` starts over, in a life with no row
+  (`not_keep_starts_over`).
+- A resume never skips a task whose `on_resume` is `runAgain` (`run_again_not_skipped`).
 - The rows a start carries from a life an end cut are, in the new life, the rows of the same numbers
   of the cut life (`rows_carried`).
 - A resume that follows its record gives flow code each carried row again at its recorded place
@@ -2495,7 +2501,8 @@ the Python package:
   `tests/lean/resume_scenarios.jsonl`). The player also reads whether flow code sent
   a row's attempt notices, which no skip reads, the life of the task's emitted rows that a row names, and
   the emitted rows logs of some keys, each as the changes that made it, some lives begun with a
-  fingerprint or as carries; given the keys whose kind carries, it compares, of each task the resume
+  fingerprint or as carries; each task says what a resume does with it (`onResume`), and, when the
+  scenario asks, it compares, of each task the resume
   does not skip, whether the life the task begins carries the current one and how many rows it holds. A scenario of
   a log is a list of appends,
   some cut after any of their bytes, and of ends of the line with no end, as a run makes

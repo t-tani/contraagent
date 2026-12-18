@@ -33,8 +33,8 @@ flow code reads the rows and the result that were recorded, from the queue's log
   is the row, whole.
 - The queue's skip accepted the task, for no runner returns `skipped`
   (`Reachable.skipped_accepted`), and the queue's skip is the resume's. So the row holds the
-  fingerprint the task is judged by; the recorded attempt ended ok and not `partial`; the task
-  does not rerun on resume; and its output reads (`resumeSkip_sound`). The fingerprint covers
+  fingerprint the task is judged by; the recorded attempt ended ok and not `partial`; the
+  task's `on_resume` is not `runAgain`; and its output reads (`resumeSkip_sound`). The fingerprint covers
   the task's params, its input files and its outside state, so these have the digests that the
   recorded attempt's had; what that means for the task's work rests on SHA-256.
 - No attempt of the task that the end of an earlier invocation cut, and none whose row could not
@@ -89,7 +89,7 @@ starts, that task with the fingerprint, the outside state's digest and their par
 gave; of what the graph
 decides, the task is its node's; the queue's skip accepted it, with the answers of the outside
 of the step in which it asked: the row holds the fingerprint the task is judged by, the
-recorded attempt ended ok and not `partial`, the task does not rerun on resume, the key is not
+recorded attempt ended ok and not `partial`, the task's `on_resume` is not `runAgain`, the key is not
 one whose attempt the end of the previous invocation cut, and its output reads; every in-flight
 marker of `k` that the resume read is followed by a row of `k`; and of every earlier invocation,
 every in-flight marker of `k` it left as it ended is followed by a row of `k` in the journal the
@@ -128,7 +128,7 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
       ∧ ((∃ env judgedTask fingerprint, (s.queueEnv cfg env).skip result.task = true
             ∧ judged (s.resumeEnv cfg env) s.lastRows row result.task = some (judgedTask, fingerprint)
             ∧ row.fingerprint = fingerprint ∧ row.ok = true ∧ row.stop ≠ Stop.«partial»
-            ∧ result.task.rerunOnResume = false ∧ s.unfinished.contains result.task.key = false
+            ∧ result.task.onResume ≠ .runAgain ∧ s.unfinished.contains result.task.key = false
             ∧ env.reads result.task = true)
           -- or the task is one whose cancel the run recorded, which the resume gives from its record
           ∨ (s.cancelReplays cfg result.task.key = true ∧ s.unfinished.contains result.task.key = false
@@ -178,7 +178,7 @@ theorem Invocations.skipped_reuses {cfg : PipelineConfig}
   have aPart : (∃ env judgedTask fingerprint, (s.queueEnv cfg env).skip result.task = true
         ∧ judged (s.resumeEnv cfg env) s.lastRows row result.task = some (judgedTask, fingerprint)
         ∧ row.fingerprint = fingerprint ∧ row.ok = true ∧ row.stop ≠ Stop.«partial»
-        ∧ result.task.rerunOnResume = false ∧ s.unfinished.contains result.task.key = false
+        ∧ result.task.onResume ≠ .runAgain ∧ s.unfinished.contains result.task.key = false
         ∧ env.reads result.task = true)
       ∨ (s.cancelReplays cfg result.task.key = true ∧ s.unfinished.contains result.task.key = false
         ∧ (row.ok = true ∨ row.stop = Stop.cancelled)) := by

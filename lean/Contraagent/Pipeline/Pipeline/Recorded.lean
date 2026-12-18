@@ -203,9 +203,9 @@ theorem BegunOk.beginLife {cfg : PipelineConfig} {s : PipelineState} (h : BegunO
   by_cases same : key = task.key
   · subst same
     rw [logs, ite_eq_left rfl]
-    obtain ⟨current, _⟩ := beginRows_shape (reach task.key) (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
+    obtain ⟨current, _⟩ := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task
     exact ⟨task, attempt, running, slots, _, told, rfl, current,
-      beginRows_fingerprint (reach task.key) (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task⟩
+      beginRows_fingerprint (reach task.key) (cfg.maxEmitted task.key) task⟩
   · rw [ite_eq_right same] at noted
     obtain ⟨t, a, r, sl, life, told', its, current, began⟩ := h key noted
     rw [logs, ite_eq_right same]

@@ -187,14 +187,14 @@ theorem Since.handle {began s : PipelineState} (cfg : PipelineConfig) (h : Since
       · exact h.place _
     refine (Since.mark ?_ _ _).place _
     split
-    · obtain ⟨⟨more, appends, only⟩, current⟩ := beginRows_added (cfg.carryEmitted task.key) (cfg.maxEmitted task.key)
+    · obtain ⟨⟨more, appends, only⟩, current⟩ := beginRows_added (cfg.maxEmitted task.key)
         task (s.emittedOf cfg task.key)
       obtain ⟨added, is, _⟩ := h.grows task.key
-      have begun := h.withEmitted task.key _ (beginRows_prefix _ _ task) more appends (fun l c mem => by
+      have begun := h.withEmitted task.key _ (beginRows_prefix _ task) more appends (fun l c mem => by
         rcases only _ mem with ⟨_, _, its⟩ | ⟨_, _, _, _, _, its⟩ <;> cases its) fun _ =>
           ⟨_, current, lives_le_of_append is⟩
       refine (begun.withPolled task.key 0 ?_).same rfl rfl rfl
-      rw [emittedOf_change h.ended cfg _ _ _ (beginRows_prefix _ _ task)]
+      rw [emittedOf_change h.ended cfg _ _ _ (beginRows_prefix _ task)]
       simp only [↓reduceIte]
       exact ⟨_, current, lives_le_of_append is⟩
     · exact h

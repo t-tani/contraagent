@@ -12,7 +12,7 @@ tells the queue (`Pipeline/Pipeline.lean`'s `cancelTask`).
 
 The cause of a cancel (`CancelCause`) is `flow` when flow code chose it, every `Pending.cancel`
 among them, and `redone` when a result that a resume redoes led to it: a deferred, failed or partial
-result, the result of a task declared `rerun_on_resume`, or a cancel of this cause, whose task a
+result, the result of a task declared `on_resume="run_again"`, or a cancel of this cause, whose task a
 resume runs again. A cancel of cause `flow` is a fact of the run, which holds in the invocation that
 made it and in every later one; one of cause `redone` holds in the invocation that made it only, for
 what led to it may not come again. So the rows in force in an invocation
@@ -34,7 +34,7 @@ inductive CancelCause where
   redoes led to. -/
   | flow
   /-- A result that a resume redoes led to it: a deferred, failed or partial result, the result of a
-  task declared `rerun_on_resume`, or a cancel of this cause, reached a flow call that created the
+  task declared `on_resume="run_again"`, or a cancel of this cause, reached a flow call that created the
   task or waited for it (`FlowDriver._redone_led`). -/
   | redone
   deriving DecidableEq, Repr

@@ -1008,7 +1008,7 @@ theorem RowsOk.handle {cfg : PipelineConfig} {L seen : List QueueEvent} {s : Pip
         (journalRows cfg.format s.journal).length) ?_ rfl rfl rfl rfl rfl).place _
     split
     · rename_i first
-      refine RowsOk.same (h.begin task.key _ ⟨task, attempt, running, slots, rfl, rfl⟩ ?_ ?_ _ (beginRows_prefix _ _ task))
+      refine RowsOk.same (h.begin task.key _ ⟨task, attempt, running, slots, rfl, rfl⟩ ?_ ?_ _ (beginRows_prefix _ task))
         rfl rfl rfl rfl rfl
       · simp only [unbegun, Bool.and_eq_true, Option.isNone_iff_eq_none] at first
         rw [first.2]

@@ -4,7 +4,7 @@ import Contraagent.Execution.Run
 # What a skip rests on
 
 Of the description of `resume_skip`: a task is skipped exactly when its key's last row is ok
-and not `partial`, the task does not rerun on resume, no attempt of it was cut by the run's
+and not `partial`, the task's `on_resume` is not `runAgain`, no attempt of it was cut by the run's
 end, its output reads, the count of the rows it emitted is known, and the row holds the
 fingerprint the task is judged by (`resumeSkip_sound`, `resumeSkip_finished`). Whatever notices
 or answers the recorded life was handed, of a person or of flow code, the skip is the same: the
@@ -26,7 +26,7 @@ theorem emittedKnown_iff (env : ResumeEnv) (key : Key) (row : JournalRow) :
   | some life => simp [Option.isSome_iff_exists]
 
 /-- A resume skips a task only on its key's last row: ok, not `partial`, with the
-fingerprint the task is judged by (`judged`), for a task that does not rerun on resume,
+fingerprint the task is judged by (`judged`), for a task whose `on_resume` is not `runAgain`,
 whose output reads, no attempt of which the run's end cut, and whose row names no life of its
 emitted rows or one whose count is known. -/
 theorem resumeSkip_sound (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (task : Task)
@@ -34,7 +34,7 @@ theorem resumeSkip_sound (env : ResumeEnv) (rows : List JournalRow) (s : ResumeS
     ∃ row as fingerprint,
       rows.find? (·.key == task.key) = some row ∧ judged env rows row task = some (as, fingerprint)
         ∧ row.ok = true ∧ row.stop ≠ Stop.«partial» ∧ row.fingerprint = fingerprint
-        ∧ task.rerunOnResume = false ∧ env.reads task = true ∧ env.unfinished task.key = false
+        ∧ task.onResume ≠ .runAgain ∧ env.reads task = true ∧ env.unfinished task.key = false
         ∧ (row.emittedLife = none
           ∨ ∃ life n, row.emittedLife = some life ∧ env.emittedCount task.key life = some n) := by
   unfold resumeSkip at skipped

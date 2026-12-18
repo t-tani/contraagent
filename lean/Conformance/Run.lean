@@ -11,11 +11,22 @@ do not read (the keys they are named for), the tasks a resume is asked about, in
 keys whose output no longer reads, and the emitted rows logs of some keys, each as the
 changes that made it. `runScenario` plays it on the specification and
 returns whether each task is skipped, and why each task that an earlier attempt finished
-runs again, in the words of the code; and, when the scenario names the keys whose kind carries its
-emitted rows (`carryEmitted`), of each task the resume does not skip, whether the run carries the
-current life of its log into the life the task begins as it starts (`carries`), and how many rows
-it carries. `tests/lean/resume_scenarios.py` plays the same scenario on `resume_skip`.
+runs again, in the words of the code; and, when the scenario asks (`carries`), of each task the
+resume does not skip, whether the run carries the current life of its log into the life the task
+begins as it starts (`carries`), and how many rows it carries. `tests/lean/resume_scenarios.py` plays the same scenario on `resume_skip`.
 -/
+
+namespace Conformance
+
+/-- What a resume does with a task, by the name the code gives it (`OnResume.name`). -/
+instance : Lean.FromJson Contraagent.OnResume where
+  fromJson? json := do
+    let name ← json.getStr?
+    match Contraagent.OnResume.all.find? (·.name == name) with
+    | some value => pure value
+    | none => throw s!"no on_resume is named {name}"
+
+end Conformance
 
 namespace Conformance.Run
 
@@ -48,7 +59,7 @@ structure ScenarioTask where
   fingerprint : String
   fingerprintParts : List (String × String)
   outside : String
-  rerunOnResume : Bool
+  onResume : OnResume
   fingerprintAtStart : Bool
   hasOrigin : Bool
   givenFrom : List String
@@ -61,7 +72,8 @@ rows the journal held when the task started. `damaged`: the keys of the markers 
 read, each named by its file only, as `readMarker` reads them. `emitted`: for some keys, the changes that made the key's
 emitted rows log, in order: `begin`, `begin:<fingerprint>`, `carry:<fingerprint>` (with no cap),
 `emit` or `finish`; a key it does not name has no log, and absent is no log at all.
-`carryEmitted`: the keys whose kind carries its emitted rows; absent asks nothing of carries. -/
+`carries`: whether to answer, of each task the resume does not skip, whether it carries; absent
+asks nothing of carries. -/
 structure Scenario where
   rows : List ScenarioRow
   tasks : List ScenarioTask
@@ -69,7 +81,7 @@ structure Scenario where
   markers : List (String × Nat)
   damaged : List String
   emitted : Option (List (String × List String)) := none
-  carryEmitted : Option (List String) := none
+  carries : Option Bool := none
   deriving FromJson
 
 def toRow (r : ScenarioRow) : JournalRow :=
@@ -79,7 +91,7 @@ def toRow (r : ScenarioRow) : JournalRow :=
 
 def toTask (t : ScenarioTask) : Task :=
   { kind := t.kind, unit := t.unit, id := t.key, key := t.key, fingerprint := t.fingerprint,
-    fingerprintParts := t.fingerprintParts, outside := t.outside, rerunOnResume := t.rerunOnResume,
+    fingerprintParts := t.fingerprintParts, outside := t.outside, onResume := t.onResume,
     fingerprintAtStart := t.fingerprintAtStart,
     origin := if t.hasOrigin then some { givenFrom := t.givenFrom, createdFrom := t.createdFrom } else none }
 
@@ -98,7 +110,7 @@ def reasonText : RerunReason → String
   | .unread => "its output no longer reads under its output schema"
   | .emittedCut => "the rows it emitted have no end: their count is not known"
   | .refill => "the file it fills in (output_of) is not as the earlier attempts left it"
-  | .rerunOnResume => "its kind is declared rerun_on_resume"
+  | .runAgain => "its kind is declared on_resume=run_again"
   | .lastPartial => "its last result was partial"
   | .outsideChanged => "its outside state changed"
   | .outsideUnknown => "its outside state could not be worked out"
@@ -146,17 +158,14 @@ def runScenario (text : String) : Json :=
     let reruns := (state.reruns.mergeSort fun a b => a.1 ≤ b.1).map fun pair =>
       Json.arr #[pair.1, reasonText pair.2]
     let logOf := fun key => emittedLog (((sc.emitted.getD []).lookup key).getD [])
-    let carried := match sc.carryEmitted with
-      | none => []
-      | some keys =>
+    let carried := if !(sc.carries.getD false) then [] else
         [("carries", Json.arr ((sc.tasks.zip skips.toList).map fun (t, skip) =>
           if skip == Json.bool true then Json.null
           else
             let task := toTask t
             let log := logOf task.key
-            let carry := carries (keys.contains task.key) task log
-            Json.arr #[Json.bool carry, Lean.toJson
-              (Emitted.rowsOf (Emitted.lives log) (beginRows (keys.contains task.key) none task log)).length]).toArray)]
+            Json.arr #[Json.bool (carries task log), Lean.toJson
+              (Emitted.rowsOf (Emitted.lives log) (beginRows none task log)).length]).toArray)]
     Json.mkObj ([("skips", Json.arr skips), ("reruns", Json.arr reruns.toArray)] ++ carried)
 
 end Conformance.Run
