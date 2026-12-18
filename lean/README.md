@@ -24,7 +24,7 @@ The modules are those of `src/contraagent/_internal/`.
 | `Contraagent/Dispatch/Records.lean` | `dispatch/records.py` | the cause of a deferral, a line of `services.jsonl`, a quota reading and why a credential rests |
 | `Contraagent/Dispatch/Task.lean` | `dispatch/task.py` | a task, its result, a time box, a deferral and the stop values |
 | `Contraagent/Dispatch/Queue.lean` | `dispatch/queue.py` | the work queue: what it accepts, what a pass starts and in which order, what it defers, retries and cancels, how it holds a task that stopped to wait for an answer until the run wakes it, and how each task finishes |
-| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives results, emitted rows, questions, the outcomes of notices and deadlines to the flow code, which rows each `EmittedRows` gets, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions each `Asks` gives and which flow code may answer, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, and when it closes the questions and then the flow calls that nothing will answer |
+| `Contraagent/Dispatch/Flow.lean` | `dispatch/flow.py` | the flow driver's record: the numbers of each flow call, which task it gives the queue and when, the order in which it gives the flow code results, emitted rows, questions, the outcomes of notices and deadlines, which rows and questions each reader gives, which item each `Arrivals` gives, from its record or in the order the items arrived, and which it records, which questions flow code may answer, how a flow call numbers the notices it sends a task, how a flow call ends, which task it cancels, which question it answers at once because nothing reads it, when nothing but a task may answer a flow call, and when it closes the flow calls that nothing will answer |
 | `Contraagent/Backends/Launch.lean` | `backends/launch.py` | the stops a launch of a coding agent ends with; whether a task may launch again under its spend cap, and the cost cap of that launch; the run spend cap: what a launch reserves before it starts, whether it is granted, waits or finds the run spent out, what a settle charges of a round that reported its cost or whose cost is not known, and the cost cap of a launch under its grant; whether a credential is metered, as its table declares or else as its backend says (`is_metered` of `backends/base.py`); what a launch round reports it cost, the money its credential is charged, on a metered credential and on a flat-rate login, what it reserves and the cost cap it runs under; what a launch reports it cost with its subagents; a path of a confinement filled in with a task call's values, and which values may fill it |
 | `Contraagent/Routing/Router.lean` | `routing/router.py` | the failover breaker: the route the next task runs on, what a 429 moves, the probe of the primary and what closes the breaker |
 | `Contraagent/Routing/Capacity.lean` | `routing/capacity.py` | a claim capacity sized by the host: how many tasks may hold a name, given the memory and cores one needs, what the running tasks hold and what the host reads |
@@ -250,9 +250,12 @@ given each key once, whatever flow code does with the key: creates its task twic
 waits for it in several flow calls, or names it again after its result was given
 (`Reachable.sent_once`). A key the driver cancels on the queue is one it gave the
 queue (`Reachable.cancels_sent`). Every function keeps what the driver gave the queue and
-cancelled on it, and adds to each at its head (`give_grows`, and one such theorem for each
-function); only `add` gives the queue a key it was not given (`add_sent`, `wait_sent`,
-`iterate_sent`). And when the driver
+cancelled on it, adds to each at its head, and keeps the queue attached once it is (`Grows`:
+`give_grows`, and one such theorem for each function). Only `add` gives the queue a key it
+was not given before, of a key the driver did not queue and whose result it did not give
+(`add_sent`); a wait for a key the driver queued, or a reader of one, gives the queue nothing
+(`wait_sent`, `read_sent`), and every other function leaves what it gave as it was
+(`give_sent`, `followUp_sent`, and one such theorem for each function). And when the driver
 closes the flow calls that nothing will answer, no flow call waits for a task, and every
 task the driver queued has given its result (`Reachable.stuck_waits_for_no_task`): what
 it closes waits for something that no task answers. These hold of every record the driver reaches
@@ -260,7 +263,7 @@ it closes waits for something that no task answers. These hold of every record t
 is created under a flow call only when the driver holds that flow call, which the
 driver checks as it numbers the Task. A property of every record is proved for each
 function, and then by induction on `Reachable`; `Flow/Frame.lean` says what each
-function leaves as it was of the results and the rows.
+function leaves as it was of the results, the rows and the questions (`Frame`).
 
 `Contraagent/Dispatch/Flow/Calls.lean` proves that each flow call has numbers of its
 own (`Reachable.calls_distinct`), and its id is those numbers joined by dots; that
@@ -272,59 +275,70 @@ call (`FlowDriverState.give_calls`), so the flow code that waits gets the deferr
 `Contraagent/Dispatch/Flow/Order.lean` proves that the result the flow code gets
 next is, of the kept results of skipped tasks, the one whose key has the least place
 in the first run (`next_least`). So a resume gives the flow code those results in
-the order of the first run, whatever order they come in.
+the order of the first run, whatever order they come in. With no skipped result kept,
+the result given next is the one that came first (`next_oldest`).
 
-`Contraagent/Dispatch/Flow/Emitted.lean` proves, of the rows that a task emits while
-it runs, that every `EmittedRows` got the rows of its task numbered from 0 to below
-the count it took, each once and in the order they were emitted, and no row that was not given
-(`Reachable.numbers_in_order`), whatever the order of other tasks' rows and results:
-each `EmittedRows` reads the rows of one task in their order, as a process of a Kahn
-network reads its channel, and none takes a row from another. No row of a task is
-given after its result. A row that waits to be given is of a task whose result was not
-given (`Reachable.kept_not_done`); `give` leaves the result of a key given and the
-count of its rows given as they were (`Reachable.give_done_rows_stay`), and every other
-function leaves them as they were; and when the flow code first gets a key's result,
-every row that result counts was given before it (`give_result_after_rows`). While the next result has
-rows that were not given, `give` gives one of them and keeps that result next
-(`give_row_keeps_next`), so the rows of a task skipped on a resume come in order
-right before its result, in the order of `next_least`. An `EmittedRows` that ended
-got every row given, and its task's result was given (`Reachable.ended_saw_all`).
-One that waits for a row is of an open key (`Reachable.waiting_open`), so the driver
-never closes a flow call that waits for the rows of a task that runs
-(`Reachable.stuck_reads_nothing`). When flow code closes an `EmittedRows` before its
-end and the driver cancels the task, no flow call waits for the task any more, and the
-queue was given it (`Reachable.closeRows_cancels`). Flow code reads an `EmittedRows` in
-the flow call that created it: a read in another flow call is refused, as the code raises
-`RuntimeError`, and changes nothing (`nextRow_refused`), so a read that waits for a row is
-one of that flow call and ends when that flow call is cancelled. Any flow call may close an
-`EmittedRows`. Each `EmittedRows` has an id of its
-own, below the id of the next (`Reachable.ids_distinct`): the ids are 0, 1, … in the order
-flow code created them, so `nextRow` and `closeRows` each act on one `EmittedRows`.
+`Contraagent/Dispatch/Flow/Readers.lean` proves what a reader (`async for item in pending`)
+gives of the rows and the questions that a task sends while it runs. The driver gives them to
+the flow code one at a time: those the poll found while the task ran, in the order the poll
+found them (`kept`), and, before the task's result, each row and question the result counts
+that was not given, in the order of the result's question positions (`owed`,
+`FlowResult.asks`). What every reader gave is a first part of the rows and the questions of
+its task in the order the driver gave them: each once, from the first, and no item that was
+not given (`Reachable.reader_in_order`). The rows of a task are numbered from 0 in that order,
+and so are its questions (`Reachable.rows_numbered`, `Reachable.asks_numbered`), so the rows
+a reader gave are in their numbers' order, and so are its questions
+(`Reachable.numbers_in_order`, `Reachable.asks_in_order`). This holds whatever the order of
+other tasks' items and results, and of other readers of the same task: each reader reads the
+items of one task in their order, as a process of a Kahn network reads its channel, and none
+takes an item from another.
 
-`Contraagent/Dispatch/Flow/Asks.lean` proves the same of the questions a task asks, which an `Asks`
-reads. In every record the driver reaches whose results hold no key twice, every `Asks` gave the
-questions of its task numbered 0, 1, … in the order they were asked, each once, from the first,
-and none that was not given (`Reachable.asks_in_order`). Every question a result counts was given
-before the result, so the questions of a task a resume skipped come before its result
-(`Reachable.asked_before_result`). An `Asks` that ended gave every question given, and its task's
-result was given (`Reachable.asks_ended_saw_all`). One that waits gave every question given and its
-task's result was not given (`Reachable.asks_waiting`): the driver clears the waiting mark as it
-gives the next question or the result (`asked_feeds`, `got_ends_asks`). Every question that got an
-answer was given, and got one only (`Reachable.answered_given`, `Reachable.answered_once`); a
-second answer, or one to a question that was not given, raises and changes nothing
-(`answer_refused`). A question that comes while no flow call has an open `Asks` of its task is
-answered at once (`asked_unread`). `closeStuck` closes no flow call while a task the driver queued
-is still to give its result (`closeStuck_waits_for_open`), as a task that waits for an answer is: the
-run answers the questions such tasks wait for before (`PipelineState.Reachable.no_deadlock`).
+The driver gives a kept item before any result, the first kept first (`give_kept_first`). Of
+the items a result counts that were not given, it gives question `n` once the result's
+position of it is at most the rows given, or no row is owed, and a row only while the next
+question's position is above the rows given (`give_owed_in_order`). No row or question of a
+task is given after its result: one that waits to be given is of a task whose result was not
+given (`Reachable.kept_not_done`), and once a key's result was given, `give` leaves it given
+and gives no more of its rows and questions (`Reachable.give_done_rows_stay`). When the flow code first gets a
+key's result, every row and every question that result counts was given before it
+(`give_result_after_rows`, `asked_before_result`). While the next result owes an item, `give`
+gives that item and keeps the result next (`give_row_keeps_next`), so the rows and the
+questions of a task skipped on a resume come in order right before its result, in the order
+of `next_least`.
+
+A reader that ended gave every item of its task that was given, and its task's result was
+given (`Reachable.ended_saw_all`). One that waits is open, gave every item given, and its key
+is open (`Reachable.waiting_open`), so the driver never closes a flow call that waits for the
+items of a task that runs (`Reachable.stuck_reads_nothing`). Flow code reads a reader in the
+flow call that created it: a read in another flow call is refused, as the code raises
+`RuntimeError`, and changes nothing (`nextItem_refused`), so a read that waits for an item is
+one of that flow call and ends when that flow call is cancelled. The readers' ids are 0, 1, …
+in the order flow code created them (`Reachable.ids_numbered`, `Reachable.ids_distinct`), so
+`nextItem` acts on one reader.
+
+Every question that got an answer was found by the poll or given to the flow code
+(`Reachable.answered_given`). Flow code answers a question it was given: an answer to a
+question given that got none is taken, once (`answer_taken`), and a second answer, or one to
+a question that was not given, raises and changes nothing (`answer_refused`). A question that
+comes while no reader of its task is open, and no open `Arrivals` has the task as a source
+(`readsAsks`), is answered at once (`asked_unread`). `closeStuck` closes no flow call while a
+task the driver queued is still to give its result (`closeStuck_waits_for_open`), as a task
+that waits for an answer is: the run answers the questions such tasks wait for before
+(`PipelineState.Reachable.no_deadlock`).
 
 `Contraagent/Dispatch/Flow/Outcomes.lean` proves the driver's laws of a wait for the outcome of a
-notice (`awaitOutcome`, `NoticeHandle.outcome`). The wait ends at once when the run knows the
-outcome; else the driver marks it (`awaitOutcome_marks`), as it marks a wait for a result. The
-mark goes when the run tells the driver that it knows the outcome (`decided`, `decided_unwaits`),
-and when the flow call is cancelled: by its Task's cancel, by `closeStuck` or as the run ends
-(`cancelled_unawaits`, `closeStuck_unawaits`, `cancelRest_unawaits`). No other call of the driver
-adds a mark (`Unawaited`). These calls change nothing else of the driver (`OutcomesOnly`), so every
-other theorem of the driver holds with them as without them.
+notice (`awaitOutcome`, `await sent`). The wait ends at once when the run knows the
+outcome (`awaitOutcome_known`); else the driver marks it (`awaitOutcome_waits`), as it marks a
+wait for a result. The mark goes when the run tells the driver that it knows the outcome
+(`decided`, `decided_unwaits`), and when the flow call is cancelled: by its Task's cancel, by
+`closeStuck` or as the run ends (`cancelled_unawaits`, `closeStuck_unawaits`,
+`cancelRest_unawaits`). No other call of the driver adds a mark (`Unawaited`,
+`awaitOutcome_marks`, and one such theorem for each call). A wait for an outcome changes nothing
+else of the driver (`OutcomesOnly`). An answer, and a question the poll finds once it is kept,
+change only what the driver holds of the questions (`AsksOnly`: `answer_only`, `asked_only`).
+`notify` numbers a notice flow code sends among the notices its flow call sent the task, from 0,
+and changes nothing else (`CountsOnly`, `notify_only`). So every other theorem of the driver holds
+with these calls as without them.
 
 `Contraagent/Dispatch/Flow/Results.lean` proves, of every record the driver reaches whose
 queue gave it at most one result of each key, that every result given to the flow code counts
@@ -336,64 +350,71 @@ not give each key's result once; a run does (`Pipeline/Pipeline/Results.lean`, b
 `Contraagent/Dispatch/Flow/Settles.lean` proves that a run does not wait for what
 nothing will answer. When the driver closes the flow calls that nothing will answer
 and they have their turn, no flow call runs after the settle, whatever their code
-does with the cancellation: one that goes on to wait again is ended by the driver
-(`settle_ends`).
+does with the cancellation: one that goes on to wait again, for a task, a reader or an
+`Arrivals`, is ended by the driver (`settle_ends`).
 
 `Contraagent/Dispatch/Flow/Work.lean` proves that the driver counts what it gives: a `give`
-that gives the flow code a row or a result raises `gives`, the results given and the rows
-given, by one, and one that gives nothing leaves it as it was (`give_gives`); no other
-function changes what it counts. So a bound on `gives` bounds the driver's own work.
+that gives the flow code a row, a question or a result raises `gives`, the results, the rows
+and the questions given, by one, and one that gives nothing leaves it as it was (`give_gives`);
+the driver keeps one count of rows and one of questions for each key
+(`Reachable.rowKeys_once`, `Reachable.askKeys_once`), and no other function changes what it
+counts. So a bound on `gives` bounds the driver's own work.
 
 `Contraagent/Dispatch/Flow/Arrivals.lean` proves what an `Arrivals` gives, through which flow code
 reads the items of several sources in the order they arrive, in every record the driver reaches
-(`Reachable.arrivalsHold`). A source is the rows of a task, its result, the outcome of a notice
-flow code sent it, which the driver gives as the run tells it that it knows the outcome
-(`decided`), the questions of a task (`ArrivalSource.asks`), each given as an item as the driver gives
-it to the flow code (`asked`, and as a skipped task's result comes, `followUp`, through `raiseAsks`),
-or a deadline flow code made (`ArrivalSource.deadline`), which the driver gives once the clock passes
-its time or the record of an `Arrivals` names it (`due`). An item of the record of a shape the driver
-does not give is no next item of any source (`ArrivalItem.wellFormed`). While an `Arrivals` follows its record, what it gave is the record's
-first items (`Reachable.follows`), so one that followed its record to its end gave the record,
-whatever order the driver gave the items in (`Reachable.oracle_determines`, `oracle_determines`).
-Every item it gave was given to the flow code and is of one of its sources, a result or an outcome
-it has as a source or a row of the task of an `EmittedRows` it reads (`Reachable.taken_given`), and
-it gave none twice (`Reachable.taken_once`). An `EmittedRows` it reads is read by it alone, no read waits on it,
-and the rows of its task that it gave are the last rows that `EmittedRows` got, in the order they
-were emitted (`Reachable.rows_in_order`); a read of such an `EmittedRows` by flow code is refused
-(`nextRow_refused`), and `Reachable.numbers_in_order` still holds of it. An item it gives is, while
-it follows its record, the record's item at its place, available from the record: given to the flow
-code, and of a task whose result is a skipped one, or, of an outcome, of the notice the record
-marks. Once it no longer follows its record, it is the
-first item the driver gave that is the next of one of its sources, which it did not give, and the
-driver records it with its place (`Reachable.nextArrival_item`). A read that waits while the
-`Arrivals` still follows its record waits for the record's item at its place: of a result or a row,
-of a task that did not start in the invocation and gave no result, so the task is open; of an
-outcome or a deadline, one not given (`Reachable.waits_undecided`). Every `Arrivals` that waits has a
-source whose task is open, an outcome source not given, or a deadline source not given, which keeps
-the driver from closing any flow call as stuck (`Reachable.arrivals_wait_open`,
-`closeStuck_pending`), so when the driver
-closes the flow calls that nothing will answer, and the task of each such outcome is open, no
-`Arrivals` waits, and those of the flow calls it closed no longer wait (`Reachable.stuck_arrivals`;
-the run gives that hypothesis, `Reachable.closeStuck_arrivals` below). These three theorems are
-restated for the outcome source, which the driver does not know its task answers. Closing an
-`Arrivals` cancels the task of each source on which it still waited that has a creator and that
-nothing waits for any more, and nothing else, each once and each a task given to the queue; an
-outcome source cancels nothing (`Reachable.closeArrivals_cancels`). The end of a flow call cancels nothing by closing its
-`EmittedRows` and its `Arrivals` (`endCall_cancels`). A flow call's id and a number name one
-`Arrivals`, for two flow calls of one id have one path (`FlowCallPath.id_inj` in
-`Flow/Calls.lean`). `Contraagent/Dispatch/Flow/Deadlines.lean` proves how the deadlines arrive: the
-clock is an input the run reads (`tick`); at a reading, each deadline whose time passed and that was
-not given is given in that step (`tick_gives`, `tick_given`), and none before its time
-(`tick_passed`), and each `Arrivals` that waits with it as a source is woken in the same step
-(`tick_wakes`); one given is not given again (`tick_once`). While an `Arrivals` follows its record,
-the record gives the deadline it names at its place, with its mark, without the clock
-(`dueRecorded_named`, `dueRecorded_gives`); both give through `due`, which notes the reading or its
-absence (`due_gave`, `FlowDriverState.dueGiven`); each deadline once (`freshDeadlines`). `Contraagent/Runs/Arrivals/Record.lean` proves what a reader reads of the
-arrivals log: rows of other `Arrivals` change nothing (`recordAfter_none`, `recordAfter_filter`,
-`recordAfter_own`), the rows read after others go on from the record they leave
-(`recordOf_append`), and once the record of an `Arrivals` ends at a place, for the row there is
-missing or is a line that is no row, every later row of it is skipped (`recordAfter_skips`, from
-`recordAfter_past`).
+(`Reachable.arrivalsHold`). A source is a task, which gives its rows and its questions as the task
+sends them and then its result; the outcome of a notice flow code sent a task, which the driver
+gives as the run tells it that it knows the outcome (`decided`); or a deadline flow code made
+(`ArrivalSource.deadline`), which the driver gives once the clock passes its time or the record of
+an `Arrivals` names it (`due`). An item of the record of a shape the driver does not give is no
+next item of any source (`ArrivalItem.wellFormed`). While an `Arrivals` follows its record, what it
+gave is the record's first items (`Reachable.follows`), so one that followed its record to its end
+gave the record, whatever order the driver gave the items in (`Reachable.oracle_determines`,
+`oracle_determines`). Every item it gave was given to the flow code and is of one of its sources: a
+row, a question or the result of a task it has as a source, or an outcome or a deadline it has as a
+source (`Reachable.taken_given`); it gave none twice (`Reachable.taken_once`). The rows of each task
+it gave are numbered 0, 1, … in the order it gave them, and so are the questions of each task
+(`Reachable.rows_in_order`), so it gave the first of them in the order the driver gave them, as a
+reader of the task does.
+
+An item an `Arrivals` gives is, while it follows its record, the record's item at its place,
+available from the record: given to the flow code, and of known content. A result, a row or a
+question is of known content when its task's result is a skipped one; a row, also when the run
+carried it into the life that began in the current invocation; an outcome, when it is of the notice
+the record marks. Once the `Arrivals` no longer follows its record, the item it gives is the first
+item the driver gave that is the next of one of its sources, which it did not give, and the driver
+records it with its place (`Reachable.nextArrival_item`). A read that waits while the `Arrivals`
+still follows its record waits for the record's item at its place: a row the run carried that was
+not given, or any other result, row or question of a task that did not start in the current
+invocation, and either way of a task that gave no result, so the task is open; or an outcome or a
+deadline that was not given (`Reachable.waits_undecided`). Every `Arrivals`
+that waits has a task source whose task is open, or an outcome or a deadline source that was not
+given (`Reachable.arrivals_wait_open`), and a deadline not given keeps the driver from closing any
+flow call as stuck (`closeStuck_pending`). So when the driver closes the flow calls that nothing will
+answer, and the task of each outcome not given that an `Arrivals` has as a source is open, no
+`Arrivals` waits, and those of the flow calls it closed no longer wait (`Reachable.stuck_arrivals`).
+The driver does not know that the task of a notice answers its outcome; the run gives that
+hypothesis (`Reachable.closeStuck_arrivals`, below). Closing an `Arrivals` cancels the task of each
+task source whose result it did not give, that has a creator and that nothing waits for any more,
+and nothing else, each once and each a task given to the queue; an outcome or a deadline source
+cancels nothing (`Reachable.closeArrivals_cancels`). The end of a flow call cancels nothing by
+closing its readers and its `Arrivals` (`endCall_cancels`). A flow call's id and a number name one
+`Arrivals` (`ArrivalsAgree.distinct`), for two flow calls of one id have one path
+(`FlowCallPath.id_inj` in `Flow/Calls.lean`).
+
+`Contraagent/Dispatch/Flow/Deadlines.lean` proves how the deadlines arrive: the clock is an input
+the run reads (`tick`); at a reading, each deadline whose time passed and that was not given is
+given in that step (`tick_gives`, `tick_given`), and none before its time (`tick_passed`), and each
+`Arrivals` that waits with it as a source is woken in the same step (`tick_wakes`); one given is not
+given again (`tick_once`). While an `Arrivals` follows its record, the record gives the deadline it
+names at its place, with its mark, without the clock (`dueRecorded_named`, `dueRecorded_gives`);
+both give through `due`, which notes the reading or its absence (`due_gave`,
+`FlowDriverState.dueGiven`); each deadline once (`freshDeadlines`).
+`Contraagent/Runs/Arrivals/Record.lean` proves what a reader reads of the arrivals log: rows of
+other `Arrivals` change nothing (`recordAfter_none`, `recordAfter_filter`, `recordAfter_own`), the
+rows read after others go on from the record they leave (`recordOf_append`), and once the record of
+an `Arrivals` ends at a place, for the row there is missing or is a line that is no row, every later
+row of it is skipped (`recordAfter_skips`, from `recordAfter_past`).
 
 `Contraagent/Dispatch/Flow/Places.lean` proves where the driver records the items of an `Arrivals`:
 the rows it recorded of one `Arrivals` are the items it gave from the place where it left its record,
@@ -406,32 +427,33 @@ record and of the first rows of an `Arrivals` is what it gave up to the place of
 `Contraagent/Dispatch/Flow/Started.lean` proves what the run's word that a task started does, and
 what wakes an `Arrivals`. Only `started` adds a key to those the driver holds as started
 (`create_startedKeys`, `give_startedKeys` and one such theorem for each call, `started_keys`). The
-next read of an `Arrivals` would not wait, whatever marks the run answers (`goesOn`), when in the order
-its items arrive an item given is the next of one of its sources or every source ended, and, while it
-follows its record at an item the record names, that item is not the next of one of its sources, or,
-of a result or a question, its task started or its result was given, of a row, its task's result was
-given or its task started and the row was given, or, of an outcome, it was given
-(`recordDecided`); such a read does not wait (`goesOn_not_waits`). In every
-record the driver reaches, an `Arrivals` that waits is not such an `Arrivals`
-(`Reachable.waiting_woken`): what a read of it decides by changes only at a give of an item of a task
-it has a source of, at the give of an outcome it has as a source, at the run's word that such a task
-started, or as a source joins it, and each of these wakes it (`Reachable.waits_decided`, `Calm`,
-`Calm.decided`).
+next read of an `Arrivals` would not wait, whatever marks the run answers (`goesOn`), when in the
+order its items arrive an item given is the next of one of its sources or every source ended
+(`liveGoes`), and, while it follows its record at an item the record names, that item is not the
+next of one of its sources or the read waits for it no more (`recordDecided`): of a result or a
+question, its task started in the current invocation or its result was given; of a row, its task's
+result was given, or its task started and the row was given, for a row the run carried waits until
+it is given; of an outcome or a deadline, it was given. Such a read does not wait
+(`goesOn_not_waits`). In every record the driver reaches, an `Arrivals` that waits is not such an
+`Arrivals` (`Reachable.waiting_woken`): what a read of it decides by changes only at a give of an
+item of a task it has as a source, at the give of an outcome or a deadline it has as a source, at
+the run's word that such a task started, or as a source joins it, and each of these wakes it
+(`Reachable.waits_decided`, `Calm`, `Calm.decided`, `Calm.due`).
 
 `Contraagent/Dispatch/Flow/Reads.lean` proves what flow code gets of an `Arrivals`, as
 `contraagent.arrivals` tells it. A read in a flow call other than the one that created it is refused
-and changes nothing (`nextArrival_refused`), and so is closing an `EmittedRows` while an open
-`Arrivals` reads it (`closeRows_refused`). An `Arrivals` that ends or is closed ends or closes each
-`EmittedRows` it reads (`Reachable.rowsShut`), so closing one of those afterwards changes nothing
-(`Reachable.closeRows_after`). A source it cannot take is refused and changes nothing
-(`addSource_refused`); one it can take joins it, after its sources, and wakes it
-(`addSource_joins`). Its iteration ends exactly once every source of it ended
-(`Reachable.nextArrival_ended_iff`). One that gave as many items as its record holds, or was given no
-record, gives its next item in the order its items arrive (`nextArrival_past`); one that follows its
-record at an item that cannot come from it chooses anew in that order (`nextArrival_anew`). The run's
-word that a task started wakes each `Arrivals` with a source of the task (`started_unwaits`), and one
-that follows its record at a result or a row of that task chooses anew (`started_leaves`, restated:
-the start decides no outcome of a notice to the task).
+and changes nothing (`nextArrival_refused`). A source it cannot take, for it is not open or the
+source may not join it (`fits`), is refused and changes nothing (`addSource_refused`); one it can
+take joins it, after its sources, and wakes it (`addSource_joins`). Its iteration ends exactly once
+every source of it ended: of each task it has as a source, it gave the result and every row and
+every question given, and it gave each outcome and each deadline it has as a source
+(`Reachable.nextArrival_ended_iff`). One that gave as many items as its record holds, or was given
+no record, gives its next item in the order its items arrive (`nextArrival_past`); one that follows
+its record at an item that cannot come from the record chooses anew in that order
+(`nextArrival_anew`). The run's word that a task started wakes each `Arrivals` with the task as a
+source (`started_unwaits`), and one that follows its record at a result, a row or a question of
+that task that the run did not carry chooses anew (`started_leaves`); not at the outcome of a
+notice to the task, which the start does not decide.
 
 A run therefore ends when its flow code creates a bounded number of tasks and of flow
 calls, and each kind that declares emitted rows caps them (`max_emitted`). A run bounds
