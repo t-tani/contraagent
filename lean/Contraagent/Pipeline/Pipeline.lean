@@ -1569,12 +1569,14 @@ def NoticesNext (cfg : PipelineConfig) (s : PipelineState) (key : Key) (next : L
       ∧ ∃ session life question, next = (Notices.handAnswer session life question (s.noticesOf cfg key)).1)
 
 /-- Whether the rows `next` are what a change of the emitted rows log of `key` that the run
-makes in `s` makes of the log's rows: a new life of a key whose kind emits rows; an emit while a
+makes in `s` makes of the log's rows: a new life of a key whose kind emits rows and that has a
+notices log, the life that log names (`beginLife`); an emit while a
 task of the key runs that has what it needs to start (`unbegun`), under the cap of its kind; the
 end of a life that began in the current invocation (`finishLife`); or a question while a task of
 the key runs that has what it needs to start, under the same cap. -/
 def EmittedNext (cfg : PipelineConfig) (s : PipelineState) (key : Key) (next : List EmittedRow) : Prop :=
-  (cfg.emits key = true ∧ ∃ fingerprint life, next = Emitted.begin fingerprint life (s.emittedOf cfg key))
+  (cfg.emits key = true ∧ (s.notices.lookup key).isSome = true
+      ∧ ∃ fingerprint, next = Emitted.begin fingerprint (Notices.life (s.noticesOf cfg key)) (s.emittedOf cfg key))
   ∨ (s.runs key = true ∧ s.unbegun cfg key = false
       ∧ ∃ attempt session, next = (Emitted.emit (cfg.maxEmitted key) attempt session (s.emittedOf cfg key)).1)
   ∨ ((s.polled.lookup key).isSome = true ∧ next = Emitted.finish (s.emittedOf cfg key))

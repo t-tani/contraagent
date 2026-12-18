@@ -193,9 +193,12 @@ theorem BegunOk.unpolled {cfg : PipelineConfig} {s : PipelineState} (h : BegunOk
   rw [emittedOf_change ended cfg key other change grows, ite_eq_right differs]
   exact ⟨current, began⟩
 
-/-- The life the run begins as a task starts, the start in the queue's log. -/
+/-- The life the run begins as a task starts, the start in the queue's log, of a key whose life has
+not begun in the invocation and whose notices log is open: a life the begin opens, with the task's
+fingerprint, or the life a begin that failed at a start of the key opened. -/
 theorem BegunOk.beginLife {cfg : PipelineConfig} {s : PipelineState} (h : BegunOk cfg s) (ended : s.LogsEnded)
-    (reach : EmittedReach cfg s) {task : Task} {attempt running slots : Nat}
+    (reach : EmittedReach cfg s) {task : Task} {attempt running slots : Nat} (named : LifeNamed cfg s task.key)
+    (un : s.unbegun cfg task.key = true) (opened : Notices.closed (s.noticesOf cfg task.key) = false)
     (told : QueueEvent.start task attempt running slots ∈ s.queue.log) : BegunOk cfg (s.beginLife cfg task) := by
   intro key noted
   rw [beginLife_polled] at noted
@@ -203,40 +206,36 @@ theorem BegunOk.beginLife {cfg : PipelineConfig} {s : PipelineState} (h : BegunO
   by_cases same : key = task.key
   · subst same
     rw [logs, ite_eq_left rfl]
-    obtain ⟨current, _⟩ := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task
-    exact ⟨task, attempt, running, slots, _, told, rfl, current,
-      beginRows_fingerprint (reach task.key) (cfg.maxEmitted task.key) task⟩
+    cases opens : Emitted.begins (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key)
+    · obtain ⟨t, a, r, sl, told', its, current, began⟩ := start_fingerprint named un opened opens
+      rw [beginRows_stays _ _ _ _ opens]
+      exact ⟨t, a, r, sl, _, told', its, current, began⟩
+    · obtain ⟨current, _⟩ := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task opens
+      exact ⟨task, attempt, running, slots, _, told, rfl, current,
+        beginRows_fingerprint (reach task.key) (cfg.maxEmitted task.key) task opens⟩
   · rw [ite_eq_right same] at noted
     obtain ⟨t, a, r, sl, life, told', its, current, began⟩ := h key noted
     rw [logs, ite_eq_right same]
     exact ⟨t, a, r, sl, life, told', its, current, began⟩
 
-/-- `BegunOk`, with what the begin of a life reads: the emitted rows logs reached and every log's
-last line ended. -/
-def BegunKept (cfg : PipelineConfig) (s : PipelineState) : Prop :=
-  BegunOk cfg s ∧ CarriedKept cfg s
-
-theorem handle_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent) :
-    (handle cfg env s event).queue.log = s.queue.log :=
-  (handle_parts cfg env s event).1.log
-
 theorem BegunOk.handle {cfg : PipelineConfig} {s : PipelineState} (h : BegunOk cfg s) (ended : s.LogsEnded)
-    (reach : EmittedReach cfg s) (env : PipelineEnv) (event : QueueEvent) (told : event ∈ s.queue.log) :
+    (reach : EmittedReach cfg s) (lives : LivesNamed cfg s) (env : PipelineEnv) (event : QueueEvent)
+    (told : event ∈ s.queue.log) (ready : StartReady cfg s event) :
     BegunOk cfg (PipelineState.handle cfg env s event) := by
   have log : ∀ ev ∈ s.queue.log, ev ∈ (PipelineState.handle cfg env s event).queue.log := fun ev mem => by
     rw [handle_log]; exact mem
   cases event with
   | start task attempt running slots =>
-    rcases handle_start_cases cfg env s task attempt running slots with ⟨_, isP, same | began, _⟩ | ⟨_, isP, isE, _, _⟩
+    rcases handle_start_cases cfg env s task attempt running slots with ⟨_, isP, same | began, _⟩ | ⟨_, isP, isE, un, _⟩
     · exact h.same same (fun key noted => by rw [isP] at noted; exact noted) log
     · have unpolled : (s.polled.lookup task.key).isSome = false := by
         have un := began.2
         simp only [unbegun, Bool.and_eq_true, Option.isNone_iff_eq_none] at un
         simp [un.2]
-      exact (h.unpolled ended task.key unpolled _ fun log => (Emitted.begin_prefix task.fingerprint log)).same
+      exact (h.unpolled ended task.key unpolled _ (Emitted.begin_prefix task.fingerprint _)).same
         began.1 (fun key noted => by rw [isP] at noted; exact noted) log
-    · exact (h.beginLife ended reach told).same isE (fun key noted => by rw [isP] at noted; exact noted)
-        (fun ev mem => by rw [handle_log]; exact mem)
+    · exact (h.beginLife ended reach (lives task.key) un (ready task attempt running slots rfl un).2 told).same isE
+        (fun key noted => by rw [isP] at noted; exact noted) (fun ev mem => by rw [handle_log]; exact mem)
   | ended result attempt =>
     exact (h.finishLife ended result.task.key).same rfl (fun _ noted => noted) log
   | deferred task cause => exact (h.finishLife ended task.key).same rfl (fun _ noted => noted) log
@@ -244,44 +243,102 @@ theorem BegunOk.handle {cfg : PipelineConfig} {s : PipelineState} (h : BegunOk c
     exact h.same (by rw [handle_asked]) (fun _ noted => by rw [handle_asked] at noted; exact noted) log
   | _ => exact h.same rfl (fun _ noted => noted) log
 
+/-- `BegunOk`, with what the begin of a life reads: the emitted rows logs reached, every log's last
+line ended, and each key's two lives named (`LivesNamed`). -/
+def BegunKept (cfg : PipelineConfig) (s : PipelineState) : Prop :=
+  BegunOk cfg s ∧ CarriedKept cfg s ∧ LivesNamed cfg s
+
+/-- Each `start` event among `events`, as the run handles it after the events before it, finds its
+key ready (`StartReady`). -/
+def StartsReady (cfg : PipelineConfig) (env : PipelineEnv) : PipelineState → List QueueEvent → Prop
+  | _, [] => True
+  | s, event :: rest => StartReady cfg s event ∧ StartsReady cfg env (handle cfg env s event) rest
+
+/-- Events none of which is a `start`. -/
+theorem startsReady_quiet (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (events : List QueueEvent) (s : PipelineState), (∀ event ∈ events, event.isStart = false) →
+      StartsReady cfg env s events := by
+  intro events
+  induction events with
+  | nil => intro _ _; trivial
+  | cons event rest ih =>
+    intro s quiet
+    refine ⟨fun task a r sl is => ?_, ih _ fun e mem => quiet e (List.mem_cons_of_mem _ mem)⟩
+    have := quiet event List.mem_cons_self
+    rw [is] at this
+    cases this
+
+/-- Of each `start` event among `events`, what its key is found as the run handles it. -/
+theorem startsReady_of_split (cfg : PipelineConfig) (env : PipelineEnv) :
+    ∀ (events : List QueueEvent) (s : PipelineState),
+      (∀ before task attempt running slots after, events = before ++ .start task attempt running slots :: after →
+        (before.foldl (handle cfg env) s).unbegun cfg task.key = true →
+        ((before.foldl (handle cfg env) s).notices.lookup task.key).isSome = true
+          ∧ Notices.closed ((before.foldl (handle cfg env) s).noticesOf cfg task.key) = false) →
+      StartsReady cfg env s events := by
+  intro events
+  induction events with
+  | nil => intro _ _; trivial
+  | cons event rest ih =>
+    intro s found
+    refine ⟨fun task a r sl is un => found [] task a r sl rest (by rw [is]; rfl) un, ih _ fun before task a r sl after split => ?_⟩
+    exact found (event :: before) task a r sl after (by rw [split]; rfl)
+
 theorem BegunKept.handle {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
-    (event : QueueEvent) (told : event ∈ s.queue.log) : BegunKept cfg (PipelineState.handle cfg env s event) :=
-  ⟨h.1.handle h.2.2.2 h.2.2.1 env event told, h.2.handle env event⟩
+    (event : QueueEvent) (told : event ∈ s.queue.log) (ready : StartReady cfg s event) :
+    BegunKept cfg (PipelineState.handle cfg env s event) :=
+  ⟨h.1.handle h.2.1.2.2 h.2.1.2.1 h.2.2 env event told ready, h.2.1.handle env event,
+    h.2.2.handle h.2.1.2.2 h.2.1.2.1 env event told ready⟩
 
 theorem BegunKept.handleAll {cfg : PipelineConfig} (env : PipelineEnv) :
     ∀ (events : List QueueEvent) (s : PipelineState), BegunKept cfg s → (∀ event ∈ events, event ∈ s.queue.log) →
-      BegunKept cfg (events.foldl (PipelineState.handle cfg env) s) := by
+      StartsReady cfg env s events → BegunKept cfg (events.foldl (PipelineState.handle cfg env) s) := by
   intro events
   induction events with
-  | nil => intro s h _; exact h
+  | nil => intro s h _ _; exact h
   | cons event rest ih =>
-    intro s h told
-    refine ih _ (h.handle env event (told event List.mem_cons_self)) fun ev mem => ?_
+    intro s h told ready
+    refine ih _ (h.handle env event (told event List.mem_cons_self) ready.1) (fun ev mem => ?_) ready.2
     rw [handle_log]
     exact told ev (List.mem_cons_of_mem _ mem)
-
-theorem BegunKept.withQueue {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
-    {q : QueueState} (grew : s.queue.log <:+ q.log) : BegunKept cfg (s.withQueue cfg env q) := by
-  have moved : BegunKept cfg { s with queue := q } :=
-    ⟨h.1.same rfl (fun _ noted => noted) fun _ mem => grew.subset mem, h.2.same rfl rfl rfl rfl⟩
-  refine BegunKept.handleAll env _ _ moved fun event mem => ?_
-  show event ∈ q.log
-  rw [addedEvents_suffix grew]
-  exact List.mem_append_left _ (List.mem_reverse.mpr mem)
 
 theorem BegunKept.same {cfg : PipelineConfig} {s t : PipelineState} (h : BegunKept cfg s) (emitted : t.emitted = s.emitted)
     (notices : t.notices = s.notices) (polled : t.polled = s.polled) (carried : t.carried = s.carried)
     (queue : t.queue = s.queue) : BegunKept cfg t :=
   ⟨h.1.same emitted (fun _ noted => by rw [polled] at noted; exact noted) (fun _ mem => by rw [queue]; exact mem),
-    h.2.same emitted notices polled carried⟩
+    h.2.1.same emitted notices polled carried, h.2.2.same (fun _ => by rw [polled]) emitted notices (by rw [queue])⟩
+
+/-- The queue `q`, after the queue of `s`, and the events it added, each `start` among them finding
+its key ready. -/
+theorem BegunKept.withQueue {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
+    {q : QueueState} (grew : s.queue.log <:+ q.log)
+    (ready : StartsReady cfg env { s with queue := q } (addedEvents s.queue q)) : BegunKept cfg (s.withQueue cfg env q) := by
+  have moved : BegunKept cfg { s with queue := q } :=
+    ⟨h.1.same rfl (fun _ noted => noted) fun _ mem => grew.subset mem, h.2.1.same rfl rfl rfl rfl,
+      fun key => ⟨(h.2.2 key).1, fun un opened => ((h.2.2 key).2.1 un opened).mono fun _ mem => grew.subset mem,
+        (h.2.2 key).2.2⟩⟩
+  refine BegunKept.handleAll env _ _ moved (fun event mem => ?_) ready
+  show event ∈ q.log
+  rw [addedEvents_suffix grew]
+  exact List.mem_append_left _ (List.mem_reverse.mpr mem)
+
+/-- A call of the queue that reports no start. -/
+theorem BegunKept.withQueueCalm {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
+    {q : QueueState} (calm : QueueState.Calm s.queue q) : BegunKept cfg (s.withQueue cfg env q) := by
+  obtain ⟨added, is, quiet⟩ := calm
+  refine h.withQueue env ⟨added, is.symm⟩ (startsReady_quiet cfg env _ _ fun event mem => ?_)
+  rw [addedEvents_of is, List.mem_reverse] at mem
+  exact quiet event mem
 
 theorem BegunKept.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
     (key : Key) : BegunKept cfg (s.tellCancel cfg env key) := by
-  have moved := h.withQueue env (cancel_suffix (s.queueEnv cfg env) s.queue key)
+  have moved := h.withQueueCalm env (QueueState.Calm.cancel (s.queueEnv cfg env) s.queue key)
   unfold PipelineState.tellCancel
   dsimp only
   split
-  · exact ⟨moved.1.same rfl (fun _ noted => noted) (fun _ mem => mem), moved.2.withNotices key _ |>.readNotices key⟩
+  · refine ⟨moved.1.same rfl (fun _ noted => noted) (fun _ mem => mem), moved.2.1.withNotices key _ |>.readNotices key, ?_⟩
+    exact ((moved.2.2.withNotices moved.2.1.2.2 key _ Notices.close_grows fun _ opened => by
+      rw [Notices.closed_close] at opened; cases opened).same (fun _ => rfl) rfl rfl rfl)
   · exact moved
 
 theorem BegunKept.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
@@ -302,7 +359,7 @@ theorem BegunKept.drive {cfg : PipelineConfig} {s : PipelineState} (h : BegunKep
   unfold PipelineState.drive
   dsimp only
   exact BegunKept.cancelEach env _ _
-    ((h.same (t := s.withDriver cfg env driver) rfl rfl rfl rfl rfl).withQueue env (extend_suffix _ _ _))
+    ((h.same (t := s.withDriver cfg env driver) rfl rfl rfl rfl rfl).withQueueCalm env (QueueState.Calm.extend _ _ _))
 
 theorem BegunKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : BegunKept cfg s) (env : PipelineEnv)
     (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
@@ -313,72 +370,285 @@ theorem BegunKept.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : Begun
   · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl rfl rfl rfl).drive
       env _ _
 
-/-- In every state a run reaches, of each key whose life of emitted rows began in the current
-invocation, the queue's log tells of a start of a task of the key, and the key's current life began
-with that task's fingerprint. -/
-theorem Reachable.begunOk {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {s : PipelineState} (h : Reachable cfg began ids s) : BegunOk cfg s := by
-  have kept : ∀ {began ids s}, Reachable cfg began ids s → BegunOk cfg s → BegunKept cfg s :=
-    fun reached ok => ⟨ok, reached.carriedKept⟩
+theorem calm_suffix {s t : QueueState} (calm : QueueState.Calm s t) : s.log <:+ t.log :=
+  let ⟨added, is, _⟩ := calm
+  ⟨added, is.symm⟩
+
+theorem QueuedLogged.same' {s t : PipelineState} (h : QueuedLogged s) (notices : t.notices = s.notices)
+    (log : t.queue.log = s.queue.log) : QueuedLogged t :=
+  fun task mem => by rw [notices]; exact h task (by rw [← log]; exact mem)
+
+theorem QueuedLogged.grew {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {q : QueueState}
+    (h : QueuedLogged s) (grew : s.queue.log <:+ q.log) : QueuedLogged (s.withQueue cfg env q) := by
+  obtain ⟨rest, is⟩ := grew
+  exact h.withQueue cfg env is.symm
+
+theorem QueuedLogged.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : QueuedLogged s) (env : PipelineEnv)
+    (key : Key) : QueuedLogged (s.tellCancel cfg env key) := by
+  have moved : QueuedLogged (s.withQueue cfg env (Contraagent.cancel (s.queueEnv cfg env) s.queue key).1) :=
+    h.grew (calm_suffix (QueueState.Calm.cancel (s.queueEnv cfg env) s.queue key))
+  unfold PipelineState.tellCancel
+  dsimp only
+  split
+  · exact (moved.withNotices key _).same' rfl rfl
+  · exact moved
+
+theorem QueuedLogged.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : QueuedLogged s) (env : PipelineEnv)
+    (key : Key) (reason : String) : QueuedLogged (s.cancelTask cfg env key reason cause).1 :=
+  cancelTask_induct (QueuedLogged ·) h fun c =>
+    QueuedLogged.tellCancel (s := { s with cancels := c }) (h.same' rfl rfl) env key
+
+theorem QueuedLogged.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) :
+    ∀ (keys : List Key) (s : PipelineState), QueuedLogged s → QueuedLogged (keys.foldl (PipelineState.cancelOne cfg env) s) := by
+  intro keys
+  induction keys with
+  | nil => intro s h; exact h
+  | cons key rest ih => intro s h; exact ih _ (h.cancelTask env key unawaitedReason)
+
+theorem QueuedLogged.drive {cfg : PipelineConfig} {s : PipelineState} (h : QueuedLogged s) (env : PipelineEnv)
+    (driver : FlowDriverState) (made : List Task) : QueuedLogged (s.drive cfg env driver made) := by
+  unfold PipelineState.drive
+  dsimp only
+  exact QueuedLogged.cancelEach env _ _
+    ((h.same' (t := s.withDriver cfg env driver) rfl rfl).grew (calm_suffix (QueueState.Calm.extend _ _ _)))
+
+theorem QueuedLogged.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : QueuedLogged s) (env : PipelineEnv)
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    QueuedLogged (s.taskCall cfg env call decl unit asked after params) := by
+  unfold PipelineState.taskCall
+  split
+  · exact h
+  · exact (h.same' (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made })
+      rfl rfl).drive env _ _
+
+/-- Each `start` event a pass reports finds its key ready, in every state a run reaches, when the ids
+`uuid4` made in the current invocation do not collide: the key's notices log is open
+(`Reachable.start_open`), and the key has one, for the task's `queued` event came before its start
+(`QueuedFirst`), in the pass or before it. -/
+theorem Reachable.pass_ready {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup) (logged : QueuedLogged s) (env : PipelineEnv) :
+    StartsReady cfg env { s with queue := Contraagent.pass cfg.queue (s.queueEnv cfg env) env.now s.queue }
+      (addedEvents s.queue (Contraagent.pass cfg.queue (s.queueEnv cfg env) env.now s.queue)) := by
+  refine startsReady_of_split cfg env _ _ fun before task a r sl after split _ => ⟨?_, h.start_open apart env split⟩
+  have qReached := Contraagent.Reachable.passed (s.queueEnv cfg env) env.now _ h.components.queue
+  have moved := (QueueState.Arrived.pass cfg.queue (s.queueEnv cfg env) env.now s.queue).toMoved
+  have first := qReached.queued_first
+  rw [addedEvents_suffix moved.log, split] at first
+  have shape : (before ++ QueueEvent.start task a r sl :: after).reverse ++ s.queue.log
+      = after.reverse ++ QueueEvent.start task a r sl :: (before.reverse ++ s.queue.log) := by simp
+  rw [shape] at first
+  obtain ⟨t', t'Key, t'In⟩ := first.of_split task.key rfl
+  refine handleAll_logged cfg env task.key before _ ?_
+  rcases List.mem_append.mp t'In with new | old
+  · exact .inr ⟨t', List.mem_reverse.mp new, t'Key⟩
+  · have := logged t' old
+    rw [t'Key] at this
+    exact .inl this
+
+/-- What `Reachable.begunNamed` says of a state: `BegunOk`, `LivesNamed` and `QueuedLogged`. -/
+def BegunNamed (cfg : PipelineConfig) (s : PipelineState) : Prop :=
+  BegunOk cfg s ∧ LivesNamed cfg s ∧ QueuedLogged s
+
+theorem BegunNamed.kept {cfg : PipelineConfig} {s : PipelineState} (h : BegunNamed cfg s) (c : CarriedKept cfg s) :
+    BegunKept cfg s :=
+  ⟨h.1, c, h.2.1⟩
+
+theorem BegunNamed.drive {cfg : PipelineConfig} {s : PipelineState} (h : BegunNamed cfg s) (c : CarriedKept cfg s)
+    (env : PipelineEnv) (driver : FlowDriverState) (made : List Task) : BegunNamed cfg (s.drive cfg env driver made) :=
+  let k := (h.kept c).drive env driver made
+  ⟨k.1, k.2.2, h.2.2.drive env driver made⟩
+
+theorem BegunNamed.same {cfg : PipelineConfig} {s t : PipelineState} (h : BegunNamed cfg s)
+    (polled : t.polled = s.polled) (emitted : t.emitted = s.emitted) (notices : t.notices = s.notices)
+    (log : t.queue.log = s.queue.log) : BegunNamed cfg t :=
+  ⟨h.1.same emitted (fun _ noted => by rw [polled] at noted; exact noted) (fun _ mem => by rw [log]; exact mem),
+    h.2.1.same (fun _ => by rw [polled]) emitted notices log, h.2.2.same' notices log⟩
+
+/-- A change of a key's notices log, of a key whose life began, or one that begins no life. -/
+theorem BegunNamed.withCalm {cfg : PipelineConfig} {s : PipelineState} (h : BegunNamed cfg s) (ended : s.LogsEnded)
+    (key : Key) (change : List NoticeRow → List NoticeRow) (grows : ∀ log, log <+: change log)
+    (calm : s.unbegun cfg key = true → ∃ more, change (s.noticesOf cfg key) = s.noticesOf cfg key ++ more ∧ Notices.life more = 0) :
+    BegunNamed cfg (s.withNotices cfg key change) := by
+  refine ⟨h.1.same rfl (fun _ noted => noted) fun _ mem => mem, ?_, h.2.2.withNotices key change⟩
+  refine h.2.1.withNotices ended key change grows fun un opened => ?_
+  obtain ⟨more, is, zero⟩ := calm un
+  rw [is] at opened ⊢
+  obtain ⟨wasOpen, life⟩ := calm_open zero opened
+  exact .inr ⟨life, wasOpen⟩
+
+/-- A change of the emitted rows log of a key whose life began, that keeps its current life. -/
+theorem BegunNamed.withRow {cfg : PipelineConfig} {s : PipelineState} (h : BegunNamed cfg s) (ended : s.LogsEnded)
+    (key : Key) (change : List EmittedRow → List EmittedRow) (grows : ∀ log, log <+: change log)
+    (begun : s.unbegun cfg key = false) (empty : change [] = [])
+    (current : Emitted.currentLife (change (s.emittedOf cfg key)) = Emitted.currentLife (s.emittedOf cfg key))
+    (ok : BegunOk cfg (s.withEmitted cfg key change)) : BegunNamed cfg (s.withEmitted cfg key change) := by
+  refine ⟨ok, h.2.1.withEmitted ended key change grows (fun now => by rw [current]; exact now)
+    (fun un => by rw [begun] at un; cases un) (fun none_ => ?_), h.2.2.same' rfl rfl⟩
+  rw [((h.2.1 key).2.2 none_).1]
+  exact empty
+
+/-- The steps about the questions keep `BegunNamed`. -/
+theorem begunNamed_asksKeep (cfg : PipelineConfig) : AsksKeep cfg (BegunNamed cfg) :=
+  ⟨fun _ _ _ h => h.same rfl rfl rfl rfl,
+    fun _ key number _ ended h => h.withCalm ended key _ (Notices.sendAnswer_grows _ _ _ _) fun _ =>
+      sendAnswer_lifeless _ number _ _ _,
+    wakeAnswered_of fun s key number h => h.same rfl rfl rfl (wake_fields s.queue key number).2.1⟩
+
+/-- In every state an invocation reaches, when the ids `uuid4` made in it do not collide and its
+first state names its keys' lives (`LivesNamed`): of each key whose life of emitted rows began in the
+current invocation, the queue's log tells of a start of a task of the key, and the key's current life
+began with that task's fingerprint (`BegunOk`); every key's lives are named (`LivesNamed`); and every
+key the queue's log tells of as queued has a notices log. -/
+theorem Reachable.begunNamed {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
+    (start : LivesNamed cfg began) : BegunNamed cfg s := by
+  revert apart
   induction h with
-  | start => intro key noted; simp [initial] at noted
+  | start => intro _; exact ⟨fun key noted => by simp [initial] at noted, start, fun _ mem => by cases mem⟩
   | called env call decl unit asked after params _ reached _ _ ih =>
-    exact ((kept reached ih).taskCall env call decl unit asked after params).1
+    intro apart
+    have ih := ih start (List.nodup_cons.mp (by simpa using apart) |>.2)
+    let k := (ih.kept reached.carriedKept).taskCall env call decl unit asked after params
+    exact ⟨k.1, k.2.2, ih.2.2.taskCall env call decl unit asked after params⟩
   | refused env call decl unit asked after params _ reached _ ih =>
-    exact ((kept reached ih).taskCall env call decl unit asked after params).1
+    intro apart
+    have ih := ih start apart
+    let k := (ih.kept reached.carriedKept).taskCall env call decl unit asked after params
+    exact ⟨k.1, k.2.2, ih.2.2.taskCall env call decl unit asked after params⟩
+  | createTop env reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | create env _ reached _ ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | wait env _ _ reached _ ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | give env reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | cancelled env _ reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | ended env _ _ reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | closeStuck env _ reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | endStuck env _ reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | cancelRest env reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | closeRest env reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | read env _ _ reached _ ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | nextItem env _ _ reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | arrivals env _ _ reached _ ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | addSource env _ _ reached _ ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | nextArrival env _ _ reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | closeArrivals env _ reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | started env _ reached _ ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | awaitOutcome env _ _ _ reached _ _ ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | clock env reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | attach env reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
+  | dueRecorded env reached ih => intro apart; exact (ih start apart).drive reached.carriedKept env _ _
   | @pass _ _ s env reached ih =>
-    exact ((kept reached ih).withQueue env (pass_suffix _ _ _ _)).1
+    intro apart
+    have ih := ih start apart
+    let k := (ih.kept reached.carriedKept).withQueue env (pass_suffix _ _ _ _) (reached.pass_ready apart ih.2.2 env)
+    exact ⟨k.1, k.2.2, ih.2.2.grew (pass_suffix _ _ _ _)⟩
   | @done _ _ s env id outcome waitS reached _ _ _ _ _ _ ih =>
-    exact ((kept reached ih).withQueue env (done_suffix _ _ _ _ _ _ _)).1
+    intro apart
+    have ih := ih start apart
+    have k := (ih.kept reached.carriedKept).withQueueCalm env
+      (QueueState.Calm.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS)
+    exact ⟨k.1, k.2.2, ih.2.2.grew (done_suffix _ _ _ _ _ _ _)⟩
   | @giveUp _ _ s env reached ih =>
-    exact ((kept reached ih).withQueue env (giveUp_suffix _ _)).1
-  | take _ _ _ _ _ _ ih => exact ih.same rfl (fun _ noted => noted) fun _ mem => mem
-  | ask _ _ _ _ _ ih => exact ih.same rfl (fun _ noted => noted) fun _ mem => mem
-  | emit key attempt session reached _ _ ih => exact ih.emit reached.logsEnded key _ attempt session
+    intro apart
+    have ih := ih start apart
+    have k := (ih.kept reached.carriedKept).withQueueCalm env (QueueState.Calm.giveUp (s.queueEnv cfg env) s.queue)
+    exact ⟨k.1, k.2.2, ih.2.2.grew (giveUp_suffix _ _)⟩
+  | take key session point reached _ begun ih =>
+    intro apart
+    exact (ih start apart).withCalm reached.logsEnded key _ (Notices.take_grows session point) fun un => by
+      rw [begun] at un; cases un
+  | ask key session reached _ begun ih =>
+    intro apart
+    exact (ih start apart).withCalm reached.logsEnded key _ (Notices.ask_grows session) fun un => by
+      rw [begun] at un; cases un
+  | handAnswer key session life number reached _ begun ih =>
+    intro apart
+    exact (ih start apart).withCalm reached.logsEnded key _ (Notices.handAnswer_grows session life number) fun un => by
+      rw [begun] at un; cases un
+  | @emit _ _ s key attempt session reached _ begun ih =>
+    intro apart
+    have ih := ih start apart
+    refine ih.withRow reached.logsEnded key _ (Emitted.emit_prefix _ attempt session) begun
+      (by simp [Emitted.emit, Emitted.currentLife, Emitted.lifeAfter]) ?_ (ih.1.emit reached.logsEnded key _ attempt session)
+    rcases Emitted.emit_log (cfg.maxEmitted key) attempt session (s.emittedOf cfg key) with same | ⟨_, _, _, _, is⟩
+    · rw [same]
+    · rw [is]; simp
+  | @question _ _ s key attempt session same reached _ begun ih =>
+    intro apart
+    have ih := ih start apart
+    refine ih.withRow reached.logsEnded key _ (Emitted.ask_prefix _ attempt session same) begun
+      (by simp [Emitted.ask, Emitted.currentLife, Emitted.lifeAfter]) ?_
+      (ih.1.question reached.logsEnded key _ attempt session same)
+    rcases Emitted.ask_log (cfg.maxEmitted key) attempt session same (s.emittedOf cfg key) with kept | ⟨_, _, _, _, _, is⟩
+    · rw [kept]
+    · rw [is]; simp
   | @poll _ _ s key _ _ _ ih =>
+    intro apart
+    have ih := ih start apart
     unfold PipelineState.poll
     split
     · exact ih
     · rename_i count found
       split
-      · refine ih.same rfl (fun other noted => ?_) fun _ mem => mem
-        change (((key, count + 1) :: s.polled.filter (·.1 != key)).lookup other).isSome = true at noted
-        rw [lookup_set] at noted
-        split at noted
-        · rename_i same; subst same; rw [found]; rfl
-        · exact noted
+      · refine ⟨ih.1.same rfl (fun other noted => ?_) fun _ mem => mem, ih.2.1.same (fun other => ?_) rfl rfl rfl,
+          ih.2.2.same' rfl rfl⟩
+        · change (((key, count + 1) :: s.polled.filter (·.1 != key)).lookup other).isSome = true at noted
+          rw [lookup_set] at noted
+          split at noted
+          · rename_i same; subst same; rw [found]; rfl
+          · exact noted
+        · show (((key, count + 1) :: s.polled.filter (·.1 != key)).lookup other).isNone = _
+          rw [lookup_set]
+          split
+          · rename_i same; subst same; rw [found]; rfl
+          · rfl
       · exact ih
-  | reserve _ _ _ _ ih => exact ih
-  | stop _ ih => exact ih
-  | settle _ _ _ _ ih => exact ih
-  | personNotice _ _ _ ih => exact ih.same rfl (fun _ noted => noted) fun _ mem => mem
-  | @notify _ _ s key id text _ ih =>
-    rcases notify_cases cfg s key id text with is | is <;> rw [is] <;>
-      exact ih.same rfl (fun _ noted => noted) fun _ mem => mem
-  | question key attempt session same reached _ _ ih => exact ih.question reached.logsEnded key _ attempt session same
-  | @pollAsk _ _ s key written _ _ _ ih =>
-    have step := pollAsk_step cfg s key written
-    exact ih.same (by rw [step.shape]) (fun _ noted => by rw [step.shape] at noted; exact noted)
-      fun _ mem => by rw [step.woken.log]; exact mem
-  | handAnswer _ _ _ _ _ _ _ ih => exact ih.same rfl (fun _ noted => noted) fun _ mem => mem
-  | @answer _ _ s key number text _ ih =>
-    have step := answer_step cfg s key number text
-    exact ih.same (by rw [step.shape]) (fun _ noted => by rw [step.shape] at noted; exact noted)
-      fun _ mem => by rw [step.woken.log]; exact mem
-  | @closeAsked _ _ s env ready now lost _ ih =>
-    have step := closeAsked_step cfg s env ready now lost
-    exact ih.same (by rw [step.shape]) (fun _ noted => by rw [step.shape] at noted; exact noted)
-      fun _ mem => by rw [step.woken.log]; exact mem
-  | readNotices _ _ ih => exact ih
-  | cancelTask env key reason reached _ ih => exact ((kept reached ih).cancelTask env key reason).1
+  | personNotice key text reached ih =>
+    intro apart
+    exact (ih start apart).withCalm reached.logsEnded key _ (Notices.send_grows .person text none none) fun _ =>
+      send_lifeless .person text none none _
+  | @notify _ _ s key id text reached ih =>
+    intro apart
+    have ih := ih start apart
+    refine ⟨?_, ih.2.1.notify reached.logsEnded key id text, ?_⟩
+    · rcases notify_cases cfg s key id text with is | is <;> rw [is] <;>
+        exact ih.1.same rfl (fun _ noted => noted) fun _ mem => mem
+    · rcases notify_cases cfg s key id text with is | is <;> rw [is]
+      · exact ih.2.2.same' rfl rfl
+      · exact (ih.2.2.withNotices key _).same' rfl rfl
+  | reserve _ _ _ _ ih => intro apart; exact (ih start apart).same rfl rfl rfl rfl
+  | stop _ ih => intro apart; exact (ih start apart).same rfl rfl rfl rfl
+  | settle _ _ _ _ ih => intro apart; exact (ih start apart).same rfl rfl rfl rfl
+  | pollAsk key written reached _ _ ih =>
+    intro apart; exact (begunNamed_asksKeep cfg).pollAsk reached.logsEnded (ih start apart) key written
+  | answer key number text reached ih =>
+    intro apart; exact (begunNamed_asksKeep cfg).answer reached.logsEnded (ih start apart) key number text
+  | closeAsked env ready now lost reached ih =>
+    intro apart; exact (begunNamed_asksKeep cfg).closeAsked reached.logsEnded (ih start apart) env ready now lost
+  | readNotices _ _ ih => intro apart; exact (ih start apart).same rfl rfl rfl rfl
+  | cancelTask env key reason reached _ ih =>
+    intro apart
+    have ih := ih start apart
+    exact ⟨((ih.kept reached.carriedKept).cancelTask env key reason).1,
+      ((ih.kept reached.carriedKept).cancelTask env key reason).2.2, ih.2.2.cancelTask env key reason⟩
   | @deadline _ _ s env call seconds inside reached ih =>
+    intro apart
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
-    · exact ih
-    · exact ((kept reached ih).drive env _ _).1
-  | resume _ _ _ _ _ _ => intro key noted; simp [PipelineState.resume] at noted
-  | _ =>
-    rename_i ih
-    exact ((kept ‹Reachable cfg _ _ _› ih).drive _ _ _).1
+    · exact ih start apart
+    · exact (ih start apart).drive reached.carriedKept env _ _
+  | resume env appending _ _ _ _ =>
+    intro _
+    exact ⟨fun key noted => by simp [PipelineState.resume] at noted, start, fun _ mem => by
+      simp [PipelineState.resume] at mem⟩
+
+/-- In every state a run reaches, of each key whose life of emitted rows began in the current
+invocation, the queue's log tells of a start of a task of the key, and the key's current life began
+with that task's fingerprint, when the ids `uuid4` made in the invocation do not collide and its
+first state names its keys' lives. -/
+theorem Reachable.begunOk {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (apart : (ids.map (·.id)).Nodup)
+    (start : LivesNamed cfg began) : BegunOk cfg s :=
+  (h.begunNamed apart start).1
+
 
 /-! ## The life of a queued or running task's key -/
 
@@ -404,9 +674,10 @@ structure Fitting (cfg : PipelineConfig) (s : PipelineState) (fin : List QueueEv
 /-- In every state a run reaches, when the ids `uuid4` made in the current invocation do not
 collide, `Fitting` holds, with the queue's own log. -/
 theorem Reachable.fitting {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {s : PipelineState} (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup) :
-    Fitting cfg s s.queue.log :=
-  ⟨h.components.queue, h.pinned, h.starts, ⟨h.begunOk, h.carriedKept⟩, List.suffix_refl _, (h.logOk here).keyed⟩
+    {s : PipelineState} (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup)
+    (start : LivesNamed cfg began) : Fitting cfg s s.queue.log :=
+  ⟨h.components.queue, h.pinned, h.starts, (h.begunNamed here start).kept h.carriedKept, List.suffix_refl _,
+    (h.logOk here).keyed⟩
 
 /-- A cancel of the driver keeps `Fitting`, toward a log that the log after it is a part of. -/
 theorem Fitting.cancelOne {cfg : PipelineConfig} {s : PipelineState} {fin : List QueueEvent} (h : Fitting cfg s fin)
@@ -453,336 +724,11 @@ theorem Fitting.entry_fits {cfg : PipelineConfig} {s : PipelineState} {fin : Lis
 collide, the life the run began in the invocation for the key of each queued or running task began
 with the task's fingerprint. -/
 theorem Reachable.entry_fits {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
-    {s : PipelineState} (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup) :
-    ∀ e ∈ s.queue.queued ++ s.queue.running, Fits cfg s e.task :=
-  (h.fitting here).entry_fits
-
-/-! ## The rows of the journal -/
-
-/-- Of every row that the journal reads once its line with no end is ended, the life of the key's
-emitted rows that the row names began with the fingerprint the row records. -/
-def JournalLives (cfg : PipelineConfig) (s : PipelineState) : Prop :=
-  ∀ R ∈ journalRows cfg.format s.journal.endLine, ∀ life, R.emittedLife = some life →
-    Emitted.fingerprintOf life (s.emittedOf cfg R.key) = some R.fingerprint
-
-theorem JournalLives.grow {cfg : PipelineConfig} {s t : PipelineState} (h : JournalLives cfg s)
-    (journal : t.journal = s.journal) (emitted : ∀ key, ∃ extra, t.emittedOf cfg key = s.emittedOf cfg key ++ extra) :
-    JournalLives cfg t := by
-  intro R held life names
-  rw [journal] at held
-  obtain ⟨extra, is⟩ := emitted R.key
-  rw [is]
-  exact Emitted.fingerprintOf_kept extra (h R held life names)
-
-theorem JournalLives.same {cfg : PipelineConfig} {s t : PipelineState} (h : JournalLives cfg s)
-    (journal : t.journal = s.journal) (emitted : t.emitted = s.emitted) : JournalLives cfg t :=
-  h.grow journal fun key => ⟨[], by rw [List.append_nil]; unfold emittedOf emittedLog; rw [emitted]⟩
-
-theorem JournalLives.extended {cfg : PipelineConfig} {s t : PipelineState} (h : JournalLives cfg s)
-    (journal : t.journal = s.journal) (ext : Extends cfg s t) : JournalLives cfg t :=
-  h.grow journal ext.emitted
-
-theorem handle_journal_unrecorded (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (event : QueueEvent)
-    (plain : event.records = false) : (PipelineState.handle cfg env s event).journal = s.journal := by
-  cases event with
-  | start => simp only [PipelineState.handle]; split <;> (try split) <;> rfl
-  | asked task number => rw [handle_asked]
-  | result => cases plain
-  | _ => rfl
-
-/-- The row of a result the run handles names the life that began in the invocation for the key of
-the result's task, and records the task's fingerprint. -/
-theorem JournalLives.handle {cfg : PipelineConfig} {s : PipelineState} (h : JournalLives cfg s) (env : PipelineEnv)
-    (event : QueueEvent) (fits : ∀ r a, event = .result r a → Fits cfg s r.task) :
-    JournalLives cfg (PipelineState.handle cfg env s event) := by
-  cases event with
-  | result r a =>
-    intro R held life names
-    have journal : (PipelineState.handle cfg env s (.result r a)).journal
-        = s.journal.append [cfg.format.render (s.rowOf cfg env r)] env.written := rfl
-    have logs : (PipelineState.handle cfg env s (.result r a)).emittedOf cfg R.key = s.emittedOf cfg R.key := rfl
-    rw [logs]
-    rw [journal, journalRows_endLine_append] at held
-    rcases List.mem_append.mp held with old | new
-    · exact h R old life names
-    · unfold reachedRow at new
-      split at new
-      · simp only [List.mem_singleton] at new
-        subst new
-        exact fits r a rfl life names
-      · cases new
-  | _ => exact h.extended (handle_journal_unrecorded cfg env s _ rfl) (extends_handle cfg env s _)
-
-theorem JournalLives.handleAll {cfg : PipelineConfig} (env : PipelineEnv) :
-    ∀ (events : List QueueEvent) (s : PipelineState), JournalLives cfg s → (∀ event ∈ events, event.records = false) →
-      JournalLives cfg (events.foldl (PipelineState.handle cfg env) s) := by
-  intro events
-  induction events with
-  | nil => intro s h _; exact h
-  | cons event rest ih =>
-    intro s h quiet
-    refine ih _ (h.handle env event fun r a is => ?_) fun ev mem => quiet ev (List.mem_cons_of_mem _ mem)
-    have plain := quiet event List.mem_cons_self
-    rw [is] at plain
-    cases plain
-
-theorem JournalLives.withQueue {cfg : PipelineConfig} {s : PipelineState} (h : JournalLives cfg s) (env : PipelineEnv)
-    {q : QueueState} (added : List QueueEvent) (log : q.log = added ++ s.queue.log)
-    (quiet : ∀ event ∈ added, event.records = false) : JournalLives cfg (s.withQueue cfg env q) := by
-  unfold PipelineState.withQueue
-  rw [addedEvents_of log]
-  exact JournalLives.handleAll env _ _ (h.same rfl rfl) fun ev mem => quiet ev (List.mem_reverse.mp mem)
-
-theorem JournalLives.arrived {cfg : PipelineConfig} {s : PipelineState} (h : JournalLives cfg s) (env : PipelineEnv)
-    {q : QueueState} (arrived : QueueState.Arrived s.queue q) : JournalLives cfg (s.withQueue cfg env q) := by
-  obtain ⟨added, log, plain⟩ := arrived.quiet
-  exact h.withQueue env added log plain
-
-/-- A cancel of a queued task reports the task's result, `cancelled`, first, of a task whose key's
-life began, when it began in the invocation, with the task's fingerprint; it reports no other
-result. -/
-theorem JournalLives.tellCancel {cfg : PipelineConfig} {s : PipelineState} (h : JournalLives cfg s) (env : PipelineEnv)
-    (key : Key) (fits : ∀ e ∈ s.queue.queued, Fits cfg s e.task) : JournalLives cfg (s.tellCancel cfg env key) := by
-  have moved : JournalLives cfg (s.withQueue cfg env (cancel (s.queueEnv cfg env) s.queue key).1) := by
-    cases found : s.queue.queued.find? (·.task.key == key) with
-    | some e =>
-      obtain ⟨_, ⟨rest, is, plain⟩, _⟩ := QueueState.cancel_queued (s.queueEnv cfg env) s.queue key found
-      have log : (cancel (s.queueEnv cfg env) s.queue key).1.log
-          = (rest ++ [.result (TaskResult.cancelled e.task) e.attemptOn]) ++ s.queue.log := by
-        rw [is]; simp
-      unfold PipelineState.withQueue
-      rw [addedEvents_of log, List.reverse_append, List.reverse_singleton, List.singleton_append, List.foldl_cons]
-      refine JournalLives.handleAll env _ _ ?_ fun ev held => plain ev (List.mem_reverse.mp held)
-      refine (h.same (t := { s with queue := (cancel (s.queueEnv cfg env) s.queue key).1 }) rfl rfl).handle env _ ?_
-      intro r a eq
-      cases eq
-      exact fits e (List.mem_of_find?_eq_some found)
-    | none =>
-      by_cases runs : s.queue.running.any (·.task.key == key) = true
-      · rw [QueueState.cancel_running _ s.queue key found runs]
-        exact h.withQueue env [] rfl fun _ no => nomatch no
-      · rw [QueueState.cancel_idle _ s.queue key found (by simpa using runs)]
-        exact h.withQueue env [] rfl fun _ no => nomatch no
-  unfold PipelineState.tellCancel
-  dsimp only
-  split
-  · exact moved.same rfl rfl
-  · exact moved
-
-theorem JournalLives.cancelTask {cfg : PipelineConfig} {s : PipelineState} (h : JournalLives cfg s) (env : PipelineEnv)
-    (key : Key) (reason : String) (fits : ∀ e ∈ s.queue.queued, Fits cfg s e.task) :
-    JournalLives cfg (s.cancelTask cfg env key reason cause).1 :=
-  cancelTask_induct (JournalLives cfg ·) h fun c =>
-    JournalLives.tellCancel (s := { s with cancels := c }) (h.same rfl rfl) env key fits
-
-theorem JournalLives.cancelEach {cfg : PipelineConfig} (env : PipelineEnv) {fin : List QueueEvent} :
-    ∀ (keys : List Key) (s : PipelineState), JournalLives cfg s → Fitting cfg s fin →
-      (keys.foldl (PipelineState.cancelOne cfg env) s).queue.log <:+ fin →
-      JournalLives cfg (keys.foldl (PipelineState.cancelOne cfg env) s) := by
-  intro keys
-  induction keys with
-  | nil => intro s h _ _; exact h
-  | cons key rest ih =>
-    intro s h fitting final
-    simp only [List.foldl_cons] at final ⊢
-    exact ih _ (h.cancelTask env key unawaitedReason fun e mem => fitting.entry_fits e (List.mem_append_left _ mem))
-      (fitting.cancelOne env key ((cancelEach_log cfg env rest _).trans final)) final
-
-/-- A call of the driver, given `Fitting` before it and a log after it that speaks of one task of
-each key. -/
-theorem JournalLives.drive {cfg : PipelineConfig} {s : PipelineState} (h : JournalLives cfg s) {fin : List QueueEvent}
-    (fitting : Fitting cfg s fin) (env : PipelineEnv) (driver : FlowDriverState) (made : List Task)
-    (keyed : ∀ e ∈ (s.drive cfg env driver made).queue.log, ∀ e' ∈ (s.drive cfg env driver made).queue.log,
-      e.task.key = e'.task.key → e.task.id = e'.task.id) :
-    JournalLives cfg (s.drive cfg env driver made) := by
-  unfold PipelineState.drive at keyed ⊢
-  dsimp only at keyed ⊢
-  have moved : (s.withDriver cfg env driver : PipelineState).QueueStarts cfg := fitting.starts
-  refine JournalLives.cancelEach env _ _
-    ((h.same (t := s.withDriver cfg env driver) rfl rfl).arrived env (QueueState.Arrived.extend _ _ _))
-    ⟨(withQueue_queue cfg env _ _).reachable (Contraagent.Reachable.extended _ s.queue _ fitting.queue),
-      pinned_withQueue env _ (fitting.pinned.holds (QueueState.Holds.extend _ _ _)),
-      queueStarts_withQueue cfg (QueueState.Starts.extend (queueEnv_accepted (cfg := cfg) _ env) _ _ moved) env,
-      (fitting.begun.same (t := s.withDriver cfg env driver) rfl rfl rfl rfl rfl).withQueue env (extend_suffix _ _ _),
-      cancelEach_log cfg env _ _, keyed⟩
-    (List.suffix_refl _)
-
-/-- The end of a running task: its result, the first event the end reports, is of a task whose
-key's life began, when it began in the invocation, with the task's fingerprint. -/
-theorem JournalLives.done {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (reached : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup) (h : JournalLives cfg s)
-    (env : PipelineEnv) (id : String) (outcome : Outcome) (waitS : Duration) :
-    JournalLives cfg (s.withQueue cfg env (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS)) := by
-  cases found : s.queue.running.find? (·.task.id == id) with
-  | none =>
-    rw [QueueState.done_none _ _ _ _ _ _ _ found]
-    exact h.withQueue env [] rfl fun _ no => nomatch no
-  | some e =>
-    have mem : e ∈ s.queue.running := List.mem_of_find?_eq_some found
-    by_cases deferred : outcome.stop = Stop.deferred
-    · exact h.arrived env (QueueState.Arrived.done_deferred _ _ _ _ _ _ _ found deferred)
-    by_cases asked : outcome.stop = Stop.asked ∧ e.cancelled = false
-    · exact h.arrived env (QueueState.Arrived.done_asked _ _ _ _ _ _ _ found asked.1 asked.2)
-    have ends : outcome.stop ≠ Stop.asked ∨ e.cancelled = true := by
-      by_cases a : outcome.stop = Stop.asked
-      · right
-        cases c : e.cancelled
-        · exact absurd ⟨a, c⟩ asked
-        · rfl
-      · exact .inl a
-    obtain ⟨_, ⟨rest, is, plain⟩, _⟩ :=
-      QueueState.done_result cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS found deferred ends
-    have log : (Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS).log
-        = (rest ++ [.result (QueueState.doneResult e outcome) e.attempt]) ++ s.queue.log := by
-      rw [is]; simp
-    unfold PipelineState.withQueue
-    rw [addedEvents_of log, List.reverse_append, List.reverse_singleton, List.singleton_append, List.foldl_cons]
-    refine JournalLives.handleAll env _ _ ?_ fun ev held => plain ev (List.mem_reverse.mp held)
-    refine (h.same (t := { s with queue := Contraagent.done cfg.queue (s.queueEnv cfg env) env.now s.queue id outcome waitS })
-      rfl rfl).handle env _ ?_
-    intro r a eq
-    cases eq
-    exact reached.entry_fits here e (List.mem_append_right _ mem)
-
-/-- In every state an invocation reaches, when the ids `uuid4` made in it do not collide and the
-journal's rows as the invocation began hold it: of every row that the journal reads once its line
-with no end is ended, the life of the key's emitted rows that the row names began with the
-fingerprint the row records. -/
-theorem Reachable.journalLives {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) : (ids.map (·.id)).Nodup → JournalLives cfg began → JournalLives cfg s := by
-  suffices all : Reachable cfg began ids s → (ids.map (·.id)).Nodup → JournalLives cfg began → JournalLives cfg s from
-    all h
-  induction h with
-  | start => intro _ _ start; exact start
-  | @called _ ids s env call decl unit asked after params _ reached made _ ih =>
-    intro whole here start
-    have tail : (ids.map (·.id)).Nodup := by
-      simp only [List.map_cons, List.nodup_cons] at here
-      exact here.2
-    have fitting := reached.fitting tail
-    rw [taskCall_called made] at whole ⊢
-    exact ((ih reached tail start).same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl).drive
-      ⟨fitting.queue, fitting.pinned, fitting.starts, fitting.begun.same rfl rfl rfl rfl rfl, fitting.final,
-        fitting.keyed⟩ env _ _ (whole.logOk here).keyed
-  | refused env call decl unit asked after params _ reached refused ih =>
-    intro _ here start
-    rw [taskCall_refused refused]
-    exact (ih reached here start).same rfl rfl
-  | pass env reached ih =>
-    intro _ here start; exact (ih reached here start).arrived env (QueueState.Arrived.pass _ _ _ _)
-  | done env id outcome waitS reached _ _ _ _ _ _ ih =>
-    intro _ here start; exact JournalLives.done reached here (ih reached here start) env id outcome waitS
-  | giveUp env reached ih => intro _ here start; exact (ih reached here start).arrived env (QueueState.Arrived.giveUp _ _)
-  | take _ _ _ reached _ _ ih => intro _ here start; exact (ih reached here start).same rfl rfl
-  | ask _ _ reached _ _ ih => intro _ here start; exact (ih reached here start).same rfl rfl
-  | emit key attempt session reached _ _ ih =>
-    intro _ here start; exact (ih reached here start).extended rfl (extends_emit _ key _ attempt session)
-  | @poll _ _ s key reached _ _ ih =>
-    intro _ here start
-    exact (ih reached here start).extended (by unfold PipelineState.poll; split <;> (try split) <;> rfl) (extends_poll _ _)
-  | reserve _ _ reached _ ih => intro _ here start; exact (ih reached here start).same rfl rfl
-  | stop reached ih => intro _ here start; exact (ih reached here start).same rfl rfl
-  | settle _ _ reached _ ih => intro _ here start; exact (ih reached here start).same rfl rfl
-  | personNotice _ _ reached ih => intro _ here start; exact (ih reached here start).same rfl rfl
-  | @notify _ _ s key id text reached ih =>
-    intro _ here start
-    rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact (ih reached here start).same rfl rfl
-  | question key attempt session same reached _ _ ih =>
-    intro _ here start; exact (ih reached here start).extended rfl (extends_withEmitted _ key _)
-  | @pollAsk _ _ s key written reached _ _ ih =>
-    intro _ here start
-    have step := pollAsk_step cfg s key written
-    exact (ih reached here start).extended (by rw [step.shape]) step.extends
-  | handAnswer _ _ _ _ reached _ _ ih => intro _ here start; exact (ih reached here start).same rfl rfl
-  | @answer _ _ s key number text reached ih =>
-    intro _ here start
-    have step := answer_step cfg s key number text
-    exact (ih reached here start).extended (by rw [step.shape]) step.extends
-  | @closeAsked _ _ s env ready now lost reached ih =>
-    intro _ here start
-    have step := closeAsked_step cfg s env ready now lost
-    exact (ih reached here start).extended (by rw [step.shape]) step.extends
-  | readNotices _ reached ih => intro _ here start; exact (ih reached here start).same rfl rfl
-  | cancelTask env key reason reached _ ih =>
-    intro _ here start
-    exact (ih reached here start).cancelTask env key reason fun e mem =>
-      reached.entry_fits here e (List.mem_append_left _ mem)
-  | @deadline _ _ s env call seconds inside reached ih =>
-    intro whole here start
-    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at whole ⊢
-    · exact ih reached here start
-    · exact (ih reached here start).drive (reached.fitting here) env _ _ (whole.logOk here).keyed
-  | resume _ _ _ _ _ _ => intro _ _ start; exact start
-  | _ =>
-    rename_i ih
-    have reached := ‹Reachable cfg _ _ _›
-    intro whole here start
-    exact (ih reached here start).drive (reached.fitting here) _ _ _ (whole.logOk here).keyed
-
-/-- A resume keeps it: the row the run was appending as the invocation ended is of a running task,
-and so is the row it records of each cut attempt of a cancelled task (`cutCancels`). -/
-theorem JournalLives.resume {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (reached : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup) (h : JournalLives cfg s)
-    (env : PipelineEnv) (appending : Option TaskResult) {taken : Bool} (running : ∀ r, appending = some r → ∃ e ∈ s.queue.running, r.task = e.task)
-    (cut : s.CutWrites cfg env appending) : JournalLives cfg (s.resume cfg env appending taken) := by
-  intro R held life names
-  have tail : (s.resume cfg env appending taken).journal.tail = [] := Log.changeRows_ended _ _ (Log.endLine_tail _) _
-  rw [Log.endLine_ended tail, resume_rows] at held
-  have kept : Emitted.fingerprintOf life (s.emittedOf cfg R.key ++ cutRow cfg.emittedFormat env.emittedCut R.key)
-      = some R.fingerprint := by
-    apply Emitted.fingerprintOf_kept
-    rcases List.mem_append.mp held with held | cutRows
-    · rcases List.mem_append.mp held with old | new
-      · exact h R old life names
-      · cases appending with
-        | none => cases new
-        | some r =>
-          simp only [appendedRows, reachedRow] at new
-          split at new
-          · simp only [List.mem_singleton] at new
-            subst new
-            obtain ⟨e, mem, is⟩ := running r rfl
-            have fits := reached.entry_fits here e (List.mem_append_right _ mem)
-            rw [← is] at fits
-            exact fits life names
-          · cases new
-    · -- the row of a cut attempt of a cancelled task, which was running
-      obtain ⟨c, cut, rfl⟩ := List.mem_map.mp cutRows
-      have runs : c ∈ s.queue.running := by
-        have listed := mem_cutsOf cut
-        unfold resumeCut cutCancels at listed
-        exact (List.mem_filter.mp listed).1
-      exact reached.entry_fits here c (List.mem_append_right _ runs) life names
-  rw [resume_emittedOf cfg env appending s R.key (reached.logsEnded.2 R.key) cut.2.1]
-  split
-  · rcases Emitted.finish_quiet (s.emittedOf cfg R.key ++ cutRow cfg.emittedFormat env.emittedCut R.key)
-      with same | ⟨_, is, _⟩
-    · rw [same]; exact kept
-    · rw [is]; exact Emitted.fingerprintOf_kept _ kept
-  · exact kept
-
-/-- As every invocation of a run begins, when the ids `uuid4` made in each earlier one did not
-collide: of every row that the journal reads, the life of the key's emitted rows that the row names
-began with the fingerprint the row records. -/
-theorem Invocations.journalLives {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
-    {began : PipelineState} (chain : Invocations cfg done began)
-    (apart : ∀ inv ∈ done, (inv.2.1.map (·.id)).Nodup) : JournalLives cfg began := by
-  induction chain with
-  | first =>
-    intro R held
-    have none : journalRows cfg.format (initial cfg).journal.endLine = [] := by
-      simp [initial, journalRows, Log.endLine, Log.rows, Log.read]
-    rw [none] at held
-    cases held
-  | @resumed earlier began₀ ids₀ ended₀ taken env₀ appending₀ _ reached running cut ih =>
-    have before := ih fun inv mem => apart inv (List.mem_cons_of_mem _ mem)
-    have here := apart _ List.mem_cons_self
-    exact (reached.journalLives here before).resume reached here env₀ appending₀ running cut
+    {s : PipelineState} (h : Reachable cfg began ids s) (here : (ids.map (·.id)).Nodup)
+    (lives : LivesNamed cfg began) : ∀ e ∈ s.queue.queued ++ s.queue.running, Fits cfg s e.task :=
+  (h.fitting here lives).entry_fits
 
 end PipelineState
 
-/-- info: 'Contraagent.PipelineState.Invocations.journalLives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms PipelineState.Invocations.journalLives
 
 end Contraagent
