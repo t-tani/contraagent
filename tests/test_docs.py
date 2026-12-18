@@ -101,6 +101,19 @@ def test_a_topic_is_printed_and_an_unknown_one_named(capsys):
     assert "the topics: tutorial, guide, concepts" in capsys.readouterr().err
 
 
+def test_each_name_a_topic_points_to_has_a_reference():
+    """A topic points to the exact rules as `contraagent docs <name>`: each such name that is
+    no topic is a public name, whose reference that command prints."""
+    topics = {t.name for t in docs.topics()}
+    for page in docs.DIR.glob("*.md"):
+        for name in re.findall(r"`contraagent docs ([A-Za-z_][\w.]*)`", page.read_text(encoding="utf-8")):
+            if name not in topics:
+                try:
+                    docs.reference(name)
+                except docs.DocsError:
+                    pytest.fail(f"{page.name}: `contraagent docs {name}` names no topic and no public name")
+
+
 def test_a_public_name_prints_its_signature_and_docstring(capsys):
     """`contraagent docs <name>` is the reference the topics point to: a bare name, a member,
     a dotted path and a module; a class shows its fields and its members' docstrings."""
