@@ -495,11 +495,41 @@ theorem notice_outcomes_resumed {cfg : PipelineConfig}
 #guard_msgs in
 #print axioms notice_outcomes_resumed
 
+/-- The refusal of a notice flow code sends to a task a resume skipped, once the queue reported its
+end, of an id that the life the task's last journal row names does not hold with that text:
+`reused` when that life holds a notice of the id, of another text, and `ended` when it holds none,
+as the log is closed (`Notices.notify`). -/
+theorem skipped_refusal {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
+    {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) {r : TaskResult} {a : Nat}
+    (ended : QueueEvent.ended r a ∈ s.queue.log) (id : NoticeId) (text : String)
+    (unfound : ¬ ∃ l ticket, s.noticeLife cfg r.task.key = some l
+      ∧ Notices.named l id (s.noticesOf cfg r.task.key)
+        = some (Notices.recorded text (cfg.maxLength r.task.key), ticket)) :
+    (s.notify cfg r.task.key id text).notes = s.notes ++ [⟨r.task.key, id, text, some (.error
+      (match (s.noticeLife cfg r.task.key).bind fun l => Notices.named l id (s.noticesOf cfg r.task.key) with
+        | some _ => .reused
+        | none => .ended))⟩] := by
+  have closed := (h.ended_notify here ended id text).1
+  rw [notify_notes cfg s r.task.key id text (holds_of_ended ended)]
+  unfold Notices.notify
+  cases life : s.noticeLife cfg r.task.key with
+  | none => simp [Notices.refusal, closed]
+  | some l =>
+    cases found : Notices.named l id (s.noticesOf cfg r.task.key) with
+    | none => simp [found, Notices.refusal, closed]
+    | some entry =>
+      obtain ⟨record, ticket⟩ := entry
+      have other : record ≠ Notices.recorded text (cfg.maxLength r.task.key) := fun same =>
+        unfound ⟨l, ticket, life, by rw [found, same]⟩
+      simp [found, other]
+
 /-- A notice that flow code sends again on a resume reads what it read before. Of a task a resume
-skipped, once the queue reported its end, the id of a notice of flow code takes effect in the life
-the task's last journal row names. A notice whose id that life names, with the text the log
-records, adds no row to any log and gets that notice's ticket, of which flow code reads an outcome;
-any other notice is refused, and no notice is sent (`Reachable.skipped_notify`). -/
+skipped, once the queue reported its end, the id of a notice of flow code, named or its position,
+takes effect in the life the task's last journal row names. A notice whose id that life names, with
+the text the log records, adds no row to any log and gets that notice's ticket, of which flow code
+reads an outcome; any other notice is refused, `reused` when that life holds the id's notice of
+another text and `ended` otherwise, and no notice is sent (`Reachable.skipped_notify`,
+`skipped_refusal`). -/
 theorem notice_resent {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) {r : TaskResult} {a : Nat}
     (ended : QueueEvent.ended r a ∈ s.queue.log) (skipped : r.stop = Stop.skipped) (id : NoticeId)
@@ -514,14 +544,58 @@ theorem notice_resent {cfg : PipelineConfig} {began : PipelineState} {ids : List
       ∧ ((¬ ∃ l ticket, s.noticeLife cfg r.task.key = some l
             ∧ Notices.named l id (s.noticesOf cfg r.task.key)
               = some (Notices.recorded text (cfg.maxLength r.task.key), ticket))
-          → ∃ reason, (s.notify cfg r.task.key id text).notes
-              = s.notes ++ [⟨r.task.key, id, text, some (.error reason)⟩]
+          → (s.notify cfg r.task.key id text).notes = s.notes ++ [⟨r.task.key, id, text, some (.error
+              (match (s.noticeLife cfg r.task.key).bind fun l => Notices.named l id (s.noticesOf cfg r.task.key) with
+                | some _ => .reused
+                | none => .ended))⟩]
             ∧ Notices.notices ((s.notify cfg r.task.key id text).noticesOf cfg r.task.key)
-              = Notices.notices (s.noticesOf cfg r.task.key)) :=
-  h.skipped_notify here ended skipped id text
+              = Notices.notices (s.noticesOf cfg r.task.key)) := by
+  obtain ⟨life, found, unfound⟩ := h.skipped_notify here ended skipped id text
+  refine ⟨life, found, fun none_ => ?_⟩
+  obtain ⟨_, _, same⟩ := unfound none_
+  exact ⟨skipped_refusal h here ended id text none_, same⟩
 /-- info: 'Contraagent.PipelineState.Promises.notice_resent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms notice_resent
+
+/-! ## A task's rows and questions, and its one life -/
+
+/-- A task's rows and questions reach flow code in the order the driver gave them, each once. In
+every state a run reaches, what every reader of a task gave is a first part of the rows and the
+questions of the task given to the flow code, in the order the driver gave them, the order the poll
+found them in the task's emitted rows log: each once, from the first, and no item not given
+(`FlowDriverState.Reachable.reader_in_order`). The rows it gave are numbered from 0, in order, and
+so are its questions (`Reachable.numbers_in_order`, `Reachable.asks_in_order`); and a reader that
+ended gave every row and question of its task given, and the task's result was given
+(`Reachable.ended_saw_all`). -/
+theorem reader_in_order {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
+    (h : Reachable cfg began ids s) :
+    ∀ reader ∈ s.driver.readers, reader.taken <+: s.driver.itemsOf reader.key
+      ∧ (∃ n ≤ s.driver.rowsGiven reader.key, reader.taken.filter (fun item => item.row.isSome)
+          = (List.range n).map fun n => ({ key := reader.key, row := some n } : ArrivalItem))
+      ∧ (∃ n ≤ s.driver.asksGivenOf reader.key,
+          reader.taken.filter (fun item => item.ask.isSome) = (List.range n).map (askItem reader.key))
+      ∧ (reader.state = .ended → reader.taken = s.driver.itemsOf reader.key ∧ s.driver.isDone reader.key = true) :=
+  fun reader mem => ⟨h.components.driver.reader_in_order reader mem, h.components.driver.numbers_in_order reader mem,
+    h.components.driver.asks_in_order reader mem, h.components.driver.ended_saw_all reader mem⟩
+/-- info: 'Contraagent.PipelineState.Promises.reader_in_order' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms reader_in_order
+
+/-- One life names a task's notices and its rows. The journal row the run records of an attempt
+names the life of its key's notices log as the run records it (`rowOf`); and in every state a run
+reaches, when the ids `uuid4` made in each invocation do not collide, no life of a key's emitted
+rows is after the life its notices log names, the life each start of the key begins its emitted
+rows in (`beginLife`, `Reachable.livesNamed`). -/
+theorem one_life {cfg : PipelineConfig} {done : List (PipelineState × List Task × PipelineState)}
+    {began : PipelineState} (chain : Invocations cfg done began) (before : ∀ inv ∈ done, IdsApart inv.2.1)
+    {ids : List Task} {s : PipelineState} (h : Reachable cfg began ids s) (here : IdsApart ids) (key : Key) :
+    (∀ env result, result.task.key = key → (s.rowOf cfg env result).life = some (Notices.life (s.noticesOf cfg key)))
+      ∧ (Emitted.currentLife (s.emittedOf cfg key)).all (· ≤ Notices.life (s.noticesOf cfg key)) = true :=
+  ⟨fun _ _ its => by rw [← its]; rfl, (Reachable.livesNamed chain before h here key).1⟩
+/-- info: 'Contraagent.PipelineState.Promises.one_life' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms one_life
 
 /-! ## A cancel -/
 
