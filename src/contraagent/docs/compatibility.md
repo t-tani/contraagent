@@ -234,8 +234,9 @@ Lean only. A theorem of the project imports one module, `Contraagent`, and takes
 some point as flow code observed it (`ObservedRun`), and the assumptions that the promises it uses
 name. It speaks of the run through the run steps flow code observed (`ObservedRun.steps`, each a
 `RunStep`, the steps that `contraagent.testing.RunSteps` notes, under the same names) and the
-predicates of `ObservedRun`, such as what flow code gets of a task and the cancels the run holds, so
-it names no part of the state of the description, which a release may change:
+predicates of `ObservedRun`, such as what flow code gets of a task, the start and the finish of an
+attempt, the cancels the run holds and a later point of the same run (`ObservedRun.Later`), so it
+names no part of the state of the description, which a release may change:
 
 ::code{file="examples/lean/Downstream.lean"}
 
@@ -339,11 +340,17 @@ Contraagent.ObservedRun
 Contraagent.ObservedRun.reached
 Contraagent.ObservedRun.invocations
 Contraagent.ObservedRun.of_reachable
+Contraagent.ObservedRun.Later
+Contraagent.ObservedRun.Within
+Contraagent.ObservedRun.Later.apart
+Contraagent.ObservedRun.Later.prefix
+Contraagent.ObservedRun.current
 Contraagent.ObservedRun.Apart
 Contraagent.ObservedRun.delivered
 Contraagent.ObservedRun.gets
-Contraagent.ObservedRun.ended
 Contraagent.ObservedRun.started
+Contraagent.ObservedRun.ended
+Contraagent.ObservedRun.skipped
 Contraagent.ObservedRun.runningKeys
 Contraagent.ObservedRun.running
 Contraagent.ObservedRun.cancelReason
@@ -359,6 +366,12 @@ Contraagent.ObservedRun.cancel_wins
 Contraagent.ObservedRun.cancel_stopped
 Contraagent.ObservedRun.cancel_final
 Contraagent.ObservedRun.cancel_flow_kept
+Contraagent.ObservedRun.cancel_flow_held
+Contraagent.ObservedRun.run_deadline_step
+Contraagent.ObservedRun.started_logged
+Contraagent.ObservedRun.called_before_started
+Contraagent.PipelineState.ObservedStep
+Contraagent.PipelineState.ObservedFrom
 Contraagent.PipelineState.Observed
 Contraagent.PipelineState.Reachable.observed
 ```

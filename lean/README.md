@@ -1897,45 +1897,59 @@ not require, so that a worker before the hello never holds the file again is cod
 ## What flow code observes
 
 `Contraagent/Pipeline/Pipeline/Steps.lean` gives another Lake project words for a run that do not
-name the state of the description. Flow code meets a run at its run steps (`RunStep`): a resume, a
-task call, a notice, a cancel, a deadline, a row or a result given, an item of an `Arrivals`, and the
-end of an invocation, cut or not. These are the steps that `RunSteps` of `contraagent.testing` notes,
-under the same names, which `tests/test_lean.py` compares (`RunStep.names`). A run step holds the
-fields of the code's row that the description decides; the run's id, the flow call of a notice, a
-cancel and an arrival, a result's `ok` and attempt, and what the readers read are not among them.
+name the state of the description. Flow code meets a run at its run steps (`RunStep`): the start of a
+run, a resume, a task call, a notice or an answer, a cancel, a deadline, a row, a question or a
+result given, an item of an `Arrivals`, and the end of an invocation, cut or not. Beside them the run
+makes a step of the start and of the finish of each attempt, and a Python task one of each milestone
+it reaches. These are the steps that `RunSteps` of `contraagent.testing` notes, under the same names,
+which `tests/test_lean.py` compares (`RunStep.names`). A run step holds the fields of the code's row
+that the description decides; the run's id, its starts and its config file, the flow call of a
+notice, a cancel and an arrival, a task call's params, the value of a row, a question or an answer, a
+result's output and attempt, a milestone's facts, and what the readers read are not among them.
 
-`PipelineState.Observed` is `Reachable` with the run steps made on the way: the same steps, each that
-flow code observes appending its run step, across every invocation of a run and of the runs that
-resume from it. A state is observed exactly when it is reached (`Observed.reachable`,
+`PipelineState.ObservedStep` is a step of `Reachable` with the run steps it makes, and the milestone a
+Python task reaches as an attempt of it runs, which changes no state. Flow code's own run step comes
+first, then those the run makes as it handles the queue's events that the step brought
+(`handledSteps`): `started` as it writes an attempt's in-flight marker, `finished` as it appends the
+attempt's journal row, and the questions of a task given with its result; a cancel's own step comes
+after them. `PipelineState.ObservedFrom` is the points a run reaches from a point, and
+`PipelineState.Observed` those it reaches from its start, across every invocation of a run and of the
+runs that resume from it. A state is observed exactly when it is reached (`Observed.reachable`,
 `Reachable.observed`). A resume appends the end of the invocation before it as the code notes it, at
 the flow's end, cut by an interrupt, a signal or an error, or none for an invocation killed outright,
 as the outside answers: the description does not tell these ends apart, and every promise holds after
-each.
+each. An attempt that a fresh attempt follows within its task's runner is no step here, for the
+description's queue sees the attempts of one running period as one.
 
 `ObservedRun cfg` is a run up to some point, as flow code observed it: the run steps, and the run they
 are of. A theorem takes one, the assumption that the ids of each invocation do not collide
 (`ObservedRun.Apart`), and the assumptions of the promises it uses, and speaks of the run through
-predicates: a task's start and its end in the current invocation (`started`, `ended`), a result flow
-code was given (`delivered`) and the result it gets (`gets`), the tasks that run (`runningKeys`,
-`running`), the cancels the run holds and the one in force as the invocation began (`cancelReason`,
-`cancelled`, `cancelledAtStart`), a resume after an end other than the flow's (`crashed`), a resume (`resumed`) and
-the invocation after another (`follows`). The code notes no start of a task as a run step, for flow
-code does not observe one: `started` reads the queue's log.
+predicates: the run steps of the current invocation (`current`), the start and the finish of an
+attempt there (`started`, `ended`), a task a resume skipped (`skipped`), a result flow code was given
+(`delivered`) and the result it gets (`gets`), the tasks that run (`runningKeys`, `running`), the
+cancels the run holds and the one in force as the invocation began (`cancelReason`, `cancelled`,
+`cancelledAtStart`), a resume after an end other than the flow's (`crashed`), a resume (`resumed`),
+the invocation after another (`follows`), and a later point of the same run (`Later`), of the same
+invocation (`Within`).
 
 These promises are stated in those words, each from the promise of `Promises.lean`:
 
-- A result flow code was given is one the run held at an earlier point, whose steps are the first of
-  the run's, so every promise of what flow code gets holds of it there (`delivered_gets`).
+- A result flow code was given is one the run held at an earlier point, from which it reached this
+  one, so every promise of what flow code gets holds of it there (`delivered_gets`).
 - Of a task the run skipped, of the run or of a run that resumes from another, flow code gets one
   result, `skipped`, with the reason of the cancel the run holds (`result_final`).
 - No two tasks of a key run at once, and no process of a task that does not run is alive
   (`one_live_attempt`).
 - Every result of a key whose cancel the run holds carries the cancel's reason (`cancel_wins`), and
-  flow code gets a result only once the queue ended the task and no process of it is alive on the
-  run's own host (`cancel_stopped`).
-- A cancel in force as an invocation began stays, with its reason, and no task of its key starts in
-  that invocation (`cancel_final`); a cancel of flow code's is in force as the next invocation begins
-  (`cancel_flow_kept`).
+  flow code gets a result only once no task of the key runs and no process of it is alive on the run's
+  own host (`cancel_stopped`).
+- A cancel in force as an invocation began stays, with its reason, and no attempt of its key starts in
+  that invocation: no `started` step of the key comes in it (`cancel_final`); a cancel of flow code's
+  is in force as the next invocation begins (`cancel_flow_kept`), and holds at every later point
+  (`cancel_flow_held`).
+- The deadline flow code makes with no seconds passes at the run's deadline (`run_deadline_step`).
+- Every `started` step of an invocation comes after a `call` of its key that the graph took, in the
+  same invocation (`called_before_started`).
 
 ## What stays outside the proofs
 

@@ -13,15 +13,22 @@ theorem recorded_cancel_stops {cfg : PipelineConfig} (run : ObservedRun cfg) (ap
     r.reason = some reason ∧ here key = 0 :=
   ⟨(run.cancel_final apart recorded).2.2 r gets, (run.cancel_stopped apart stops gets).2⟩
 
-/-- Every result flow code was given (a `give` run step) was, at an earlier point of the run whose
-steps are the first of the run's, the result of a key whose cancel, when the run held one there, it
-carries. -/
+/-- Every result flow code was given (a `give` run step) was, at an earlier point of the run, the result
+of a key whose cancel, when the run held one there, it carries. -/
 theorem given_carries_cancel {cfg : PipelineConfig} (run : ObservedRun cfg) (apart : run.Apart) {key : Key}
     {r : FlowResult} (given : run.delivered key r) :
-    ∃ earlier : ObservedRun cfg, earlier.steps <+: run.steps
+    ∃ earlier : ObservedRun cfg, earlier.Later run
       ∧ ∀ reason, earlier.cancelReason key = some reason → r.reason = some reason :=
-  let ⟨earlier, first, apartThen, gets⟩ := run.delivered_gets given
-  ⟨earlier, first, fun _ held => earlier.cancel_wins (apartThen apart) held gets⟩
+  let ⟨earlier, later, gets, _⟩ := run.delivered_gets given
+  ⟨earlier, later, fun _ held => earlier.cancel_wins (later.apart apart) held gets⟩
+
+/-- A task that flow code cancelled starts no attempt in the next invocation, of the run or of a run
+that resumes from it: the cancel is in force as that invocation begins, so no `started` run step of
+its key comes in it. -/
+theorem cancelled_task_stays_stopped {cfg : PipelineConfig} {run earlier : ObservedRun cfg}
+    (next : run.follows earlier) (apart : run.Apart) {key : Key} {reason : String}
+    (held : earlier.cancelled key reason .flow) : ¬ run.started key :=
+  (run.cancel_final apart (run.cancel_flow_kept next held)).2.1
 
 /-- info: 'recorded_cancel_stops' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
@@ -30,3 +37,7 @@ theorem given_carries_cancel {cfg : PipelineConfig} (run : ObservedRun cfg) (apa
 /-- info: 'given_carries_cancel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms given_carries_cancel
+
+/-- info: 'cancelled_task_stays_stopped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms cancelled_task_stays_stopped

@@ -12,14 +12,17 @@ What flow code observes of a run is in the namespace `Contraagent` (`Steps.lean`
 another project speaks of a run in these words alone:
 
 - A run up to some point (`ObservedRun cfg`), with the run steps flow code observed (`ObservedRun.steps`, of
-  type `RunStep`, the steps `RunSteps` of `contraagent.testing` notes, by the same names). Every state
-  an invocation reaches is the point of one (`ObservedRun.of_reachable`).
-- A task's start and end in the current invocation (`ObservedRun.started`, `ObservedRun.ended`), what flow
-  code is given and gets (`ObservedRun.delivered`, `ObservedRun.gets`, `ObservedRun.delivered_gets`), the
-  tasks that run (`ObservedRun.runningKeys`, `ObservedRun.running`), the cancels the run holds
-  (`ObservedRun.cancelReason`, `ObservedRun.cancelled`, `ObservedRun.cancelledAtStart`), a resume after an
-  end other than the flow's (`ObservedRun.crashed`), a resume (`ObservedRun.resumed`), and the invocation
-  after another (`ObservedRun.follows`).
+  type `RunStep`, the steps `RunSteps` of `contraagent.testing` notes, by the same names), and those of
+  its current invocation (`ObservedRun.current`). Every state an invocation reaches is the point of one
+  (`ObservedRun.of_reachable`), and a point reached from another is a later point of the same run
+  (`ObservedRun.Later`), of the same invocation or not (`ObservedRun.Within`).
+- The start and the finish of an attempt in the current invocation (`ObservedRun.started`,
+  `ObservedRun.ended`), a task a resume skipped (`ObservedRun.skipped`), what flow code is given and gets
+  (`ObservedRun.delivered`, `ObservedRun.gets`, `ObservedRun.delivered_gets`), the tasks that run
+  (`ObservedRun.runningKeys`, `ObservedRun.running`), the cancels the run holds (`ObservedRun.cancelReason`,
+  `ObservedRun.cancelled`, `ObservedRun.cancelledAtStart`), a resume after an end other than the flow's
+  (`ObservedRun.crashed`), a resume (`ObservedRun.resumed`), and the invocation after another
+  (`ObservedRun.follows`).
 - The promises in these words, each a theorem of `ObservedRun` (`Steps.lean` lists them), and the
   assumption that the ids of each invocation do not collide (`ObservedRun.Apart`).
 
