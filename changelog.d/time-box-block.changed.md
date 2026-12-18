@@ -9,7 +9,6 @@ and a `TimeBox` is no longer built by hand; `DeferralCause.flow_call` → `Defer
 (`deferred.jsonl` `cause.time_box`); `FlowCall.time_box` → `FlowCall.time_boxes`;
 `FlowDriver.time_boxes(call)` is gone; `flow_calls.jsonl` records each box a flow call entered as
 a row of event `time_box`, and the monitor's `FlowCallNode.time_box` → `FlowCallNode.time_boxes`.
-The Lean `RunStep.deadline` holds the deadline of the box the code is in, and
-`ObservedRun.box_deadline_step` replaces `ObservedRun.run_deadline_step` and
-`PipelineState.Promises.run_deadline_item`; `TimeBox.flowCall` → `TimeBox.name` and
-`DeferralCause.flowCall` → `DeferralCause.timeBox`.
+In Lean, `RunStep.deadline` holds the deadline of the box the code is in, which
+`ObservedRun.box_deadline_step` states in the words of the run steps, and `TimeBox.name` and
+`DeferralCause.timeBox` name a box.
