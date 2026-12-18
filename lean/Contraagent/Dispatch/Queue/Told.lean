@@ -10,8 +10,8 @@ deferral of its task (`deferred`): `defer` reports it before it settles the resu
 `done` for an outcome with the stop `deferred`. Every function of `Queue.lean` keeps this
 (`EndsTold`): of every deferred result that waits to finish, the log holds a `deferred` event of
 its task; of every `finished` event of a result that is not a refused duplicate's, an `ended`
-event of that result or a `deferred` event of its task. So it holds of every state the queue
-reaches (`Reachable.finished_told`), whatever the callbacks answer.
+event of that result, or, of a deferred result, a `deferred` event of its task. So it holds of every
+state the queue reaches (`Reachable.finished_told`), whatever the callbacks answer.
 -/
 
 namespace Contraagent
@@ -21,15 +21,15 @@ finished. -/
 structure EndsTold (s : QueueState) : Prop where
   settling : ∀ p ∈ s.settling, p.result.stop = Stop.deferred → ∃ c, QueueEvent.deferred p.result.task c ∈ s.log
   finished : ∀ r, QueueEvent.finished r ∈ s.log → r.stop ≠ Stop.duplicateKey →
-    (∃ a, QueueEvent.ended r a ∈ s.log) ∨ ∃ c, QueueEvent.deferred r.task c ∈ s.log
+    (∃ a, QueueEvent.ended r a ∈ s.log) ∨ r.stop = Stop.deferred ∧ ∃ c, QueueEvent.deferred r.task c ∈ s.log
 
 namespace EndsTold
 
 /-- What a log tells of a result's end, a log that holds all its events tells too. -/
 theorem told_mono {log more : List QueueEvent} (sub : ∀ e ∈ log, e ∈ more) {r : TaskResult}
-    (told : (∃ a, QueueEvent.ended r a ∈ log) ∨ ∃ c, QueueEvent.deferred r.task c ∈ log) :
-    (∃ a, QueueEvent.ended r a ∈ more) ∨ ∃ c, QueueEvent.deferred r.task c ∈ more :=
-  told.imp (fun ⟨a, mem⟩ => ⟨a, sub _ mem⟩) fun ⟨c, mem⟩ => ⟨c, sub _ mem⟩
+    (told : (∃ a, QueueEvent.ended r a ∈ log) ∨ r.stop = Stop.deferred ∧ ∃ c, QueueEvent.deferred r.task c ∈ log) :
+    (∃ a, QueueEvent.ended r a ∈ more) ∨ r.stop = Stop.deferred ∧ ∃ c, QueueEvent.deferred r.task c ∈ more :=
+  told.imp (fun ⟨a, mem⟩ => ⟨a, sub _ mem⟩) fun ⟨stop, c, mem⟩ => ⟨stop, c, sub _ mem⟩
 
 /-- A state with the log of `s`, whose results that wait are among those of `s`. -/
 theorem same {s t : QueueState} (h : EndsTold s) (log : t.log = s.log)
@@ -158,7 +158,7 @@ theorem EndsTold.reportEnd {s : QueueState} (h : EndsTold s) (p : Settling)
         rcases quiet with duplicate | deferred
         · exact absurd duplicate own
         · obtain ⟨c, mem⟩ := ok deferred
-          exact .inr ⟨c, List.mem_cons_of_mem _ mem⟩
+          exact .inr ⟨deferred, c, List.mem_cons_of_mem _ mem⟩
       · exact EndsTold.told_mono (fun _ mem => List.mem_cons_of_mem _ mem) (h.finished r old own)
   · refine ⟨fun q held deferred => ?_, fun r told own => ?_⟩
     · obtain ⟨c, mem⟩ := h.settling q held deferred
@@ -384,11 +384,11 @@ theorem Reachable.endsTold {cfg : QueueConfig} {s : QueueState} (h : Reachable c
   | woken s key question _ ih => exact ih.same rfl fun _ mem => mem
 
 /-- In every state the queue reaches, the log tells of the end or the deferral of every task whose
-result finished, but a refused duplicate's: an `ended` event of the result, or a `deferred` event of
-its task. -/
+result finished, but a refused duplicate's: an `ended` event of the result, or, of a deferred result,
+a `deferred` event of its task. -/
 theorem Reachable.finished_told {cfg : QueueConfig} {s : QueueState} (h : Reachable cfg s) {r : TaskResult}
     (told : QueueEvent.finished r ∈ s.log) (own : r.stop ≠ Stop.duplicateKey) :
-    (∃ a, QueueEvent.ended r a ∈ s.log) ∨ ∃ c, QueueEvent.deferred r.task c ∈ s.log :=
+    (∃ a, QueueEvent.ended r a ∈ s.log) ∨ r.stop = Stop.deferred ∧ ∃ c, QueueEvent.deferred r.task c ∈ s.log :=
   h.endsTold.finished r told own
 
 /-- info: 'Contraagent.Reachable.finished_told' depends on axioms: [propext, Classical.choice, Quot.sound] -/

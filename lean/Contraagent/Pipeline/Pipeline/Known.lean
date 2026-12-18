@@ -1204,7 +1204,7 @@ theorem Reachable.awaited_open {cfg : PipelineConfig} {began : PipelineState} {i
     obtain ⟨r, told, own, rkey⟩ := mem_finishedKeys.mp (wired.results.subset resulted)
     have endedKey : s.endedKey waiter.2.1 = true := by
       rw [endedKey_iff]
-      rcases parts.queue.finished_told told own with ⟨a, endedAt⟩ | ⟨c, deferredAt⟩
+      rcases parts.queue.finished_told told own with ⟨a, endedAt⟩ | ⟨_, c, deferredAt⟩
       · exact .inl ⟨r, a, endedAt, rkey⟩
       · exact .inr ⟨r.task, c, deferredAt, rkey⟩
     rw [h.ended_unawaited apart waiter mem] at endedKey
