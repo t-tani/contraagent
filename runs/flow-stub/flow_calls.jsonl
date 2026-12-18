@@ -1,6 +1,0 @@
-{"ts": "2026-12-18T15:07:26+00:00", "id": "0", "event": "start", "parent": null, "function": "test_preflight.flow", "flow": []}
-{"ts": "2026-12-18T15:07:26+00:00", "id": "0", "event": "end", "state": "closed", "error": null}
-{"ts": "2026-12-18T15:11:59+00:00", "id": "0", "event": "start", "parent": null, "function": "test_preflight.flow", "flow": []}
-{"ts": "2026-12-18T15:11:59+00:00", "id": "0", "event": "end", "state": "closed", "error": null}
-{"ts": "2026-12-18T15:19:46+00:00", "id": "0", "event": "start", "parent": null, "function": "test_preflight.flow", "flow": []}
-{"ts": "2026-12-18T15:19:47+00:00", "id": "0", "event": "end", "state": "closed", "error": null}
