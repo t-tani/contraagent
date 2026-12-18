@@ -597,7 +597,7 @@ theorem _root_.Contraagent.ConnectionState.launch_found {c : ConnectionConfig} {
     | none =>
       simp only [closed, h, Bool.false_eq_true, ↓reduceIte, LaunchAnswer.sent.injEq] at sent ⊢
       subst sent
-      refine ⟨{ id := s.next, key := key, workspace := workspace, deadline := now + timeout + c.grace }, ?_, rfl⟩
+      refine ⟨{ id := s.next, key := key, workspace := workspace, deadline := now + timeout + c.timeoutGrace }, ?_, rfl⟩
       unfold ConnectionState.find
       rw [List.find?_append, List.find?_eq_none.mpr (fun l mem => by
         simp only [beq_iff_eq]

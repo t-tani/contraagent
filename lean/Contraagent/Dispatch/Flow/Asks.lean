@@ -72,9 +72,9 @@ theorem ownWaited_sameAsks (s : FlowDriverState) (call : Option FlowCallPath) (k
   | none => exact SameAsks.refl s
   | some path => dsimp only; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
 
-theorem add_sameAsks (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    SameAsks s (s.add call key cancellable) := by
-  have created : SameAsks s (s.created call key cancellable) := by
+theorem add_sameAsks (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    SameAsks s (s.add call key cancelUnawaited) := by
+  have created : SameAsks s (s.created call key cancelUnawaited) := by
     unfold FlowDriverState.created
     cases call with
     | none => exact SameAsks.refl s
@@ -195,7 +195,7 @@ theorem endCall_asks (s : FlowDriverState) (call : FlowCallPath) (state : FlowCa
           { (s.setCall call fun c => { c with state := state }) with
             running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
             arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }
-          (found.cancellable.mergeSort fun a b => decide (a ≤ b))
+          (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b))
         exact ⟨each.given, each.ids, each.answered, Or.inr each.made⟩
       · exact ⟨rfl, rfl, rfl, Or.inr rfl⟩
 
@@ -703,7 +703,7 @@ theorem Reachable.asksAgree {replay : List (Key × Nat)} {s : FlowDriverState} (
     cases held
   | createTop _ ih => exact same ih (create_frame _ none).toSameRows (create_sameAsks _ none)
   | create up _ _ ih => exact same ih (create_frame _ _).toSameRows (create_sameAsks _ _)
-  | add call key cancellable _ ih => exact same ih (add_frame _ call key cancellable).toSameRows (add_sameAsks _ _ _ _)
+  | add call key cancelUnawaited _ ih => exact same ih (add_frame _ call key cancelUnawaited).toSameRows (add_sameAsks _ _ _ _)
   | wait call key _ ih => exact same ih (wait_frame _ call key).toSameRows (wait_sameAsks _ _ _)
   | @followUp s result reached ih =>
     intro once

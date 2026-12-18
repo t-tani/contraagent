@@ -47,8 +47,8 @@ theorem create_startedKeys (s : FlowDriverState) (parent : Option FlowCallPath) 
     (s.create parent).1.startedKeys = s.startedKeys := by
   cases parent <;> rfl
 
-theorem add_startedKeys (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    (s.add call key cancellable).startedKeys = s.startedKeys := by
+theorem add_startedKeys (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    (s.add call key cancelUnawaited).startedKeys = s.startedKeys := by
   unfold FlowDriverState.add
   rw [enqueue_startedKeys]
   unfold FlowDriverState.created
@@ -1138,8 +1138,8 @@ theorem WaitsDecided.nextArrival {s : FlowDriverState} (h : WaitsDecided s) (agr
 theorem create_rows (s : FlowDriverState) (parent : Option FlowCallPath) : (s.create parent).1.emittedRows = s.emittedRows := by
   cases parent <;> rfl
 
-theorem add_rows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    (s.add call key cancellable).emittedRows = s.emittedRows := by
+theorem add_rows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    (s.add call key cancelUnawaited).emittedRows = s.emittedRows := by
   unfold FlowDriverState.add
   rw [enqueue_rows]
   unfold FlowDriverState.created
@@ -1176,7 +1176,7 @@ theorem Reachable.waits_decided {replay : List (Key × Nat)} {s : FlowDriverStat
   | start => exact nofun
   | createTop _ ih => exact ih.calm (Calm.still (create_quiet _ _) (create_rows _ _) (create_startedKeys _ _))
   | create up _ _ ih => exact ih.calm (Calm.still (create_quiet _ _) (create_rows _ _) (create_startedKeys _ _))
-  | add call key cancellable _ ih =>
+  | add call key cancelUnawaited _ ih =>
     exact ih.calm (Calm.still (add_quiet _ _ _ _) (add_rows _ _ _ _) (add_startedKeys _ _ _ _))
   | wait call key _ ih => exact ih.calm (Calm.still (wait_quiet _ _ _) (wait_rows _ _ _) (wait_startedKeys _ _ _))
   | @followUp s result _ ih =>

@@ -231,7 +231,7 @@ class Noted(FlowDriver):
         self, op: str, answer: Any = None, before: list[int] | None = None, asks_before: list[int] | None = None, **fields: Any
     ) -> int:
         call = self.current
-        blank = {"parent": None, "call": call.id if call is not None else None, "key": "", "cancellable": False}
+        blank = {"parent": None, "call": call.id if call is not None else None, "key": "", "cancelUnawaited": False}
         self.ops.append({"op": op, **blank, "stop": "", "how": "", "flag": False, **fields})
         self.answers.append(answer)
         self.waits.append(self.waiting() if before is None else before)
@@ -389,7 +389,7 @@ class Noted(FlowDriver):
         return task
 
     def add(self, task: Task) -> None:
-        self.note("add", key=task.key, cancellable=task.cancellable)
+        self.note("add", key=task.key, cancelUnawaited=task.cancellable)
         super().add(task)
 
     def _waiting(self, item: Any) -> Any:

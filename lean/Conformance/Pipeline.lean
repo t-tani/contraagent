@@ -514,7 +514,7 @@ structure TaskSpec where
   fingerprintAtStart : Bool
   outside : String
   fingerprintParts : List (String × String)
-  cancellable : Bool
+  cancelUnawaited : Bool
   deriving FromJson
 
 def TaskSpec.task (t : TaskSpec) : Task :=
@@ -523,7 +523,7 @@ def TaskSpec.task (t : TaskSpec) : Task :=
     attempt := t.attempt, id := t.id, key := t.key,
     origin := t.origin.map fun o => { createdFrom := o.createdFrom, givenFrom := o.givenFrom },
     fingerprint := t.fingerprint, fingerprintAtStart := t.fingerprintAtStart, outside := t.outside,
-    fingerprintParts := t.fingerprintParts, cancellable := t.cancellable }
+    fingerprintParts := t.fingerprintParts, cancelUnawaited := t.cancelUnawaited }
 
 /-- Why a task was not launched (`DeferralCause`). -/
 structure CauseSpec where

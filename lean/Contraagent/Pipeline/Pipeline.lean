@@ -54,7 +54,7 @@ is given the task `task_of` makes of the graph's node. Of that task, the graph's
 decides the kind, the unit, the key, the tasks it waits for (`GraphNode.task`), and the id
 `uuid4` makes for it; the rest, its fingerprint and the parts of it, its outside state,
 whether its fingerprint is complete only as it starts, whether it reruns on resume, whether
-it is cancellable, its claims, its priority and its time boxes, is what the outside answers
+it is `cancelUnawaited`, its claims, its priority and its time boxes, is what the outside answers
 (`PipelineEnv.task`). A call the graph refuses changes nothing else: the code raises at the
 call.
 
@@ -233,7 +233,7 @@ and of which the run writes no row. The run reads the clock at any time the outs
 
 A cancel is a fact the run records (`cancelTask`). Flow code cancels a task through what its task
 call returned (`Pending.cancel(reason)`), of cause `flow`, and the driver cancels a
-`Task.cancellable` task that no flow call waits for any more, for the reason `unawaited`, of the cause
+`Task.cancelUnawaited` task that no flow call waits for any more, for the reason `unawaited`, of the cause
 the outside answers (`cancelOne`, `PipelineEnv.unawaitedCause`); the run does both alike. It
 appends the cancel's row to the cancels log, every byte of it, before it tells the queue
 (`tellCancel`), and tells the queue nothing when the append fails (`PipelineEnv.cancelFails`): the run
@@ -1029,7 +1029,7 @@ def cancelTask (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (k
   else
     ({ s with cancels := s.cancels.add cfg key reason cause }.tellCancel cfg env key, .recorded)
 
-/-- The driver cancels the task of `key` on the queue (`queue.cancel`): a `Task.cancellable` task that no
+/-- The driver cancels the task of `key` on the queue (`queue.cancel`): a `Task.cancelUnawaited` task that no
 flow call waits for any more, which the run cancels for the reason `unawaited`, of the cause the outside
 answers (`PipelineEnv.unawaitedCause`), its row first (`cancelTask`). -/
 def cancelOne (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (key : Key) : PipelineState :=
@@ -1113,7 +1113,7 @@ def graphCall (s : PipelineState) (call : Option FlowCallPath) (decl : Declarati
 
 /-- Flow code calls a task in the flow call `call` (`Graph.add`): the graph takes the call;
 when it holds a task for it, the run keeps the task `task_of` makes (`env.task`, `made`), the driver
-adds the task's key (`FlowDriver.add`), cancellable as the task is, and the queue is given the task,
+adds the task's key (`FlowDriver.add`), `cancelUnawaited` as the task is, and the queue is given the task,
 when the driver queues it: at once once the run attached the driver, else as it attaches it
 (`attach`). A refused call changes nothing else: the code raises at the call. -/
 def taskCall (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
@@ -1122,7 +1122,7 @@ def taskCall (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (cal
   match (s.graphCall call decl unit asked after).2 with
   | .error _ => graphed
   | .ok node =>
-    { graphed with made := env.task :: s.made }.drive cfg env (s.driver.add call node.key env.task.cancellable)
+    { graphed with made := env.task :: s.made }.drive cfg env (s.driver.add call node.key env.task.cancelUnawaited)
       [env.task]
 
 /-- The run attaches the driver to the queue (`_Wiring.attach`, `FlowDriver.attach`), once, after the

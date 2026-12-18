@@ -215,14 +215,14 @@ theorem ownWaited_tame (s : FlowDriverState) (call : Option FlowCallPath) (key :
     · simp only [created, ↓reduceIte]; exact Tame.same rfl rfl rfl rfl rfl
     · simp only [created, Bool.false_eq_true, ↓reduceIte]; exact Tame.refl s
 
-theorem add_tame (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    Tame s (s.add call key cancellable) := by
-  have created : Tame s (s.created call key cancellable) := by
+theorem add_tame (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    Tame s (s.add call key cancelUnawaited) := by
+  have created : Tame s (s.created call key cancelUnawaited) := by
     unfold FlowDriverState.created
     cases call with
     | none => exact Tame.refl s
     | some path =>
-      by_cases fresh : (cancellable && !s.isDone key && !s.creators.any (·.1 == key)) = true
+      by_cases fresh : (cancelUnawaited && !s.isDone key && !s.creators.any (·.1 == key)) = true
       · simp only [fresh, ↓reduceIte]; exact Tame.same rfl rfl rfl rfl rfl
       · simp only [fresh, Bool.false_eq_true, ↓reduceIte]; exact Tame.refl s
   exact created.trans (enqueue_tame _ key).1
@@ -609,7 +609,7 @@ theorem Reachable.emittedAgree {replay : List (Key × Nat)} {s : FlowDriverState
   | start => exact ⟨(fun _ mem => nomatch mem), (fun _ mem => nomatch mem)⟩
   | createTop _ ih => exact ih.tame (create_tame _ none)
   | create up _ _ ih => exact ih.tame (create_tame _ _)
-  | add call key cancellable _ ih => exact ih.tame (add_tame _ call key cancellable)
+  | add call key cancelUnawaited _ ih => exact ih.tame (add_tame _ call key cancelUnawaited)
   | wait call key _ ih => exact ih.tame (wait_tame _ call key)
   | followUp result _ ih => exact ih.tame (followUp_tame replay _ result)
   | give _ ih => exact ih.give
@@ -891,7 +891,7 @@ theorem Reachable.ids_numbered {replay : List (Key × Nat)} {s : FlowDriverState
   | start => rfl
   | createTop _ ih => exact framed (create_frame _ none) ih
   | create up _ _ ih => exact framed (create_frame _ _) ih
-  | add call key cancellable _ ih => exact framed (add_frame _ call key cancellable) ih
+  | add call key cancelUnawaited _ ih => exact framed (add_frame _ call key cancelUnawaited) ih
   | wait call key _ ih => exact framed (wait_frame _ call key) ih
   | @followUp s result _ ih =>
     obtain ⟨_, _, _, _, rows, ids, _⟩ := followUp_frame replay s result

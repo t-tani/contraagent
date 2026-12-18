@@ -42,7 +42,7 @@ def deferred : Stop := "deferred"
 def duplicateKey : Stop := "duplicate_key"
 /-- A task that did part of its work: ok, and a resume runs it again. -/
 def «partial» : Stop := "partial"
-/-- A cancellable task that no flow call waits for any longer. -/
+/-- A `cancelUnawaited` task that no flow call waits for any longer. -/
 def cancelled : Stop := "cancelled"
 /-- Not an end: the agent ended its turn while a question its session asked had no answer. The
 attempt waits, queued, for the answer, and goes on once it comes. -/
@@ -106,7 +106,7 @@ structure Task where
   outside : String := ""
   /-- A digest of each part of what the fingerprint covers, by the part's name. -/
   fingerprintParts : List (String × String) := []
-  cancellable : Bool := false
+  cancelUnawaited : Bool := false
   deriving DecidableEq, Repr
 
 /-- A task's final result: how its last attempt ended (`TaskResult`). `cause` is a deferred

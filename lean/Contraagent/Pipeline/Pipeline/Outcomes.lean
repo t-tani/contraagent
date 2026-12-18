@@ -581,7 +581,7 @@ theorem NotesStep.taskCall {cfg : PipelineConfig} (env : PipelineEnv) {s : Pipel
   · rename_i node _
     exact (NotesStep.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl).trans
       (NotesStep.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) env (ended.same rfl rfl)
-        (s.driver.add call node.key env.task.cancellable) [env.task])
+        (s.driver.add call node.key env.task.cancelUnawaited) [env.task])
 
 /-- Every change of the notices appends to the log: the rows of a log before are the first rows
 of the log after. -/
@@ -1094,7 +1094,7 @@ theorem Unplaced.taskCall {s : PipelineState} (h : Unplaced s) (ended : s.LogsEn
   · exact h.same rfl rfl
   · rename_i node _
     exact Unplaced.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl rfl)
-      (ended.same rfl rfl) cfg env (s.driver.add call node.key env.task.cancellable) [env.task]
+      (ended.same rfl rfl) cfg env (s.driver.add call node.key env.task.cancelUnawaited) [env.task]
 
 theorem Unplaced.poll {s : PipelineState} (h : Unplaced s) (cfg : PipelineConfig) (key : Key) :
     Unplaced (s.poll cfg key) := by
@@ -1310,7 +1310,7 @@ theorem InOrder.taskCall {s : PipelineState} (h : InOrder s) (cfg : PipelineConf
   · exact h.same rfl
   · rename_i node _
     exact InOrder.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl) cfg env
-      (s.driver.add call node.key env.task.cancellable) [env.task]
+      (s.driver.add call node.key env.task.cancelUnawaited) [env.task]
 
 theorem InOrder.poll {s : PipelineState} (h : InOrder s) (cfg : PipelineConfig) (key : Key) :
     InOrder (s.poll cfg key) := by

@@ -1158,7 +1158,7 @@ and one row of a key at most (`Reachable.cancelsOk`). The theorem assumes that t
 the invocation do not collide.
 
 `Contraagent/Pipeline/Pipeline/Cancels.lean` proves that a cancel is a recorded fact, of flow code's
-cancels (`Pending.cancel(reason)`) and of the driver's cancels of a `Task.cancellable` task that no
+cancels (`Pending.cancel(reason)`) and of the driver's cancels of a `Task.cancelUnawaited` task that no
 flow call waits for any more, whose reason is `unawaited`, which the run makes alike (`cancelTask`).
 The run tells the queue to cancel a task only in a state whose cancels log holds a row of the task's
 key (`cancelTask_first`); a row that cannot be written leaves the run as it was, and the code that
@@ -2168,7 +2168,7 @@ in a few places on purpose. None of them changes a theorem:
   `contraagent stop`, or the cut of the run's end) makes the run stopping until the next resume,
   and a stopping run appends no cancel row and tells the queue no new cancel (`cancelTask_stopping`):
   the flow calls the teardown cancels and closes end `closed`, and the driver's cancels of the
-  `Task.cancellable` tasks no flow call then waits for record nothing (`drive_stopped`,
+  `Task.cancelUnawaited` tasks no flow call then waits for record nothing (`drive_stopped`,
   `taskCall_stopped`, `cancelTask_stopped`), so the next resume runs those tasks again. In every
   state in which the run stops, the cancels log is the one the stop found (`Reachable.stopped_cancels`).
 - The append of a cancel's row that a full disk refuses while the run goes on is one that appends
@@ -2501,7 +2501,7 @@ the Python package:
   `tests/lean/changes_scenarios.jsonl`). `tests/test_conflicts.py` holds the reading of
   a pattern to `Path.glob`'s: of random pairs of patterns over a tree of files, every
   pair that covers a file of both, as `scan` finds them, is found to meet. A scenario of a
-  connection to a worker is its grace and kill grace and a list of calls, the worker's frames
+  connection to a worker is its timeout grace and kill grace and a list of calls, the worker's frames
   among them, for launches sent and never sent (`Conformance/Connection.lean`,
   `tests/lean/connection_scenarios.py`, 120 scenarios in `tests/lean/connection_scenarios.jsonl`).
   A scenario of the write-backs is a set of paths, a file system that tells case apart or not,

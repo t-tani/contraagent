@@ -123,14 +123,14 @@ inductive FlowCallState where
 
 /-- One flow call (`FlowCall`), with what the driver decides by. `children`: how many Tasks
 its code created. `closing`: the driver cancels it, so it ends `closed` whatever it ends
-with. `cancellable`: the keys of the cancellable tasks it created or waited for. `arrivals`: how
+with. `cancelUnawaitedKeys`: the keys of the `cancelUnawaited` tasks it created or waited for. `arrivals`: how
 many `Arrivals` its code created. `deadlines`: how many deadlines its code made. -/
 structure FlowCall where
   path : FlowCallPath
   state : FlowCallState := .running
   children : Nat := 0
   closing : Bool := false
-  cancellable : List Key := []
+  cancelUnawaitedKeys : List Key := []
   arrivals : Nat := 0
   deadlines : Nat := 0
   deriving DecidableEq, Repr
@@ -388,7 +388,7 @@ def Asks.next (asks : Asks) (count : Nat) (over : Bool) : Asks × NextRow :=
 creation. `tops`: how many top flow calls were started. `running`: how many flow calls
 run. `done`: every result given to the flow code, by key. `queuedKeys`: every key the
 driver queued. `open`: the keys queued whose result was not given. `creators`: the
-cancellable tasks whose result was not given, each with the flow call that created it.
+`cancelUnawaited` tasks whose result was not given, each with the flow call that created it.
 `waiters`: the waits that go on, each the key and the flow call that waits, in the order
 they began. `results`: the results not yet given, in the order they came. `replayed`: the
 results of skipped tasks not yet given, each with its key's place on a resume and the
@@ -575,27 +575,29 @@ def enqueue (s : FlowDriverState) (key : Key) : FlowDriverState :=
     if s.attached then { s with sent := key :: s.sent } else { s with outbox := s.outbox ++ [key] }
 
 /-- The flow call `call` counts the task of `key` among its own, to cancel it when the flow
-call is closed (`FlowCall._cancellable`). -/
+call is closed (`FlowCall._cancel_unawaited_keys`). -/
 def own (s : FlowDriverState) (call : FlowCallPath) (key : Key) : FlowDriverState :=
-  s.setCall call fun c => { c with cancellable := if c.cancellable.contains key then c.cancellable else key :: c.cancellable }
+  s.setCall call fun c =>
+    { c with cancelUnawaitedKeys := if c.cancelUnawaitedKeys.contains key then c.cancelUnawaitedKeys
+      else key :: c.cancelUnawaitedKeys }
 
 /-- The record once flow code created a task in the flow call `call`, before the task is
-queued (`add`): a cancellable task whose result was not given and that has no creator yet
+queued (`add`): a `cancelUnawaited` task whose result was not given and that has no creator yet
 gets the flow call as its creator. -/
-def created (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) : FlowDriverState :=
+def created (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) : FlowDriverState :=
   match call with
   | some path =>
-    if cancellable && !s.isDone key && !s.creators.any (·.1 == key) then
+    if cancelUnawaited && !s.isDone key && !s.creators.any (·.1 == key) then
       { (s.own path key) with creators := s.creators ++ [(key, path)] }
     else s
   | none => s
 
 /-- Flow code creates a task (`add`), in the flow call `call`: the task has its creator
 (`created`), and is given to the queue (`enqueue`). -/
-def add (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) : FlowDriverState :=
-  (s.created call key cancellable).enqueue key
+def add (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) : FlowDriverState :=
+  (s.created call key cancelUnawaited).enqueue key
 
-/-- A flow call that waits for a cancellable task with a creator counts it among its own
+/-- A flow call that waits for a `cancelUnawaited` task with a creator counts it among its own
 (`_waiting`). -/
 def ownWaited (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) : FlowDriverState :=
   match call with
@@ -622,7 +624,7 @@ def emitted (s : FlowDriverState) (key : Key) : FlowDriverState :=
   if s.isDone key then s else { s with emittedKept := s.emittedKept ++ [key] }
 
 /-- Flow code begins to read the emitted rows of a task (`Pending.emitted()`), in the flow
-call `call`: a new `EmittedRows`, open, with the next id. As a wait does, a cancellable
+call `call`: a new `EmittedRows`, open, with the next id. As a wait does, a `cancelUnawaited`
 task with a creator is counted among the flow call's own (`ownWaited`), and the task is
 given to the queue when it was not (`enqueue`). With the id. -/
 def iterate (s : FlowDriverState) (call : FlowCallPath) (key : Key) : FlowDriverState × Nat :=
@@ -741,13 +743,13 @@ def cancelled (s : FlowDriverState) (call : FlowCallPath) : FlowDriverState :=
            arrivalsMade := unwaitArrivals s.arrivalsMade (· == call), asksMade := unwaitAsks s.asksMade (· == call),
            outcomeWaiters := s.outcomeWaiters.filter (·.2.2 != call) }
 
-/-- Cancel the cancellable task of `key` on the queue (`queue.cancel`): it has no creator any
+/-- Cancel the `cancelUnawaited` task of `key` on the queue (`queue.cancel`): it has no creator any
 more. Before the queue is attached, the cancel waits for it. -/
 def cancelTask (s : FlowDriverState) (key : Key) : FlowDriverState :=
   if s.attached then { s with creators := s.creators.filter (·.1 != key), cancels := key :: s.cancels }
   else { s with creators := s.creators.filter (·.1 != key), toCancel := s.toCancel ++ [key] }
 
-/-- Cancel the cancellable task of `key` when the flow call that created it is closed, no
+/-- Cancel the `cancelUnawaited` task of `key` when the flow call that created it is closed, no
 result of it was given and no flow call waits for it (`_cancel_unwaited`): no wait for it
 goes on, no `EmittedRows` of it is open and no open `Arrivals` waits for its result. -/
 def cancelUnwaited (s : FlowDriverState) (key : Key) : FlowDriverState :=
@@ -766,7 +768,7 @@ def closedRows (s : FlowDriverState) (id : Nat) : FlowDriverState :=
 /-- Flow code closes the `EmittedRows` of `id` (`EmittedRows.aclose`, the exit of
 `async with`), in any flow call. One that is open is closed and no longer waits
 (`closedRows`): a read of it that waits ends. When it was
-open, its task is cancellable and has a creator, and no flow call waits for the task any
+open, its task is `cancelUnawaited` and has a creator, and no flow call waits for the task any
 more, the task is cancelled (`cancelTask`): the flow code stopped reading its rows before
 their end. The flow call that created the task need not be closed for this. One that an
 open `Arrivals` reads is closed through the `Arrivals` alone: closing it is refused
@@ -805,7 +807,7 @@ def closeArrivalsOf (made : List Arrivals) (call : FlowCallPath) : List Arrivals
 /-- A flow call ends in `state` (`_end`): one flow call fewer runs, and each open
 `EmittedRows`, each open `Arrivals` and each open `Asks` it created is closed (`closeRowsOf`,
 `closeArrivalsOf`, `closeAsksOf`), which cancels no task by itself. When
-the flow call is closed, each cancellable task it created or waited for is cancelled if
+the flow call is closed, each `cancelUnawaited` task it created or waited for is cancelled if
 nothing waits for it (`cancelUnwaited`), in the order of the keys. A flow call that had
 ended stays as it is. -/
 def endCall (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) : FlowDriverState :=
@@ -818,7 +820,7 @@ def endCall (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) 
         running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
         arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }
       if state == .closed then
-        (found.cancellable.mergeSort fun a b => decide (a ≤ b)).foldl cancelUnwaited s
+        (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b)).foldl cancelUnwaited s
       else s
 
 /-- The Task of a flow call ended (`_task_done`). With the state the flow call ends in,
@@ -1117,7 +1119,7 @@ def pendingKey (s : FlowDriverState) (a : Arrivals) : ArrivalSource → Option K
   | .asks _ => none
   | .deadline _ _ => none
 
-/-- An `Arrivals` no longer waits on the task of `key`: the task, cancellable and with a creator, is
+/-- An `Arrivals` no longer waits on the task of `key`: the task, `cancelUnawaited` and with a creator, is
 cancelled when nothing waits for it any more (`cancelTask`), as `closeRows` cancels one. -/
 def letGo (s : FlowDriverState) (key : Key) : FlowDriverState :=
   if (s.creators.lookup key).isSome && !s.waitedFor key then s.cancelTask key else s

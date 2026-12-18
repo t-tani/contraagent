@@ -301,14 +301,14 @@ theorem Numbered.createUnder {s : FlowDriverState} (h : Numbered s) (up : FlowCa
 /-! ## Flow code creates tasks and waits -/
 
 theorem Numbered.add {s : FlowDriverState} (h : Numbered s) (call : Option FlowCallPath) (key : Key)
-    (cancellable : Bool) : Numbered (s.add call key cancellable) := by
-  have same := enqueue_same (s.created call key cancellable) key
+    (cancelUnawaited : Bool) : Numbered (s.add call key cancelUnawaited) := by
+  have same := enqueue_same (s.created call key cancelUnawaited) key
   refine Numbered.same ?_ same.2.2.2.1 same.2.2.2.2.2 same.2.2.2.2.1
   unfold FlowDriverState.created
   cases call with
   | none => exact h
   | some path =>
-    by_cases fresh : (cancellable && !s.isDone key && !s.creators.any (·.1 == key)) = true
+    by_cases fresh : (cancelUnawaited && !s.isDone key && !s.creators.any (·.1 == key)) = true
     · simp only [fresh, ↓reduceIte]
       have owned : Numbered (s.own path key) := h.setCall path _ fun _ => ⟨rfl, rfl, rfl⟩
       exact owned.same rfl rfl rfl
@@ -406,7 +406,7 @@ theorem endCall_cases (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
           { (s.setCall call fun c => { c with state := state }) with
             running := s.running - 1, emittedRows := closeRowsOf s.emittedRows call,
             arrivalsMade := closeArrivalsOf s.arrivalsMade call, asksMade := closeAsksOf s.asksMade call }
-          (found.cancellable.mergeSort fun a b => decide (a ≤ b))
+          (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b))
         exact ⟨same.1, same.2.1, same.2.2⟩
       · rw [ite_eq_right_of_eq_false _ _ (eq_false closed)]
         exact ⟨rfl, rfl, rfl⟩
@@ -575,7 +575,7 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
     refine ⟨List.Pairwise.nil, ?_, ?_, ?_, rfl⟩ <;> intro _ mem <;> cases mem
   | createTop _ ih => exact ih.createTop
   | create up _ held ih => exact ih.createUnder up held
-  | add call key cancellable _ ih => exact ih.add call key cancellable
+  | add call key cancelUnawaited _ ih => exact ih.add call key cancelUnawaited
   | wait call key _ ih => exact ih.wait call key
   | followUp result _ ih => exact ih.followUp replay result
   | give _ ih => exact ih.give

@@ -2,7 +2,7 @@
 
     uv run python tests/lean/connection_scenarios.py   # rewrites tests/lean/connection_scenarios.jsonl
 
-A scenario is a connection's grace and kill grace, and a list of calls of a `Connection`, each
+A scenario is a connection's timeout grace and kill grace, and a list of calls of a `Connection`, each
 with the clock's reading and what the call takes; `lean/Conformance/Connection.lean` has its
 fields. `play` plays one on `Connection` and returns what each `launch` and each `request`
 answered, what the connection reported in the order it happened, and the launches whose end is
@@ -56,7 +56,7 @@ def _event(event: Any) -> dict[str, Any]:
 
 def play(scenario: dict[str, Any]) -> dict[str, Any]:
     """Play `scenario` on a `Connection`."""
-    conn = Connection(scenario["grace"], scenario["killGrace"])
+    conn = Connection(scenario["timeoutGrace"], scenario["killGrace"])
     answers: list[Any] = []
     events: list[Any] = []
     for step in scenario["steps"]:
@@ -101,7 +101,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 "stop": rng.choice(["completed", "error", "timeout"]),
             }
         )
-    return {"grace": rng.choice([0, 5]), "killGrace": rng.choice([0, 10]), "steps": steps}
+    return {"timeoutGrace": rng.choice([0, 5]), "killGrace": rng.choice([0, 10]), "steps": steps}
 
 
 def scenarios(seed: int, count: int) -> list[dict[str, Any]]:

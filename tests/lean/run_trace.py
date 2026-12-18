@@ -151,7 +151,7 @@ def task_json(task: Task) -> dict[str, Any]:
         "fingerprintAtStart": bool(task.fingerprint_at_start),
         "outside": task.outside,
         "fingerprintParts": [[k, str(v)] for k, v in task.fingerprint_parts.items()],
-        "cancellable": bool(task.cancellable),
+        "cancelUnawaited": bool(task.cancellable),
     }
 
 

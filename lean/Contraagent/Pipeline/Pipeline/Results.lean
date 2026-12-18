@@ -73,7 +73,7 @@ theorem taskCall_called {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipeline
     s.taskCall cfg env call decl unit asked after
       = PipelineState.drive cfg env
           { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }
-          (s.driver.add call node.key env.task.cancellable) [env.task] := by
+          (s.driver.add call node.key env.task.cancelUnawaited) [env.task] := by
   unfold taskCall
   rw [made]
 
@@ -820,15 +820,15 @@ theorem Wired.taskCall {cfg : PipelineConfig} {ids : List Task} {s : PipelineSta
   have key : env.task.key = node.key := by
     have same := congrArg Task.key decided
     exact same
-  have frame := FlowDriverState.add_frame s.driver call node.key env.task.cancellable
-  have grows := FlowDriverState.add_grows s.driver call node.key env.task.cancellable
+  have frame := FlowDriverState.add_frame s.driver call node.key env.task.cancelUnawaited
+  have grows := FlowDriverState.add_grows s.driver call node.key env.task.cancelUnawaited
   have reached := parts.driver
-  have queuedAdd := FlowDriverState.add_queuedKeys s.driver call node.key env.task.cancellable
-  have loose := FlowDriverState.add_unattached s.driver call node.key env.task.cancellable
-  have sends := FlowDriverState.add_sent s.driver call node.key env.task.cancellable
-  have once := (reached.add call node.key env.task.cancellable).sent_once
+  have queuedAdd := FlowDriverState.add_queuedKeys s.driver call node.key env.task.cancelUnawaited
+  have loose := FlowDriverState.add_unattached s.driver call node.key env.task.cancelUnawaited
+  have sends := FlowDriverState.add_sent s.driver call node.key env.task.cancelUnawaited
+  have once := (reached.add call node.key env.task.cancelUnawaited).sent_once
   generalize (s.graphCall call decl unit asked after).1 = graph at nodes ⊢
-  generalize s.driver.add call node.key env.task.cancellable = driver at frame grows queuedAdd loose sends once ⊢
+  generalize s.driver.add call node.key env.task.cancelUnawaited = driver at frame grows queuedAdd loose sends once ⊢
   have drawn : ∀ entry ∈ ids, entry ∈ env.task :: ids := fun _ mem => List.mem_cons_of_mem _ mem
   have more : ∀ old ∈ s.graph.nodes, old ∈ graph.nodes := fun old mem => by
     rw [nodes]; exact List.mem_append_left _ mem

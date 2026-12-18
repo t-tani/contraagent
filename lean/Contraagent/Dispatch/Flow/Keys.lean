@@ -166,14 +166,14 @@ theorem KeysOnce.create {s : FlowDriverState} (h : KeysOnce s) (parent : Option 
   cases parent <;> exact h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
 
 theorem KeysOnce.add {s : FlowDriverState} (h : KeysOnce s) (call : Option FlowCallPath) (key : Key)
-    (cancellable : Bool) : KeysOnce (s.add call key cancellable) := by
+    (cancelUnawaited : Bool) : KeysOnce (s.add call key cancelUnawaited) := by
   unfold FlowDriverState.add
   refine KeysBefore.enqueue ?_
   unfold FlowDriverState.created
   cases call with
   | none => exact h.before key
   | some path =>
-    by_cases fresh : (cancellable && !s.isDone key && !s.creators.any (·.1 == key)) = true
+    by_cases fresh : (cancelUnawaited && !s.isDone key && !s.creators.any (·.1 == key)) = true
     · simp only [fresh, ↓reduceIte]
       have undone : s.isDone key = false := by
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at fresh
@@ -754,7 +754,7 @@ theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : R
     refine ⟨List.nodup_nil, rfl, fun _ => rfl, fun _ => rfl, rfl, ?_, ?_, ?_⟩ <;> intro _ mem <;> cases mem
   | createTop _ ih => exact ih.create none
   | create up _ _ ih => exact ih.create (some up)
-  | add call key cancellable _ ih => exact ih.add call key cancellable
+  | add call key cancelUnawaited _ ih => exact ih.add call key cancelUnawaited
   | wait call key _ ih => exact ih.wait call key
   | followUp result _ ih => exact ih.followUp replay result
   | give _ ih => exact ih.give
@@ -881,9 +881,9 @@ theorem setCall_grows (s : FlowDriverState) (path : FlowCallPath) (change : Flow
 theorem create_grows (s : FlowDriverState) (parent : Option FlowCallPath) : Grows s (s.create parent).1 := by
   cases parent <;> exact Grows.same rfl rfl rfl
 
-theorem add_grows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    Grows s (s.add call key cancellable) := by
-  have created : Grows s (s.created call key cancellable) := by
+theorem add_grows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    Grows s (s.add call key cancelUnawaited) := by
+  have created : Grows s (s.created call key cancelUnawaited) := by
     unfold FlowDriverState.created
     cases call with
     | none => exact Grows.refl s
@@ -1135,28 +1135,28 @@ theorem iterate_sent (s : FlowDriverState) (call : FlowCallPath) {key : Key} (qu
 
 /-- What `add` gives the queue: nothing, for a key that was queued or whose result was given,
 or the key. -/
-theorem add_sent (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool)
+theorem add_sent (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool)
     (attached : s.attached = true) :
-    ((s.add call key cancellable).sent = s.sent ∧ (key ∈ s.queuedKeys ∨ s.isDone key = true))
-      ∨ (s.add call key cancellable).sent = key :: s.sent := by
-  have same : (s.created call key cancellable).queuedKeys = s.queuedKeys ∧ (s.created call key cancellable).sent = s.sent
-      ∧ (s.created call key cancellable).attached = s.attached ∧ (s.created call key cancellable).done = s.done := by
+    ((s.add call key cancelUnawaited).sent = s.sent ∧ (key ∈ s.queuedKeys ∨ s.isDone key = true))
+      ∨ (s.add call key cancelUnawaited).sent = key :: s.sent := by
+  have same : (s.created call key cancelUnawaited).queuedKeys = s.queuedKeys ∧ (s.created call key cancelUnawaited).sent = s.sent
+      ∧ (s.created call key cancelUnawaited).attached = s.attached ∧ (s.created call key cancelUnawaited).done = s.done := by
     unfold FlowDriverState.created
     cases call with
     | none => exact ⟨rfl, rfl, rfl, rfl⟩
     | some path => dsimp only; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
   obtain ⟨keys, sent, still, done⟩ := same
-  have isDone : (s.created call key cancellable).isDone key = s.isDone key := by
+  have isDone : (s.created call key cancelUnawaited).isDone key = s.isDone key := by
     simp [FlowDriverState.isDone, done]
   unfold FlowDriverState.add
-  rcases enqueue_cases (s.created call key cancellable) key with ⟨eq, known⟩ | ⟨_, _, _, eq⟩ | ⟨_, _, loose, _⟩
+  rcases enqueue_cases (s.created call key cancelUnawaited) key with ⟨eq, known⟩ | ⟨_, _, _, eq⟩ | ⟨_, _, loose, _⟩
   · left
     rw [eq, sent]
     rw [keys, isDone] at known
     exact ⟨rfl, known⟩
   · right
     rw [eq]
-    show key :: (s.created call key cancellable).sent = key :: s.sent
+    show key :: (s.created call key cancelUnawaited).sent = key :: s.sent
     rw [sent]
   · rw [still, attached] at loose
     cases loose
@@ -1268,17 +1268,17 @@ theorem iterate_queuedKeys (s : FlowDriverState) (call : FlowCallPath) {key : Ke
   exact keys
 
 /-- `add` queues the key, or the key was queued or its result given. -/
-theorem add_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    ((s.add call key cancellable).queuedKeys = s.queuedKeys ∧ (key ∈ s.queuedKeys ∨ s.isDone key = true))
-      ∨ (s.add call key cancellable).queuedKeys = s.queuedKeys ++ [key] := by
-  have same : (s.created call key cancellable).queuedKeys = s.queuedKeys
-      ∧ (s.created call key cancellable).done = s.done := by
+theorem add_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    ((s.add call key cancelUnawaited).queuedKeys = s.queuedKeys ∧ (key ∈ s.queuedKeys ∨ s.isDone key = true))
+      ∨ (s.add call key cancelUnawaited).queuedKeys = s.queuedKeys ++ [key] := by
+  have same : (s.created call key cancelUnawaited).queuedKeys = s.queuedKeys
+      ∧ (s.created call key cancelUnawaited).done = s.done := by
     unfold FlowDriverState.created
     cases call with
     | none => exact ⟨rfl, rfl⟩
     | some path => dsimp only; split <;> exact ⟨rfl, rfl⟩
   unfold FlowDriverState.add
-  rcases enqueue_cases (s.created call key cancellable) key with ⟨eq, known⟩ | ⟨fresh, _, _, eq⟩ | ⟨fresh, _, _, eq⟩
+  rcases enqueue_cases (s.created call key cancelUnawaited) key with ⟨eq, known⟩ | ⟨fresh, _, _, eq⟩ | ⟨fresh, _, _, eq⟩
   · rw [eq, same.1]
     refine .inl ⟨rfl, ?_⟩
     rcases known with queued | done
@@ -1289,17 +1289,17 @@ theorem add_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) (key :
   · rw [eq, same.1]; exact .inr rfl
 
 /-- `add` leaves the queue unattached, and gives it no key then. -/
-theorem add_unattached (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool)
+theorem add_unattached (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool)
     (loose : s.attached = false) :
-    (s.add call key cancellable).attached = false ∧ (s.add call key cancellable).sent = s.sent := by
-  have same : (s.created call key cancellable).attached = s.attached
-      ∧ (s.created call key cancellable).sent = s.sent := by
+    (s.add call key cancelUnawaited).attached = false ∧ (s.add call key cancelUnawaited).sent = s.sent := by
+  have same : (s.created call key cancelUnawaited).attached = s.attached
+      ∧ (s.created call key cancelUnawaited).sent = s.sent := by
     unfold FlowDriverState.created
     cases call with
     | none => exact ⟨rfl, rfl⟩
     | some path => dsimp only; split <;> exact ⟨rfl, rfl⟩
   unfold FlowDriverState.add
-  rcases enqueue_cases (s.created call key cancellable) key with ⟨eq, _⟩ | ⟨_, _, yes, eq⟩ | ⟨_, _, _, eq⟩
+  rcases enqueue_cases (s.created call key cancelUnawaited) key with ⟨eq, _⟩ | ⟨_, _, yes, eq⟩ | ⟨_, _, _, eq⟩
   · rw [eq, same.1, same.2]; exact ⟨loose, rfl⟩
   · rw [same.1, loose] at yes; cases yes
   · rw [eq, same.1, same.2]; exact ⟨loose, rfl⟩

@@ -485,7 +485,7 @@ theorem Reachable.arrivalsKept {cfg : PipelineConfig} {began : PipelineState} {i
     rw [taskCall_called made]
     exact (ih.frame (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made })
       ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩).driveKeeps
-      env (FlowDriverState.add_quiet s.driver call node.key env.task.cancellable).toKeeps [env.task]
+      env (FlowDriverState.add_quiet s.driver call node.key env.task.cancelUnawaited).toKeeps [env.task]
   | @refused _ _ s env call decl unit asked after why _ refused ih =>
     rw [taskCall_refused refused]
     exact ih.frame ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩

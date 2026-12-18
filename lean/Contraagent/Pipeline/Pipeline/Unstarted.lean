@@ -223,8 +223,8 @@ theorem called_out {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
   have noRunning : ∀ e ∈ s.queue.running, e.task.key ≠ node.key := fun e mem =>
     nothing e.task rfl (wiredS.given.running e mem)
   -- The driver gives the queue the new key.
-  have sends := FlowDriverState.add_sent s.driver call node.key env.task.cancellable attached
-  have sentNew : (s.driver.add call node.key env.task.cancellable).sent = node.key :: s.driver.sent := by
+  have sends := FlowDriverState.add_sent s.driver call node.key env.task.cancelUnawaited attached
+  have sentNew : (s.driver.add call node.key env.task.cancelUnawaited).sent = node.key :: s.driver.sent := by
     rcases sends with ⟨_, known⟩ | fresh
     · exfalso
       have inSent : node.key ∈ s.driver.sent := by
@@ -247,7 +247,7 @@ theorem called_out {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
   have gQueue : g.queue = s.queue := by rw [← hg]
   have gDriver : g.driver = s.driver := by rw [← hg]
   have gCancel : g.cancelOf cfg node.key = s.cancelOf cfg node.key := by rw [← hg]; rfl
-  generalize hd : s.driver.add call node.key env.task.cancellable = d at sentNew wiredT doneGivenT ⊢
+  generalize hd : s.driver.add call node.key env.task.cancelUnawaited = d at sentNew wiredT doneGivenT ⊢
   unfold PipelineState.drive at wiredT doneGivenT ⊢
   dsimp only at wiredT doneGivenT ⊢
   rw [gDriver, sentNew] at wiredT doneGivenT ⊢
@@ -588,7 +588,7 @@ theorem Unstarted.called {cfg : PipelineConfig} {began : PipelineState} {ids : L
   have q := startsNone_taskCall cfg env s call decl unit asked after
   have key' : env.task.key = node.key := congrArg Task.key decided
   have sentStep : (s.taskCall cfg env call decl unit asked after).driver.sent
-      = (s.driver.add call node.key env.task.cancellable).sent := by
+      = (s.driver.add call node.key env.task.cancelUnawaited).sent := by
     rw [taskCall_called made, drive_driverSent]
   have wiredS := reached.wired (List.nodup_cons.mp (by simpa only [List.map_cons] using apart)).2
   have notIn : env.task.id ∉ ids.map (·.id) := (List.nodup_cons.mp (by simpa only [List.map_cons] using apart)).1
@@ -609,7 +609,7 @@ theorem Unstarted.called {cfg : PipelineConfig} {began : PipelineState} {ids : L
       have kept := reached.cancel_kept found
       rw [key'] at kept
       exact called_out reached env call decl unit asked after node made decided apart (by rw [kept]; rfl) attached
-    · rcases FlowDriverState.add_sent s.driver call node.key env.task.cancellable attached with ⟨same, _⟩ | fresh
+    · rcases FlowDriverState.add_sent s.driver call node.key env.task.cancelUnawaited attached with ⟨same, _⟩ | fresh
       · rw [same] at given
         exact q.1.out id (out id old given)
       · rw [fresh] at given

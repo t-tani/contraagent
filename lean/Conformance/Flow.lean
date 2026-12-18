@@ -122,7 +122,7 @@ def nextArrival : NextArrival → Json
   | .refused => "refused"
 
 /-- One call. `op`: `create` (with `parent`), `add` and `wait` (with `call`, `key`,
-`cancellable`), `result` (with `key`, `stop`, and `emitted`, how many rows
+`cancelUnawaited`), `result` (with `key`, `stop`, and `emitted`, how many rows
 the task emitted, 0 when it is missing, and `asked`, how many questions it asked), `give`, `cancelled` and `ended` (with `call`, and
 `how`), `closeStuck` and `endStuck` (with `flag`: a callback is ready), `cancelRest`,
 `closeRest` or `attach`; `emitted` (a new row of `key`), `iterate` (flow code in `call`
@@ -145,7 +145,7 @@ structure Op where
   parent : Option String
   call : Option String
   key : String
-  cancellable : Bool
+  cancelUnawaited : Bool
   stop : String
   how : String
   flag : Bool
@@ -206,7 +206,7 @@ def step (sc : Scenario) (s : FlowDriverState) (op : Op) : FlowDriverState × Js
   | "create" =>
     let (s, made) := s.create (op.parent.map path)
     (s, made.id)
-  | "add" => (s.add call op.key op.cancellable, Json.null)
+  | "add" => (s.add call op.key op.cancelUnawaited, Json.null)
   | "wait" =>
     let (s, atOnce) := s.wait call op.key
     (s, atOnce)

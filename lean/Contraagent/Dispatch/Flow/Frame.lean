@@ -106,9 +106,9 @@ theorem ownWaited_frame (s : FlowDriverState) (call : Option FlowCallPath) (key 
   | none => exact Frame.refl s
   | some path => dsimp only; split <;> exact ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl⟩
 
-theorem add_frame (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancellable : Bool) :
-    Frame s (s.add call key cancellable) := by
-  have created : Frame s (s.created call key cancellable) := by
+theorem add_frame (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    Frame s (s.add call key cancelUnawaited) := by
+  have created : Frame s (s.created call key cancelUnawaited) := by
     unfold FlowDriverState.created
     cases call with
     | none => exact Frame.refl s
