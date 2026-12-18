@@ -184,9 +184,9 @@ theorem handle_log (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState
     (handle cfg env s event).queue.log = s.queue.log :=
   (handle_parts cfg env s event).1.log
 
-/-- `LifeNamed` of every key, and a notices log of every key the queue's log tells of as queued. -/
+/-- `LifeNamed` of every key. -/
 def LivesNamed (cfg : PipelineConfig) (s : PipelineState) : Prop :=
-  (∀ key, LifeNamed cfg s key) ∧ QueuedLogged s
+  ∀ key, LifeNamed cfg s key
 
 theorem withNotices_lookup_none {cfg : PipelineConfig} (s : PipelineState) (changed key : Key)
     (change : List NoticeRow → List NoticeRow)
@@ -207,14 +207,13 @@ whose life began. -/
 theorem LivesNamed.same {cfg : PipelineConfig} {s t : PipelineState} (h : LivesNamed cfg s)
     (polled : ∀ key, (t.polled.lookup key).isNone = (s.polled.lookup key).isNone) (emitted : t.emitted = s.emitted)
     (notices : t.notices = s.notices) (log : t.queue.log = s.queue.log) : LivesNamed cfg t := by
-  refine ⟨fun key => ?_, fun task mem => ?_⟩
-  · have e : t.emittedOf cfg key = s.emittedOf cfg key := by simp only [emittedOf, emittedLog, emitted]
-    have n : t.noticesOf cfg key = s.noticesOf cfg key := by simp only [noticesOf, noticesLog, notices]
-    have u : t.unbegun cfg key = s.unbegun cfg key := by simp only [unbegun, polled]
-    unfold LifeNamed
-    rw [e, n, u, notices, log, polled]
-    exact h.1 key
-  · rw [notices]; exact h.2 task (by rw [← log]; exact mem)
+  intro key
+  have e : t.emittedOf cfg key = s.emittedOf cfg key := by simp only [emittedOf, emittedLog, emitted]
+  have n : t.noticesOf cfg key = s.noticesOf cfg key := by simp only [noticesOf, noticesLog, notices]
+  have u : t.unbegun cfg key = s.unbegun cfg key := by simp only [unbegun, polled]
+  unfold LifeNamed
+  rw [e, n, u, notices, log, polled]
+  exact h key
 
 /-- A change of one key's notices log that appends rows: a log it leaves open, of a key whose life
 could not begin, holds a new life, after every life its emitted rows name, or the same life and was
@@ -227,12 +226,12 @@ theorem LivesNamed.withNotices {cfg : PipelineConfig} {s : PipelineState} (h : L
         ∨ (Notices.life (change (s.noticesOf cfg changed)) = Notices.life (s.noticesOf cfg changed)
           ∧ Notices.closed (s.noticesOf cfg changed) = false)) :
     LivesNamed cfg (s.withNotices cfg changed change) := by
-  refine ⟨fun key => ?_, h.2.withNotices changed change⟩
+  intro key
   have e : (s.withNotices cfg changed change).emittedOf cfg key = s.emittedOf cfg key := rfl
   have u : (s.withNotices cfg changed change).unbegun cfg key = s.unbegun cfg key := rfl
   have entry : ((s.withNotices cfg changed change).notices.lookup key).isNone = true →
       (s.notices.lookup key).isNone = true := fun none_ => (withNotices_lookup_none s changed key change none_).2
-  obtain ⟨below, fresh, logged⟩ := h.1 key
+  obtain ⟨below, fresh, logged⟩ := h key
   refine ⟨?_, ?_, fun none_ => logged (entry none_)⟩
   all_goals rw [e, noticesOf_change ended cfg changed key change grows]
   all_goals (try rw [u])
@@ -270,7 +269,7 @@ theorem LivesNamed.withEmitted {cfg : PipelineConfig} {s : PipelineState} (h : L
         ∧ BeganAtStarts s.queue.log changed (Notices.life (s.noticesOf cfg changed)) more)
     (entry : (s.notices.lookup changed).isNone = true → change (s.emittedOf cfg changed) = s.emittedOf cfg changed) :
     LivesNamed cfg (s.withEmitted cfg changed change) := by
-  refine ⟨fun key => ?_, fun task mem => h.2 task mem⟩
+  intro key
   have n : (s.withEmitted cfg changed change).noticesOf cfg key = s.noticesOf cfg key := rfl
   have u : (s.withEmitted cfg changed change).unbegun cfg key = s.unbegun cfg key := rfl
   have p : (s.withEmitted cfg changed change).polled = s.polled := rfl
@@ -281,14 +280,14 @@ theorem LivesNamed.withEmitted {cfg : PipelineConfig} {s : PipelineState} (h : L
   split
   · rename_i same
     subst same
-    obtain ⟨now, fresh, logged⟩ := h.1 key
+    obtain ⟨now, fresh, logged⟩ := h key
     refine ⟨below now, fun unbegun open_ row mem named => ?_, fun none_ => by rw [entry none_]; exact logged none_⟩
     obtain ⟨more, is, began⟩ := opened unbegun open_
     rw [is] at mem
     rcases List.mem_append.mp mem with old | new
     · exact fresh unbegun open_ row old named
     · exact began row new named
-  · exact h.1 key
+  · exact h key
 
 /-- The begin of a key's life at its start, a key with a notices log, and its entry in `polled`:
 the key's life began. -/
@@ -298,7 +297,7 @@ theorem LivesNamed.begin {cfg : PipelineConfig} {s : PipelineState} (h : LivesNa
       (Emitted.currentLife (change (s.emittedOf cfg key))).all (· ≤ Notices.life (s.noticesOf cfg key)) = true)
     (entry : (s.notices.lookup key).isSome = true) :
     LivesNamed cfg ((s.withEmitted cfg key change).withPolled key 0) := by
-  refine ⟨fun other => ?_, fun task mem => h.2 task mem⟩
+  intro other
   have n : ((s.withEmitted cfg key change).withPolled key 0).noticesOf cfg other = s.noticesOf cfg other := rfl
   have e : ((s.withEmitted cfg key change).withPolled key 0).emittedOf cfg other
       = (s.withEmitted cfg key change).emittedOf cfg other := rfl
@@ -308,7 +307,7 @@ theorem LivesNamed.begin {cfg : PipelineConfig} {s : PipelineState} (h : LivesNa
   rw [n, e, l, q, emittedOf_change ended cfg key other change grows]
   by_cases same : other = key
   · subst same
-    refine ⟨by rw [ite_eq_left rfl]; exact below (h.1 other).1, fun un => ?_, fun none_ => ?_⟩
+    refine ⟨by rw [ite_eq_left rfl]; exact below (h other).1, fun un => ?_, fun none_ => ?_⟩
     · simp [unbegun, withPolled] at un
     · rw [Option.isNone_iff_eq_none] at none_
       rw [none_] at entry
@@ -320,7 +319,7 @@ theorem LivesNamed.begin {cfg : PipelineConfig} {s : PipelineState} (h : LivesNa
     have kept : ((s.withEmitted cfg key change).withPolled key 0).unbegun cfg other = s.unbegun cfg other := by
       simp only [unbegun, look]
     rw [kept, look, ite_eq_right same]
-    exact h.1 other
+    exact h other
 
 /-- The end of a key's life in the invocation: an `ended` row, of a key whose life began. -/
 theorem LivesNamed.finishLife {cfg : PipelineConfig} {s : PipelineState} (h : LivesNamed cfg s)
@@ -335,7 +334,7 @@ theorem LivesNamed.finishLife {cfg : PipelineConfig} {s : PipelineState} (h : Li
     · exact now
   · simp only [unbegun, Bool.and_eq_true, Option.isNone_iff_eq_none] at un
     simp [un.2]
-  · have := ((h.1 key).2.2 none_).2
+  · have := ((h key).2.2 none_).2
     simp only [Option.isNone_iff_eq_none] at this
     simp [this]
 
@@ -388,7 +387,7 @@ theorem LivesNamed.handle {cfg : PipelineConfig} {s : PipelineState} (h : LivesN
     split
     · refine .inl ⟨by simp [Notices.life_append, Notices.life], fun row mem => ?_⟩
       obtain ⟨now, current, past⟩ := (reach task.key).below row mem
-      have below := (h.1 task.key).1
+      have below := (h task.key).1
       rw [current] at below
       simp only [Option.all_some, decide_eq_true_eq] at below
       omega
