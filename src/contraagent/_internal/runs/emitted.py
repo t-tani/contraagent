@@ -267,6 +267,7 @@ class EmittedLog:
         self._lock = threading.Lock()  # the threads that share it read and change it one after another
         self._place: files.Place | None = None
         self._current: int | None = None
+        self._begun: set[int] = set()
         self._began_with: str | None = None
         self._rows: dict[int, list[Emitted]] = {}
         self._asks: dict[int, list[Asked]] = {}
@@ -281,10 +282,12 @@ class EmittedLog:
             lines, place, again = [], None, True
         if again:
             self._current, self._began_with, self._rows, self._asks, self._ends = None, None, {}, {}, {}
+            self._begun = set()
         self._place = place
         for row in parse(iter_rows(lines)):
             if isinstance(row, Began):
                 self._current, self._began_with = row.life, row.fingerprint
+                self._begun.add(row.life)
             elif isinstance(row, Emitted):
                 self._rows.setdefault(row.life, []).append(row)
             elif isinstance(row, Asked):
@@ -301,6 +304,13 @@ class EmittedLog:
         with self._lock:
             self._read()
             return self._current
+
+    def began(self, life: int) -> bool:
+        """Whether a `began` row names `life`: the run began it in this log. A life the notices log
+        numbered and the task never started in has none."""
+        with self._lock:
+            self._read()
+            return life in self._begun
 
     def began_with(self) -> str | None:
         """The fingerprint the current life began with (`beganWith`), as its `began` row holds it;

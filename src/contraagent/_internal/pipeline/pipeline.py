@@ -825,8 +825,9 @@ class _Wiring:
         """Whether a resume gives `task` from its record as cancelled (`Pipeline.lean`'s
         `cancelReplays`): the cancels log recorded its cancel as the invocation began, no attempt of
         it that the end of an earlier invocation cut came after its last journal row, and that row
-        records an attempt that ended ok or `cancelled`, and names no life of its emitted rows or one
-        whose `ended` row the log holds. The queue skips such a task as it skips one that finished
+        records an attempt that ended ok or `cancelled`, and of a kind that emits rows or asks
+        questions names a life whose `ended` row its emitted rows log holds, or one the log never
+        began (the task was cancelled before it started), or no life. The queue skips such a task as it skips one that finished
         before (`resume_skip`), so it does not start and no row is journaled: the driver gets the
         result a resume gives a task it skips, the rows of the life the row names, in their order,
         and flow code gets the cancel with its recorded reason (`with_cancel`, `FlowDriver`)."""
@@ -837,7 +838,12 @@ class _Wiring:
         if not (row.get("ok") or row.get("stop") == STOP_CANCELLED):
             return False
         life = named_life(row)
-        return life is None or self._emitted_count(key, life) is not None
+        if life is None or not self._graph.emits(task) or self._emitted_count(key, life) is not None:
+            return True
+        try:
+            return not self._log(key).began(life)
+        except OSError:  # a resume runs it again
+            return False
 
     def late(self, key: str) -> bool:
         """Whether a cancel of the task of `key` is late (`cancel`, `Pipeline.lean`'s `late`): the

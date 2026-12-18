@@ -96,8 +96,7 @@ class CallEmits(RecordModel):
 class CallAsks(RecordModel):
     """The questions a task's coding agent asks flow code while it runs (`agent_task(asks=)`):
     what the `ask` tool of contraagent's MCP server checks each one against, where it appends it
-    and reads its answer, the schema of an answer, and how many questions a life of the task may
-    hold."""
+    and reads its answer, and the schema of an answer. The cap is the call file's `max_emitted`."""
 
     #: The task's emitted rows log (`runs.emitted`, `emitted/<key>.jsonl`), absolute: the `ask`
     #: tool appends each question to it; the agent never writes it.
