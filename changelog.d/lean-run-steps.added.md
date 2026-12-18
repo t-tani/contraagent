@@ -13,6 +13,7 @@ that holds and is kept holds at every later point and in every later invocation
 (`ObservedRun.cancel_kept`), one that is not kept, as one that its flow call made after it had
 received a result that a resume redoes, is in force no more as the next invocation begins
 (`ObservedRun.cancel_lifted`),
-the deadline flow code makes with no seconds is the run's (`ObservedRun.run_deadline_step`), and
+a time box's deadline is no later than that of the box it is in, and the run's box has the run's
+deadline (`ObservedRun.box_deadline_step`), and
 every start of an attempt comes after the task call of its task (`ObservedRun.called_before_started`).
 `contraagent docs compatibility` lists the new names.

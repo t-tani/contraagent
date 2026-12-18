@@ -327,18 +327,18 @@ class Noted(FlowDriver):
             return {"rows": source.id}
         if isinstance(source, flow_module.Asks):
             return {"asks": source.key}
-        if isinstance(source, flow_module.Deadline):
+        if isinstance(source, flow_module.TimeBox):
             return {"deadline": source._call_id, "place": source._number}
         return {"result": self._waits_for(source).key}
 
-    def deadline(self, seconds: float) -> Any:
-        call = self.current
-        fresh = call is None or self._run.deadline_time(call.id, len(call._deadlines)) is None
+    def _fix(self, box: Any, call: Any, within: Any, outer: Any) -> None:
+        """Flow code enters a time box: the driver's `deadline`, with the box's deadline, whether
+        no record held it (`fresh`), and its number as the answer."""
+        fresh = self._run.deadline_time(call.id, len(call._deadlines)) is None
         place = self.note("deadline", None, flag=fresh)
-        made = super().deadline(seconds)
-        self.answers[place] = made._number
-        self.ops[place]["time"] = micro(made.time)
-        return made
+        super()._fix(box, call, within, outer)
+        self.answers[place] = box._number
+        self.ops[place]["time"] = micro(box.deadline)
 
     def _tick(self) -> bool:
         self.note("tick", call=None, time=self.now)
@@ -600,8 +600,12 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
         given: list[Any] = []
         for source in sources:
             if source[0] == "deadline":
-                given.append(driver.deadline(source[1] / 1_000_000))
+                box = flow_module.time_box(source[1] / 1_000_000)
+                async with box:  # entered and left at once: its deadline arrives all the same
+                    pass
+                given.append(box)
                 continue
+
             kind, key, stop, cancel_unawaited, added = source
             made = task(key, stop, cancel_unawaited)
             if added:
@@ -716,7 +720,10 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
                         break
                     # Only a deadline may answer a flow call: the clock moves to the first, as the
                     # queue waits for it.
-                    driver.now = max(driver.now, min(micro(d.time) for d in driver._deadlines if d._item not in driver._gave))
+                    driver.now = max(
+                        driver.now,
+                        min(micro(d.deadline) for d in driver._deadlines if d.deadline is not None and d._item not in driver._gave),
+                    )
                     continue
                 driver.now += rng.choice([0, 0, 100_000, 400_000, 1_000_000])  # the clock moves between two settles
                 for key in waits:  # some tasks start, and a task that runs writes rows, which the poll finds

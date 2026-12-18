@@ -15,7 +15,7 @@ import asyncio
 from pydantic import BaseModel, Field
 
 import contraagent
-from contraagent import TaskDeferred, agent_task, time_box
+from contraagent import TaskDeferred, agent_task
 
 
 class Draft(BaseModel):
@@ -61,31 +61,33 @@ revise = agent_task(
 )
 
 
-async def refine(unit: str, draft: Draft, passes: int = 8, flat: int = 2) -> Draft:
-    """Critique and revise `draft` at most `passes` times; stop when the count of open
-    issues has not changed for `flat` passes, or when the time box defers a task."""
+async def refine(unit: str, draft: Draft, seconds: float, passes: int = 8, flat: int = 2) -> Draft:
+    """Critique and revise `draft` at most `passes` times, in a time box of `seconds`; stop
+    when the count of open issues has not changed for `flat` passes, or when the time box
+    defers a task."""
     seen: list[int] = []  # the open issues of each critique, in order
     why = "ceiling"
     try:
-        for _ in range(passes):  # the range is the bound: the loop ends normally
-            found = await critique(unit, CritiqueParams(draft=draft))
-            seen.append(found.open_issues)
-            if len(seen) > flat and len(set(seen[-flat - 1 :])) == 1:
-                why = "flat"
-                break
-            draft = await revise(unit, ReviseParams(draft=draft, critique=found))
+        async with contraagent.time_box(seconds):
+            for _ in range(passes):  # the range is the bound: the loop ends normally
+                found = await critique(unit, CritiqueParams(draft=draft))
+                seen.append(found.open_issues)
+                if len(seen) > flat and len(set(seen[-flat - 1 :])) == 1:
+                    why = "flat"
+                    break
+                draft = await revise(unit, ReviseParams(draft=draft, critique=found))
     except TaskDeferred:  # past the time box's deadline
         why = "time box"
     contraagent.save(f"refine-{unit}", {"open_issues": seen, "why": why})
     return draft
 
 
-async def improve(units: list[str], deadline_s: float = 30 * 60, passes: int = 8, flat: int = 2) -> dict[str, str]:
-    """Each unit's first draft, then its refining in a time box of `deadline_s`."""
+async def improve(units: list[str], seconds: float = 30 * 60, passes: int = 8, flat: int = 2) -> dict[str, str]:
+    """Each unit's first draft, then its refining in a time box of `seconds`."""
 
     async def one(unit: str) -> Draft:
         draft = await write(unit, WriteParams(subject=unit))
-        return await time_box(refine(unit, draft, passes, flat), deadline_s=deadline_s)
+        return await refine(unit, draft, seconds, passes, flat)
 
     drafts = await asyncio.gather(*[one(unit) for unit in units])
     return {unit: draft.text for unit, draft in zip(units, drafts, strict=True)}

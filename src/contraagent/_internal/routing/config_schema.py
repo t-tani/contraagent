@@ -181,11 +181,11 @@ class RunTable(_Table):
     deadline_s: Timeout | None = Field(
         None, description="the run's deadline, in seconds from the start it counts from (deadline_from); none without it"
     )
-    deadline_from: Literal["start", "first_start", "chain_start"] | None = Field(
+    deadline_from: Literal["invocation", "run", "chain"] | None = Field(
         None,
-        description='where the run\'s deadline counts from: "start", the start of each invocation; "first_start", the '
-        'run\'s first start, kept across its resumes; or "chain_start", the first start of its chain of runs, which a '
-        'run that resumes from another takes from that run ("start")',
+        description='how the deadlines are fixed, the run\'s and that of every time box of flow code: "invocation", on each '
+        'invocation, counted from its start; "run", on the run\'s first invocation, kept across its resumes; or "chain", on '
+        'the first invocation of its chain of runs, which a run that resumes from another takes from that run ("invocation")',
     )
     grace_s: Seconds | None = Field(None, description="how long past the deadline the finishing kinds still launch (900)")
     slack_s: Seconds | None = Field(None, description="from how long before the deadline the queue orders for it (a quarter of deadline_s)")

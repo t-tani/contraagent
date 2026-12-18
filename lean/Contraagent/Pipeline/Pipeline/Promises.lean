@@ -42,13 +42,12 @@ The promises:
   write failed once its task ended gets the outcome the
   write would have given (`notice_failed_decided`), and a resume keeps them
   (`notice_outcomes_resumed`, `notice_resent`).
-- The run's deadline reaches flow code as an item of an `Arrivals`, made at the run's deadline of
-  each invocation and given once, at or past its time or at its recorded place
-  (`run_deadline_item`). The run's deadline keeps no task of a finishing kind from launching until a
-  grace window after the later of the deadline and the invocation's start, and from then on lets no
-  task launch (`finishing_launch_after_deadline`). It counts from the start of each invocation, the
-  run's own first start or the first start of its chain of runs, as `deadline_from` chooses
-  (`deadline_counts_from`).
+- The run's deadline keeps no task of a finishing kind from launching until a grace window after the
+  later of the deadline and the invocation's start, and from then on lets no task launch
+  (`finishing_launch_after_deadline`). It counts from the start of each invocation, the run's own
+  first start or the first start of its chain of runs, as `deadline_from` chooses, and a time box of
+  flow code takes the deadline it got on an earlier invocation only when `deadline_from` is `run` or
+  `chain` (`deadline_counts_from`).
 - A cancel is recorded before the queue is told (`cancel_recorded_first`); flow code gets the
   cancel with its reason in place of the task's result (`cancel_wins`), only once the task's
   processes stopped (`cancel_stopped`); a cancel in force as an invocation began is final
@@ -317,8 +316,8 @@ its line ended; the spend log, with a charge of each reservation that the earlie
 unsettled, and the run spend cap over it, which counts what the log charges, every run of the chain
 included; the arrivals log and the records it gives each `Arrivals`; the cancels log, whole, the rows
 in force, and the keys whose cancel it gives from the record (`flow_cancel_kept`,
-`redone_cancel_lifted`); and the deadlines log and the times it gives the deadlines
-made again. It records no row of the cut attempt of a cancelled task, which the earlier run's resume
+`redone_cancel_lifted`); and the deadlines log and the deadlines it gives the time boxes
+entered again, when `deadline_from` is `chain`. It records no row of the cut attempt of a cancelled task, which the earlier run's resume
 would (`cutCancels`): that task is one whose attempt the end cut, which it runs again, and the
 cancels log cancels it as it is queued. The run's deadline is the configuration's time box
 (`cfg.queue.timeBox`), counted from the start `deadline_from` names: the chain start, which the new
@@ -344,11 +343,12 @@ theorem taken_over {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
       ∧ (ended.resume cfg env appending true).cancelRows cfg = ended.cancelRows cfg
       ∧ (ended.resume cfg env appending true).cancelsOf cfg = (ended.resume cfg env appending).cancelsOf cfg
       ∧ (ended.resume cfg env appending true).replays = (ended.resume cfg env appending).replays
-      ∧ (ended.resume cfg env appending true).deadlines = (ended.resume cfg env appending).deadlines
-      ∧ (ended.resume cfg env appending true).deadlineRecords = (ended.resume cfg env appending).deadlineRecords
+      ∧ (cfg.deadlineFrom = .chain → (ended.resume cfg env appending true).deadlines = (ended.resume cfg env appending).deadlines
+          ∧ (ended.resume cfg env appending true).deadlineRecords = (ended.resume cfg env appending).deadlineRecords)
       ∧ (ended.resume cfg env appending true).spendOf cfg = (ended.resume cfg env appending).spendOf cfg
       ∧ (ended.resume cfg env appending true).runSpend = (ended.resume cfg env appending).runSpend := by
-  refine ⟨?_, rfl, rfl, rfl, rfl, fun _ => rfl, fun key => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, rfl, rfl, rfl, rfl, fun _ => rfl, fun key => ?_, rfl, rfl, rfl, rfl, rfl,
+    fun is => ⟨by simp [resume, deadlinesKept, is], by simp [resume, deadlinesRead, deadlinesKept, is]⟩, rfl, rfl⟩
   · rw [resume_rows cfg env ended appending (taken := true)]
     simp [cutsOf]
   · rw [resume_emittedOf cfg env appending ended key (h.logsEnded.2 key) cut.2.1]
@@ -1174,35 +1174,6 @@ theorem no_wait_left {cfg : PipelineConfig} {began : PipelineState} {ids : List 
 #guard_msgs in
 #print axioms no_wait_left
 
-/-- The run's deadline reaches flow code as an item of an `Arrivals`, as a deadline it makes does. In a
-run with a deadline, flow code's call for it (`contraagent.deadline()`) makes the next deadline of its
-flow call, which passes at the run's deadline in the invocation, and the run writes no row of it, so a
-resume makes it again at the run's deadline of its own invocation; in a run with none, the call makes
-nothing, and raises. Like every deadline, it is given once, and by a reading of the clock at or past
-its time, or at the place the record of its `Arrivals` names, with its mark (`Reachable.deadlines_due`). -/
-theorem run_deadline_item {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : Reachable cfg began ids s) (env : PipelineEnv) {call : FlowCallPath} {found : FlowCall}
-    (is : s.driver.callOf call = some found) :
-    (∀ time, cfg.runDeadline = some time →
-        s.deadline cfg env call none = s.drive cfg env (s.driver.deadline call time false).1
-          ∧ (s.driver.deadline call time false).1.deadlineRows = s.driver.deadlineRows
-          ∧ (s.driver.deadline call time false).1.deadlines
-              = s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := time }])
-      ∧ (cfg.runDeadline = none → s.deadline cfg env call none = s)
-      ∧ (s.driver.gave.filter (·.deadline.isSome)).Nodup
-      ∧ ∀ item ∈ s.driver.gave, item.deadline.isSome = true →
-        ∃ e ∈ s.driver.dueGiven, e.1.item = item
-          ∧ ((∃ now, e.2 = some now ∧ e.1.time ≤ now)
-            ∨ (e.2 = none ∧ ∃ (c : FlowCallId) (number k : Nat),
-                (recordOf (began.arrivals.rows cfg.arrivalsFormat) c number)[k]? = some item
-                ∧ ((marksOf (began.arrivals.rows cfg.arrivalsFormat) c number)[k]?).join
-                  = some (ArrivalMark.deadline e.1.number))) :=
-  ⟨fun _ has => runDeadline_made cfg env s is has, runDeadline_none cfg env s call, h.deadlines_due.1,
-    h.deadlines_due.2⟩
-/-- info: 'Contraagent.PipelineState.Promises.run_deadline_item' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms run_deadline_item
-
 /-- The tasks that do a flow's clean-up launch after the run's deadline. The queue makes the run's time
 box from the start the deadline counts from and the clock's reading as the invocation begins
 (`runBox`). Until `grace_s` after the later of the two, the deadline and that reading, the run's
@@ -1224,18 +1195,36 @@ theorem finishing_launch_after_deadline {cfg : PipelineConfig} {countsFrom began
 #guard_msgs in
 #print axioms finishing_launch_after_deadline
 
-/-- Where the run's deadline counts from, as `deadline_from` chooses. Counted from the chain start, every
-run of a chain of runs, each a resume of a run of the chain or a run that resumes from one, counts it
-from the first start of the chain's first run. Counted from the first start, each run counts it from its
-own first start, through every resume of it, whatever run it resumes from. Counted from the start, each
-invocation counts it from its own start. -/
+/-- How the deadlines are fixed, as `deadline_from` chooses, for the run's box and for every time box of
+flow code. The run's deadline: fixed on the chain's first invocation (`chain`), every run of a chain of
+runs, each a resume of a run of the chain or a run that resumes from one, counts it from the first start
+of the chain's first run; fixed on the run's (`run`), each run counts it from its own first start,
+through every resume of it, whatever run it resumes from; fixed on each invocation (`invocation`), each
+invocation counts it from its own start. A box of flow code: a resume reads the deadlines the boxes got
+before only under `run` and `chain`, and under `run` a run that resumes from another reads none of that
+run's (`resume_deadlines`); a box entered again whose deadline the rows read hold takes it, no later
+than the box it is in (`deadline_recorded`). -/
 theorem deadline_counts_from :
-    (∀ (t : Time) (s : RunStarts), RunStarts.Chained t s → s.countsFrom .chainStart = t)
-      ∧ (∀ (t : Time) (s : RunStarts), RunStarts.Own t s → s.countsFrom .firstStart = t)
-      ∧ ∀ (previous earlier : Option RunStarts) (now : Time),
-        (RunStarts.opened previous earlier now).countsFrom .start = now :=
-  ⟨fun _ _ h => h.chainStart, fun _ _ h => h.firstStart, RunStarts.countsFrom_start⟩
-/-- info: 'Contraagent.PipelineState.Promises.deadline_counts_from' does not depend on any axioms -/
+    (∀ (t : Time) (s : RunStarts), RunStarts.Chained t s → s.countsFrom .chain = t)
+      ∧ (∀ (t : Time) (s : RunStarts), RunStarts.Own t s → s.countsFrom .run = t)
+      ∧ (∀ (previous earlier : Option RunStarts) (now : Time),
+        (RunStarts.opened previous earlier now).countsFrom .invocation = now)
+      ∧ (∀ (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) (taken : Bool),
+        (cfg.deadlineFrom = .invocation → (s.resume cfg env appending taken).deadlineRecords = [])
+          ∧ (cfg.deadlineFrom = .run → (s.resume cfg env appending taken).deadlineRecords
+              = if taken then [] else s.deadlines.endLine.rows cfg.deadlineFormat)
+          ∧ (cfg.deadlineFrom = .chain
+              → (s.resume cfg env appending taken).deadlineRecords = s.deadlines.endLine.rows cfg.deadlineFormat))
+      ∧ ∀ (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath) (found : FlowCall)
+          (seconds : Duration) (within : Option Time) (time : Time), s.driver.callOf call = some found →
+        deadlineOf s.deadlineRecords call.id found.deadlines = some time →
+        s.deadline cfg env call (some seconds) within = s.drive cfg env (s.driver.deadline call (capped within time) false).1 :=
+  ⟨fun _ _ h => h.chain, fun _ _ h => h.run, RunStarts.countsFrom_invocation,
+    fun cfg env s appending _ =>
+      ⟨(resume_deadlines cfg env s appending).1, (resume_deadlines cfg env s appending).2.1,
+        fun is => ((resume_deadlines cfg env s appending).2.2 is).2⟩,
+    fun cfg env s _ _ seconds within _ is recorded => (deadline_recorded cfg env s is seconds within recorded).1⟩
+/-- info: 'Contraagent.PipelineState.Promises.deadline_counts_from' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms deadline_counts_from
 

@@ -32,11 +32,12 @@ spend cap counts with what its own launches spend, as a resume counts what the e
 spent), `arrivals.jsonl` (the order
 in which each `Arrivals` of the flow code gave its items, which the new run follows while the
 items come from tasks it skips), `cancels.jsonl` (the tasks the earlier run cancelled, which
-the new run cancels as they are queued) and `deadlines.jsonl` (the time of each deadline the
-earlier run's flow code made, which the new run's deadlines take). The new run's `run.json`
-takes the first start of the earlier run's chain of runs as its own (`chain_started_at`), so the
-run's deadline counted from it (`[run] deadline_from = "chain_start"`) holds across the chain; its
-own first start (`first_started_at`) is its own. A copied log's last line
+the new run cancels as they are queued) and, when `[run] deadline_from` is `"chain"`,
+`deadlines.jsonl` (the deadline of each time box the earlier run's flow code entered, which the
+new run's boxes take). The new run's `run.json` takes the first start of the earlier run's chain
+of runs as its own (`chain_started_at`), so the run's deadline counted from it
+(`[run] deadline_from = "chain"`) holds across the chain; its own first start
+(`first_started_at`) is its own. A copied log's last line
 cut short is ended, as a resume ends its own (`runs.emitted.end_line`, `runs.notices.end_line`,
 `runs.checkpoints.end_line`),
 and a copied notices log whose life the earlier run left open is
@@ -94,7 +95,7 @@ from contraagent._internal.runs.times import parse_iso
 #: The folders copied into the new run directory as it starts.
 COPIED = (layout.OUT, layout.EMITTED, layout.CHECKPOINTS, layout.NOTICES, layout.PIPELINE, layout.DEFINITIONS)
 #: The logs copied into the new run directory as it starts.
-COPIED_LOGS = (layout.SPEND, layout.ARRIVALS, layout.CANCELS, layout.DEADLINES)
+COPIED_LOGS = (layout.SPEND, layout.ARRIVALS, layout.CANCELS)
 #: The folders of a task's own documents, copied as the flow is given its result.
 TAKEN_OVER = (layout.CONTRACTS, layout.CALLS)
 #: The folders whose files of a task (`file_name(key)`) a new run reads by their names
@@ -236,10 +237,11 @@ class EarlierRun:
         """What the new run's `run.json` says of the earlier run (`resumed_from`)."""
         return {"run_id": self.run_id, "run_uid": self.run_uid}
 
-    def copy_into(self, run_dir: Path) -> None:
+    def copy_into(self, run_dir: Path, *, deadlines: bool = False) -> None:
         """Copy the earlier run's journal rows (`resumed_from.jsonl`), the in-flight markers of
         its `unfinished` tasks without their process, its `COPIED` folders and its `COPIED_LOGS`
-        into `run_dir`, then let go of its lock. A document that names a path in the earlier run
+        into `run_dir`, with its deadlines log too when `deadlines` (`[run] deadline_from` is
+        `"chain"`), then let go of its lock. A document that names a path in the earlier run
         directory names it in `run_dir`, the cut last line of a copied log is ended, and each
         notices log's current life is closed."""
         try:
@@ -260,7 +262,7 @@ class EarlierRun:
             for old, new in self.renamed.items():  # an earlier run format: its files under this release's names
                 if old != new and (run_dir / old).is_file():
                     os.replace(run_dir / old, run_dir / new)
-            for name in COPIED_LOGS:
+            for name in (*COPIED_LOGS, layout.DEADLINES) if deadlines else COPIED_LOGS:
                 if (self.dir / name).is_file():
                     shutil.copyfile(self.dir / name, run_dir / name)
                     end_line(run_dir / name)

@@ -2102,7 +2102,7 @@
   <note from="lit-localize">The coding agent's tools in a task definition</note>
 </trans-unit>
 <trans-unit id="sd058b78d70eb7f23">
-  <source>Deadline <x id="0" equiv-text="${fmtDur(n.timeBox.deadline_s)}"/></source>
+  <source>Deadline <x id="0" equiv-text="${box.number + 1}"/></source>
   <target>締め切り <x id="0" equiv-text="${fmtDur(n.timeBox.deadline_s)}"/></target>
 </trans-unit>
 <trans-unit id="s479f9f4e24bb9a55">
@@ -2128,10 +2128,6 @@
 <trans-unit id="s9b1a9a1aec8c5703">
   <source>finishing kinds: <x id="0" equiv-text="${listText(kinds)}"/></source>
   <target>仕上げの種別: <x id="0" equiv-text="${listText(kinds)}"/></target>
-</trans-unit>
-<trans-unit id="s5bd56661dc3d893f">
-  <source>A deadline of its own (time_box)</source>
-  <target>フロー呼び出しごとの締め切り（time_box）</target>
 </trans-unit>
 <trans-unit id="se211e3d21bbf3bff">
   <source>Measure</source>
@@ -3568,7 +3564,7 @@
 </trans-unit>
 <trans-unit id="s4abbaca40bb6fe75">
   <source>deadline</source>
-  <note from="lit-localize">An item of an arrival order: a deadline flow code made (contraagent.deadline), which arrived</note>
+  <note from="lit-localize">An item of an arrival order: the deadline of a time box of flow code (contraagent.time_box), which arrived</note>
   <target>締め切り</target>
 </trans-unit>
 <trans-unit id="s60f62a3bd55e9741">
@@ -3822,6 +3818,22 @@
   <source><x id="0" equiv-text="${dayLabel(from, locale)}"/> to <x id="1" equiv-text="${dayLabel(to, locale)}"/>, <x id="2" equiv-text="${year}"/> (<x id="3" equiv-text="${tz}"/>)</source>
   <target><x id="2" equiv-text="${year}"/> 年 <x id="0" equiv-text="${dayLabel(from, locale)}"/>〜<x id="1" equiv-text="${dayLabel(to, locale)}"/>（<x id="3" equiv-text="${tz}"/>）</target>
   <note from="lit-localize">The days the trends cover, and the time zone they are counted in</note>
+</trans-unit>
+<trans-unit id="s8d2e82afe745d590">
+  <source>Past deadline <x id="0" equiv-text="${box}"/> of <x id="1" equiv-text="${own}"/></source>
+  <target><x id="1" equiv-text="${own}"/> の締め切り <x id="0" equiv-text="${box}"/> を過ぎた</target>
+</trans-unit>
+<trans-unit id="sa1cf65d533d85333">
+  <source>Past deadline <x id="0" equiv-text="${box}"/> of <x id="1" equiv-text="${own}"/> and its finishing time</source>
+  <target><x id="1" equiv-text="${own}"/> の締め切り <x id="0" equiv-text="${box}"/> と仕上げの猶予を過ぎた</target>
+</trans-unit>
+<trans-unit id="s9afcca34de549879">
+  <source>Cannot finish before deadline <x id="0" equiv-text="${box}"/> of <x id="1" equiv-text="${own}"/></source>
+  <target><x id="1" equiv-text="${own}"/> の締め切り <x id="0" equiv-text="${box}"/> までに終わらない</target>
+</trans-unit>
+<trans-unit id="s0c34e72dcd4ecba6">
+  <source>A deadline over a block of flow code (time_box)</source>
+  <target>フローのコードの一部にかかる締め切り（time_box）</target>
 </trans-unit>
 </body>
 </file>

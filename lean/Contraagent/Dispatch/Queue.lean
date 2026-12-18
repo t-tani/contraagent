@@ -242,9 +242,9 @@ def closedBy (now : Time) (task : Task) : List TimeBox → Option Deferral
   | [] => none
   | box :: rest =>
     if now ≥ box.deadlineAt + box.graceS then
-      some { cause := { cause := "grace_window", flowCall := box.flowCall } }
+      some { cause := { cause := "grace_window", timeBox := box.name } }
     else if now ≥ box.deadlineAt ∧ ¬ box.finishingKinds.contains task.kind then
-      some { cause := { cause := "deadline", flowCall := box.flowCall } }
+      some { cause := { cause := "deadline", timeBox := box.name } }
     else closedBy now task rest
 
 def closed (cfg : QueueConfig) (now : Time) (task : Task) : Option Deferral :=
@@ -412,7 +412,7 @@ def lateBy (env : QueueEnv) (now : Time) (s : QueueState) (task : Task) :
       | some chance =>
         if chance < finishChancePct then
           some { cause := { cause := "cannot_finish", needS := some (blevel env s task),
-                            leftS := some left, flowCall := box.flowCall } }
+                            leftS := some left, timeBox := box.name } }
         else lateBy env now s task rest
       | none => lateBy env now s task rest
 

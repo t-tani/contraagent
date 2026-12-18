@@ -176,18 +176,14 @@ class ContraagentError(Exception)
 
 class CredentialError(ContraagentError)
 
-class Deadline
-    def __init__(self) -> None
-    @property time: datetime
-
 class DeferralCause(RecordModel)
     cause: str
     dependency: str | None = Field(default=None, description='`dependency_deferred` (releases before 0.7): the key of the deferred task whose output it read')
-    flow_call: str | None = Field(default=None, description="`deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline")
     left_s: float | None = Field(default=None, description='`cannot_finish`: the time left before the deadline, in seconds')
     model_config: ConfigDict = ConfigDict(frozen=True)
     need_s: float | None = Field(default=None, description='`cannot_finish`: the work it needed, in seconds')
     rests: tuple[SkippedHop, ...] = Field(default=(), description='`rest`: each hop passed over and why its credential rests')
+    time_box: str | None = Field(default=None, description="`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`); null for the run's")
     def to_dict(self) -> dict[str, Any]
 
 class EarlierRunError(ContraagentError)
@@ -665,24 +661,16 @@ class TaskResult
     task: Task
     wall_s: float = 0.0
 
-@dataclass(frozen=True)
 class TimeBox
-    def __init__(
-        self,
-        deadline_at: float,
-        deadline_s: float,
-        grace_s: float,
-        slack_s: float = 0.0,
-        finishing_kinds: frozenset[str] = frozenset(),
-        flow_call: str | None = None,
-    ) -> None
+    def __init__(self) -> None
     def cause(self, name: str, **fields: Any) -> DeferralCause
+    deadline: datetime | None
     deadline_at: float
-    deadline_s: float
-    finishing_kinds: frozenset[str] = frozenset()
-    flow_call: str | None = None
+    deadline_s: float | None
+    finishing_kinds: frozenset[str]
     grace_s: float
-    slack_s: float = 0.0
+    name: str | None
+    slack_s: float
 
 class TokenUsage(RecordModel)
     cache_creation: int = 0
@@ -854,8 +842,6 @@ def arrivals(*sources: Any) -> Arrivals
 
 def checkpoint(name: str, fn: Callable[[], T]) -> T
 
-def deadline(seconds: float | None = None) -> Deadline
-
 def emit(row: BaseModel | Mapping[str, Any]) -> int
 
 def emitted() -> list[Any]
@@ -917,13 +903,12 @@ def service_address(name: str) -> str | None
 def service_stop_cause() -> ServiceStopCause | None
 
 def time_box(
-    flow: Coroutine[Any, Any, T],
+    seconds: float | None = None,
     *,
-    deadline_s: float,
     grace_s: float = GRACE_S,
     finishing_kinds: Iterable[str] = (),
     slack_s: float | None = None,
-) -> Awaitable[T]
+) -> TimeBox
 
 ## contraagent.config
 
@@ -2282,7 +2267,7 @@ class FlowCall
         frontier: tuple[str, ...] = (),
         value: Any = None,
         error: BaseException | None = None,
-        time_box: TimeBox | None = None,
+        time_boxes: list[TimeBox] = list[TimeBox](),
         started_at: float = time.time(),
         task: asyncio.Task[Any] | None = None,
         coro: Any = None,
@@ -2306,7 +2291,7 @@ class FlowCall
     started_at: float = field(default_factory=time.time)
     state: FlowState = 'running'
     task: asyncio.Task[Any] | None = field(default=None, repr=False)
-    time_box: TimeBox | None = None
+    time_boxes: list[TimeBox] = field(default_factory=list[TimeBox])
     unawaited: tuple[str, ...] = ()
     value: Any = field(default=None, repr=False)
 
@@ -2329,7 +2314,6 @@ class FlowDriver
     calls: dict[str, FlowCall]
     def cancel(self, key: str, reason: str) -> bool
     @property current: FlowCall | None
-    def deadline(self, seconds: float | None = None) -> Deadline
     done: dict[str, TaskResult]
     def driving(self) -> Generator[FlowDriver]
     async def finish(self) -> None
@@ -2346,7 +2330,7 @@ class FlowDriver
     def settle_here(self) -> bool
     slow_step_s
     def start(self, flow: Coroutine[Any, Any, Any]) -> FlowCall
-    def time_boxes(self, call: FlowCall | None) -> tuple[TimeBox, ...]
+    def time_box(self) -> TimeBox
     def unawaited(self, value: Any = None) -> tuple[str, ...]
     def wait(self, item: Any) -> Coroutine[Any, Any, Any]
 
@@ -3313,9 +3297,9 @@ class AnswerHanding(Closed)
 AnyTranscriptEvent = Annotated[Annotated[LaunchEvent, Tag('LaunchEvent')] | Annotated[MessageUpdateEvent, Tag('MessageUpdateEvent')] | Annotated[ToolStartEvent, Tag('ToolStartEvent')] | Annotated[ToolEndEvent, Tag('ToolEndEvent')] | Annotated[ToolCallEchoEvent, Tag('ToolCallEchoEvent')] | Annotated[ToolResultEchoEvent, Tag('ToolResultEchoEvent')] | Annotated[MessageEvent, Tag('MessageEvent')] | Annotated[SessionLineEvent, Tag('SessionLineEvent')] | Annotated[RetryEvent, Tag('RetryEvent')] | Annotated[OtherEvent, Tag('other')], Discriminator(_event_tag), WrapValidator(_lenient)]
 
 class ArrivalDeadline(Closed)
-    call: str = Field(description='the id of the flow call that made the deadline (`contraagent.deadline`)')
+    call: str = Field(description="the id of the flow call whose code entered the time box (`contraagent.time_box`), or took the run's box")
     model_config: ConfigDict = ConfigDict(extra='forbid')
-    number: int = Field(description='the number of the deadline among those that flow call made, from 0')
+    number: int = Field(description='the number of the time box among the boxes of that flow call, from 0')
 
 class ArrivalOrder(Closed)
     chosen_anew: int | None = Field(None, description='the place, from 0, of the first item that a resume chose anew in the order the items arrived, because the recorded item at that place could not come from the tasks it skipped; null when no resume did')
@@ -3325,9 +3309,9 @@ class ArrivalOrder(Closed)
 
 class ArrivalOrderItem(Closed)
     ask: int | None = Field(None, description='of a question the task asked, its number among the questions of its life, from 0; null for any other item')
-    deadline: ArrivalDeadline | None = Field(None, description='of a deadline (`contraagent.deadline`), which one; null for any other item')
-    key: str = Field(description='the key of the task the item is of; empty for a deadline, which is of no task')
-    mark: str | int | None = Field(None, description="what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a deadline, its number; null when the run knew none")
+    deadline: ArrivalDeadline | None = Field(None, description="of a time box's deadline (`contraagent.time_box`), which box; null for any other item")
+    key: str = Field(description="the key of the task the item is of; empty for a time box's deadline, which is of no task")
+    mark: str | int | None = Field(None, description="what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a time box's deadline, the box's number; null when the run knew none")
     model_config: ConfigDict = ConfigDict(extra='forbid')
     notice: int | None = Field(None, description="of the outcome of a notice flow code sent the task, the notice's place among the notices flow code sent the task in the invocation, from 0; null for any other item")
     row: int | None = Field(None, description="the number of the row the task emitted, from 0; null for the task's result and any other item")
@@ -3462,7 +3446,7 @@ class FlowCallNode(Closed)
     raised_at: Frame | None = Field(None, description='for one that raised: where the exception left its own code (mostly the `await` that failed), its file as `flow` gives it; else null')
     raised_by: str | None = Field(None, description="for one that raised: the key of the failed task the exception is, the same in every flow call it passes through; null for an exception of flow code's own")
     state: FlowState
-    time_box: TimeBoxRecord | None = Field(None, description='its own deadline, for a flow call started through `time_box`; else null')
+    time_boxes: list[TimeBoxRecord] = Field(default_factory=list, description='the time boxes its code entered (`async with contraagent.time_box(seconds)`), in that order, each with its number and the deadline it fixed; empty for none')
     unawaited: list[str] = Field(default_factory=list, description='for a top flow call that ended: the keys of the tasks created in it or in the flow calls it started that nothing awaited, waited for with `after=` or returned; they ran all the same')
 
 class Forecast(Closed)
@@ -4019,12 +4003,13 @@ class TaskNotices(Closed)
     notices: list[TaskNotice]
 
 class TimeBoxRecord(RecordModel)
-    deadline_s: float = Field(description='seconds from `started_at` to the deadline')
+    deadline: str = Field(description='when it passes, fixed as the flow call entered it (UTC ISO 8601)')
+    deadline_s: float = Field(description='the seconds it was made with')
     finishing_kinds: tuple[str, ...] = Field(default=(), description='the kinds that still launch past the deadline')
     grace_s: float = Field(description='seconds past the deadline its `finishing_kinds` still launch')
     model_config: ConfigDict = ConfigDict(frozen=True)
+    number: int = Field(ge=0, description='its number among the time boxes of its flow call, from 0')
     slack_s: float = Field(description='seconds before the deadline from which its tasks are ordered for it')
-    started_at: str = Field(description='when the flow call started, where its deadline counts from (UTC ISO 8601)')
 
 class ToolCallEchoEvent(TranscriptEvent)
     call: str
@@ -4353,6 +4338,7 @@ class RunStep(BaseModel)
     unfinished: tuple[str, ...] = ()
     unit: str | None = None
     value: Any = None
+    within: str | None = None
 
 class RunSteps
     def __init__(

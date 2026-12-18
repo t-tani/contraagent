@@ -44,7 +44,7 @@ class RunStep(BaseModel):
     first_started_at: str | None = None
     #: The first start of the run's chain of runs, ISO 8601 as `run.json` writes it (`start`,
     #: `resume`): the run's own first start, or, of a run that resumes from another, that run's
-    #: chain's (`[run] deadline_from = "chain_start"` counts from it).
+    #: chain's (`[run] deadline_from = "chain"` counts from it).
     chain_started_at: str | None = None
     #: The config file the invocation runs with (`start`, `resume`): its path, absolute (None for
     #: a config built in code), and the SHA-256 of its tables as canonical JSON, which tells two
@@ -81,9 +81,11 @@ class RunStep(BaseModel):
     #: The cancel's reason (`cancel`); the reason of the result flow code got (`give`), or of the
     #: attempt that finished (`finished`).
     reason: str | None = None
-    #: The seconds flow code gave, None for the run's deadline, and the deadline's time, ISO 8601
-    #: in UTC (`deadline`).
+    #: The seconds of the time box flow code entered, None for the run's box; the deadline of the
+    #: box the code was in, which the new box's is never later than, None for none; and the new
+    #: box's deadline, None when no box was made; times in ISO 8601, in UTC (`deadline`).
     seconds: float | None = None
+    within: str | None = None
     time: str | None = None
     #: The number of the row given, among the rows the task emitted, from 0 (`give` of a row).
     row: int | None = None
@@ -284,8 +286,10 @@ class RunSteps:
             made = {"key": facts["key"], "reason": facts["reason"], "recorded": recorded, "kept": kept}
             return RunStep(step="cancel", **base, flow_call=flow_call, **made)
         if note.point == "deadline":
-            made = answer.time.isoformat(timespec="microseconds") if answer is not None else None
-            return RunStep(step="deadline", **base, flow_call=_flow_call(facts["driver"]), seconds=facts["seconds"], time=made)
+            made = answer.deadline.isoformat(timespec="microseconds") if answer is not None and answer.deadline is not None else None
+            within = facts["within"].isoformat(timespec="microseconds") if facts["within"] is not None else None
+            fields = {"seconds": facts["seconds"], "within": within, "time": made}
+            return RunStep(step="deadline", **base, flow_call=_flow_call(facts["driver"]), **fields)
         if note.point == "give":
             return self._given(note, base)
         if note.point == "arrival":

@@ -195,6 +195,27 @@ deadline of its own, as the grace window ends is closed with an error, a flow er
 `FlowDriver(past_grace=)` is gone: no deferral closes a flow call
 ([the run's deadline](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)).
 
+## Time boxes
+
+A time box is now a block of flow code that `async with` enters, not a flow call of its
+own. Its deadline is fixed as the block enters it, holds over the tasks created in the block
+and in the flow calls it starts, and is never later than the deadline of the box it is in;
+the run's deadline is the outermost box
+([time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)). Move the code the
+coroutine ran into the block, and the steps that must run however it went after it. A box
+is also a source of an `Arrivals`.
+
+| 0.14 | 0.15 |
+|---|---|
+| `result = await time_box(sub(...), deadline_s=600, grace_s=, finishing_kinds=, slack_s=)` | `async with contraagent.time_box(600, grace_s=, finishing_kinds=, slack_s=) as box: result = await sub(...)` |
+| `TimeBox(...)`, built by hand | `contraagent.time_box(seconds)`; `contraagent.time_box()` gives the box the code is in, at the top level the run's |
+| `TimeBox.flow_call` | `TimeBox.name`, `<flow call>#<number>`; `TimeBox.deadline`, the instant it passes |
+| `DeferralCause.flow_call`, the flow call whose time box deferred a task (`deferred.jsonl` `cause.flow_call`) | `DeferralCause.time_box`, the box's name (`cause.time_box`) |
+| `FlowCall.time_box`, the flow call's own box | `FlowCall.time_boxes`, the boxes its code entered |
+| `FlowDriver.time_boxes(call)` | none: a task takes the boxes of the block that created it (`Task.time_boxes`) |
+| `flow_calls.jsonl` `time_box` on the `start` row, counted from `started_at` | a row of event `time_box` for each box the flow call entered, with its `number` and `deadline` |
+| monitor `FlowCallNode.time_box` | `FlowCallNode.time_boxes` |
+
 ## One key, one task
 
 A key given in the call options (`.options(key=k)`) now names one task in an invocation.
@@ -337,14 +358,15 @@ These need nothing from a pipeline of 0.14.
   paths of its host that a kind may name. Its paths may name `{unit}`, `{key}` and `{kind}`,
   and its `hide` leaves paths of the host out of what `read` shows. Claude Code, Codex and omp run
   confined, and a kind sees its coding agent's add-ons on the worker with `add_ons = true`.
-- `deadline_from = "first_start"` in the run table counts the run's deadline from its first
-  start, which `run.json` keeps as `first_started_at`, so the deadline holds across
-  resumes. `deadline_from = "chain_start"` counts it from the first start of the run's
-  chain of runs (`chain_started_at`), which a run that resumes from another takes from
-  that run. Past the deadline the finishing kinds launch until a grace window after
-  the later of the deadline and the start of the invocation, and flow code reads the
-  run's deadline as an item of an `Arrivals` (`contraagent.deadline()`).
-  `contraagent run --deadline-s` and `--deadline-from` give the run's deadline too.
+- `deadline_from` in the run table fixes every deadline of a run, the run's and that of
+  each time box, on each invocation (`"invocation"`, the default and the behavior of
+  0.14), on the run's first invocation (`"run"`), so they hold across its resumes, or on
+  the first invocation of its chain of runs (`"chain"`), which a run that resumes from
+  another takes from that run. `run.json` keeps the starts they count from
+  (`first_started_at`, `chain_started_at`). Past the deadline the finishing kinds launch
+  until a grace window after the later of the deadline and the start of the invocation,
+  and flow code reads the run's box as an item of an `Arrivals` (`contraagent.time_box()`).
+  `contraagent run --deadline-s` and `--deadline-from` give them too.
 
 ## Check the upgrade
 

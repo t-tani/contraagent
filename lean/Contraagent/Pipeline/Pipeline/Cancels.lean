@@ -304,8 +304,8 @@ theorem Reachable.cancels_grow {cfg : PipelineConfig} {began : PipelineState} {i
   | readNotices _ _ ih => exact grown_same ih rfl
   | @cancelTask _ _ s env key reason reached _ ih => exact ih.trans (cancelTask_grows env reached.cancelsOk key reason)
   | resume _ _ _ _ _ _ => exact List.prefix_refl _
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact ih.trans (drive_grows _ reached.cancelsOk _ _)
   | _ => rename_i ih; exact ih.trans (drive_grows _ (‹Reachable cfg _ _ _›).cancelsOk _ _)
@@ -501,8 +501,8 @@ theorem Reachable.marked_recorded {cfg : PipelineConfig} {began : PipelineState}
   | stop _ ih => exact ih.same rfl rfl
   | cancelTask env key reason reached _ ih => exact ih.cancelTask reached.cancelsOk reached.components.queue env key reason
   | resume _ _ _ _ _ _ => intro e mem; cases mem
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact ih.drive reached.cancelsOk reached.components.queue _ _ _
   | _ =>
@@ -711,8 +711,8 @@ theorem Reachable.stopped_cancels {cfg : PipelineConfig} {began : PipelineState}
   | @cancelTask _ _ s env key reason _ _ ih =>
     exact stopped_step ih (cancelTask_sameStop cfg env s key reason)
       fun was => (cancelTask_stopped cfg env s key reason was).1
-  | @deadline _ _ s env call seconds _ ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside _ ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact stopped_step ih (drive_sameStop cfg env s _ _) fun was => (drive_stopped cfg env s _ _ was).1
   | _ =>

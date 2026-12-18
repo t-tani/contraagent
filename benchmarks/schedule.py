@@ -472,7 +472,8 @@ async def topics(n: int):
 async def boxed(n: int, deadline_s: float, grace_s: float):
     """Topics in a time box: past its deadline the drafts are deferred and each topic's
     `finish` still launches, for the grace window."""
-    await time_box(topics(n), deadline_s=deadline_s, grace_s=grace_s, finishing_kinds=["finish"])
+    async with time_box(deadline_s, grace_s=grace_s, finishing_kinds=["finish"]):
+        await topics(n)
 
 
 # --- the scenarios --------------------------------------------------------------------

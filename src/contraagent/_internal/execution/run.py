@@ -1810,10 +1810,10 @@ class Run:
     ) -> None:
         """One line of `flow_calls.jsonl` (a `FlowCallRow`). `event` "start": its `parent`,
         `function` and `flow`, the flow path where the parent created it (the parent's frames,
-        with their loops' passes, as in `plan.jsonl`; empty for a top flow call), and for a
-        flow call started through `time_box`, its `time_box` (a `TimeBoxRecord`). `started_at`
-        (`time.time()`): when the flow call started, where a time box's deadline counts from,
-        and the start row's `ts`; a flow call may go on record after it started (`FlowDriver`).
+        with their loops' passes, as in `plan.jsonl`; empty for a top flow call). `started_at`
+        (`time.time()`): when the flow call started, the start row's `ts`; a flow call may go on
+        record after it started (`FlowDriver`). "time_box": the `time_box` its code entered (a
+        `TimeBoxRecord`), as it entered it.
         "end": its `state` and `error`, `raised_at` and `raised_by` when given, and for a top
         flow call the keys of its `unawaited` tasks when there are any; `ended_at`
         (`time.time()`): when it ended, the end row's `ts` (a top flow call's end may be
@@ -1821,9 +1821,11 @@ class Run:
         ts = now_iso()
         if event == "start":
             ts = iso_of(started_at) if started_at is not None else ts
-            box = {"time_box": _time_box_record(time_box, started_at)} if time_box is not None else {}
             start = {"ts": ts, "id": call_id, "event": "start", "parent": parent, "function": function, "flow": list(flow)}
-            row = FlowCallRow.model_validate(start | box)
+            row = FlowCallRow.model_validate(start)
+        elif event == "time_box":
+            assert time_box is not None
+            row = FlowCallRow.model_validate({"ts": ts, "id": call_id, "event": "time_box", "time_box": _time_box_record(time_box)})
         else:
             ts = iso_of(ended_at) if ended_at is not None else ts
             error_text = f"{type(error).__name__}: {error}" if error is not None else None
@@ -2098,11 +2100,12 @@ def _hook_failure(fields: Mapping[str, Any]) -> str:
     return ""
 
 
-def _time_box_record(box: TimeBox, started_at: float | None) -> TimeBoxRecord:
-    """`box` as `flow_calls.jsonl` records it; `started_at`: when its flow call started
-    (`time.time()`), now when None."""
+def _time_box_record(box: TimeBox) -> TimeBoxRecord:
+    """`box`, entered, as `flow_calls.jsonl` records it."""
+    assert box.deadline is not None and box.deadline_s is not None and box.name is not None
     return TimeBoxRecord(
-        started_at=iso_of(started_at) if started_at is not None else now_iso(),
+        number=box._number,
+        deadline=box.deadline.isoformat(timespec="microseconds"),
         deadline_s=box.deadline_s,
         grace_s=box.grace_s,
         slack_s=box.slack_s,

@@ -165,8 +165,8 @@ theorem Reachable.spend_induction {cfg : PipelineConfig} (Q : PipelineState → 
   | nextAsk env _ _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | closeAsks env _ reached ih => exact framed reached ih (drive_frame cfg env _ _ _)
   | awaitOutcome env _ _ _ reached _ _ ih => exact framed reached ih (drive_frame cfg env _ _ _)
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact framed reached ih (drive_frame cfg env _ _ _)
   | clock env reached ih => exact framed reached ih (drive_frame cfg env _ _ _)

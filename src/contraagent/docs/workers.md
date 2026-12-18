@@ -546,7 +546,7 @@ read: a hop may have read a file that another task changed meanwhile, as two tas
 once on this host may.
 
 Nothing else comes back. A launch that the run ends itself leaves the run's files as they
-were: one past its deadline (`timeout_s` and the worker's `timeout_grace_s`), one whose task was
+were: one past its `timeout_s` and the worker's `timeout_grace_s`, one whose task was
 cancelled, and one whose connection was cut. The run gives such a launch its stop
 (`timeout`, `launch_failed`) without the worker's word, and takes no output and no change of
 it. Such a launch still returns to its task, which may then start its next attempt on any
@@ -558,7 +558,7 @@ within the lease (30 seconds), and a worker that hears nothing for its lease sto
 launches as it does when its connection ends, so by then it has killed what was left.
 Neither side waits for the other to read what it writes: a worker whose run reads nothing
 still keeps its lease and its kills, and a run whose worker reads nothing still ends each
-launch by its deadline. A frame that makes no progress for the lease ends the connection on
+launch past its `timeout_s`. A frame that makes no progress for the lease ends the connection on
 either side.
 
 When the run is stopped while such a launch waits, the launch goes on waiting. When the
@@ -590,7 +590,7 @@ A task's coding agent has a shell on the worker's host, so it can stop the worke
 to the connection in the worker's place. The run therefore trusts the worker for nothing it
 decides. Whatever the worker sends:
 
-- a launch ends by its deadline on the run's own clock, and the run waits at most
+- a launch ends past its `timeout_s` on the run's own clock, and the run waits at most
   `kill_grace_s` more for the worker to stop it before it cuts the connection;
 - only the task's output file and its declared changes come back, only for a launch whose
   end the worker reported before the run ended it; the run checks the output as any output,
@@ -688,7 +688,7 @@ the run's own user, as its launches can then read every file and variable the fl
 
 `timeout_grace_s` is how long past a launch's `timeout_s` the run waits for the worker's end
 (30 seconds); `kill_grace_s`, how long the run waits for the worker to stop a launch it
-ended, a deadline or a cancel, before it cuts the connection (30); `start_timeout_s`, how
+ended, past its `timeout_s` or by a cancel, before it cuts the connection (30); `start_timeout_s`, how
 long the worker may take to answer once its command starts (120). A connection that was cut
 is not used again: the next launch starts the worker's command again. The lease rests on
 `kill_grace_s` covering the worker's own wait before it kills a group (10 seconds), and on

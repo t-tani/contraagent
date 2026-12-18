@@ -239,9 +239,9 @@ theorem Reachable.results_traced {cfg : PipelineConfig} {began : PipelineState} 
     intro apart
     exact (ih apart).drive cfg env
       (sameRows_sub (FlowDriverState.OutcomesOnly.frame (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toSameRows) _
-  | @deadline _ _ s env call seconds reached ih =>
+  | @deadline _ _ s env call seconds inside reached ih =>
     intro apart
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih apart
     · exact (ih apart).drive cfg env
         (sameRows_sub (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows) _
@@ -350,8 +350,8 @@ theorem taskCallSteps_result (s : PipelineState) (env : PipelineEnv) (call : Opt
     rw [taskCall_called (createdBy_eq.mp made)]
     exact driveSteps_result cfg _ env _ _
 
-theorem deadlineSteps_result (s : PipelineState) (env : PipelineEnv) (call : FlowCallPath) (seconds : Option Duration) :
-    ResultStepped s.queue.log (s.deadline cfg env call seconds).queue.log (s.deadlineSteps cfg env call seconds) := by
+theorem deadlineSteps_result (s : PipelineState) (env : PipelineEnv) (call : FlowCallPath) (seconds : Option Duration) (within : Option Time) :
+    ResultStepped s.queue.log (s.deadline cfg env call seconds within).queue.log (s.deadlineSteps cfg env call seconds within) := by
   unfold deadlineSteps PipelineState.deadline
   cases h : s.driver.callOf call with
   | none => exact ResultStepped.same rfl _
@@ -442,8 +442,8 @@ theorem ObservedStep.result_steps (step : ObservedStep cfg done began ids s step
     exact ⟨_, rfl, ResultStepped.same (by rw [(pollAsk_step cfg s key written).shape]) _⟩
   | cancelTask env key reason _ =>
     exact ⟨_, List.append_assoc _ _ _, (cancelTaskSteps_result cfg _ _ _ _).mono fun _ m => List.mem_append_left _ m⟩
-  | deadline env call seconds =>
-    exact ⟨_, List.append_assoc _ _ _, (deadlineSteps_result cfg _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
+  | deadline env call seconds inside =>
+    exact ⟨_, List.append_assoc _ _ _, (deadlineSteps_result cfg _ _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
   | found => exact ⟨_, rfl, ResultStepped.same rfl _⟩
   | checkpoint => exact ⟨_, rfl, ResultStepped.same rfl _⟩
   | resume => exact absurd same (by simp)

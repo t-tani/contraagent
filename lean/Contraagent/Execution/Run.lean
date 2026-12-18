@@ -345,26 +345,27 @@ def skippedResult (env : ResumeEnv) (rows : List JournalRow) (task : Task) : Flo
     asked := ((rows.find? (·.key == task.key)).bind fun row =>
       row.emittedLife.bind (env.asksCount task.key)).getD 0 }
 
-/-- Where the run's deadline counts from (`Pipeline(deadline_from=)`, `DEADLINE_FROM`): `start`, the
-start of each invocation; `firstStart`, the run's first start, which every resume of it keeps;
-`chainStart`, the first start of its chain of runs, which a run that resumes from another takes from
-that run. -/
+/-- How the deadlines of a run are fixed (`[run] deadline_from`, `DEADLINE_FROM`): the run's deadline,
+and the deadline of every time box of its flow code. `invocation`: on each invocation, the run's
+counted from the start of the invocation, and a box's from when the invocation enters it; `run`: on
+the run's first invocation, which every resume of it keeps; `chain`: on the first invocation of its
+chain of runs, which a run that resumes from another takes from that run. -/
 inductive DeadlineFrom where
-  | start
-  | firstStart
-  | chainStart
+  | invocation
+  | run
+  | chain
   deriving DecidableEq, Repr
 
 namespace DeadlineFrom
 
 /-- The value as the code names it. -/
 def name : DeadlineFrom → String
-  | start => "start"
-  | firstStart => "first_start"
-  | chainStart => "chain_start"
+  | invocation => "invocation"
+  | run => "run"
+  | chain => "chain"
 
 /-- Every value, in the order the code lists them (`DEADLINE_FROM`). -/
-def all : List DeadlineFrom := [start, firstStart, chainStart]
+def all : List DeadlineFrom := [invocation, run, chain]
 
 end DeadlineFrom
 
@@ -389,11 +390,12 @@ def opened (previous earlier : Option RunStarts) (now : Time) : RunStarts :=
   | none, some e => { started := now, firstStarted := now, chainStarted := e.chainStarted }
   | none, none => { started := now, firstStarted := now, chainStarted := now }
 
-/-- The start the run's deadline counts from, as `deadline_from` chooses. -/
+/-- The start the run's deadline counts from, as `deadline_from` chooses: the start of the
+invocation, the run's first start, or the first start of its chain of runs. -/
 def countsFrom (s : RunStarts) : DeadlineFrom → Time
-  | .start => s.started
-  | .firstStart => s.firstStarted
-  | .chainStart => s.chainStarted
+  | .invocation => s.started
+  | .run => s.firstStarted
+  | .chain => s.chainStarted
 
 end RunStarts
 

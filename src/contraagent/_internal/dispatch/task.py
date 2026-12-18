@@ -32,8 +32,9 @@ import json
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from contraagent._internal.dispatch.records import Changes, DeferralCause, Executor, Frame, Hop, Played, Raised, SkippedHop
 
@@ -101,25 +102,96 @@ class Origin:
     given_from: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class TimeBox:
-    """A deadline over the tasks of one flow call and of the flow calls it starts: from
-    `deadline_at` (`time.monotonic()`), only `finishing_kinds` still launch, for `grace_s`;
-    from `deadline_at - slack_s` the queue orders them for the deadline. `flow_call`: the
-    flow call it bounds, None for the queue's own deadline over the whole run.
-    `deadline_s`: its length, counted from its flow call's start."""
+class _Enters(Protocol):
+    """What enters a time box and leaves it (`FlowDriver`): `async with` calls these."""
 
+    def _enter(self, box: TimeBox, /) -> None: ...
+    def _leave(self, box: TimeBox, /) -> None: ...
+
+
+class TimeBox:
+    """A time box: a deadline over the tasks created in a block of flow code and in the flow calls
+    started in it (`contraagent.time_box`). `async with contraagent.time_box(seconds) as box:`
+    enters it in the code of an async flow and fixes its deadline then, an instant by the wall
+    clock: `seconds` from then, or the deadline it got on an earlier invocation when
+    `[run] deadline_from` keeps it; never later than the deadline of the box the code is in, which
+    at the top level is the run's box. A task created in the block does not launch past the
+    deadline: flow code that awaits it gets `TaskDeferred`, whose `cause` names the box. A task
+    that runs goes on. A box is entered once.
+
+    A box is a source of an `Arrivals` too (`contraagent.arrivals`): its one item, the box itself,
+    arrives once its deadline passed, and a resume gives it where the run recorded it. A box with
+    no deadline gives nothing, and an `Arrivals` passes over it.
+
+    `deadline`: when it passes, in UTC; None before it is entered, and for the run's box in a run
+    with no deadline. `deadline_s`: the seconds it was made with; None for the run's box, as flow
+    code takes it (`contraagent.time_box()`). `name`: `<flow call>#<number>`, the id of the flow
+    call whose code entered it and its number among the boxes of that flow call, from 0; None for
+    the run's box. What the queue holds a task to: `deadline_at`, the deadline on
+    `time.monotonic()`, past which only `finishing_kinds` still launch, for `grace_s`; and
+    `slack_s`, before the deadline, from which the queue orders the box's tasks for it."""
+
+    deadline: datetime | None
+    deadline_s: float | None
+    name: str | None
     deadline_at: float
-    deadline_s: float
     grace_s: float
-    slack_s: float = 0.0
-    finishing_kinds: frozenset[str] = frozenset()
-    flow_call: str | None = None
+    slack_s: float
+    finishing_kinds: frozenset[str]
+    _driver: _Enters | None
+    _entered: bool
+    # The flow call whose code entered it and its number there (an arrival names the box by these).
+    _call_id: str
+    _number: int
+    # Its item as a source of an `Arrivals` (`runs.arrivals.ArrivalItem`), once it has a deadline.
+    _item: Any
+    # What leaving its block resets the boxes of flow code's context to (`FlowDriver._leave`).
+    _token: Any
+
+    def __init__(self) -> None:
+        raise TypeError("a TimeBox is what contraagent.time_box() returns; it is not built by hand")
+
+    @classmethod
+    def _of(
+        cls,
+        *,
+        deadline: datetime | None,
+        deadline_s: float | None,
+        deadline_at: float,
+        grace_s: float,
+        slack_s: float = 0.0,
+        finishing_kinds: frozenset[str] = frozenset(),
+        name: str | None = None,
+        driver: _Enters | None = None,
+    ) -> TimeBox:
+        """A box with these fields, as the queue makes the run's and the driver makes one before it
+        is entered (`deadline` None) or takes the run's."""
+        made = object.__new__(cls)
+        made.deadline, made.deadline_s, made.name = deadline, deadline_s, name
+        made.deadline_at, made.grace_s, made.slack_s, made.finishing_kinds = deadline_at, grace_s, slack_s, finishing_kinds
+        made._driver, made._entered = driver, False
+        made._call_id, made._number, made._item, made._token = "", 0, None, None
+        return made
 
     def cause(self, name: str, **fields: Any) -> DeferralCause:
-        """A deferral's cause (`Deferral.cause`) under this box: `flow_call` names it."""
-        box = {"flow_call": self.flow_call} if self.flow_call is not None else {}
+        """A deferral's cause (`Deferral.cause`) under this box: `time_box` names it, unless it is
+        the run's."""
+        box = {"time_box": self.name} if self.name is not None else {}
         return DeferralCause.model_validate({"cause": name, **fields, **box})
+
+    async def __aenter__(self) -> TimeBox:
+        if self._driver is None:
+            raise RuntimeError("the run's own time box is entered by the run, not by flow code")
+        self._driver._enter(self)
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        if self._driver is not None:
+            self._driver._leave(self)
+
+    def __repr__(self) -> str:
+        when = self.deadline.isoformat(timespec="seconds") if self.deadline is not None else None
+        return f"TimeBox({self.name or 'run'}, deadline={when})"
 
 
 @dataclass(frozen=True)
@@ -139,8 +211,8 @@ class Task:
     a coding-agent launch. None for an agent task.
     `claims`: the names this task holds while it runs; no more tasks hold one
     name at once than its capacity (WorkQueue's `claim_capacity`; 1 by default).
-    `time_boxes`: the time boxes of the flow calls that created it, outermost
-    first (`TimeBox`); the queue holds it to each of them, beside its own deadline.
+    `time_boxes`: the time boxes of the block of flow code that created it, outermost
+    first (`TimeBox`); the queue holds it to each of them, beside the run's own.
     `on_resume`: what a resume does with it (`OnResume`): `keep`, the default, skips it when an
     earlier attempt of the run finished it, and goes on from the rows it emitted when the run's
     end cut it; `start_over` starts it over then; `run_again` runs it again even when an earlier

@@ -78,7 +78,7 @@ file](#every-table-and-key) give each key's values and default.
 
 `max_turns` and `timeout_s` have defaults: a kind that no task table gives them runs on
 50 turns and 600 seconds a launch. `contraagent check` names each such kind, and how to
-give it its own. `timeout_s` is a number of seconds above 0, so every launch has a deadline.
+give it its own. `timeout_s` is a number of seconds above 0, so every launch ends in a bounded time.
 
 The caps of money (`max_budget_usd`, `max_spend_usd` and `max_run_spend_usd`) count a
 launch's cost: the money its credential is charged. A **metered** credential is charged for

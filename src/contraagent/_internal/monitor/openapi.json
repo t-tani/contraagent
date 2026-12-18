@@ -1028,12 +1028,12 @@
           "call": {
             "type": "string",
             "title": "Call",
-            "description": "the id of the flow call that made the deadline (`contraagent.deadline`)"
+            "description": "the id of the flow call whose code entered the time box (`contraagent.time_box`), or took the run's box"
           },
           "number": {
             "type": "integer",
             "title": "Number",
-            "description": "the number of the deadline among those that flow call made, from 0"
+            "description": "the number of the time box among the boxes of that flow call, from 0"
           }
         },
         "additionalProperties": false,
@@ -1043,7 +1043,7 @@
           "number"
         ],
         "title": "ArrivalDeadline",
-        "description": "A deadline an `Arrivals` gave the flow code: the flow call that made it and its number there."
+        "description": "A time box's deadline an `Arrivals` gave the flow code: the box by its flow call and its number there."
       },
       "ArrivalOrder": {
         "properties": {
@@ -1087,7 +1087,7 @@
           "key": {
             "type": "string",
             "title": "Key",
-            "description": "the key of the task the item is of; empty for a deadline, which is of no task"
+            "description": "the key of the task the item is of; empty for a time box's deadline, which is of no task"
           },
           "row": {
             "anyOf": [
@@ -1134,7 +1134,7 @@
                 "type": "null"
               }
             ],
-            "description": "of a deadline (`contraagent.deadline`), which one; null for any other item"
+            "description": "of a time box's deadline (`contraagent.time_box`), which box; null for any other item"
           },
           "mark": {
             "anyOf": [
@@ -1149,7 +1149,7 @@
               }
             ],
             "title": "Mark",
-            "description": "what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a deadline, its number; null when the run knew none"
+            "description": "what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a time box's deadline, the box's number; null when the run knew none"
           }
         },
         "additionalProperties": false,
@@ -1158,7 +1158,7 @@
           "key"
         ],
         "title": "ArrivalOrderItem",
-        "description": "An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, a question\nit asked, the outcome of a notice flow code sent the task, the task's result, or a deadline."
+        "description": "An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, a question\nit asked, the outcome of a notice flow code sent the task, the task's result, or a time box's deadline."
       },
       "AsksMessage": {
         "additionalProperties": false,
@@ -2014,7 +2014,7 @@
             "title": "Left S",
             "description": "`cannot_finish`: the time left before the deadline, in seconds"
           },
-          "flow_call": {
+          "time_box": {
             "anyOf": [
               {
                 "type": "string"
@@ -2023,8 +2023,8 @@
                 "type": "null"
               }
             ],
-            "title": "Flow Call",
-            "description": "`deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline"
+            "title": "Time Box",
+            "description": "`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`); null for the run's"
           },
           "rests": {
             "items": {
@@ -2516,16 +2516,13 @@
             "title": "Raised By",
             "description": "for one that raised: the key of the failed task the exception is, the same in every flow call it passes through; null for an exception of flow code's own"
           },
-          "time_box": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TimeBoxRecord"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "its own deadline, for a flow call started through `time_box`; else null"
+          "time_boxes": {
+            "items": {
+              "$ref": "#/components/schemas/TimeBoxRecord"
+            },
+            "type": "array",
+            "title": "Time Boxes",
+            "description": "the time boxes its code entered (`async with contraagent.time_box(seconds)`), in that order, each with its number and the deadline it fixed; empty for none"
           },
           "unawaited": {
             "items": {
@@ -7586,15 +7583,21 @@
       },
       "TimeBoxRecord": {
         "properties": {
-          "started_at": {
+          "number": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Number",
+            "description": "its number among the time boxes of its flow call, from 0"
+          },
+          "deadline": {
             "type": "string",
-            "title": "Started At",
-            "description": "when the flow call started, where its deadline counts from (UTC ISO 8601)"
+            "title": "Deadline",
+            "description": "when it passes, fixed as the flow call entered it (UTC ISO 8601)"
           },
           "deadline_s": {
             "type": "number",
             "title": "Deadline S",
-            "description": "seconds from `started_at` to the deadline"
+            "description": "the seconds it was made with"
           },
           "grace_s": {
             "type": "number",
@@ -7618,13 +7621,14 @@
         },
         "type": "object",
         "required": [
-          "started_at",
+          "number",
+          "deadline",
           "deadline_s",
           "grace_s",
           "slack_s"
         ],
         "title": "TimeBoxRecord",
-        "description": "A flow call's own deadline (`time_box`, `TimeBox`), as `flow_calls.jsonl` records it."
+        "description": "A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as\n`flow_calls.jsonl` records it."
       },
       "TokenUsage": {
         "properties": {

@@ -454,7 +454,7 @@ def test_a_flow_that_awaits_a_clock_raises_type_error_there():
 
     _, runner, _ = drive(flow(), driver=driver)
     message, stop = driver.calls["0"].value
-    assert "needs a clock" in message and "time_box()" in message and "Python task" in message
+    assert "needs a clock" in message and "time_box(seconds)" in message and "Python task" in message
     assert stop == "completed" and runner.launched == ["a-1"]
 
 
@@ -502,18 +502,20 @@ def test_cancelling_a_flow_call_leaves_its_tasks_running():
     assert sorted(runner.ended) == ["a-bad", "a-slow"]
 
 
-def test_a_time_box_is_a_flow_call_with_its_own_deadline():
+def test_a_time_box_holds_the_tasks_of_the_flow_calls_started_in_its_block():
     driver = FlowDriver(answer=result_or_raise)
 
     async def child():
         return (await driver.wait(t("a-1"))).task.time_boxes
 
     async def flow():
-        return await time_box(child(), deadline_s=600)
+        async with time_box(600):
+            return await asyncio.create_task(child())
 
     drive(flow(), driver=driver)
     [box] = driver.calls["0"].value
-    assert box.flow_call == "0.1" and box.deadline_s == 600 and driver.calls["0.1"].time_box is box
+    assert box.name == "0#0" and box.deadline_s == 600 and driver.calls["0"].time_boxes == [box]
+    assert driver.calls["0.1"].time_boxes == []  # entered by the code of its parent
 
 
 def test_finish_closes_what_is_still_running():

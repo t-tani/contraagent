@@ -1058,9 +1058,9 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | awaitOutcome env _ _ _ reached _ _ ih =>
     intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
-  | @deadline _ _ s env call seconds reached ih =>
+  | @deadline _ _ s env call seconds inside reached ih =>
     intro apart
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih start apart
     · exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | clock env reached ih =>
@@ -1421,8 +1421,8 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
   | resume _ _ => rfl
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => exact (cancelTask_lastRows cfg env _ key reason).trans ih
-  | @deadline _ _ s env call seconds _ ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside _ ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact (drive_lastRows cfg _ _ _ _).trans ih
   | _ => rename_i ih; exact (drive_lastRows cfg _ _ _ _).trans ih

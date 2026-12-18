@@ -828,7 +828,8 @@ def boxed(decides: bool):
 
     async def flow(deadline_s: float):
         block = hold("block", 1.0)
-        said, wanted = await contraagent.time_box(part(block), deadline_s=deadline_s, grace_s=60, finishing_kinds=["probe"])
+        async with contraagent.time_box(deadline_s, grace_s=60, finishing_kinds=["probe"]):
+            said, wanted = await part(block)
         return said, await reason_of(wanted)
 
     return flow
