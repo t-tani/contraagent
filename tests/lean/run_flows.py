@@ -52,9 +52,9 @@ class Answer(BaseModel):
     i: int
 
 
-work = agent_task("work", instructions="Work.", output=Count, max_budget_usd=0.5, **BUDGET)
-rows = agent_task("rows", instructions="Emit rows.", output=Count, emits=Row, max_budget_usd=0.5, **BUDGET)
-asking = agent_task("asking", instructions="Ask.", output=Count, asks=Question, answers=Answer, max_budget_usd=0.5, **BUDGET)
+work = agent_task("work", instructions="Work.", output=Count, table={**BUDGET, "max_budget_usd": 0.5})
+rows = agent_task("rows", instructions="Emit rows.", output=Count, emits=Row, table={**BUDGET, "max_budget_usd": 0.5})
+asking = agent_task("asking", instructions="Ask.", output=Count, asks=Question, answers=Answer, table={**BUDGET, "max_budget_usd": 0.5})
 
 
 @python_task

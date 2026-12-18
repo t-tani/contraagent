@@ -551,7 +551,9 @@ def test_omp_runs_confined_on_a_copy_of_its_login_which_comes_back_refreshed(tmp
             },
         }
     )
-    fix = agent_task("fix", instructions="Fix.", output=Seen, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Seen, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     got: list[Seen] = []
 
     async def flow():
@@ -613,7 +615,9 @@ def test_omp_runs_confined_on_a_login_of_a_provider_an_extension_adds_and_loads_
             },
         }
     )
-    fix = agent_task("fix", instructions="Fix.", output=Seen, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Seen, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     got: list[Seen] = []
 
     async def flow():

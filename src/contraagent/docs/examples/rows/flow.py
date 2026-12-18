@@ -48,9 +48,7 @@ review = agent_task(
     output=Rows[Finding],
     validators=[distinct],
     partial_on=["timeout", "stalled"],
-    max_turns=200,
-    timeout_s=3600,
-    stall_s=600,
+    table={"max_turns": 200, "timeout_s": 3600, "stall_s": 600},
 )
 
 

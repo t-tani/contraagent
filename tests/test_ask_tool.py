@@ -48,7 +48,7 @@ class Row(BaseModel):
     id: str
 
 
-inquire = agent_task("inquire", instructions="Inquire.", output=Verdict, asks=Query, answers=Reply, max_turns=5, timeout_s=30)
+inquire = agent_task("inquire", instructions="Inquire.", output=Verdict, asks=Query, answers=Reply, table={"max_turns": 5, "timeout_s": 30})
 
 
 def _call(tmp_path: Path, *, cap: int | None = None, output: bool = False) -> CallFile:
@@ -252,7 +252,7 @@ def test_each_coding_agent_takes_the_server_and_allows_the_ask_tool(tmp_path):
     new_plugin(root)
     [role] = (root / "agents").glob("*.md")
     role.write_text(role.read_text(encoding="utf-8").replace("tools: Read,", f"tools: {ASK_TOOL}, Read,"), encoding="utf-8")
-    kind = agent_task("inq-only", plugin=root, output=Verdict, asks=Query, answers=Reply, max_turns=5, timeout_s=60)
+    kind = agent_task("inq-only", plugin=root, output=Verdict, asks=Query, answers=Reply, table={"max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"inq-only": {"verdict": "ok"}})
     report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(lambda: kind("a"))
     assert report.ok, report.failed
@@ -287,11 +287,11 @@ def test_a_role_that_names_its_tools_names_the_ask_tool(tmp_path):
     new_plugin(root)
     [role] = (root / "agents").glob("*.md")
     with pytest.raises(PluginError, match=f"asks questions through the tool {ASK_TOOL}.*add {ASK_TOOL} to that list"):
-        agent_task("inq-role", plugin=root, output=Verdict, asks=Query, answers=Reply, max_turns=5, timeout_s=60)
+        agent_task("inq-role", plugin=root, output=Verdict, asks=Query, answers=Reply, table={"max_turns": 5, "timeout_s": 60})
     with pytest.raises(PluginError, match=f"add {EMIT_TOOL}, {ASK_TOOL} to that list"):
-        agent_task("inq-role", plugin=root, output=Verdict, emits=Row, asks=Query, answers=Reply, max_turns=5, timeout_s=60)
+        agent_task("inq-role", plugin=root, output=Verdict, emits=Row, asks=Query, answers=Reply, table={"max_turns": 5, "timeout_s": 60})
     role.write_text(role.read_text(encoding="utf-8").replace("tools: Read,", "tools: mcp__contraagent, Read,"), encoding="utf-8")
-    agent_task("inq-role", plugin=root, output=Verdict, emits=Row, asks=Query, answers=Reply, max_turns=5, timeout_s=60)
+    agent_task("inq-role", plugin=root, output=Verdict, emits=Row, asks=Query, answers=Reply, table={"max_turns": 5, "timeout_s": 60})
 
 
 def test_a_replay_asks_the_recorded_questions_again_in_order(tmp_path):

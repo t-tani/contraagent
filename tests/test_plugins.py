@@ -223,7 +223,7 @@ def test_check_lints_every_plugin_a_task_loads(plugin, tmp_path):
     from contraagent.testing import StubAgent
 
     common = skill_plugin(tmp_path / "common")
-    spec = agent_task("summarize", plugin=plugin, skills_from=[common], max_turns=1, timeout_s=10)
+    spec = agent_task("summarize", plugin=plugin, skills_from=[common], table={"max_turns": 1, "timeout_s": 10})
     (common / "skills" / "house-style" / "SKILL.md").write_text("no frontmatter\n", encoding="utf-8", newline="\n")
     report = Pipeline(backends=StubAgent().backends()).check(lambda: spec("a"))
     assert any(str(common.resolve()) in e and "frontmatter has no name" in e for e in report.errors)

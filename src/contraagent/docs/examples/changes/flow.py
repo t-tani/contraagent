@@ -31,8 +31,7 @@ write = agent_task(
     instructions="Write or update the topic file under topics/${unit}/ for params.subject.",
     output=Written,
     changes=["topics/{unit}/**"],
-    max_turns=20,
-    timeout_s=600,
+    table={"max_turns": 20, "timeout_s": 600},
 )
 
 
@@ -60,8 +59,7 @@ study = agent_task(
     output=Written,
     changes=["notes/{unit}/**", "!notes/{unit}/.cache/**"],  # but its tools' cache
     keep_failed_changes=True,  # a failed attempt's notes stay: they say how far it got
-    max_turns=40,
-    timeout_s=1800,
+    table={"max_turns": 40, "timeout_s": 1800},
 )
 
 

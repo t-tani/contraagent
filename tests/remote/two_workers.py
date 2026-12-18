@@ -58,8 +58,8 @@ class Reads(BaseModel):
     run_variable: str
 
 
-review = agent_task("review", instructions="Review.", output=Reads, max_turns=3, timeout_s=120, max_corrections=0)
-exercise = agent_task("exercise", instructions="Exercise.", output=Reads, max_turns=3, timeout_s=120, max_corrections=0)
+review = agent_task("review", instructions="Review.", output=Reads, table={"max_turns": 3, "timeout_s": 120, "max_corrections": 0})
+exercise = agent_task("exercise", instructions="Exercise.", output=Reads, table={"max_turns": 3, "timeout_s": 120, "max_corrections": 0})
 
 
 async def flow(units: list[str]) -> dict[str, Reads]:

@@ -89,7 +89,7 @@ class Note(BaseModel):
     text: str
 
 
-note = agent_task("note", instructions="n", output=Note, max_turns=1, timeout_s=10)
+note = agent_task("note", instructions="n", output=Note, table={"max_turns": 1, "timeout_s": 10})
 
 
 def test_the_read_line_names_each_error_s_own_pointer_else_its_check_s_topic(tmp_path):

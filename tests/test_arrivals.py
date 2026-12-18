@@ -657,10 +657,10 @@ class Verdict(BaseModel):
     real: bool
 
 
-survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, **BUDGET)
-verify = agent_task("verify", instructions="Verify.", output=Verdict, **BUDGET)
-fix = agent_task("fix", instructions="Fix.", output=Report, **BUDGET)
-apply = agent_task("apply", instructions="Apply.", output=Report, **BUDGET)
+survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, table=BUDGET)
+verify = agent_task("verify", instructions="Verify.", output=Verdict, table=BUDGET)
+fix = agent_task("fix", instructions="Fix.", output=Report, table=BUDGET)
+apply = agent_task("apply", instructions="Apply.", output=Report, table=BUDGET)
 
 
 def pipeline(tmp_path: Path, agent: StubAgent, lines: list[str] | None = None) -> Pipeline:
@@ -807,7 +807,7 @@ def test_a_run_that_resumes_from_another_follows_the_other_s_record(tmp_path: Pa
     assert [(r["place"], r["key"]) for r in log_rows(taken.run_dir)] == [(0, "fix-b")]  # copied, and followed
 
 
-gate = agent_task("gate", instructions="Gate.", output=Report, rerun_on_resume=True, **BUDGET)
+gate = agent_task("gate", instructions="Gate.", output=Report, rerun_on_resume=True, table=BUDGET)
 
 
 async def collect() -> list[tuple[str, Any]]:
@@ -840,7 +840,7 @@ def test_a_record_marks_each_result_with_the_attempt_id_of_its_journal_row(tmp_p
     assert len(fixed["attempt_id"]) == 32 and row["mark"] == fixed["attempt_id"]
 
 
-fund = agent_task("fund", instructions="Fund.", output=Report, max_budget_usd=0.5, **BUDGET)
+fund = agent_task("fund", instructions="Fund.", output=Report, table={**BUDGET, "max_budget_usd": 0.5})
 
 
 def test_a_result_deferred_after_a_retried_attempt_is_marked_with_no_attempt(tmp_path: Path, monkeypatch):
@@ -919,7 +919,7 @@ def test_a_resume_after_a_resume_from_another_run_follows_a_record_of_the_same_a
     later task fails. The resume of b skips both fixes, each the attempt the record names: it
     follows the record and writes nothing."""
     a_dir, b_dir = tmp_path / "runs" / "a", tmp_path / "runs" / "b"
-    end = agent_task("end", instructions="End.", output=Report, rerun_on_resume=True, **BUDGET)
+    end = agent_task("end", instructions="End.", output=Report, rerun_on_resume=True, table=BUDGET)
 
     async def flow() -> list[str]:
         tries = [fix(way) for way in ("a", "b")]

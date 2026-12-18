@@ -32,8 +32,7 @@ classify = agent_task(
     output=Classified,
     output_from="message",
     tools=(),
-    max_turns=2,
-    timeout_s=120,
+    table={"max_turns": 2, "timeout_s": 120},
 )
 
 

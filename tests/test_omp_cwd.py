@@ -51,7 +51,7 @@ class Note(BaseModel):
     text: str
 
 
-needs_zdr = agent_task("private", instructions="n", output=Note, requires=["zdr"], max_turns=1, timeout_s=10)
+needs_zdr = agent_task("private", instructions="n", output=Note, requires=["zdr"], table={"max_turns": 1, "timeout_s": 10})
 
 CONFIG = """
 [tasks.private]
@@ -181,7 +181,7 @@ def test_omp_s_model_list_is_the_one_of_the_directory_its_launches_run_in(tmp_pa
         config = PipelineConfig(tomllib.loads(ROUTED))
         return Pipeline(config, runs_dir=tmp_path / "runs", backends=backends, cwd=cwd, preflight="off", progress=lambda line: None)
 
-    plain = agent_task("private", instructions="n", output=Note, max_turns=1, timeout_s=10)
+    plain = agent_task("private", instructions="n", output=Note, table={"max_turns": 1, "timeout_s": 10})
     assert pipeline(run).check(lambda: plain("a")).ok
     [error] = pipeline(here).check(lambda: plain("a")).errors
     assert "model 'openrouter/x' is not in the omp model list" in error

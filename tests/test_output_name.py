@@ -21,9 +21,11 @@ def summary(launch):
     return {"text": launch.key}
 
 
-summarize = agent_task("summarize", instructions="x", output=Notes, max_turns=1, timeout_s=1)
-reports = agent_task("reports", instructions="x", output=Notes, output_name="reports/{unit}.json", max_turns=1, timeout_s=1)
-also_reports = agent_task("also_reports", instructions="x", output=Notes, output_name="reports/{unit}.json", max_turns=1, timeout_s=1)
+summarize = agent_task("summarize", instructions="x", output=Notes, table={"max_turns": 1, "timeout_s": 1})
+reports = agent_task("reports", instructions="x", output=Notes, output_name="reports/{unit}.json", table={"max_turns": 1, "timeout_s": 1})
+also_reports = agent_task(
+    "also_reports", instructions="x", output=Notes, output_name="reports/{unit}.json", table={"max_turns": 1, "timeout_s": 1}
+)
 
 
 def run(tmp_path, flow, stub: StubAgent | None = None):
@@ -32,7 +34,7 @@ def run(tmp_path, flow, stub: StubAgent | None = None):
 
 
 def test_the_default_puts_each_kind_in_a_directory_of_its_own(tmp_path):
-    draft = agent_task("draft", instructions="x", output=str, max_turns=1, timeout_s=1)
+    draft = agent_task("draft", instructions="x", output=str, table={"max_turns": 1, "timeout_s": 1})
 
     @python_task
     def count(unit: str) -> int:
@@ -94,16 +96,18 @@ def test_a_template_places_the_file_anywhere_under_out(tmp_path):
 )
 def test_an_output_name_outside_out_or_with_an_unknown_field_is_refused_at_declaration(template, match):
     with pytest.raises(ValueError, match=match):
-        agent_task("t", instructions="x", output=Notes, output_name=template, max_turns=1, timeout_s=1)
+        agent_task("t", instructions="x", output=Notes, output_name=template, table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(ValueError, match=match):
         python_task(output_name=template)(lambda unit: {"n": 1})
     with pytest.raises(TypeError, match="relative to the run's out/"):
-        agent_task("t", instructions="x", output=Notes, output_name="", max_turns=1, timeout_s=1)
+        agent_task("t", instructions="x", output=Notes, output_name="", table={"max_turns": 1, "timeout_s": 1})
 
 
 def test_output_of_writes_the_other_kinds_file_whatever_its_template(tmp_path):
-    start = agent_task("start", instructions="x", output=Notes, output_name="notes/{unit}/start.json", max_turns=1, timeout_s=1)
-    grow = agent_task("grow", instructions="x", output=Notes, output_of=start, max_turns=1, timeout_s=1)
+    start = agent_task(
+        "start", instructions="x", output=Notes, output_name="notes/{unit}/start.json", table={"max_turns": 1, "timeout_s": 1}
+    )
+    grow = agent_task("grow", instructions="x", output=Notes, output_of=start, table={"max_turns": 1, "timeout_s": 1})
 
     def flow():
         start("a")
@@ -172,8 +176,8 @@ def test_check_reports_two_reachable_kinds_whose_templates_name_one_file():
 
 
 def test_two_tasks_given_one_file_raise_at_the_second(tmp_path):
-    table = agent_task("table", instructions="x", output=Notes, output_name="table.json", max_turns=1, timeout_s=1)
-    nested = agent_task("nested", instructions="x", output=Notes, output_name="{unit}/n.json", max_turns=1, timeout_s=1)
+    table = agent_task("table", instructions="x", output=Notes, output_name="table.json", table={"max_turns": 1, "timeout_s": 1})
+    nested = agent_task("nested", instructions="x", output=Notes, output_name="{unit}/n.json", table={"max_turns": 1, "timeout_s": 1})
 
     def once():
         table("a")

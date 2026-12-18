@@ -46,7 +46,11 @@ class ReviewParams(BaseModel):
 
 
 review = agent_task(
-    "review", instructions="Review the file in params.path.", params=ReviewParams, output=Review, max_turns=5, timeout_s=60, retries=0
+    "review",
+    instructions="Review the file in params.path.",
+    params=ReviewParams,
+    output=Review,
+    table={"max_turns": 5, "timeout_s": 60, "retries": 0},
 )
 
 

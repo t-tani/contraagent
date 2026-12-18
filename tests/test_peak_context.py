@@ -37,7 +37,7 @@ def test_limits_refuse_a_warning_that_is_not_a_percent_of_a_budget(pct, budget):
 
 
 def run(tmp_path, config: dict, *, peak: int, **declared):
-    task = agent_task("summarize", instructions="x", output=Note, max_turns=1, timeout_s=10, **declared)
+    task = agent_task("summarize", instructions="x", output=Note, table={"max_turns": 1, "timeout_s": 10, **declared})
     stub = StubAgent({"summarize": writes({"note": "n"}, peak_context=peak)})
     lines: list[str] = []
 
@@ -78,7 +78,7 @@ def test_without_a_budget_the_row_has_none_and_no_warning(tmp_path):
 
 
 def test_a_warning_without_a_budget_is_refused_before_anything_launches(tmp_path):
-    task = agent_task("summarize", instructions="x", output=Note, max_turns=1, timeout_s=10, context_warn_pct=80)
+    task = agent_task("summarize", instructions="x", output=Note, table={"max_turns": 1, "timeout_s": 10, "context_warn_pct": 80})
 
     async def flow():
         await task("alpha")
@@ -99,7 +99,12 @@ def test_a_warning_that_is_not_a_whole_percent_is_a_config_error(value):
     PipelineConfig({"defaults": {"context_warn_pct": value}}).defaults(errors)
     assert errors and "[defaults].context_warn_pct" in errors[0]
     with pytest.raises(ConfigError, match="context_warn_pct"):
-        agent_task("summarize", instructions="x", output=Note, max_turns=1, timeout_s=10, context_budget=1000, context_warn_pct=value)
+        agent_task(
+            "summarize",
+            instructions="x",
+            output=Note,
+            table={"max_turns": 1, "timeout_s": 10, "context_budget": 1000, "context_warn_pct": value},
+        )
 
 
 def launch_on(model: str, peak: int, window: int | None) -> LaunchResult:
@@ -122,7 +127,7 @@ def test_folded_launches_keep_the_window_of_the_peak_context():
 
 
 def test_the_journal_records_the_reported_window_beside_the_peak_context(tmp_path):
-    task = agent_task("summarize", instructions="x", output=Note, max_turns=1, timeout_s=10)
+    task = agent_task("summarize", instructions="x", output=Note, table={"max_turns": 1, "timeout_s": 10})
     stub = StubAgent({"summarize": writes({"note": "n"}, peak_context=250_000, context_window=1_000_000)})
 
     async def flow():

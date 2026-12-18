@@ -246,21 +246,21 @@ summarize = agent_task(
     instructions="Summarize params.prepared.",
     output=Summary,
     validators=[three_points],
-    max_turns=10,
-    timeout_s=3600,
+    table={"max_turns": 10, "timeout_s": 3600},
 )
-review = agent_task("review", params=ReviewParams, instructions="Review params.summary.", output=Verdict, max_turns=10, timeout_s=3600)
+review = agent_task(
+    "review", params=ReviewParams, instructions="Review params.summary.", output=Verdict, table={"max_turns": 10, "timeout_s": 3600}
+)
 revise = agent_task(
     "revise",
     params=ReviseParams,
     instructions="Revise params.summary.",
     output=Summary,
     validators=[three_points],
-    max_turns=10,
-    timeout_s=3600,
+    table={"max_turns": 10, "timeout_s": 3600},
 )
 write_note = agent_task(
-    "write_note", params=NoteParams, instructions="Write a note on params.summary.", output=str, max_turns=10, timeout_s=3600
+    "write_note", params=NoteParams, instructions="Write a note on params.summary.", output=str, table={"max_turns": 10, "timeout_s": 3600}
 )
 
 
@@ -372,7 +372,9 @@ class Done(BaseModel):
 
 
 def _agent(kind: str, claims: tuple[str, ...] = ()):
-    return agent_task(kind, instructions=f"Do the {kind} work for the unit.", output=Done, max_turns=5, timeout_s=3600, claims=claims)
+    return agent_task(
+        kind, instructions=f"Do the {kind} work for the unit.", output=Done, table={"max_turns": 5, "timeout_s": 3600}, claims=claims
+    )
 
 
 draft = _agent("draft")

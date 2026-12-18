@@ -389,7 +389,7 @@ class Note(BaseModel):
     text: str
 
 
-note = agent_task("note", instructions="n", output=Note, max_turns=1, timeout_s=10)
+note = agent_task("note", instructions="n", output=Note, table={"max_turns": 1, "timeout_s": 10})
 
 
 def flow(units):

@@ -248,7 +248,7 @@ def test_each_attempt_makes_its_checkpoints_under_its_own_number(tmp_path):
 
 # --- a run killed outright -------------------------------------------------------------------
 
-think = agent_task("think", instructions="Think.", output=Note, emits=Row, max_turns=5, timeout_s=300)
+think = agent_task("think", instructions="Think.", output=Note, emits=Row, table={"max_turns": 5, "timeout_s": 300})
 
 #: The agent task's launches: the first emits a row and runs on until the run is killed, the
 #: resume's writes its output.

@@ -122,8 +122,8 @@ def journal(run_dir: Path) -> list[dict]:
 
 def _kind(ws: Path, name: str, agent: str):
     return agent_task(
-        f"{name}_{agent}", plugin=ws / "plugins" / "asker", output=Written, asks=Topic, answers=CodeWord, max_asks=3,
-        max_turns=16, timeout_s=300, retries=0, **ROUTES[agent],
+        f"{name}_{agent}", plugin=ws / "plugins" / "asker", output=Written, asks=Topic, answers=CodeWord,
+        table={"max_asks": 3, "max_turns": 16, "timeout_s": 300, "retries": 0, **ROUTES[agent]},
     )  # fmt: skip
 
 
@@ -263,8 +263,8 @@ def test_a_task_asks_for_its_service_to_restart_and_its_answer_round_reaches_the
         (plugin / "settings.json").write_text(json.dumps(settings, indent=2))
         hooks.write(Plugin.load(plugin))
     kind = agent_task(
-        "read_word", plugin=plugin, output=Written, asks=Restart, answers=Restarted, max_asks=3, claims=["words"],
-        max_turns=20, timeout_s=300, retries=0, **ROUTES["claude"],
+        "read_word", plugin=plugin, output=Written, asks=Restart, answers=Restarted, claims=["words"],
+        table={"max_asks": 3, "max_turns": 20, "timeout_s": 300, "retries": 0, **ROUTES["claude"]},
     )  # fmt: skip
     starts: list[str] = []
 

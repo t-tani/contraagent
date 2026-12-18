@@ -681,7 +681,7 @@ class Summary(BaseModel):
 
 
 def test_a_kind_on_a_worker_runs_there_and_its_output_reaches_the_flow(tmp_path: Path):
-    summarize = agent_task("summarize", instructions="Summarize.", output=Summary, max_turns=3, timeout_s=60)
+    summarize = agent_task("summarize", instructions="Summarize.", output=Summary, table={"max_turns": 3, "timeout_s": 60})
     project = tmp_path / "project"
     project.mkdir()
     config = PipelineConfig(
@@ -702,7 +702,7 @@ def test_a_kind_on_a_worker_runs_there_and_its_output_reaches_the_flow(tmp_path:
 
 
 def test_a_kind_on_a_worker_it_names_wrong_is_refused(tmp_path: Path):
-    summarize = agent_task("summarize", instructions="Summarize.", output=Summary, max_turns=3, timeout_s=60)
+    summarize = agent_task("summarize", instructions="Summarize.", output=Summary, table={"max_turns": 3, "timeout_s": 60})
     config = PipelineConfig({"workers": {"here": {"command": ["true"]}}, "tasks": {"summarize": {"worker": "there"}}})
     report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=tmp_path).check(lambda: [summarize("a")])
     problems = " ".join(report.errors)
@@ -766,7 +766,9 @@ def _project(tmp_path: Path) -> Path:
 
 
 def _edit_pipeline(tmp_path: Path, project: Path, **env: str) -> Any:
-    write = agent_task("write", instructions="Write.", output=Summary, changes=["notes/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    write = agent_task(
+        "write", instructions="Write.", output=Summary, changes=["notes/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     config = PipelineConfig(
         {
             "workers": {"here": {"command": _worker(tmp_path, **env), "exclude": [".venv"], "timeout_grace_s": 5, "kill_grace_s": 11}},

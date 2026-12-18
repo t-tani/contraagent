@@ -128,7 +128,9 @@ def test_a_post_tool_hook_s_objection_is_fixed_in_the_same_session(ws, agent):
     objected = plugin / "objected.txt"
     seen.unlink(missing_ok=True)
     objected.unlink(missing_ok=True)
-    note = agent_task(f"note_{agent}", plugin=plugin, output=Written, params=Topic, max_turns=16, timeout_s=300, **ROUTES[agent])
+    note = agent_task(
+        f"note_{agent}", plugin=plugin, output=Written, params=Topic, table={"max_turns": 16, "timeout_s": 300, **ROUTES[agent]}
+    )
 
     def flow():
         note(f"n-{agent}", Topic(topic="green tea"))
@@ -191,7 +193,9 @@ def test_an_edit_with_the_agent_s_own_tool_reaches_its_hooks_with_its_file_path(
     note = ws / "notes" / f"e-{agent}.md"
     note.parent.mkdir(exist_ok=True)
     note.write_text("# Tea\n\nA cup of green tea.\n")
-    edit = agent_task(f"edit_{agent}", plugin=plugin, output=Written, params=Note, max_turns=16, timeout_s=300, **ROUTES[agent])
+    edit = agent_task(
+        f"edit_{agent}", plugin=plugin, output=Written, params=Note, table={"max_turns": 16, "timeout_s": 300, **ROUTES[agent]}
+    )
 
     def flow():
         edit(f"e-{agent}", Note(note=f"notes/e-{agent}.md"))
@@ -243,7 +247,12 @@ def test_a_check_the_stop_hook_fails_is_fixed_in_the_same_session(ws, agent):
     token = CommandValidator([sys.executable, str(check), "{path}"], name="token")
     plugin = ws / "plugins" / "noter"
     doc = agent_task(
-        f"doc_{agent}", plugin=plugin, output=str, params=Topic, validators=[token], max_turns=16, timeout_s=300, **ROUTES[agent]
+        f"doc_{agent}",
+        plugin=plugin,
+        output=str,
+        params=Topic,
+        validators=[token],
+        table={"max_turns": 16, "timeout_s": 300, **ROUTES[agent]},
     )
 
     def flow():
@@ -309,11 +318,7 @@ def test_an_agent_that_never_writes_its_output_spends_max_corrections(ws, agent)
         plugin=plugin,
         output=Written,
         validators=[never],
-        max_turns=16,
-        timeout_s=300,
-        max_corrections=2,
-        retries=0,
-        **ROUTES[agent],
+        table={"max_turns": 16, "timeout_s": 300, "max_corrections": 2, "retries": 0, **ROUTES[agent]},
     )
 
     def flow():

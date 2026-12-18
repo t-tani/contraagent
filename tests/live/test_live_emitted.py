@@ -130,8 +130,11 @@ class Done(BaseModel):
 
 def run(agent: str, route: dict, resume: bool):
     task = agent_task(
-        f"carry_{agent}", plugin=HERE / "plugins" / "carry", output=Done, emits=Step, max_emitted=10,
-        max_turns=24, timeout_s=400, retries=0, **route,
+        f"carry_{agent}",
+        plugin=HERE / "plugins" / "carry",
+        output=Done,
+        emits=Step,
+        table={"max_emitted": 10, "max_turns": 24, "timeout_s": 400, "retries": 0, **route},
     )
 
     async def flow():
@@ -201,8 +204,8 @@ def test_the_rows_an_agent_emits_reach_the_flow_in_order_while_it_runs(ws, agent
     if agent not in AGENTS:
         pytest.skip(f"{agent} is not in CONTRAAGENT_LIVE_AGENTS")
     count = agent_task(
-        f"count_{agent}", plugin=ws / "plugins" / "counter", output=Count, emits=Item, max_emitted=10,
-        max_turns=16, timeout_s=300, retries=0, **ROUTES[agent],
+        f"count_{agent}", plugin=ws / "plugins" / "counter", output=Count, emits=Item,
+        table={"max_emitted": 10, "max_turns": 16, "timeout_s": 300, "retries": 0, **ROUTES[agent]},
     )  # fmt: skip
     got: list[tuple[int, str, str]] = []
 
@@ -226,8 +229,8 @@ def test_a_notice_of_flow_code_stops_the_rows_and_the_journal_says_so(ws, agent)
     if agent not in AGENTS:
         pytest.skip(f"{agent} is not in CONTRAAGENT_LIVE_AGENTS")
     slow = agent_task(
-        f"slow_{agent}", plugin=ws / "plugins" / "slow", output=Count, emits=Item, max_emitted=10,
-        max_turns=20, timeout_s=300, retries=0, **ROUTES[agent],
+        f"slow_{agent}", plugin=ws / "plugins" / "slow", output=Count, emits=Item,
+        table={"max_emitted": 10, "max_turns": 20, "timeout_s": 300, "retries": 0, **ROUTES[agent]},
     )  # fmt: skip
     got: list[int] = []
 

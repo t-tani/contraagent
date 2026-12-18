@@ -42,7 +42,7 @@ def given(launch) -> dict | None:
 
 
 def test_the_function_adds_a_server_built_from_the_task_s_params_to_the_plugin_s(tmp_path, plugin_dir):
-    write = agent_task("write", plugin=plugin_dir, params=Topic, output=Note, max_turns=5, timeout_s=60)
+    write = agent_task("write", plugin=plugin_dir, params=Topic, output=Note, table={"max_turns": 5, "timeout_s": 60})
     calls = []
 
     def servers(task, params, plugin_servers):
@@ -89,7 +89,7 @@ def test_the_example_gives_each_research_task_an_index_over_its_own_collection(t
 
 
 def test_none_keeps_the_plugin_s_and_an_empty_table_gives_none(tmp_path, plugin_dir):
-    write = agent_task("write", plugin=plugin_dir, output=Note, max_turns=5, timeout_s=60)
+    write = agent_task("write", plugin=plugin_dir, output=Note, table={"max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"write": {"title": "t"}})
     run(
         tmp_path,
@@ -103,8 +103,10 @@ def test_none_keeps_the_plugin_s_and_an_empty_table_gives_none(tmp_path, plugin_
 
 
 def test_a_task_with_no_plugin_gets_servers_too_and_a_light_launch_none(tmp_path):
-    note = agent_task("note", instructions="Write a note.", output=Note, max_turns=5, timeout_s=60)
-    judge = agent_task("judge", instructions="Judge.", output=Note, output_from="message", tools=(), max_turns=1, timeout_s=60)
+    note = agent_task("note", instructions="Write a note.", output=Note, table={"max_turns": 5, "timeout_s": 60})
+    judge = agent_task(
+        "judge", instructions="Judge.", output=Note, output_from="message", tools=(), table={"max_turns": 1, "timeout_s": 60}
+    )
     agent = StubAgent({"note": {"title": "t"}, "judge": {"title": "j"}})
     report = run(
         tmp_path, agent, lambda: [note("a"), judge("a")], mcp_servers=lambda task, params, servers: {"x": {"url": "http://127.0.0.1:9/mcp"}}
@@ -124,7 +126,7 @@ def test_a_task_with_no_plugin_gets_servers_too_and_a_light_launch_none(tmp_path
     ],
 )
 def test_check_reports_what_the_function_returns_that_is_no_table_of_servers(tmp_path, plugin_dir, returned, said):
-    write = agent_task("write", plugin=plugin_dir, output=Note, max_turns=5, timeout_s=60)
+    write = agent_task("write", plugin=plugin_dir, output=Note, table={"max_turns": 5, "timeout_s": 60})
     pipeline = Pipeline(None, backends=StubAgent({}).backends(), cwd=tmp_path, mcp_servers=lambda task, params, servers: returned)
     report = pipeline.check(lambda: write("alpha"))
     assert any(e.startswith("write-alpha: mcp_servers:") and said in e for e in report.errors), report.errors
@@ -164,7 +166,7 @@ def test_claude_and_codex_take_the_task_s_file_as_they_take_a_plugin_s(tmp_path)
 
 
 def test_a_function_that_raises_fails_the_launch_and_launches_nothing(tmp_path, plugin_dir):
-    write = agent_task("write", plugin=plugin_dir, output=Note, max_turns=5, timeout_s=60, retries=0)
+    write = agent_task("write", plugin=plugin_dir, output=Note, table={"max_turns": 5, "timeout_s": 60, "retries": 0})
 
     def servers(task, params, plugin_servers):
         raise RuntimeError("no index for this unit")

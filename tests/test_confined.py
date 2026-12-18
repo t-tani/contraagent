@@ -352,7 +352,9 @@ def _pipeline(
 
 @needs_bwrap
 def test_a_confined_launch_and_its_child_reach_only_what_the_confinement_shows(tmp_path: Path, outside_tmp: Path):
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     pipeline, project = _pipeline(tmp_path, outside_tmp)
     got: list[Attempted] = []
 
@@ -405,7 +407,9 @@ def test_a_confined_launch_sees_its_kind_s_host_paths_and_mounts_read_only_and_n
     env = {"ATTEMPT_MOUNTED": "vendor/lib/m.txt", "ATTEMPT_KIND_READ": str(data / "set" / "s.txt")}
     env["ATTEMPT_OFFERED"] = str(data / "other" / "o.txt")
     pipeline, project = _pipeline(tmp_path, outside_tmp, confinement=shown, offer=[str(data)], env=env)
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     got: list[Attempted] = []
 
     async def flow():
@@ -431,7 +435,9 @@ def test_a_confined_launch_sees_its_coding_agent_s_add_ons_read_only_only_when_i
     (add_ons / "linked").symlink_to(offered / "plugin")
     (add_ons / "unoffered").symlink_to(elsewhere / "plugin")
     env = {"ATTEMPT_ADD_ON": "skill.md", "ATTEMPT_ADD_ON_LINKED": "linked/p.txt", "ATTEMPT_ADD_ON_UNOFFERED": "unoffered/e.txt"}
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     seen: dict[bool, Attempted] = {}
     for asked in (True, False):
         pipeline, _ = _pipeline(
@@ -462,7 +468,9 @@ def test_a_worker_refuses_a_launch_that_would_show_a_file_its_coding_agent_keeps
     tools = outside_tmp / "tools"
     tools.mkdir()
     (tools / "auth.json").write_text("{}")
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     pipeline, _ = _pipeline(tmp_path, outside_tmp, worker_read=[str(tools)], worker_env={"ATTEMPT_SECRET": str(tools / "auth.json")})
 
     async def flow():
@@ -524,7 +532,9 @@ def test_one_declaration_confines_each_task_to_its_own_session_and_an_editable_p
     shown["write"] = ["src"]
     env = {"ATTEMPT_SESSIONS": str(project / "sessions"), "ATTEMPT_PROJECT": str(project), "ATTEMPT_IMPORT": f"{python} pkg"}
     pipeline, _ = _pipeline(tmp_path, outside_tmp, confinement=shown, offer=[str(project)], env=env)
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     got: dict[str, Attempted] = {}
     refused: list[str] = []
 
@@ -569,7 +579,9 @@ def test_a_unit_named_dot_git_never_reaches_a_launch_and_the_run_s_git_directory
     pipeline, project = _pipeline(tmp_path, outside_tmp, confinement={"read": ["docs/**"], "write": ["{unit}"]})
     subprocess.run(["git", "init", "-q", str(project)], check=True)
     subprocess.run(["git", "-C", str(project), "config", "http.extraheader", "AUTHORIZATION: basic c2VjcmV0LXRva2Vu"], check=True)
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["{unit}/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["{unit}/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     refused: list[str] = []
 
     async def flow():
@@ -608,7 +620,14 @@ def test_no_file_in_a_git_directory_reaches_a_confined_launch_s_copy_by_any_way_
     subprocess.run(["git", "init", "-q", str(plug)], check=True)
     remote = "https://x-access-token:dG9rZW4tb2YtcGx1Zw@example.invalid/p.git"
     subprocess.run(["git", "-C", str(plug), "remote", "add", "origin", remote], check=True)
-    fix = agent_task("fix", params=_Noted, plugin=plug, output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix",
+        params=_Noted,
+        plugin=plug,
+        output=Attempted,
+        changes=["src/**"],
+        table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0},
+    )
 
     async def flow():
         await fix("a", _Noted(note=InputFile(".git/config")))
@@ -644,7 +663,12 @@ def test_no_worker_s_copy_holds_the_runs_directory_or_the_config_file_found_by_i
     (project / "linked.toml").symlink_to(config)
     runs = project / "records"
     given = agent_task(
-        "fix", instructions="Fix.", params=_Noted, output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0
+        "fix",
+        instructions="Fix.",
+        params=_Noted,
+        output=Attempted,
+        changes=["src/**"],
+        table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0},
     )
     for n in range(2):
         loaded = PipelineConfig.load(config)
@@ -754,7 +778,9 @@ def test_a_name_that_is_not_utf8_beside_a_hidden_path_is_shown_as_it_is(tmp_path
     env = {"ATTEMPT_MOUNTED": "docs/a.md", "ATTEMPT_KIND_READ": str(data / "ok.txt"), "ATTEMPT_OFFERED": str(data / "private" / "x")}
     shown = {"read": ["docs/**", "src/keep.txt", str(data)], "write": ["src"], "hide": [f"{data}/private"]}
     pipeline, _ = _pipeline(tmp_path, outside_tmp, confinement=shown, offer=[str(data)], env=env)
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     got: list[Attempted] = []
 
     async def flow():
@@ -775,7 +801,9 @@ def test_a_launch_sees_no_other_worker_s_directory_under_the_worker_s_cache(tmp_
     (other / "copy.txt").write_text("another run's copy")
     shown = {"read": ["docs/**", str(other.parent.parent)], "write": ["src"]}
     pipeline, _ = _pipeline(tmp_path, outside_tmp, confinement=shown, offer=[str(outside_tmp / "contraagent" / "workers")])
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
 
     report = pipeline.run(lambda: [fix("a")])
     row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
@@ -1044,7 +1072,7 @@ def test_a_worker_refuses_a_launch_shown_a_socket_under_a_kind_s_path_a_mount_or
 
 @needs_bwrap
 def test_a_worker_whose_canary_fails_is_refused_with_the_reason(tmp_path: Path, outside_tmp: Path):
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60)
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60})
     pipeline, _ = _pipeline(tmp_path, outside_tmp, "--disable-userns")
     with pytest.raises(RoutingError, match=r"worker box does not confine: canary item 11 \(a new user namespace\) gave ok, not ENOSPC"):
         pipeline.run(lambda: [fix("a")])
@@ -1070,7 +1098,7 @@ class Out(BaseModel):
     text: str
 
 
-fix = agent_task("fix", instructions="Fix.", output=Out, changes=["src/**"], max_turns=3, timeout_s=60)
+fix = agent_task("fix", instructions="Fix.", output=Out, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60})
 
 
 def flow():
@@ -1132,8 +1160,8 @@ class Out(BaseModel):
     text: str
 
 
-fix = agent_task("fix", instructions="Fix.", output=Out, changes=["src/**"], max_turns=3, timeout_s=60)
-serve = agent_task("serve", instructions="Serve.", output=Out, max_turns=3, timeout_s=60)
+fix = agent_task("fix", instructions="Fix.", output=Out, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60})
+serve = agent_task("serve", instructions="Serve.", output=Out, table={"max_turns": 3, "timeout_s": 60})
 
 
 def flow():
@@ -1293,7 +1321,7 @@ def test_a_refusal_that_names_a_path_that_is_not_utf8_reaches_the_run(tmp_path: 
     s.bind(os.fsencode(str(data)) + b"/\xff.sock")
     try:
         pipeline, _ = _pipeline(tmp_path, outside_tmp, confinement={"read": [str(data)]}, offer=[str(data)])
-        fix = agent_task("fix", instructions="Fix.", output=Attempted, max_turns=3, timeout_s=60, max_corrections=0)
+        fix = agent_task("fix", instructions="Fix.", output=Attempted, table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0})
 
         async def flow():
             await fix("a")

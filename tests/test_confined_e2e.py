@@ -144,7 +144,9 @@ def _confined_launch(tmp_path: Path, command: list[str]) -> None:
     """A confined kind's launch on the worker `command` starts: each attempt as the confinement
     says, its changes back, its record held, and the worker's hello recorded as confining."""
     pipeline = _pipeline(tmp_path, command)
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=120, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 120, "max_corrections": 0}
+    )
     got: list[Attempted] = []
 
     async def flow():
@@ -212,7 +214,7 @@ def test_a_host_that_refuses_user_namespaces_fails_the_canary_and_the_start_refu
     name = f"contraagent-confined-{uuid.uuid4().hex[:8]}"
     lifted = ("--security-opt", "apparmor=unconfined", "--security-opt", "systempaths=unconfined")
     command = ["docker", "run", "-i", "--rm", "--name", name, "--user", USER, *lifted, image, "python", f"{INSIDE}/confined_worker.py"]
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=120)
+    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 120})
     try:
         with pytest.raises(RoutingError, match=r"worker box does not confine: its canary gave no outcome \(.*namespace") as raised:
             _pipeline(tmp_path, command).run(lambda: [fix("a")])

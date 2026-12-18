@@ -23,7 +23,7 @@ POINTER = "(contraagent docs agents, What each one does)"
 def test_a_task_table_and_a_declaration_take_it_and_check_it():
     tables = PipelineConfig({"tasks": {"w": {"disallowed_tools": list(DENIED)}}}).task_tables()
     assert tables == {"w": {"disallowed_tools": list(DENIED)}}
-    spec = agent_task("w", instructions="x", disallowed_tools=list(DENIED), **BUDGET)
+    spec = agent_task("w", instructions="x", table={**BUDGET, "disallowed_tools": list(DENIED)})
     plan = RoutingPlan.build(PipelineConfig({}), ["w"], {"claude": ClaudeBackend()}, declared={"w": spec.config})
     assert plan.configs["w"].disallowed_tools == DENIED
     assert plan.configs["w"].limits().disallowed_tools == DENIED
@@ -31,11 +31,11 @@ def test_a_task_table_and_a_declaration_take_it_and_check_it():
         with pytest.raises(ConfigError, match="disallowed_tools must be a list of tools or tool patterns"):
             PipelineConfig({"tasks": {"w": {"disallowed_tools": bad}}}).task_tables()
     with pytest.raises(ConfigError, match="disallowed_tools"):
-        agent_task("w", instructions="x", disallowed_tools=["no such tool"], **BUDGET)
+        agent_task("w", instructions="x", table={**BUDGET, "disallowed_tools": ["no such tool"]})
 
 
 def test_the_config_file_s_list_outranks_the_declaration_s():
-    spec = agent_task("w", instructions="x", disallowed_tools=["WebFetch"], **BUDGET)
+    spec = agent_task("w", instructions="x", table={**BUDGET, "disallowed_tools": ["WebFetch"]})
     config = PipelineConfig({"tasks": {"w": {"disallowed_tools": ["WebSearch"]}}})
     plan = RoutingPlan.build(config, ["w"], {"claude": ClaudeBackend()}, declared={"w": spec.config})
     assert plan.configs["w"].disallowed_tools == ("WebSearch",)

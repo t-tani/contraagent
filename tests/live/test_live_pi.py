@@ -106,7 +106,8 @@ def run_all():
         config += f'\n[tasks.summarize_{name}]\nmodel = "{model}"\ncredential = "{credential}"\n'
     (ws / "pipeline.toml").write_text(config)
     tasks = {
-        name: agent_task(f"summarize_{name}", plugin=plugin, params=Doc, output=Summary, max_turns=12, timeout_s=300) for name in ROUTES
+        name: agent_task(f"summarize_{name}", plugin=plugin, params=Doc, output=Summary, table={"max_turns": 12, "timeout_s": 300})
+        for name in ROUTES
     }
     handles = {}
 

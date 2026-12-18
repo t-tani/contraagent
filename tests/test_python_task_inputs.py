@@ -110,7 +110,7 @@ def test_an_annotation_without_a_json_schema_is_refused_where_the_task_is_declar
 
 def test_outputs_of_other_tasks_count_as_their_values(tmp_path):
     new_plugin(tmp_path / "plugins" / "w")
-    write = agent_task("write", plugin=tmp_path / "plugins" / "w", output=str, max_turns=5, timeout_s=60)
+    write = agent_task("write", plugin=tmp_path / "plugins" / "w", output=str, table={"max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"write": "# text\n"})
 
     async def flow():

@@ -50,17 +50,14 @@ survey = agent_task(
     instructions="Survey the code of ${unit} for concurrency bugs. Emit each finding as soon as you are sure of it.",
     output=Coverage,
     emits=Finding,
-    max_emitted=20,
-    max_turns=200,
-    timeout_s=3600,
+    table={"max_emitted": 20, "max_turns": 200, "timeout_s": 3600},
 )
 verify = agent_task(
     "verify",
     params=VerifyParams,
     instructions="Read the code at params.finding.where and decide whether params.finding is a real problem.",
     output=Verdict,
-    max_turns=20,
-    timeout_s=600,
+    table={"max_turns": 20, "timeout_s": 600},
 )
 
 

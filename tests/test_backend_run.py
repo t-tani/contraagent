@@ -300,7 +300,7 @@ def test_a_launch_s_deadline_is_a_number_of_seconds_above_0(value):
     assert "timeout_s" not in PipelineConfig({"tasks": {"t": {"timeout_s": value}}}).task_tables(errors).get("t", {})
     assert errors and "timeout_s" in errors[0]
     with pytest.raises(ConfigError, match="timeout_s"):
-        agent_task("t", instructions="x", max_turns=1, timeout_s=value)
+        agent_task("t", instructions="x", table={"max_turns": 1, "timeout_s": value})
 
 
 def test_omp_rpc_passes_its_deadline_to_omp_in_whole_seconds_never_0(tmp_path):

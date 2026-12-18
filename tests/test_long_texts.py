@@ -218,8 +218,7 @@ def test_a_light_launch_whose_instructions_hold_a_long_param_is_launched(tmp_pat
         output=Length,
         output_from="message",
         tools=(),
-        max_turns=1,
-        timeout_s=60,
+        table={"max_turns": 1, "timeout_s": 60},
     )
     bindir = tmp_path / "bin"
     write_fake_cli(bindir, "claude", MEASURER)

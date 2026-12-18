@@ -139,7 +139,9 @@ def skill_plugins(ws: Path) -> tuple[Path, Path]:
 @pytest.mark.parametrize("agent", AGENTS)
 def test_skills_from_a_skill_plugin(ws, agent):
     own, common = skill_plugins(ws)
-    lookup = agent_task(f"lookup_{agent}", plugin=own, skills_from=[common], output=CodeWord, max_turns=12, timeout_s=300, **route(agent))
+    lookup = agent_task(
+        f"lookup_{agent}", plugin=own, skills_from=[common], output=CodeWord, table={"max_turns": 12, "timeout_s": 300, **route(agent)}
+    )
     got = {}
 
     def flow():
@@ -219,9 +221,7 @@ def test_changes_are_journaled_and_a_failed_attempt_leaves_none(ws, agent):
         output=Written,
         params=Subject,
         changes=["topics/{unit}/**"],
-        max_turns=10,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 300, **route(agent)},
     )
     stall = agent_task(
         f"stall_{agent}",
@@ -229,10 +229,7 @@ def test_changes_are_journaled_and_a_failed_attempt_leaves_none(ws, agent):
         output=Written,
         changes=["topics/{unit}/**"],
         validators=[never],
-        max_turns=10,
-        timeout_s=60,
-        retries=0,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 60, "retries": 0, **route(agent)},
     )
 
     def flow():
@@ -301,9 +298,7 @@ def test_claims_keep_writes_to_one_topic_apart_and_leave_the_rest_parallel(ws, a
         output=Written,
         params=Rewrite,
         claims=["topic:{unit}"],
-        max_turns=10,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 300, **route(agent)},
     )
     terms = agent_task(
         f"terms_{agent}",
@@ -311,9 +306,7 @@ def test_claims_keep_writes_to_one_topic_apart_and_leave_the_rest_parallel(ws, a
         output=Written,
         params=Rewrite,
         claims=["topic:{unit}"],
-        max_turns=10,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 300, **route(agent)},
     )
     merge = agent_task(
         f"merge_{agent}",
@@ -321,18 +314,14 @@ def test_claims_keep_writes_to_one_topic_apart_and_leave_the_rest_parallel(ws, a
         output=Written,
         params=Merge,
         claims=["topic:{params.topics}"],
-        max_turns=10,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 300, **route(agent)},
     )
     triage = agent_task(
         f"triage_{agent}",
         instructions="Read the file ${path}. Is it about tea? Write the output.",
         output=Verdict,
         params=Source,
-        max_turns=6,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 6, "timeout_s": 300, **route(agent)},
     )
     d = f"claims-{agent}"
 
@@ -387,9 +376,7 @@ def test_output_from_the_final_message(ws, agent):
         output=Answer,
         output_from="message",
         validators=[upper_word],
-        max_turns=6,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 6, "timeout_s": 300, **route(agent)},
     )
     (ws / "data").mkdir(exist_ok=True)
     (ws / "data" / f"fruit-{agent}.txt").write_text("apple pie\nbanana\ncherry\n")
@@ -445,9 +432,7 @@ def test_a_fix_up_round_is_charged_once(ws, agent):
         instructions="Write the output: one short sentence about ${unit} as `note`.",
         output=Note,
         validators=[once("note: write it again, in other words")],
-        max_turns=6,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 6, "timeout_s": 300, **route(agent)},
     )
     report = pipeline(ws).run(lambda: note("tea"), run_id=f"cost-{agent}")
     show(report)
@@ -493,9 +478,7 @@ def test_unwrap_takes_a_wrapped_message_in_one_round(ws, agent):
             output=Fruit,
             output_from="message",
             unwrap=unwrap,
-            max_turns=4,
-            timeout_s=300,
-            **route(agent),
+            table={"max_turns": 4, "timeout_s": 300, **route(agent)},
         )
 
     got = {}
@@ -566,7 +549,7 @@ def test_a_credential_past_its_credential_rests_and_its_tasks_fall_over(ws, agen
     config = QUOTA.format(a=agent, fallback_agent=ROUTES[other][0], fallback_model=ROUTES[other][1])
     say = "Write the output: one short sentence about ${unit} as `note`."
     kinds = {
-        name: agent_task(name, instructions=say, output=Note, max_turns=6, timeout_s=300, **route(agent))
+        name: agent_task(name, instructions=say, output=Note, table={"max_turns": 6, "timeout_s": 300, **route(agent)})
         for name in ("q_capped", "q_ruled", "q_nohop")
     }
     deferred = []
@@ -642,7 +625,9 @@ def classifier_plugin(ws: Path) -> Path:
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_light_launch_is_one_call_with_no_tools(ws, agent):
     plugin = classifier_plugin(ws)
-    common = dict(plugin=plugin, output=Classified, params=Item, output_from="message", max_turns=6, timeout_s=300, **route(agent))
+    common = dict(
+        plugin=plugin, output=Classified, params=Item, output_from="message", table={"max_turns": 6, "timeout_s": 300, **route(agent)}
+    )
     light = agent_task(f"classify_light_{agent}", tools=(), **common)
     full = agent_task(f"classify_full_{agent}", **common)  # the same judgement with the agent's tools
 
@@ -680,9 +665,9 @@ def test_a_light_launch_is_one_call_with_no_tools(ws, agent):
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_time_box_cuts_its_own_work_and_the_flow_goes_on_after_it(ws, agent):
     say = "Write the output: one short sentence about ${unit} as `note`."
-    jot = agent_task(f"jot_{agent}", instructions=say, output=Note, max_turns=6, timeout_s=300, **route(agent))
-    wrap = agent_task(f"wrap_{agent}", instructions=say, output=Note, max_turns=6, timeout_s=300, **route(agent))
-    after = agent_task(f"after_{agent}", instructions=say, output=Note, max_turns=6, timeout_s=300, **route(agent))
+    jot = agent_task(f"jot_{agent}", instructions=say, output=Note, table={"max_turns": 6, "timeout_s": 300, **route(agent)})
+    wrap = agent_task(f"wrap_{agent}", instructions=say, output=Note, table={"max_turns": 6, "timeout_s": 300, **route(agent)})
+    after = agent_task(f"after_{agent}", instructions=say, output=Note, table={"max_turns": 6, "timeout_s": 300, **route(agent)})
 
     async def work(topics):
         done = []
@@ -729,9 +714,7 @@ def test_each_reading_names_its_account_alike_across_launches(ws, agent):
         f"acct_{agent}",
         instructions="Write the output: one short sentence about ${unit} as `note`.",
         output=Note,
-        max_turns=6,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 6, "timeout_s": 300, **route(agent)},
     )
 
     async def flow():

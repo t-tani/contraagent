@@ -154,8 +154,8 @@ class Checked(BaseModel):
     note: Note
 
 
-write = agent_task("write", instructions="Write a note.", output=Note, max_turns=3, timeout_s=60)
-check = agent_task("check", instructions="Check the note.", output=Note, params=Checked, max_turns=3, timeout_s=60)
+write = agent_task("write", instructions="Write a note.", output=Note, table={"max_turns": 3, "timeout_s": 60})
+check = agent_task("check", instructions="Check the note.", output=Note, params=Checked, table={"max_turns": 3, "timeout_s": 60})
 
 
 async def flow():

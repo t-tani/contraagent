@@ -41,17 +41,14 @@ plan = agent_task(
     instructions="Read the request ${unit} and emit an order for each piece of work it needs.",
     output=Plan,
     emits=Order,
-    max_emitted=50,
-    max_turns=50,
-    timeout_s=1800,
+    table={"max_emitted": 50, "max_turns": 50, "timeout_s": 1800},
 )
 work = agent_task(
     "work",
     params=WorkParams,
     instructions="Carry out params.order on the part it names.",
     output=Done,
-    max_turns=50,
-    timeout_s=1800,
+    table={"max_turns": 50, "timeout_s": 1800},
 )
 
 

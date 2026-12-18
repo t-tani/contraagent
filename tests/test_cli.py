@@ -177,7 +177,7 @@ import asyncio
 
 from contraagent import agent_task
 
-triage = agent_task("triage", instructions="t", output=str, max_turns=5, timeout_s=60)
+triage = agent_task("triage", instructions="t", output=str, table={"max_turns": 5, "timeout_s": 60})
 
 
 async def keywords():
@@ -248,8 +248,8 @@ class Review(BaseModel):
     more: list[Found] = []
 
 
-find = agent_task("find", instructions="f", output=Found, max_turns=5, timeout_s=60)
-review = agent_task("review", instructions="r", params=Review, output=str, max_turns=5, timeout_s=60)
+find = agent_task("find", instructions="f", output=Found, table={"max_turns": 5, "timeout_s": 60})
+review = agent_task("review", instructions="r", params=Review, output=str, table={"max_turns": 5, "timeout_s": 60})
 
 
 async def flow():

@@ -221,7 +221,7 @@ def _run(tmp_path: Path, cache: Path, agent: str, confined: bool) -> tuple[Seen,
         instructions=INSTRUCTIONS.format(subagent=SUBAGENT[agent]),
         output=Seen,
         changes=["src/**"],
-        max_corrections=1,
+        table={"max_corrections": 1},
     )
     got: list[Seen] = []
 
@@ -339,7 +339,7 @@ def test_a_confined_coding_agent_emits_rows_through_the_worker_to_the_flow(tmp_p
         ),
         output=Noted,
         emits=Note,
-        max_corrections=1,
+        table={"max_corrections": 1},
     )
     rows: list[Note] = []
     got: list[Noted] = []
@@ -556,7 +556,7 @@ def test_one_declaration_shows_each_confined_task_its_own_session_and_an_editabl
     workers = {"box": {"command": worker, "offer": [str(project)]}}
     config = PipelineConfig({"workers": workers, "credentials": {"route": chosen[0]}, "tasks": {"audit": task}})
     ask = SESSION_INSTRUCTIONS.format(sessions=sessions, project=project, python=python)
-    audit = agent_task("audit", plugin=_plugin(tmp_path), instructions=ask, output=SessionSeen, max_corrections=1)
+    audit = agent_task("audit", plugin=_plugin(tmp_path), instructions=ask, output=SessionSeen, table={"max_corrections": 1})
     work = tmp_path / "work"
     (work / "src").mkdir(parents=True)
     got: dict[str, SessionSeen] = {}

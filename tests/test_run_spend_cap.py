@@ -271,7 +271,7 @@ class Count(BaseModel):
 
 
 def count(**options):
-    return agent_task("count", instructions="Count.", output=Count, **{**BUDGET, **options})
+    return agent_task("count", instructions="Count.", output=Count, table={**BUDGET, **options})
 
 
 def costs(cost: float, value: object = None):

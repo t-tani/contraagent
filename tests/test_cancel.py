@@ -36,7 +36,7 @@ def answered(launch):
     return {"text": launch.unit}
 
 
-probe = agent_task("probe", instructions="Answer the question.", output=Answer, max_turns=1, timeout_s=30)
+probe = agent_task("probe", instructions="Answer the question.", output=Answer, table={"max_turns": 1, "timeout_s": 30})
 
 
 def pipeline(tmp_path, agent, **kw) -> Pipeline:
@@ -501,9 +501,7 @@ def test_a_running_cancel_unawaited_agent_task_has_its_launch_stopped_and_is_not
         instructions="Think it over.",
         output=Answer,
         changes=["notes/{unit}.md"],
-        max_turns=1,
-        timeout_s=120,
-        retries=2,
+        table={"max_turns": 1, "timeout_s": 120, "retries": 2},
     )
 
     @python_task
@@ -775,7 +773,7 @@ def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
 
 # --- when a cancel holds -----------------------------------------------------------------------
 
-late = agent_task("late", instructions="Answer late.", output=Answer, max_turns=1, timeout_s=30)
+late = agent_task("late", instructions="Answer late.", output=Answer, table={"max_turns": 1, "timeout_s": 30})
 
 
 @python_task

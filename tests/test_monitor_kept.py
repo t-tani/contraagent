@@ -26,8 +26,8 @@ class Given(BaseModel):
 
 
 def make_run(tmp_path, run_id="r"):
-    write = agent_task("write", instructions="Write.", output=Doc, max_turns=3, timeout_s=30)
-    check = agent_task("check", instructions="Check.", params=Given, output=Doc, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    check = agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
     agent = StubAgent(
         {"write": lambda launch: {"unit": launch.unit, "text": "t"}, "check": lambda launch: {"unit": launch.unit, "text": "c"}}
     )

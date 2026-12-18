@@ -50,8 +50,7 @@ review = agent_task(
         " among them, put its name in `missing` and write the verdict you can without it."
     ),
     output=Review,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 

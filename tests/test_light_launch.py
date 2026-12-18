@@ -51,9 +51,8 @@ def judge_task(plugin, **kw):
         params=Titles,
         output_from="message",
         tools=(),
-        max_turns=2,
-        timeout_s=60,
-        **{"model": "m", **kw},
+        table={"max_turns": 2, "timeout_s": 60, "model": "m"},
+        **kw,
     )
 
 
@@ -122,8 +121,7 @@ def test_a_task_with_no_plugin_has_its_instructions_as_its_system_prompt(tmp_pat
         params=Title,
         output_from="message",
         tools=(),
-        max_turns=2,
-        timeout_s=60,
+        table={"max_turns": 2, "timeout_s": 60},
     )
     stub = StubAgent({"judge": {"same": True}})
     run(tmp_path, lambda: judge("a", Title(first="x")), stub)
@@ -135,11 +133,11 @@ def test_a_task_with_no_plugin_has_its_instructions_as_its_system_prompt(tmp_pat
 
 def test_tools_are_checked_where_they_are_declared(plugin, tmp_path):
     with pytest.raises(TypeError, match='writes no file: give output_from="message"'):
-        agent_task("judge", instructions="x", output=Verdict, tools=(), max_turns=1, timeout_s=1)
+        agent_task("judge", instructions="x", output=Verdict, tools=(), table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(TypeError, match="each coding agent's own names"):
-        agent_task("judge", instructions="x", output=Verdict, output_from="message", tools=["Read"], max_turns=1, timeout_s=1)
+        agent_task("judge", instructions="x", output=Verdict, output_from="message", tools=["Read"], table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(TypeError, match="must be \\(\\) \\(no tools\\) or None"):
-        agent_task("judge", instructions="x", output=Verdict, output_from="message", tools="", max_turns=1, timeout_s=1)
+        agent_task("judge", instructions="x", output=Verdict, output_from="message", tools="", table={"max_turns": 1, "timeout_s": 1})
     common = tmp_path / "plugins" / "common"
     (common / ".claude-plugin").mkdir(parents=True)
     (common / ".claude-plugin" / "plugin.json").write_text('{"name": "common"}')
@@ -149,7 +147,7 @@ def test_tools_are_checked_where_they_are_declared(plugin, tmp_path):
         judge_task(plugin, skills_from=[common])
     light, full = (
         judge_task(plugin),
-        agent_task("judge", plugin=plugin, output=Verdict, params=Titles, output_from="message", max_turns=2, timeout_s=60),
+        agent_task("judge", plugin=plugin, output=Verdict, params=Titles, output_from="message", table={"max_turns": 2, "timeout_s": 60}),
     )
     assert "tools" in light.differences(full) and light.digest() != full.digest()
 
@@ -157,7 +155,7 @@ def test_tools_are_checked_where_they_are_declared(plugin, tmp_path):
 def test_contraagent_check_names_a_light_launch_with_a_file_output(tmp_path, monkeypatch, capsys):
     (tmp_path / "flow.py").write_text(
         "from pydantic import BaseModel\nfrom contraagent import agent_task\n\n\nclass V(BaseModel):\n    same: bool\n\n\n"
-        "judge = agent_task('judge', instructions='x', output=V, tools=(), max_turns=1, timeout_s=1)\n\n\n"
+        "judge = agent_task('judge', instructions='x', output=V, tools=(), table={'max_turns': 1, 'timeout_s': 1})\n\n\n"
         "def flow():\n    judge('a')\n"
     )
     monkeypatch.chdir(tmp_path)

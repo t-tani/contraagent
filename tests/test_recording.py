@@ -25,9 +25,16 @@ class Note(BaseModel):
     title: str
 
 
-write = agent_task("write", instructions="Write a note on the unit.", output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
+write = agent_task(
+    "write", instructions="Write a note on the unit.", output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60}
+)
 summarize = agent_task(
-    "summarize", instructions="Summarize the unit.", output=Note, output_from="message", unwrap=True, max_turns=5, timeout_s=60
+    "summarize",
+    instructions="Summarize the unit.",
+    output=Note,
+    output_from="message",
+    unwrap=True,
+    table={"max_turns": 5, "timeout_s": 60},
 )
 ran: list[str] = []
 
@@ -208,7 +215,9 @@ def test_a_key_minted_with_a_tilde_takes_the_next_recording_of_its_base(tmp_path
 
 def test_a_recording_of_another_fingerprint_is_played_and_noted(tmp_path):
     record(tmp_path, flow_=lambda units: write(units[0]))
-    other = agent_task("write", instructions="Write a longer note.", output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
+    other = agent_task(
+        "write", instructions="Write a longer note.", output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60}
+    )
     played = replay(tmp_path, flow_=lambda units: other(units[0]))
     assert played.ok
     assert "the recording has another fingerprint" in played.results["write-alpha"].reason
@@ -598,7 +607,7 @@ class Tally(BaseModel):
     count: int
 
 
-survey = agent_task("survey", instructions="Survey the unit.", output=Tally, emits=Finding, max_turns=5, timeout_s=60)
+survey = agent_task("survey", instructions="Survey the unit.", output=Tally, emits=Finding, table={"max_turns": 5, "timeout_s": 60})
 collected: list[int] = []
 
 

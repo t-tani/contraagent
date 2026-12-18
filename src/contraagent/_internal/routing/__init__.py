@@ -10,7 +10,7 @@
 """
 
 from contraagent._internal.routing.config import ConfigError, PerTask, PipelineConfig
-from contraagent._internal.routing.kind_config import KindConfig, configs_from_tables, require_budgets
+from contraagent._internal.routing.kind_config import KindConfig, configs_from_tables, default_budgets
 from contraagent._internal.routing.plan import Overrides, RoutingError, RoutingPlan
 from contraagent._internal.routing.preflight import PreflightPolicy, PreflightRecord, PreflightStopped
 from contraagent._internal.routing.quota import CredentialRests, QuotaRule
@@ -32,6 +32,6 @@ __all__ = [
     "RoutingError",
     "RoutingPlan",
     "configs_from_tables",
+    "default_budgets",
     "load_fallbacks",
-    "require_budgets",
 ]

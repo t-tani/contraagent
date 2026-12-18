@@ -365,7 +365,7 @@ class Answer(BaseModel):
     i: int
 
 
-work = agent_task("work", instructions="Work.", output=Count, asks=Question, answers=Answer, max_turns=5, timeout_s=30)
+work = agent_task("work", instructions="Work.", output=Count, asks=Question, answers=Answer, table={"max_turns": 5, "timeout_s": 30})
 
 
 @python_task

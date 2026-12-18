@@ -1,7 +1,8 @@
 """Declaring tasks: what a pipeline's flow function calls.
 
-* `agent_task(...)` declares an agent task's *interface*: its params model, its
-  output, its budget. Its implementation is a plugin (`contraagent.plugins`).
+* `agent_task(...)` declares an agent task's *interface*: its params model and its
+  output, and its kind's defaults for where it runs and what it may spend (`table=`). Its
+  implementation is a plugin (`contraagent.plugins`).
 * `@python_task` turns a Python function into a Python task.
 
 Both are called inside a flow run by `Pipeline.run`: an agent task with its unit and an
@@ -46,10 +47,12 @@ from contraagent._internal.dispatch.code import flow_code
 from contraagent._internal.dispatch.python_task import InvalidInput, checked_retries
 from contraagent._internal.dispatch.task import GLOB_CHARACTERS, Partial
 from contraagent._internal.dispatch.templates import PARAM_FIELD
+from contraagent._internal.errors import did_you_mean
 from contraagent._internal.pipeline.graph import Pending, current_graph
 from contraagent._internal.plugins import Plugin, PluginError
 from contraagent._internal.plugins.plugin import body
-from contraagent._internal.routing.config import TASK_KEYS, ConfigError, PipelineConfig
+from contraagent._internal.routing.config import TASK_KEYS, ConfigError, PipelineConfig, TaskTable
+from contraagent._internal.routing.kind_config import PARTIAL_STOPS
 
 #: An agent task's params model, None when `agent_task` is given none.
 ParamsT = TypeVar("ParamsT", bound=BaseModel | None, default=None)
@@ -168,6 +171,9 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     plugin: Plugin | None
     role: str | None
     instructions: str | None
+    #: Its kind's settings as declared (`RoutingPlan.build(declared=)`): its task table
+    #: (`agent_task(table=)`), and its `partial_on`, `keep_failed_changes` and `carry_emitted`
+    #: when given.
     config: dict[str, Any]
     validators: tuple[Validator, ...]
     output_name: str
@@ -485,37 +491,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, OutT]: ...
 
 
@@ -545,37 +524,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, str]: ...
 
 
@@ -605,37 +557,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> Implementations[ParamsT, OutT]: ...
 
 
@@ -665,37 +590,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> Implementations[ParamsT, str]: ...
 
 
@@ -724,37 +622,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path] | None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> AgentTask[Any, Any] | Implementations[Any, Any]:
     """Declare an agent task.
 
@@ -878,48 +749,6 @@ def agent_task(
     Each implementation kind takes the `[tasks.<kind>]` table of the base kind, then its own
     `[tasks.<kind>-<name>]` table key by key (its `fallbacks` replace the base kind's); the
     monitor draws its tasks in the base kind's group, unless `Monitor(groups=)` lists the kind.
-
-    The rest are the kind's defaults for its task table: each is a key of `[tasks.<kind>]`,
-    and the config file outranks it there (None: not given here). Every kind needs
-    `max_turns` and `timeout_s`, here or in the config; `contraagent docs routing` tells more.
-    `agent`: the coding agent it runs on, a registered `Backend` name (`"claude"`, `"omp"`).
-    `model`: the model, in its coding agent's own name; empty, the agent's default.
-    `effort`: the reasoning effort, one of the agent's own levels (`Backend.effort_levels`).
-    `credential`: the `[credentials.<name>]` it launches with; `"ambient"`, the host's own setup.
-    `worker`: the `[workers.<name>]` its launches run on, on another host or in a container
-    (contraagent docs workers, Run a kind on a worker); none: this host.
-    `confinement`: what its coding agent may read, write and connect to (`Confinement`); a worker
-    confines each of its launches to it, and `contraagent check` refuses a kind with one that
-    would run on this host (contraagent docs workers, Confine a kind). None: not confined.
-    `model_failover`: hand the same-agent models of its failover chain to the coding agent's own
-    flag, so it may change model inside one launch.
-    `fallbacks`: its failover chain, hop by hop, each a table as `[[tasks.<kind>.fallbacks]]`
-    writes one (`{"agent": "omp", "model": "..."}`); it replaces `[[defaults.fallbacks]]`.
-    `safety_stop_failover`: the parts of a launch (`"response"`, `"tool"`) whose safety stop
-    (`SafetyStop`) moves a launch that ended well to the next hop of its failover chain,
-    which starts it again; the last hop's result stands. A launch that failed fails over anyway.
-    `disallowed_tools`: tools its launches may not use, in Claude Code's names and patterns
-    (`["WebFetch", "Bash(git push:*)"]`).
-    `max_turns`: turns per launch, a turn being one response of the model (`contraagent docs
-    routing`). `timeout_s`: seconds per launch, above 0. `max_budget_usd`: cost per launch, as
-    the coding agent reports it. `max_spend_usd`: cost per task, every round of every hop of
-    every attempt together: once its launches spent it, none launches again, and the task
-    ends on its last launch's result. `max_emitted`: the most rows a task of a kind with `emits` may
-    emit, its hops and attempts in one invocation of the run together; past it the `emit` tool
-    refuses a row and tells the agent to emit no more (None: no cap). `max_asks`: the most
-    questions a task of a kind with `asks` may ask, counted as `max_emitted` counts rows; past
-    it a new question is refused (None: no cap). `max_notices`: the most
-    notices one life of a task may hold, a person's and flow code's together, past which flow
-    code's are refused (`Pending.notify`; a person's never are); `max_notice_length`: the most
-    characters of one notice of flow code. Without them, `[defaults]`'s, else 100 and 4000.
-    `stall_s`: stop a launch whose transcript is silent
-    this many seconds. `context_budget`: stop a launch once one call's input passes this many
-    tokens. `context_warn_pct`: warn once a launch's peak context passes this percent of
-    `context_budget` (1 to 99); the launch goes on. `max_denials`: stop a launch after this
-    many permission denials.
-    `max_concurrent`: tasks of this kind running at once (`Pipeline(max_concurrent=)` caps the run).
-    `retries`: fresh-session attempts after the first, each after one that made no progress;
-    `retry_backoff_base`: the seconds before the first of them, doubled per attempt.
     `partial_on`: stops of a launch (`"timeout"`, `"stalled"`: the runner ended it for its
     `timeout_s` or its `stall_s`) after which the output the agent wrote is kept: when it
     exists, was written by this attempt and passes every check, the task finishes ok with
@@ -936,21 +765,15 @@ def agent_task(
     and the flow is given again (default: it does). `carry_emitted=False` makes such a task
     start over, and the flow gets none of the rows of the cut life. A kind with `changes` or
     `rerun_on_resume` never carries, and refuses `carry_emitted=True`.
-    `max_corrections`: the corrections, 0 to 20 (default 3): how many times in all an output
-    that fails its checks goes back to the same session with the errors, by the plugin's
-    stop hook within a round or by a resume, before the task ends `invalid_output`; 0
-    sends none back.
-    `max_continuations`: 0 to 10 (default 0): how many times a round of a launch that stopped on
-    its `max_turns` goes on in the same session, with the whole budget again, before the
-    launch ends on `max_turns` and moves to the next hop.
-    `max_turns_growth`: 1 to 10 (default 1): what each fresh attempt multiplies `max_turns` by
-    (the n-th has `max_turns * max_turns_growth ** n`, rounded up). At 1 a task whose attempt
-    ended on `max_turns` gets no fresh attempt, as the same budget would stop it again.
+    `table`: the kind's defaults for its task table (`TaskTable`): its routing, its budgets and
+    its caps, under the keys of a `[tasks.<kind>]` table of the config file, which outranks it
+    key by key (`{"max_turns": 3, "timeout_s": 300, "max_corrections": 1}`). Without it, or
+    for a key it leaves out, the config file says. A kind that neither gives a `max_turns` or a
+    `timeout_s` runs on the default, 50 turns and 600 seconds a launch, and `contraagent
+    check` names it. `contraagent docs routing` tells more.
     """
-    # The task table keys, as given (`TASK_KEYS`: a test holds them equal to these parameters).
-    given = locals()
     _check_kind(f"agent_task({kind!r})", kind)
-    table = {key: _table_value(given[key]) for key in TASK_KEYS if given[key] is not None}
+    settings = _checked_table(kind, table)
     base = _caller_dir()
     if implementations is not None:
         plugins = _checked_implementations(kind, implementations, plugin, instructions)
@@ -981,7 +804,10 @@ def agent_task(
                         preserve=preserve,
                         output_of=output_of,
                         outside_state=outside_state,
-                        **table,
+                        partial_on=partial_on,
+                        keep_failed_changes=keep_failed_changes,
+                        carry_emitted=carry_emitted,
+                        table=table,
                     ),
                     base_kind=kind,
                 )
@@ -1011,7 +837,8 @@ def agent_task(
         raise TypeError(
             f'agent_task({kind!r}): unwrap takes a JSON output out of the final message: give output_from="message" and a pydantic model'
         )
-    if partial_on is not None and (output is None or output_from != "file"):
+    stops = _checked_partial_on(kind, partial_on)
+    if stops and (output is None or output_from != "file"):
         raise TypeError(
             f"agent_task({kind!r}): partial_on keeps the output file a stopped launch wrote; "
             'give an output the agent writes (output_from="file")'
@@ -1025,14 +852,10 @@ def agent_task(
         raise TypeError(f'agent_task({kind!r}): tools=() (a light launch) writes no file: give output_from="message" and an output')
     if checked_tools == () and skills_from:
         raise TypeError(f"agent_task({kind!r}): tools=() loads no skill: drop skills_from, or the tools=()")
-    _check_emits(f"agent_task({kind!r})", emits, checked_tools, max_emitted)
-    _check_asks(f"agent_task({kind!r})", asks, answers, checked_tools, max_asks)
-    if table:
-        # The same checks a [tasks.<kind>] table gets, so a wrong value is an error here too.
-        try:
-            PipelineConfig({"tasks": {kind: dict(table)}}).task_tables()
-        except ConfigError as exc:
-            raise ConfigError(str(exc).replace("<config>: [tasks.", "agent_task: [", 1)) from None
+    _check_emits(f"agent_task({kind!r})", emits, checked_tools, settings.get("max_emitted"))
+    _check_asks(f"agent_task({kind!r})", asks, answers, checked_tools, settings.get("max_asks"))
+    if not isinstance(keep_failed_changes, bool):
+        raise TypeError(f"agent_task({kind!r}): keep_failed_changes must be True or False, not {keep_failed_changes!r}")
     changes = tuple(changes)
     for pattern in changes:
         _check_changes_pattern(kind, pattern)
@@ -1041,6 +864,13 @@ def agent_task(
     if keep_failed_changes and not changes:
         raise TypeError(f"agent_task({kind!r}): keep_failed_changes keeps the files under changes=; give the patterns, or drop it")
     _check_carry(f"agent_task({kind!r})", carry_emitted, emits, changes=bool(changes), rerun_on_resume=rerun_on_resume)
+    # Its settings as declared: the table, then what only the declaration gives.
+    if stops:
+        settings["partial_on"] = list(stops)
+    if keep_failed_changes:
+        settings["keep_failed_changes"] = True
+    if carry_emitted is not None:
+        settings["carry_emitted"] = carry_emitted
     checked_claims = _checked_claims(f"agent_task({kind!r})", claims, _model_fields(params))
     _check_outside_state(f"agent_task({kind!r})", outside_state, rerun_on_resume)
     loaded = Plugin.load(_relative_to(base, plugin)) if plugin is not None else None
@@ -1063,7 +893,7 @@ def agent_task(
         plugin=loaded,
         role=resolved_role,
         instructions=instructions,
-        config=table,
+        config=settings,
         validators=tuple(validators),
         requires=tuple(requires),
         claims=checked_claims,
@@ -1191,6 +1021,46 @@ def role_tools_problem(plugin: Plugin, role: str, *, emits: bool, asks: bool) ->
         f"{through}, and its role {plugin.role_file(role).as_posix()} names its tools "
         f"without {'it' if len(missing) == 1 else 'them'} (tools: {', '.join(tools)}): add {names} to that list"
     )
+
+
+#: The keys `agent_task(table=)` takes: those of a `[tasks.<kind>]` table but the ones that are
+#: an argument of `agent_task` itself.
+_TABLE_KEYS = tuple(key for key in TASK_KEYS if key in TaskTable.__optional_keys__)
+
+
+def _checked_table(kind: str, table: Any) -> dict[str, Any]:
+    """`agent_task(table=)` as a task table holds it (`_table_value`), checked as the config
+    file's `[tasks.<kind>]` is, so a wrong value is an error here too; empty for None. A key
+    that is an argument of `agent_task`, or no key of a task table, raises TypeError."""
+    where = f"agent_task({kind!r})"
+    if table is None:
+        return {}
+    if not isinstance(table, Mapping):
+        raise TypeError(f"{where}: table must be a mapping of [tasks.<kind>] keys to values (TaskTable), not {table!r}")
+    for key in table:
+        if key not in _TABLE_KEYS:
+            hint = (
+                f"; give it as agent_task({kind!r}, {key}=...)"
+                if key in ("partial_on", "keep_failed_changes", "carry_emitted")
+                else did_you_mean(str(key), _TABLE_KEYS)
+            )
+            raise TypeError(f"{where}: table takes the keys of a [tasks.<kind>] table, and {key!r} is not one{hint}")
+    given = {key: _table_value(value) for key, value in table.items() if value is not None}
+    try:
+        PipelineConfig({"tasks": {kind: dict(given)}}).task_tables()
+    except ConfigError as exc:
+        raise ConfigError(str(exc).replace("<config>: [tasks.", "agent_task: [", 1)) from None
+    return given
+
+
+def _checked_partial_on(kind: str, partial_on: Any) -> tuple[str, ...]:
+    """`agent_task(partial_on=)` as declared: some of `PARTIAL_STOPS`, each once."""
+    stops = [partial_on] if isinstance(partial_on, str) or not isinstance(partial_on, Sequence) else list(partial_on)
+    if bad := [p for p in stops if p not in PARTIAL_STOPS]:
+        raise TypeError(
+            f"agent_task({kind!r}): partial_on takes {' and '.join(repr(p) for p in PARTIAL_STOPS)}, not {', '.join(repr(b) for b in bad)}"
+        )
+    return tuple(dict.fromkeys(stops))
 
 
 def _table_value(value: Any) -> Any:
@@ -1340,15 +1210,9 @@ class PythonTask[**P, Out]:
     outside_state: OutsideState | None = None
     #: The model of the rows its function emits while it runs (`python_task(emits=)`); None: it emits none.
     emits: type[BaseModel] | None = None
-    #: The most rows a task of it may emit in one life (`python_task(max_emitted=)`); None: no cap.
-    max_emitted: int | None = None
     #: Whether a task of it that a run's end cut goes on, on a resume, from the rows it emitted
     #: (`python_task(carry_emitted=)`): by default; never with `rerun_on_resume`.
     carry_emitted: bool = True
-    #: The caps of the notices flow code sends a task of it (`python_task(max_notices=,
-    #: max_notice_length=)`); None: `[defaults]`'s (`routing.plan.notice_caps`).
-    max_notices: int | None = None
-    max_notice_length: int | None = None
     #: What checks and converts its arguments against the function's annotations.
     _param_types: _ParamTypes = dataclasses.field(init=False, repr=False)
     #: Its call options (`options`); none for a declaration.
@@ -1482,8 +1346,6 @@ class PythonTask[**P, Out]:
             body["outside_state"] = _function_name(self.outside_state)
         if self.emits is not None:
             body["emits"] = _type_name(self.emits)
-            if self.max_emitted is not None:
-                body["max_emitted"] = self.max_emitted
             if not self.carry_emitted:
                 body["carry_emitted"] = False
         try:
@@ -1651,10 +1513,7 @@ def python_task(
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
     emits: type[BaseModel] | None = None,
-    max_emitted: int | None = None,
     carry_emitted: bool | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]: ...
 
 
@@ -1671,10 +1530,7 @@ def python_task(
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
     emits: Any = None,  # a pydantic model, checked here
-    max_emitted: int | None = None,
     carry_emitted: bool | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]:
     """Turn a function into a Python task of kind `kind` (default: the function's
     name; no `*`, `?` or `[`, as for `agent_task`). A task call calls it as the function is
@@ -1708,19 +1564,19 @@ def python_task(
     `emits`: a pydantic model, that of a row the function emits while it runs, before it
     returns, so the flow has each row as soon as it is emitted (`Pending.emitted()`): the
     function calls `contraagent.emit(row)` for each one, which checks it against the model. A
-    row is final once emitted. `max_emitted`: the most rows a task may emit, its attempts in one
-    invocation of the run together (a whole number of 1 or more; None: no cap); past it
-    `contraagent.emit` raises `EmitRefused`. `carry_emitted`, as for `agent_task`: whether a task
+    row is final once emitted. `carry_emitted`, as for `agent_task`: whether a task
     that a run's end cut goes on, on a resume, from the rows it emitted before the cut, which
     `contraagent.emitted()` then gives its function (default: it does; never with
     `rerun_on_resume`). The model's schema is part of the kind's digest. A
     Python task reads the notices sent to it with `contraagent.notices()`, whether or not it
     emits rows: a task that turns each notice into a row is how input from outside the run
-    reaches the flow (`contraagent docs tasks`). `max_notices`: the most notices one life of a
-    task may hold, a person's and flow code's together, past which flow code's are refused
-    (`Pending.notify`; a person's never are); `max_notice_length`: the most characters of one
-    notice of flow code. Each is a whole number of 1 or more. A task table configures agent tasks
-    only, so without them `[defaults]` gives them, else they are 100 and 4000."""
+    reaches the flow (`contraagent docs tasks`).
+
+    The kind's task table in the config file, `[tasks.<kind>]`, caps its rows and its notices:
+    `max_emitted`, the most rows a task may emit, its attempts in one invocation of the run
+    together, past which `contraagent.emit` raises `EmitRefused` (none: no cap); `max_notices`
+    and `max_notice_length`, as for an agent task. It reads no other key, as a Python task runs
+    no coding agent."""
 
     def wrap(f: Callable[..., Any]) -> PythonTask[..., Any]:
         if not (inspect.isfunction(f) or inspect.ismethod(f)):  # its type hints are read
@@ -1732,11 +1588,8 @@ def python_task(
         checked = _checked_claims(owner, claims, set(signature.parameters) - {"unit"})
         tries, on = checked_retries(owner, retries, retry_on)
         _check_outside_state(owner, outside_state, rerun_on_resume)
-        _check_emits(owner, emits, None, max_emitted)
+        _check_emits(owner, emits, None, None)
         _check_carry(owner, carry_emitted, emits, changes=False, rerun_on_resume=bool(rerun_on_resume))
-        for name, cap in (("max_emitted", max_emitted), ("max_notices", max_notices), ("max_notice_length", max_notice_length)):
-            if cap is not None and (isinstance(cap, bool) or not isinstance(cap, int) or cap < 1):
-                raise TypeError(f"{owner}: {name} must be a whole number of 1 or more, not {cap!r}")
         if output_name is not None:
             _check_output_name(owner, output_name)
         schema = _output_schema_of(f)
@@ -1752,10 +1605,7 @@ def python_task(
             output_name=output_name or ("{kind}/{unit}.jsonl" if is_rows(schema) else DEFAULT_OUTPUT_NAME),
             outside_state=outside_state,
             emits=emits,
-            max_emitted=max_emitted,
             carry_emitted=carry_emitted is not False,
-            max_notices=max_notices,
-            max_notice_length=max_notice_length,
         )
 
     return wrap(fn) if fn is not None else wrap

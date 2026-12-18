@@ -96,8 +96,8 @@ def test_config_routing_and_budgets(tmp_path, caplog):
     backend = StubBackend()
     run, runner, plan = build(tmp_path, backend)
     assert plan.configs["write"].model == "m-write" and plan.configs["write"].effort == "high"
-    with pytest.raises(ValueError, match="has no budget"):  # a kind with no [tasks.other] table
-        RoutingPlan.build(load_config(tmp_path), ["write", "read", "other"], {"stub": backend})
+    other = RoutingPlan.build(load_config(tmp_path), ["write", "read", "other"], {"stub": backend}).configs["other"]
+    assert (other.max_turns, other.timeout_s) == (50, 600)  # a kind with no [tasks.other] table: the defaults
     with caplog.at_level(logging.WARNING, logger="contraagent._internal.routing"):
         RoutingPlan.build(load_config(tmp_path), ["write"], {"stub": backend})  # a table no kind reads:
     assert "[tasks.read] is not a kind of this run" in caplog.text  # said, not fatal

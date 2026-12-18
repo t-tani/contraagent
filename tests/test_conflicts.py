@@ -46,7 +46,7 @@ def run(tmp_path, changes, units=("a", "b", "c"), cwd_of=None, together: int = 1
     """Run one `work` task per unit, each created after an awaited Python task, and give the
     most that ran at once; each launch waits for `together` launches to run (`Peak`)."""
     peak = Peak(together)
-    work = agent_task("work", instructions="Work.", output=Note, changes=changes, max_turns=3, timeout_s=30)
+    work = agent_task("work", instructions="Work.", output=Note, changes=changes, table={"max_turns": 3, "timeout_s": 30})
 
     @python_task
     def prepare(unit: str) -> Note:
@@ -84,8 +84,8 @@ def test_a_directory_above_another_s_files_is_a_conflict(tmp_path):
             running.discard(launch.key)
         return {"unit": launch.unit}
 
-    whole = agent_task("whole", instructions="Work.", output=Note, changes=["corpus"], max_turns=3, timeout_s=30)
-    part = agent_task("part", instructions="Work.", output=Note, changes=["corpus/{unit}/*.txt"], max_turns=3, timeout_s=30)
+    whole = agent_task("whole", instructions="Work.", output=Note, changes=["corpus"], table={"max_turns": 3, "timeout_s": 30})
+    part = agent_task("part", instructions="Work.", output=Note, changes=["corpus/{unit}/*.txt"], table={"max_turns": 3, "timeout_s": 30})
 
     async def flow():
         await asyncio.gather(whole("all"), part("a"), part("b"))

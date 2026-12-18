@@ -316,7 +316,7 @@ def test_a_session_is_handed_the_notices_sent_before_it_and_its_resume_the_later
         return writes({"n": 3})
 
     stub = StubAgent({"count": reply})
-    task = agent_task("count", instructions="Count.", output=Count, max_corrections=2, retries=0, **BUDGET)
+    task = agent_task("count", instructions="Count.", output=Count, table={**BUDGET, "max_corrections": 2, "retries": 0})
     pipeline = Pipeline(PipelineConfig({}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path)
     run_dir = tmp_path / "runs" / "r"
     pipeline_box["run_dir"] = run_dir
@@ -346,7 +346,7 @@ def test_a_fresh_session_is_handed_what_was_sent_before_it(tmp_path, tools):
 
     stub = StubAgent({"count": reply})
     options = {"tools": tools, "output_from": "message"} if tools == () else {}
-    task = agent_task("count", instructions="Count.", output=Count, max_corrections=0, retries=1, **options, **BUDGET)
+    task = agent_task("count", instructions="Count.", output=Count, **options, table={**BUDGET, "max_corrections": 0, "retries": 1})
     pipeline = Pipeline(PipelineConfig({}), backends=stub.backends(), runs_dir=tmp_path / "runs", cwd=tmp_path)
     box["run_dir"] = tmp_path / "runs" / "r"
     assert pipeline.run(lambda: task("a"), run_id="r").ok

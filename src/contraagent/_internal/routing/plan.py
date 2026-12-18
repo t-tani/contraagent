@@ -2,8 +2,7 @@
 
 `RoutingPlan.build` is the entry point. It folds the config file and the
 caller's explicit overrides into one `KindConfig` per kind
-(`resolve_routing`), refuses kinds whose budgets the config never set,
-and makes one failover breaker per kind (`build_routers`). `preflight()` then
+(`resolve_routing`) and makes one failover breaker per kind (`build_routers`). `preflight()` then
 drops the routes that cannot answer before the first task.
 
     plan = RoutingPlan.build(PipelineConfig.load("pipeline.toml"), kinds, backends)
@@ -28,13 +27,19 @@ from contraagent._internal.backends.base import is_metered
 from contraagent._internal.backends.credentials import Credential, CredentialError, Pool
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.errors import ContraagentError, did_you_mean
-from contraagent._internal.routing.config import MAX_NOTICE_LENGTH, MAX_NOTICES, NOTICE_KEYS, ConfigError, PipelineConfig
+from contraagent._internal.routing.config import (
+    MAX_NOTICE_LENGTH,
+    MAX_NOTICES,
+    NOTICE_KEYS,
+    PYTHON_TASK_KEYS,
+    ConfigError,
+    PipelineConfig,
+)
 from contraagent._internal.routing.kind_config import (
     KindConfig,
     configs_from_tables,
     confinement_of,
     context_warn_problems,
-    missing_budgets,
     with_context_warn,
 )
 from contraagent._internal.routing.router import Route, Router, on_credential, parse_chain
@@ -114,18 +119,20 @@ def check_task_tables(
 ) -> list[str]:
     """`[tasks.<name>]` tables naming no kind of this run, nor the base kind of one
     (`bases`, as `RoutingPlan.build` takes them), said out loud. A table naming one of the
-    run's Python task kinds (`python`) is said out loud as such: a task table configures
-    agent tasks, so its `max_concurrent` bounds no Python task.
+    run's Python task kinds (`python`) is read for the keys of `PYTHON_TASK_KEYS` only: each
+    other key it gives is said out loud, as it bounds no Python task.
 
     Not an error: one config file often serves several flows. But a table nothing
     reads is also what a typo looks like, so each one is logged as a warning.
     """
     known = {kind_name(k) for k in kinds} | {b for b in (bases or {}).values() if b}
     for name in sorted(set(tables) & (set(python) - known)):
-        _logger.warning(
-            f"[config] [tasks.{name}] names a Python task, and a task table configures agent tasks only; ignored. "
-            "Bound Python tasks with a claim and its claim_capacity (contraagent docs tasks, Concurrency)"
-        )
+        if ignored := sorted(set(tables[name]) - set(PYTHON_TASK_KEYS)):
+            _logger.warning(
+                f"[config] [tasks.{name}] names a Python task, which reads only {', '.join(PYTHON_TASK_KEYS)}; "
+                f"{', '.join(ignored)} ignored. Bound Python tasks with a claim and its claim_capacity "
+                "(contraagent docs tasks, Concurrency)"
+            )
     unknown = sorted(set(tables) - known - set(python))
     for name in unknown:
         guess = did_you_mean(name, known) or " (a typo?)"
@@ -154,23 +161,17 @@ def resolved_task_tables(
     return {name: table for name, table in tables.items() if table}
 
 
-def notice_caps(
-    config: PipelineConfig, kind: str, declared: Mapping[str, Any], base_kind: str = "", *, python: bool = False
-) -> tuple[int, int]:
+def notice_caps(config: PipelineConfig, kind: str, declared: Mapping[str, Any] | None = None, base_kind: str = "") -> tuple[int, int]:
     """The caps of the notices flow code sends a task of `kind` (`Pending.notify`): the most
     notices one life of the task holds, with a person's (`max_notices`), and the most characters
-    of one (`max_notice_length`). Of an agent task, each is the kind's task table's as a run
-    resolves it (what its code declares, `declared`, under the config file's table of its base
-    kind and of the kind itself, `resolved_task_tables`); of a Python task (`python`), what its
-    code declares (`@python_task(max_notices=, max_notice_length=)`), as a task table
-    configures agent tasks only. Else `[defaults]`'s, else `MAX_NOTICES` and
-    `MAX_NOTICE_LENGTH`. A malformed value is left out here; the routing plan reports it."""
+    of one (`max_notice_length`). Each is the kind's task table's as a run resolves it (what an
+    agent task's code declares, `declared`, under the config file's table of its base kind and
+    of the kind itself, `resolved_task_tables`; of a Python task, the config file's table), else
+    `[defaults]`'s, else `MAX_NOTICES` and `MAX_NOTICE_LENGTH`. A malformed value is left out
+    here; the routing plan reports it."""
     defaults = config.defaults([])
-    if python:
-        table = declared
-    else:
-        tables = resolved_task_tables(config.task_tables([]), [kind], {kind: declared}, {kind: base_kind} if base_kind else {})
-        table = tables.get(kind, {})
+    tables = resolved_task_tables(config.task_tables([]), [kind], {kind: declared or {}}, {kind: base_kind} if base_kind else {})
+    table = tables.get(kind, {})
     count, length = (table[key] if table.get(key) is not None else defaults.get(key) for key in NOTICE_KEYS)
     return (count if isinstance(count, int) else MAX_NOTICES, length if isinstance(length, int) else MAX_NOTICE_LENGTH)
 
@@ -457,7 +458,7 @@ def _money_problem(rc: KindConfig, run_cap: float | None, backend: Backend, rout
         return (
             f"the run caps its spend (max_run_spend_usd {run_cap:g}), and the kind has neither max_spend_usd nor max_budget_usd: "
             f"{charged}, so each launch round on it would reserve all the run may still spend, and the run's launches would "
-            "run one at a time; set one in agent_task(max_budget_usd=...) or in the kind's [tasks.<kind>] table "
+            "run one at a time; set one in the kind's [tasks.<kind>] table, or agent_task(table={'max_budget_usd': ...}) "
             "(contraagent docs routing, Budgets)"
         )
     return None
@@ -509,18 +510,18 @@ class RoutingPlan:
         bases: Mapping[str, str] | None = None,
         requirements: Mapping[str, Iterable[str]] | None = None,
         light: Iterable[str] = (),
-        budgets_required: bool = True,
         all_kinds: bool = True,
     ) -> RoutingPlan:
         """Resolve every kind in `kinds` against `config` and `overrides`.
 
-        `declared` is each kind's own task table as its code declares it (the keys a
-        `[tasks.<kind>]` table takes); the config file's table outranks it.
+        `declared` is each kind's settings as its code declares them: its task table
+        (`agent_task(table=)`, the keys a `[tasks.<kind>]` table takes), which the config
+        file's table outranks, and its `partial_on` and `keep_failed_changes`, which only
+        its declaration gives.
         `bases` maps an implementation kind to its base kind (`agent_task(implementations=)`):
         the config file's `[tasks.<base kind>]` table is its too, below its own (`resolved_task_tables`).
-        With `budgets_required` (the default) a kind whose budgets
-        (`max_turns`, `timeout_s`) neither set is refused: the generic
-        `KindConfig` field defaults are not a budget. `requirements` are the
+        A kind whose budgets (`max_turns`, `timeout_s`) neither sets runs on the defaults
+        (`DEFAULT_MAX_TURNS`, `DEFAULT_TIMEOUT_S`; `default_budgets`). `requirements` are the
         traits each kind's credential must carry (`agent_task(requires=...)`).
         `light` names the kinds with no tools (`agent_task(tools=())`): a route whose
         coding agent cannot launch them so (`Backend.light_launch`) is refused, failover
@@ -545,7 +546,6 @@ class RoutingPlan:
             bases=bases,
             requirements=requirements,
             light=light,
-            budgets_required=budgets_required,
             all_kinds=all_kinds,
             cwd=None,
         )
@@ -562,7 +562,6 @@ class RoutingPlan:
         bases: Mapping[str, str] | None = None,
         requirements: Mapping[str, Iterable[str]] | None = None,
         light: Iterable[str] = (),
-        budgets_required: bool = True,
         all_kinds: bool = True,
         cwd: Path | None,
         max_run_spend_usd: float | None = None,
@@ -582,8 +581,6 @@ class RoutingPlan:
         tables = resolved_task_tables(file_tables, kinds, declared or {}, bases or {})
         configs = with_context_warn(configs_from_tables(kinds, tables), defaults.get("context_warn_pct"))
         errors += context_warn_problems(configs)
-        if budgets_required:
-            errors += missing_budgets(configs, tables)
         cap = max_run_spend_usd if max_run_spend_usd is not None else defaults.get("max_run_spend_usd")
         run_cap = float(cap) if cap is not None else None
         configs = resolve_routing(configs, tables, defaults, backends, overrides, requirements, errors, light=light)

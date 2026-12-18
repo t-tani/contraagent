@@ -35,7 +35,7 @@ def count(unit: str) -> Count:
     return Count(n=len(calls))
 
 
-note = agent_task("note", instructions="Write a note.", output=Note, max_turns=5, timeout_s=60, retries=0)
+note = agent_task("note", instructions="Write a note.", output=Note, table={"max_turns": 5, "timeout_s": 60, "retries": 0})
 
 
 def failing_append(monkeypatch, key: str) -> list[str]:

@@ -48,7 +48,7 @@ def test_ready_python_tasks_start_by_priority_and_the_plan_records_it(tmp_path):
 
 
 def test_priority_leaves_the_fingerprint_alone(tmp_path):
-    task = agent_task("summarize", instructions="x", output=Written, max_turns=1, timeout_s=1)
+    task = agent_task("summarize", instructions="x", output=Written, table={"max_turns": 1, "timeout_s": 1})
 
     def fingerprint(priority: float) -> str:
         report = run(tmp_path / str(priority), lambda: task.options(priority=priority)("alpha"), StubAgent({"summarize": written}))
@@ -63,7 +63,7 @@ def test_a_params_field_or_a_function_parameter_named_priority_is_a_param(tmp_pa
         priority: int
 
     ranked: list[int] = []
-    summarize = agent_task("summarize", instructions="x", params=Params, output=Written, max_turns=1, timeout_s=1)
+    summarize = agent_task("summarize", instructions="x", params=Params, output=Written, table={"max_turns": 1, "timeout_s": 1})
 
     @python_task
     def rank(topic: str, priority: int) -> None:

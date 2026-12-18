@@ -61,7 +61,7 @@ class Checked(BaseModel):
     passed: bool
 
 
-review = agent_task("review", instructions="Review.", output=Review, asks=Question, answers=Answer, **BUDGET)
+review = agent_task("review", instructions="Review.", output=Review, asks=Question, answers=Answer, table=BUDGET)
 
 
 @python_task(kind="check")
@@ -312,7 +312,7 @@ def test_a_question_asked_again_waits_for_the_first_and_the_cap_refuses_new_ones
     [
         ({"asks": Question}, "asks= is given without answers="),
         ({"answers": Answer}, "answers= is given without asks="),
-        ({"max_asks": 2}, "max_asks caps the questions"),
+        ({"table": {"max_asks": 2}}, "max_asks caps the questions"),
         ({"asks": dict, "answers": Answer}, "asks must be a pydantic model"),
         ({"asks": Question, "answers": Answer, "tools": (), "output_from": "message"}, "cannot ask questions"),
     ],
@@ -325,11 +325,13 @@ def test_a_declaration_of_questions_is_checked(given, says):
 def test_max_asks_is_a_whole_number_of_one_or_more():
     with pytest.raises(ConfigError, match="max_asks"):
         PipelineConfig({"tasks": {"review": {"max_asks": 0}}}).task_tables()
-    assert agent_task("capped", instructions="Ask.", output=Review, asks=Question, answers=Answer, max_asks=3).config == {"max_asks": 3}
+    assert agent_task("capped", instructions="Ask.", output=Review, asks=Question, answers=Answer, table={"max_asks": 3}).config == {
+        "max_asks": 3
+    }
 
 
 def test_reading_the_questions_of_a_kind_that_asks_none_raises(tmp_path):
-    plain = agent_task("plain", instructions="Plain.", output=Review, **BUDGET)
+    plain = agent_task("plain", instructions="Plain.", output=Review, table=BUDGET)
 
     async def flow():
         with pytest.raises(TypeError, match="asks no questions"):
@@ -347,8 +349,8 @@ class Aliased(BaseModel):
     passed: bool = Field(alias="testsPassed")
 
 
-aliased = agent_task("aliased", instructions="Review.", output=Review, asks=Question, answers=Aliased, **BUDGET)
-asking = agent_task("asking", instructions="Ask.", output=Review, asks=Question, answers=Answer, max_turns=5, timeout_s=8)
+aliased = agent_task("aliased", instructions="Review.", output=Review, asks=Question, answers=Aliased, table=BUDGET)
+asking = agent_task("asking", instructions="Ask.", output=Review, asks=Question, answers=Answer, table={"max_turns": 5, "timeout_s": 8})
 
 
 def test_an_answer_is_the_json_of_the_schema_the_agent_is_given(tmp_path):
@@ -427,7 +429,13 @@ def test_an_answer_of_an_earlier_life_is_not_handed_to_a_later_question_of_the_s
     # The kind runs again on every resume (`rerun_on_resume`): a resume skips a finished task
     # whatever it was answered.
     again_asking = agent_task(
-        "asking", instructions="Ask.", output=Review, asks=Question, answers=Answer, rerun_on_resume=True, max_turns=5, timeout_s=8
+        "asking",
+        instructions="Ask.",
+        output=Review,
+        asks=Question,
+        answers=Answer,
+        rerun_on_resume=True,
+        table={"max_turns": 5, "timeout_s": 8},
     )
     real = notices._append
 
@@ -596,8 +604,8 @@ def test_a_task_that_waits_when_the_invocation_ends_leaves_its_marker_and_no_row
     assert rows_now == 0
 
 
-edit_a = agent_task("edit_a", instructions="Edit.", output=Review, asks=Question, answers=Answer, changes=["src/**"], **BUDGET)
-edit_b = agent_task("edit_b", instructions="Edit.", output=Review, changes=["src/**"], **BUDGET)
+edit_a = agent_task("edit_a", instructions="Edit.", output=Review, asks=Question, answers=Answer, changes=["src/**"], table=BUDGET)
+edit_b = agent_task("edit_b", instructions="Edit.", output=Review, changes=["src/**"], table=BUDGET)
 
 
 def _edits(tmp_path: Path, then: Callable[[Any], Any]) -> tuple[StubAgent, dict[str, dict]]:
@@ -783,7 +791,9 @@ def test_an_answer_that_came_before_the_turn_ended_gets_its_answer_round(tmp_pat
 def test_a_new_session_that_asks_a_question_of_an_earlier_session_again_waits_for_its_answer(tmp_path):
     """A fresh attempt's session asks again a question that an earlier session of the life asked
     and that has no answer: its turn's end waits for it, whichever session asked it."""
-    retried = agent_task("retried", instructions="Review.", output=Review, asks=Question, answers=Answer, max_corrections=0, **BUDGET)
+    retried = agent_task(
+        "retried", instructions="Review.", output=Review, asks=Question, answers=Answer, table={**BUDGET, "max_corrections": 0}
+    )
 
     def reply(launch: StubLaunch) -> object:
         if launch.n == 1:  # the first session asks two questions, and ends its turn on the first
@@ -841,7 +851,9 @@ def test_an_answer_round_keeps_the_hops_and_the_spend_of_the_attempt(tmp_path):
 
 @pytest.mark.parametrize("fallback", [False, True])
 def test_an_answer_round_that_the_spend_cap_keeps_back_ends_on_the_attempt_s_launches(tmp_path, fallback):
-    capped = agent_task("capped", instructions="Review.", output=Review, asks=Question, answers=Answer, max_spend_usd=1.0, **BUDGET)
+    capped = agent_task(
+        "capped", instructions="Review.", output=Review, asks=Question, answers=Answer, table={**BUDGET, "max_spend_usd": 1.0}
+    )
 
     def reply(launch: StubLaunch) -> object:
         return dataclasses.replace(asks(Question(command="pytest"), lambda answer: Review(verdict="x")), cost_usd=2.0)
@@ -864,7 +876,9 @@ def test_an_answer_round_that_the_spend_cap_keeps_back_ends_on_the_attempt_s_lau
 
 
 def test_an_answer_round_whose_reservation_is_not_written_fails_its_launch(tmp_path, monkeypatch):
-    budgeted = agent_task("budgeted", instructions="Review.", output=Review, asks=Question, answers=Answer, max_budget_usd=1, **BUDGET)
+    budgeted = agent_task(
+        "budgeted", instructions="Review.", output=Review, asks=Question, answers=Answer, table={**BUDGET, "max_budget_usd": 1}
+    )
     real, calls = spend_log.reserved, []
 
     def second_fails(log, key, amount):

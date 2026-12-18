@@ -52,16 +52,16 @@ class SummaryParams(BaseModel):
     summary: Summary
 
 
-summarize = agent_task("summarize", instructions="s", params=PathParams, output=Summary, **budget())
-review = agent_task("review", instructions="r", params=SummaryParams, output=Verdict, **budget())
-revise = agent_task("revise", instructions="v", params=SummaryParams, output=Summary, **budget())
-write_doc = agent_task("write_doc", instructions="w", output=str, **budget())
-nothing = agent_task("nothing", instructions="n", **budget())
+summarize = agent_task("summarize", instructions="s", params=PathParams, output=Summary, table=budget())
+review = agent_task("review", instructions="r", params=SummaryParams, output=Verdict, table=budget())
+revise = agent_task("revise", instructions="v", params=SummaryParams, output=Summary, table=budget())
+write_doc = agent_task("write_doc", instructions="w", output=str, table=budget())
+nothing = agent_task("nothing", instructions="n", table=budget())
 
 
 def write_doc_of(params: type[BaseModel]):
     """A write_doc that takes `params`: one declaration of the kind per test."""
-    return agent_task("write_doc", instructions="w", params=params, output=str, **budget())
+    return agent_task("write_doc", instructions="w", params=params, output=str, table=budget())
 
 
 @python_task
@@ -687,14 +687,14 @@ def test_a_key_created_by_two_flow_calls_needs_key(tmp_path):
 
 
 def test_a_reachable_kind_is_routed_before_the_first_launch(tmp_path):
-    late = agent_task("late", instructions="l", params=SummaryParams, output=Summary)  # no budget, here or in the config
+    late = agent_task("late", instructions="l", params=SummaryParams, output=Summary, table={"worker": "far"})
 
     async def flow():
         s = await summarize("u", PathParams(path="x"))
         return await late("u", SummaryParams(summary=s))
 
     agent = stub()
-    with pytest.raises(RoutingError, match="kind late has no budget"):
+    with pytest.raises(RoutingError, match="kind late runs on worker 'far', which no"):
         pipeline(tmp_path, agent).run(flow)
     assert not agent.launches
 
@@ -702,21 +702,21 @@ def test_a_reachable_kind_is_routed_before_the_first_launch(tmp_path):
 def test_a_kind_declared_while_the_flow_runs_is_routed_when_created(tmp_path):
     async def flow():
         s = await summarize("u", PathParams(path="x"))
-        late = agent_task("late", instructions="l", params=SummaryParams, output=Summary)  # unreachable from the code: routed now
+        late = agent_task("late", instructions="l", params=SummaryParams, output=Summary, table={"credential": "nowhere"})  # routed now
         return await late("u", SummaryParams(summary=s))
 
     rep = pipeline(tmp_path, stub()).run(flow)
     [call] = rep.flow_errors
-    assert "late" in str(call.error) and "budget" in str(call.error)
+    assert "late" in str(call.error) and "no [credentials.nowhere]" in str(call.error)
     assert f'{__file__}", line' in "".join(__import__("traceback").format_exception(call.error))  # the author's call line
     agent = stub(late=summary_of)
-    config = PipelineConfig({"tasks": {"late": {"max_turns": 3, "timeout_s": 30, "model": "m-late"}}})
+    config = PipelineConfig({"tasks": {"late": {"max_turns": 3, "timeout_s": 30, "model": "m-late", "credential": "ambient"}}})
     rep = Pipeline(config, runs_dir=tmp_path / "runs2", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(flow)
     assert rep.ok and agent.launches_of("late-u")[0].model == "m-late"
 
 
 revise_v2 = agent_task(
-    "revise", instructions="v2", params=SummaryParams, output=Summary, **budget(model="m-v2")
+    "revise", instructions="v2", params=SummaryParams, output=Summary, table=budget(model="m-v2")
 )  # revise, declared otherwise
 
 
@@ -741,7 +741,7 @@ def test_a_default_argument_the_caller_replaces_is_a_candidate_not_a_conflict(tm
 
 
 def test_two_different_declarations_of_one_kind_both_created_raise_at_the_second(tmp_path):
-    again = agent_task("revise", instructions="v", params=SummaryParams, output=Summary, **budget())  # declared the same way: one kind
+    again = agent_task("revise", instructions="v", params=SummaryParams, output=Summary, table=budget())  # declared the same way: one kind
 
     async def flow():
         s = await summarize("u", PathParams(path="x"))

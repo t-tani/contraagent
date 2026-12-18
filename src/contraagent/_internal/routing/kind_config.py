@@ -10,12 +10,22 @@ listing and walking a decompiler.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from contraagent._internal.backends.launch import Confinement, Limits, Stop
 from contraagent._internal.contracts.contract import DEFAULT_MAX_CORRECTIONS
 from contraagent._internal.dispatch.task import kind_name
+
+#: The budgets of a launch of a kind whose task table gives none (`[tasks.<kind>]`,
+#: `agent_task(table=)`): its turns and its seconds. `contraagent check` names each kind that
+#: runs on one of them (`default_budgets`).
+DEFAULT_MAX_TURNS = 50
+DEFAULT_TIMEOUT_S = 600.0
+
+#: The budgets `default_budgets` reports, with their defaults.
+DEFAULT_BUDGETS = {"max_turns": DEFAULT_MAX_TURNS, "timeout_s": DEFAULT_TIMEOUT_S}
 
 
 @dataclass(frozen=True)
@@ -33,8 +43,8 @@ class KindConfig:
     # launch. Off by default: a task silently re-running on another model
     # is a change of mind the operator did not ask for.
     model_failover: bool = False
-    max_turns: int = 50
-    timeout_s: float = 600
+    max_turns: int = DEFAULT_MAX_TURNS
+    timeout_s: float = DEFAULT_TIMEOUT_S
     max_budget_usd: float | None = None
     stall_s: float | None = None
     max_concurrent: int | None = None
@@ -58,13 +68,14 @@ class KindConfig:
     retries: int = 2
     retry_backoff_base: float = 2.0
     #: The stops after which a launch's output, when it passes every check, is kept as a
-    #: partial result (`agent_task(partial_on=)`): some of `PARTIAL_STOPS`.
+    #: partial result (`agent_task(partial_on=)`, its declaration's alone): some of `PARTIAL_STOPS`.
     partial_on: tuple[str, ...] = ()
     #: The parts whose safety stop moves a launch that ended well to the kind's next hop
     #: (`SafetyStop.part`): some of `SAFETY_STOP_FAILOVER`.
     safety_stop_failover: tuple[str, ...] = ()
     #: Leave the files a failed attempt created under its task's `changes` patterns in place
-    #: (`Changes.kept`) instead of removing them (`Changes.removed`).
+    #: (`Changes.kept`) instead of removing them (`Changes.removed`); its declaration's alone
+    #: (`agent_task(keep_failed_changes=)`).
     keep_failed_changes: bool = False
     #: The corrections: how many times in all an output that fails its checks goes back to
     #: the same session with the errors, by the stop hook within a round or by a resume
@@ -93,7 +104,7 @@ class KindConfig:
     #: `runs.emitted.carry`): its new life begins with copies of them, when its fingerprint is the
     #: one that life began with. A kind with `changes` or `rerun_on_resume` never carries.
     carry_emitted: bool = True
-    #: What the kind's coding agent may read, write and connect to (`agent_task(confinement=)`,
+    #: What the kind's coding agent may read, write and connect to (`agent_task(table=)`,
     #: `[tasks.<kind>.confinement]`): a worker confines each of its launches to it. None: not confined.
     confinement: Confinement | None = None
 
@@ -186,30 +197,10 @@ assert set(TASK_TABLE_KEYS) <= {f.name for f in fields(KindConfig)}
 
 
 def configs_from_tables(kinds, tables: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
-    """Per-kind KindConfig from the config's `[tasks.<kind>]` tables.
-
-    A kind with no table gets the bare field defaults; `require_budgets`
-    is what refuses to run on those.
-    """
+    """Per-kind KindConfig from the config's `[tasks.<kind>]` tables. A key no table gives
+    takes the field's default (`DEFAULT_MAX_TURNS`, `DEFAULT_TIMEOUT_S`, ...)."""
     tables = tables or {}
     return {k: KindConfig.build({}, tables.get(kind_name(k))) for k in kinds}
-
-
-def require_budgets(
-    configs: dict[str, Any], tables: dict[str, dict[str, Any]], required: tuple[str, ...] = ("max_turns", "timeout_s")
-) -> None:
-    """Fail loudly on a kind whose budgets the config never set.
-
-    The question is "did the config say so", not "does the value look like
-    a default": `KindConfig` carries 50 turns and 600s as field defaults,
-    so a value comparison cannot tell an unset key from one deliberately
-    set to 50. Those defaults are plausible enough to launch a task and
-    wrong enough to ruin one, and the truncation reads as a verdict rather
-    than a budget.
-    """
-    errors = missing_budgets(configs, tables, required)
-    if errors:
-        raise ValueError("; ".join(errors))
 
 
 def with_context_warn(configs: dict[str, Any], default_pct: int | None) -> dict[str, Any]:
@@ -224,21 +215,23 @@ def context_warn_problems(configs: dict[str, Any]) -> list[str]:
     """One message per kind with a `context_warn_pct` but no `context_budget` to be a percent of."""
     return sorted(
         f"kind {kind_name(k)} has context_warn_pct = {c.context_warn_pct} but no context_budget: "
-        f"set context_budget in agent_task({kind_name(k)!r}, context_budget=...) or in [tasks.{kind_name(k)}]"
+        f'set context_budget in [tasks.{kind_name(k)}], or agent_task({kind_name(k)!r}, table={{"context_budget": ...}})'
         for k, c in configs.items()
         if c.context_warn_pct is not None and not c.context_budget
     )
 
 
-def missing_budgets(
-    configs: dict[str, Any], tables: dict[str, dict[str, Any]], required: tuple[str, ...] = ("max_turns", "timeout_s")
-) -> list[str]:
-    """What `require_budgets` refuses: one message per kind without its budgets."""
+def default_budgets(kinds: Iterable[Any], tables: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """One line per kind whose task table, as a run resolves it (`tables`), gives no `max_turns`
+    or no `timeout_s`, so that its launches run on the default (`DEFAULT_BUDGETS`), saying how
+    to give it one. The question is "did a table say so", not "does the value look like a
+    default": a value of 50 set on purpose is not reported."""
     out = []
-    for k in configs:
+    for k in kinds:
         name = kind_name(k)
-        lacking = [m for m in required if m not in tables.get(name, {})]
+        lacking = {key: value for key, value in DEFAULT_BUDGETS.items() if key not in tables.get(name, {})}
         if lacking:
-            keys = ", ".join(f"{m}=..." for m in lacking)
-            out.append(f"kind {name} has no budget ({', '.join(lacking)}): set it in agent_task({name!r}, {keys}) or in [tasks.{name}]")
+            given = ", ".join(f"{key} = {value:g}" for key, value in lacking.items())
+            example = ", ".join(f'"{key}": ...' for key in lacking)
+            out.append(f"kind {name} runs on the default {given}: set it in [tasks.{name}], or agent_task({name!r}, table={{{example}}})")
     return sorted(out)

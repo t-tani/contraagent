@@ -43,7 +43,7 @@ class PythonTaskPayload:
     #: The model of the rows its function emits while it runs (`@python_task(emits=)`, a pydantic
     #: model; opaque here); None: it emits none.
     emits: type | None = None
-    #: The most rows a life of the task may hold (`@python_task(max_emitted=)`); None: no cap.
+    #: The most rows a life of the task may hold (its kind's `[tasks.<kind>] max_emitted`); None: no cap.
     max_emitted: int | None = None
 
 

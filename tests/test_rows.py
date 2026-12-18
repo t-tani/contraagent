@@ -146,11 +146,11 @@ def test_the_monitor_shows_rows_by_their_row_model_and_their_lines(tmp_path):
 
 def test_a_rows_declaration_is_checked():
     with pytest.raises(TypeError, match="Rows takes a pydantic model"):
-        agent_task("r", instructions="x", output=Rows[int], max_turns=1, timeout_s=1)  # pyright: ignore[reportInvalidTypeArguments]
+        agent_task("r", instructions="x", output=Rows[int], table={"max_turns": 1, "timeout_s": 1})  # pyright: ignore[reportInvalidTypeArguments]
     with pytest.raises(TypeError, match="Rows takes the model of one line"):
-        agent_task("r", instructions="x", output=Rows, max_turns=1, timeout_s=1)
+        agent_task("r", instructions="x", output=Rows, table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(TypeError, match="preserve keeps parts of a JSON document"):
-        agent_task("r", instructions="x", output=Rows[Finding], preserve=["/x"], max_turns=1, timeout_s=1)
+        agent_task("r", instructions="x", output=Rows[Finding], preserve=["/x"], table={"max_turns": 1, "timeout_s": 1})
 
 
 # --- partial results of agent tasks -----------------------------------------------------------
@@ -204,8 +204,10 @@ def test_a_stopped_launch_that_wrote_nothing_fails(tmp_path):
 
 
 def test_other_stops_and_kinds_without_partial_on_keep_nothing(tmp_path):
-    plain = agent_task("plain", instructions="x", output=Rows[Finding], max_turns=5, timeout_s=60, retries=0)
-    capped = agent_task("capped", instructions="x", output=Rows[Finding], partial_on=["timeout"], max_turns=5, timeout_s=60, retries=0)
+    plain = agent_task("plain", instructions="x", output=Rows[Finding], table={"max_turns": 5, "timeout_s": 60, "retries": 0})
+    capped = agent_task(
+        "capped", instructions="x", output=Rows[Finding], partial_on=["timeout"], table={"max_turns": 5, "timeout_s": 60, "retries": 0}
+    )
     agent = StubAgent({"plain": writes([finding(1)], stop=Stop.TIMEOUT), "capped": writes([finding(1)], stop=Stop.BUDGET)})
     report = pipeline(tmp_path, agent).run(lambda: [plain("a"), capped("a")])
     assert report.results["plain-a"].stop == "timeout"
@@ -214,33 +216,32 @@ def test_other_stops_and_kinds_without_partial_on_keep_nothing(tmp_path):
 
 
 def test_a_json_output_is_kept_after_a_timeout_too(tmp_path):
-    long_task = agent_task("long", instructions="x", output=Finding, partial_on=["timeout"], max_turns=5, timeout_s=60)
+    long_task = agent_task("long", instructions="x", output=Finding, partial_on=["timeout"], table={"max_turns": 5, "timeout_s": 60})
     report = pipeline(tmp_path, StubAgent({"long": writes(finding(4), stop=Stop.TIMEOUT)})).run(lambda: long_task("a"))
     assert report.results["long-a"].stop == "partial"
 
 
-def test_the_config_sets_partial_on_and_refuses_another_stop(tmp_path):
-    long_task = agent_task("long", instructions="x", output=Finding, max_turns=5, timeout_s=60)
+def test_partial_on_is_the_declaration_s_alone_and_takes_the_stops_it_names(tmp_path):
+    """`partial_on` changes what the flow receives, so only the declaration gives it: a task
+    table that names it is refused, saying where it went."""
     config = tmp_path / "pipeline.toml"
     config.write_text('[tasks.long]\npartial_on = ["stalled"]\n')
-    agent = StubAgent({"long": writes(finding(4), stop=Stop.STALLED)})
-    report = pipeline(tmp_path, agent, config).run(lambda: long_task("a"))
+    with pytest.raises(ConfigError, match=r"'partial_on' \(moved to the declaration, agent_task\(partial_on=\)\)"):
+        PipelineConfig.load(config).task_tables()
+    long_task = agent_task("long", instructions="x", output=Finding, partial_on=["stalled"], table={"max_turns": 5, "timeout_s": 60})
+    report = pipeline(tmp_path, StubAgent({"long": writes(finding(4), stop=Stop.STALLED)})).run(lambda: long_task("a"))
     assert report.results["long-a"].stop == "partial" and report.results["long-a"].reason == "stalled"
-    with pytest.raises(ConfigError, match=r"partial_on must be a list of 'timeout' and 'stalled', not 'budget'"):
-        PipelineConfig({"tasks": {"long": {"partial_on": ["budget"]}}}).task_tables()
-    with pytest.raises(ConfigError, match="partial_on"):
-        agent_task("x", instructions="x", output=Finding, partial_on=["max_turns"], max_turns=1, timeout_s=1)  # pyright: ignore[reportArgumentType]
+    with pytest.raises(TypeError, match=r"partial_on takes 'timeout' and 'stalled', not 'max_turns'"):
+        agent_task("x", instructions="x", output=Finding, partial_on=["max_turns"])  # ty: ignore[invalid-argument-type]
 
 
-def test_partial_on_takes_an_output_the_agent_writes(tmp_path):
+def test_partial_on_takes_an_output_the_agent_writes():
     with pytest.raises(TypeError, match="partial_on keeps the output file"):
-        agent_task("m", instructions="x", output=Finding, output_from="message", partial_on=["timeout"], max_turns=1, timeout_s=1)
-    verdict = agent_task("verdict", instructions="x", output=Finding, output_from="message", max_turns=1, timeout_s=1)
-    config = tmp_path / "pipeline.toml"
-    config.write_text('[tasks.verdict]\npartial_on = ["timeout"]\n')
-    check = pipeline(tmp_path, StubAgent(), config).check(lambda: verdict("a"))
-    assert any("partial_on = ['timeout'] keeps the output file" in e for e in check.errors), check.errors
-    assert "contracts" in check.topics
+        agent_task(
+            "m", instructions="x", output=Finding, output_from="message", partial_on=["timeout"], table={"max_turns": 1, "timeout_s": 1}
+        )
+    with pytest.raises(TypeError, match="partial_on keeps the output file"):
+        agent_task("n", instructions="x", partial_on=["timeout"])
 
 
 def test_a_resume_runs_a_partial_review_again(tmp_path):

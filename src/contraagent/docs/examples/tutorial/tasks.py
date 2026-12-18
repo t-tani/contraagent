@@ -47,10 +47,8 @@ triage = agent_task(
     role="triager",
     output=Triage,
     validators=[short_summary],
-    max_turns=10,
-    timeout_s=300,
 )
-plan_fix = agent_task("plan_fix", params=PlanParams, plugin="plugins/triage", role="planner", output=FixPlan, max_turns=20, timeout_s=600)
+plan_fix = agent_task("plan_fix", params=PlanParams, plugin="plugins/triage", role="planner", output=FixPlan)
 
 
 @python_task

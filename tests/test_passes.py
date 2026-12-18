@@ -725,8 +725,8 @@ class CheckParams(BaseModel):
 
 def test_an_edited_instruction_reruns_and_what_received_the_same_output_does_not(tmp_path):
     def build(instructions):
-        write = agent_task("write", instructions=instructions, output=Doc, max_turns=3, timeout_s=30)
-        check = agent_task("check", instructions="c", params=CheckParams, output=Doc, max_turns=3, timeout_s=30)
+        write = agent_task("write", instructions=instructions, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+        check = agent_task("check", instructions="c", params=CheckParams, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
         async def flow():
             doc = await write("u")

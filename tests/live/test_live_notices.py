@@ -114,7 +114,7 @@ def test_a_notice_sent_while_the_agent_works_is_followed_in_the_same_session(ws,
     if agent not in AGENTS:
         pytest.skip(f"{agent} is not in CONTRAAGENT_LIVE_AGENTS")
     plugin = ws / "plugins" / "stepper"
-    step = agent_task(f"steps_{agent}", plugin=plugin, output=Ran, max_turns=16, timeout_s=300, retries=0, **ROUTES[agent])
+    step = agent_task(f"steps_{agent}", plugin=plugin, output=Ran, table={"max_turns": 16, "timeout_s": 300, "retries": 0, **ROUTES[agent]})
     key = f"steps_{agent}-s"
     run_dir = ws / "runs" / f"notices-{agent}"
     sent: list[str] = []

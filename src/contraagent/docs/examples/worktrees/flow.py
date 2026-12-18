@@ -74,8 +74,7 @@ implement = agent_task(
     output=str,
     output_from="message",
     instructions="Make this change: $goal. Leave it uncommitted. Reply with one line on what you did.",
-    max_turns=40,
-    timeout_s=1800,
+    table={"max_turns": 40, "timeout_s": 1800},
 )
 
 
@@ -94,8 +93,7 @@ resolve = agent_task(
     validators=[resolved],
     instructions="A merge in this directory conflicts. Resolve each file so both sides' intent holds, "
     "git add it, and do not commit. Reply with one line per file.",
-    max_turns=40,
-    timeout_s=1800,
+    table={"max_turns": 40, "timeout_s": 1800},
 )
 
 

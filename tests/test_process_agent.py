@@ -40,10 +40,10 @@ class Said(BaseModel):
     text: str
 
 
-think = agent_task("think", instructions="Think.", output=Note, emits=Row, max_turns=5, timeout_s=120)
-asking = agent_task("asking", instructions="Ask.", output=Note, asks=Question, answers=Said, max_turns=5, timeout_s=120)
-survey = agent_task("survey", instructions="Survey.", output=Note, max_turns=5, timeout_s=120, retries=1)
-carried = agent_task("carried", instructions="Survey.", output=Note, emits=Row, max_turns=5, timeout_s=300)
+think = agent_task("think", instructions="Think.", output=Note, emits=Row, table={"max_turns": 5, "timeout_s": 120})
+asking = agent_task("asking", instructions="Ask.", output=Note, asks=Question, answers=Said, table={"max_turns": 5, "timeout_s": 120})
+survey = agent_task("survey", instructions="Survey.", output=Note, table={"max_turns": 5, "timeout_s": 120, "retries": 1})
+carried = agent_task("carried", instructions="Survey.", output=Note, emits=Row, table={"max_turns": 5, "timeout_s": 300})
 
 
 def pipeline(root: Path, agent: ProcessAgent) -> Pipeline:

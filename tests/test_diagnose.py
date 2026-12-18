@@ -36,9 +36,13 @@ def three_words(path, doc: Doc):
 
 def flow_of(instructions: str = "Write."):
     write = agent_task(
-        "write", instructions=instructions, output=Doc, validators=[three_words], max_turns=3, timeout_s=30, max_corrections=1
+        "write",
+        instructions=instructions,
+        output=Doc,
+        validators=[three_words],
+        table={"max_turns": 3, "timeout_s": 30, "max_corrections": 1},
     )
-    check = agent_task("check", instructions="Check.", params=Given, output=Doc, max_turns=3, timeout_s=30)
+    check = agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
     async def one(unit: str):
         await check(unit, Given(doc=await write(unit)))

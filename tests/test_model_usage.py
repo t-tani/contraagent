@@ -166,7 +166,7 @@ def test_the_monitor_s_plan_carries_the_models(tmp_path):
     class Note(BaseModel):
         note: str
 
-    note = agent_task("note", instructions="x", output=Note, max_turns=3, timeout_s=60, agent="claude", model="haiku")
+    note = agent_task("note", instructions="x", output=Note, table={"max_turns": 3, "timeout_s": 60, "agent": "claude", "model": "haiku"})
     stub = StubAgent({"note": writes({"note": "n"}, cost_usd=0.02)})
     pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path, backends=stub.backends(), cwd=tmp_path)
     report = pipeline.run(lambda: [note(u) for u in "ab"], run_id="r")

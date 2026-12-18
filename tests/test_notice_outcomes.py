@@ -38,10 +38,10 @@ class Verdict(BaseModel):
     real: bool
 
 
-survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, **BUDGET)
-verify = agent_task("verify", instructions="Verify.", output=Verdict, **BUDGET)
+survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, table=BUDGET)
+verify = agent_task("verify", instructions="Verify.", output=Verdict, table=BUDGET)
 #: A kind whose runner tries once: the queue retries a launch that never ran, with a start of its own.
-once = agent_task("once", instructions="Once.", output=Report, retries=0, **BUDGET)
+once = agent_task("once", instructions="Once.", output=Report, table={**BUDGET, "retries": 0})
 
 
 def emit_now(launch: StubLaunch, rows: list[Finding]) -> None:

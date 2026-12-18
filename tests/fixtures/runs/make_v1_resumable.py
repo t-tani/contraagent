@@ -43,7 +43,7 @@ def fetch(unit: str) -> Source:
     return Source(text=f"text of {unit}")
 
 
-review = agent_task("review", instructions="Review ${unit}.", output=Review, max_turns=3, timeout_s=60)
+review = agent_task("review", instructions="Review ${unit}.", output=Review, table={"max_turns": 3, "timeout_s": 60})
 
 
 async def flow(units: list[str], pairs: bool = False) -> list[str]:

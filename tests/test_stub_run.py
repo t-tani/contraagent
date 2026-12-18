@@ -80,8 +80,14 @@ class FindParams(BaseModel):
     path: str
 
 
-find = agent_task("find", instructions="Find items in params.path.", output=Found, params=FindParams, max_turns=5, timeout_s=60, retries=0)
-tag = agent_task("tag", instructions="Tag the unit.", output=Tagged, max_turns=5, timeout_s=60, retries=0)
+find = agent_task(
+    "find",
+    instructions="Find items in params.path.",
+    output=Found,
+    params=FindParams,
+    table={"max_turns": 5, "timeout_s": 60, "retries": 0},
+)
+tag = agent_task("tag", instructions="Tag the unit.", output=Tagged, table={"max_turns": 5, "timeout_s": 60, "retries": 0})
 calls: list[str] = []
 
 
@@ -207,7 +213,9 @@ def two_items(path, value: Found) -> list[str]:
     return [] if len(value.items) == 2 else [f"items: two expected, got {len(value.items)}"]
 
 
-strict = agent_task("strict", instructions="Find two items.", output=Found, validators=[two_items], max_turns=5, timeout_s=60, retries=2)
+strict = agent_task(
+    "strict", instructions="Find two items.", output=Found, validators=[two_items], table={"max_turns": 5, "timeout_s": 60, "retries": 2}
+)
 
 
 def test_an_example_its_validators_refuse_fails_its_checks_at_once(tmp_path):
@@ -279,9 +287,13 @@ class BadExample(BaseModel):
     verdict: Literal["keep", "drop"]
 
 
-bad = agent_task("bad", instructions="Find items.", output=BadExample, max_turns=5, timeout_s=60)
-noted = agent_task("noted", instructions="Write a note.", output=Annotated[str, Field(examples=["# a note\n"])], max_turns=5, timeout_s=60)
-mislabeled = agent_task("mislabeled", instructions="Write a note.", output=Annotated[str, Field(examples=[7])], max_turns=5, timeout_s=60)
+bad = agent_task("bad", instructions="Find items.", output=BadExample, table={"max_turns": 5, "timeout_s": 60})
+noted = agent_task(
+    "noted", instructions="Write a note.", output=Annotated[str, Field(examples=["# a note\n"])], table={"max_turns": 5, "timeout_s": 60}
+)
+mislabeled = agent_task(
+    "mislabeled", instructions="Write a note.", output=Annotated[str, Field(examples=[7])], table={"max_turns": 5, "timeout_s": 60}
+)
 
 
 def test_check_reports_an_example_that_fails_its_own_schema():
@@ -331,8 +343,7 @@ reviewed = agent_task(
     output=ModuleReview,
     params=ReviewParams,
     validators=[names_its_module],
-    max_turns=5,
-    timeout_s=60,
+    table={"max_turns": 5, "timeout_s": 60},
 )
 
 

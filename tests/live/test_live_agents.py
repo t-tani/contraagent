@@ -142,7 +142,7 @@ def run_all(ws):
     """Run each agent's task once; every test below looks at the result."""
     plugin = ws / "plugins" / "summarize"
     tasks = {
-        a: (agent_task(kind, plugin=plugin, params=Doc, output=Summary, max_turns=12, timeout_s=300), unit)
+        a: (agent_task(kind, plugin=plugin, params=Doc, output=Summary, table={"max_turns": 12, "timeout_s": 300}), unit)
         for a, (kind, unit) in SUMMARIZE.items()
         if a in AGENTS
     }
@@ -472,16 +472,14 @@ brief = agent_task(
     instructions=f"Summarize the document at params.path. Never use the word '{WORD}'.",
     params=Doc,
     output=Summary,
-    max_turns=12,
-    timeout_s=300,
+    table={"max_turns": 12, "timeout_s": 300},
 )
 revise = agent_task(
     "revise",
     instructions="Rewrite params.summary as params.verdict.note asks. Keep its unit.",
     params=ReviseParams,
     output=Summary,
-    max_turns=12,
-    timeout_s=300,
+    table={"max_turns": 12, "timeout_s": 300},
 )
 #: `revise` with its instructions changed: the third run's flow passes it instead.
 revise_changed = agent_task(
@@ -489,8 +487,7 @@ revise_changed = agent_task(
     instructions="Rewrite params.summary as params.verdict.note asks. Keep its unit and its points.",
     params=ReviseParams,
     output=Summary,
-    max_turns=12,
-    timeout_s=300,
+    table={"max_turns": 12, "timeout_s": 300},
 )
 
 

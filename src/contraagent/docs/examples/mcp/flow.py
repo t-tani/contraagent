@@ -28,7 +28,7 @@ class Summary(BaseModel):
     sources: list[str] = Field(description="the documents the summary rests on")
 
 
-research = agent_task("research", plugin="plugins/research", params=Subject, output=Summary, max_turns=30, timeout_s=900)
+research = agent_task("research", plugin="plugins/research", params=Subject, output=Summary, table={"max_turns": 30, "timeout_s": 900})
 
 
 def index_for(task: Task, params: dict[str, Any], servers: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]] | None:

@@ -42,7 +42,9 @@ def test_an_agent_in_a_directory_of_its_own_writes_its_output_into_out(tmp_path,
     (tree / "word.txt").write_text("pelican\n")
     subprocess.run(["git", "init", "-q"], cwd=tree, check=True)  # a repository of its own, as a git worktree is
     (tmp_path / "repo").mkdir()
-    find = agent_task(f"find_{agent}", instructions="Read word.txt in your working directory.", output=Found, max_turns=8, timeout_s=300)
+    find = agent_task(
+        f"find_{agent}", instructions="Read word.txt in your working directory.", output=Found, table={"max_turns": 8, "timeout_s": 300}
+    )
     config = PipelineConfig({"tasks": {find.kind: {"agent": agent, "model": ROUTES[agent], "effort": "low", "retries": 0}}})
     report = Pipeline(
         config,

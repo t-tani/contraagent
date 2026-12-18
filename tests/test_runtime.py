@@ -481,7 +481,7 @@ class Sleeper(Backend):
         return Done()
 
 
-work = agent_task("work", instructions="x", max_turns=1, timeout_s=600, agent="sleeper")
+work = agent_task("work", instructions="x", table={"max_turns": 1, "timeout_s": 600, "agent": "sleeper"})
 # A server's arguments may hold a secret: they are written to an owner-only temporary directory.
 servers = lambda task, params, own: {"index": {"command": "index", "args": ["--token", "secret"]}}
 Pipeline(backends={"sleeper": Sleeper()}, runs_dir=runs, mcp_servers=servers).run(lambda: work("a"), run_id="sleep")

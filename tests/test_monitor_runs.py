@@ -18,7 +18,7 @@ class Doc(BaseModel):
 
 
 def make_run(runs, run_id: str, units=("a", "b")) -> None:
-    write = agent_task("write", instructions="Write.", output=Doc, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
     agent = StubAgent({"write": lambda launch: {"unit": launch.unit, "text": "t"}})
     Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=runs.parent, progress=lambda line: None).run(
         lambda: [write(u) for u in units], run_id=run_id

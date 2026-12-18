@@ -25,14 +25,14 @@ def pipeline(tmp_path, agent):
 
 
 def tasks(instructions: str = "Write."):
-    write = agent_task("write", instructions=instructions, output=Doc, max_turns=3, timeout_s=30)
-    check = agent_task("check", instructions="Check.", output=Doc, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions=instructions, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    check = agent_task("check", instructions="Check.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
     return write, check
 
 
 def check_given():
     """`check` as it is declared when it is given a document."""
-    return agent_task("check", instructions="Check.", params=Given, output=Doc, max_turns=3, timeout_s=30)
+    return agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
 
 def passing_on(instructions: str = "Write."):

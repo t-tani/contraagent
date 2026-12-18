@@ -120,7 +120,9 @@ class Finding(BaseModel):
     id: str
 
 
-review = agent_task("check", instructions="Check the unit.", output=Verdict, emits=Finding, max_turns=5, timeout_s=60, retries=0)
+review = agent_task(
+    "check", instructions="Check the unit.", output=Verdict, emits=Finding, table={"max_turns": 5, "timeout_s": 60, "retries": 0}
+)
 
 
 @python_task

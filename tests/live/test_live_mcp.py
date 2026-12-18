@@ -150,7 +150,9 @@ def test_the_agent_calls_a_tool_of_its_plugin_s_mcp_server(ws, agent):
     if agent not in AGENTS:
         pytest.skip(f"{agent} is not in CONTRAAGENT_LIVE_AGENTS")
     plugin, calls = lookup_plugin(ws, agent)
-    look = agent_task(f"look_{agent}", plugin=plugin, params=Key, output=Looked, max_turns=12, timeout_s=300, retries=0, **ROUTES[agent])
+    look = agent_task(
+        f"look_{agent}", plugin=plugin, params=Key, output=Looked, table={"max_turns": 12, "timeout_s": 300, "retries": 0, **ROUTES[agent]}
+    )
     got = {}
 
     def flow():

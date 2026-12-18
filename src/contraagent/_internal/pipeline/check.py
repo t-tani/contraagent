@@ -50,7 +50,8 @@ from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote.confine import confined_workers
 from contraagent._internal.remote.refusals import add_on_notes, check_messages, git_messages, kind_specs, unnamed_messages
-from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
+from contraagent._internal.routing.kind_config import default_budgets
+from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables, resolved_task_tables
 from contraagent._internal.routing.router import Route
 
 if TYPE_CHECKING:
@@ -87,6 +88,9 @@ class CheckReport:
     built: bool = True
     #: How each kind will run: agent/model, effort, budget, failover hops.
     routes: dict[str, str] = field(default_factory=dict)
+    #: Each kind that runs on a default budget (`max_turns` 50, `timeout_s` 600, as no task
+    #: table gives it one), and how to give it its own: one line each.
+    defaults: list[str] = field(default_factory=list)
     #: An async flow's reachable kinds that its first step did not create, in the order found.
     later_kinds: list[str] = field(default_factory=list)
     #: The workers that the kinds name, each once: those that `contraagent check --workers`
@@ -128,6 +132,7 @@ class CheckReport:
             head = "✗ the flow raised" if not self.built else "✗ the flow added no task"
         lines = [head]
         lines += [f"  {kind}: {route}" for kind, route in self.routes.items()]
+        lines += [f"  default: {d}" for d in self.defaults]
         lines += [f"  error: {e}" for e in self.errors]
         lines += [f"  warning: {w}" for w in self.warnings]
         lines += [f"  read: {' '.join(self._pointers)}"] if self._pointers else []
@@ -621,7 +626,6 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     ]
     report.add("routing", refused)
     report.add("workers", unfilled(nodes, lambda kind: plan.configs[kind].confinement if kind in plan.configs else None))
-    report.add("contracts", _partial_errors(specs, plan))
     changes = {kind: spec.changes for kind, spec in specs.items()}
     report.add("workers", check_messages(plan, changes, pipeline.cwd))
     report.warnings += unnamed_messages(plan) + git_messages(plan)
@@ -631,14 +635,11 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     report.workers = list(dict.fromkeys(k.worker for k in kinds if k.worker is not None))
     report.confined_workers = confined_workers(kinds)
     tables = pipeline.config.task_tables([])
+    bases = {kind: spec.base_kind for kind, spec in specs.items() if spec.base_kind}
+    report.defaults = default_budgets(plan.configs, resolved_task_tables(tables, specs, {k: s.config for k, s in specs.items()}, bases))
     report.add(
         "tasks",
         [
-            f"{kind}: keep_failed_changes keeps the files under changes=, and agent_task({kind!r}) declares no changes"
-            for kind, rc in plan.configs.items()
-            if rc.keep_failed_changes and kind in specs and not specs[kind].changes
-        ]
-        + [
             f"{kind}: [tasks.{name}] carry_emitted = true, and agent_task({kind!r}) declares {why}, so its tasks start over on a "
             "resume; drop carry_emitted"
             for kind, spec in specs.items()
@@ -774,23 +775,6 @@ def _call_credentials(calls: list[Node]) -> dict[str, dict[str, list[str]]]:
     for node in (n for n in calls if n.credential):
         out.setdefault(kind_name(node.spec.kind), {}).setdefault(node.credential, []).append(node.key)
     return out
-
-
-def _partial_errors(specs: dict[str, Any], plan: RoutingPlan) -> list[str]:
-    """Kinds whose `partial_on` (given in code or in `[tasks.<kind>]`) can keep nothing: no
-    output, or an output in the final message, which a stopped launch never gives."""
-    errs: list[str] = []
-    for kind, spec in specs.items():
-        rc = plan.configs.get(kind)
-        if rc is None or not rc.partial_on:
-            continue
-        if spec.output is None or spec.output_from != "file":
-            what = "has no output" if spec.output is None else 'gives its output in its final message (output_from="message")'
-            errs.append(
-                f"{kind}: partial_on = {list(rc.partial_on)} keeps the output file a stopped launch wrote, and the task {what}; "
-                f"drop partial_on from agent_task({kind!r}) or [tasks.{kind}]"
-            )
-    return errs
 
 
 def _check_models(pipeline: Pipeline, plan: RoutingPlan, report: CheckReport) -> None:

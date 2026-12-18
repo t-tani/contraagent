@@ -471,8 +471,8 @@ def spend_in_force() -> Spend | None:
 
 @dataclass(frozen=True)
 class Confinement:
-    """What a kind's coding agent may read, write and connect to (`agent_task(confinement=)`,
-    `[tasks.<kind>.confinement]`); nothing else exists for it. A worker confines each launch of
+    """What a kind's coding agent may read, write and connect to (`[tasks.<kind>.confinement]`,
+    `agent_task(table=)`); nothing else exists for it. A worker confines each launch of
     the kind, and every process the launch starts, to it (contraagent docs workers).
 
     `read`: the files of the working directory shown read-only, patterns as `changes` reads them

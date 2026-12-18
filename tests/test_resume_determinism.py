@@ -72,11 +72,11 @@ class Agent(StubAgent):
 
 
 def doc_task(kind: str, instructions: str = "Write."):
-    return agent_task(kind, instructions=instructions, output=Doc, max_turns=3, timeout_s=30)
+    return agent_task(kind, instructions=instructions, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
 
 def doc_task_of[P: BaseModel](kind: str, params: type[P]):
-    return agent_task(kind, instructions="Write.", params=params, output=Doc, max_turns=3, timeout_s=30)
+    return agent_task(kind, instructions="Write.", params=params, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
 
 # --- the order the results of skipped tasks are given in ------------------------------------
@@ -180,8 +180,8 @@ def outline(unit: str) -> Report:
     return Report(items=[Item(id=f"{unit}-1"), Item(id=f"{unit}-2")])
 
 
-fill = agent_task("fill", instructions="Summarize.", output=Report, output_of=outline, max_turns=3, timeout_s=30)
-polish = agent_task("polish", instructions="Polish.", output=Report, output_of=outline, max_turns=3, timeout_s=30)
+fill = agent_task("fill", instructions="Summarize.", output=Report, output_of=outline, table={"max_turns": 3, "timeout_s": 30})
+polish = agent_task("polish", instructions="Polish.", output=Report, output_of=outline, table={"max_turns": 3, "timeout_s": 30})
 
 
 def filling():
@@ -267,7 +267,7 @@ def test_a_task_that_fills_in_a_file_names_only_what_changed_when_it_runs_again(
     agent = filler()
 
     def flow(instructions: str):
-        task = agent_task("fill", instructions=instructions, output=Report, output_of=outline, max_turns=3, timeout_s=30)
+        task = agent_task("fill", instructions=instructions, output=Report, output_of=outline, table={"max_turns": 3, "timeout_s": 30})
 
         def filled():
             outline("a")
@@ -285,8 +285,8 @@ def sheet(unit: str) -> Report:
     return Report(items=[Item(id="1"), Item(id="2")])  # the same for every unit
 
 
-draft = agent_task("draft", instructions="Summarize.", output=Report, output_of=sheet, max_turns=3, timeout_s=30)
-finish = agent_task("finish", instructions="Polish.", output=Report, output_of=sheet, max_turns=3, timeout_s=30)
+draft = agent_task("draft", instructions="Summarize.", output=Report, output_of=sheet, table={"max_turns": 3, "timeout_s": 30})
+finish = agent_task("finish", instructions="Polish.", output=Report, output_of=sheet, table={"max_turns": 3, "timeout_s": 30})
 
 
 def two_sheets():

@@ -67,16 +67,14 @@ attempt = agent_task(
     output=Patch,
     changes=["**", "!.git"],
     instructions="Fix this problem: $problem. Fix it this way: $way. Run the tests until they pass. Leave the change uncommitted.",
-    max_turns=80,
-    timeout_s=3600,
+    table={"max_turns": 80, "timeout_s": 3600},
 )
 review = agent_task(
     "review",
     params=Patch,
     output=Review,
     instructions="Review the fix that params.summary describes, in params.files.",
-    max_turns=20,
-    timeout_s=900,
+    table={"max_turns": 20, "timeout_s": 900},
 )
 
 #: The ways to make the fix, by the name of the unit of their attempt.

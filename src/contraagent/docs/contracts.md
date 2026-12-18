@@ -95,7 +95,7 @@ Each launch of the session is a **round**, and each resume a **correction
 round**. Each time the errors go back to the session is a **correction**: an
 objection of the stop hook within a round, or a correction round. A kind allows 3
 corrections in all by default. `max_corrections` sets another number, from 0 to 20:
-`agent_task(max_corrections=1)`, or `max_corrections` in `[tasks.<kind>]`, which
+`agent_task(table={"max_corrections": 1})`, or `max_corrections` in `[tasks.<kind>]`, which
 outranks the declaration ([routing](routing.md#precedence)). Each round's
 environment holds the corrections left to it (`CONTRAAGENT_CORRECTIONS_LEFT`); at 0
 the stop hook lets the agent stop, the runner does not resume the session, and the

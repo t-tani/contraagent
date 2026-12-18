@@ -30,7 +30,7 @@ class Seen(BaseModel):
     params_in_env: bool
 
 
-echo = agent_task("echo", params=Note, output=Seen, instructions="Repeat the note.", max_turns=1, timeout_s=60)
+echo = agent_task("echo", params=Note, output=Seen, instructions="Repeat the note.", table={"max_turns": 1, "timeout_s": 60})
 
 #: Reads its call file and writes what it found there to its output file.
 ECHO_CLAUDE = r"""
