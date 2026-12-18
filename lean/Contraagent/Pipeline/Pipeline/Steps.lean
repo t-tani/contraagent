@@ -102,8 +102,9 @@ and of a Python task's checkpoints (`RunStep` of `contraagent.testing`, by its `
   the task it created or of the task of its key it gave, or the key its call options give when the
   graph refused it, its kind, its unit and the keys of the tasks it comes after; `error`, why the graph
   refused it.
-- `notify`: a notice of flow code to the task of `key`, its text and its id; or an answer of flow code
-  to the task's question `question`, its text the answer.
+- `notify`: a notice of flow code to the task of `key`, its text and its id, the name flow code gave
+  it or its position (`noticeId`); or an answer of flow code to the task's question `question`, its
+  text the answer, with no id.
 - `cancel`: a cancel of flow code of the task of `key` for `reason`, whether it holds: the run
   recorded it, now or before (`recorded`), and whether the cancel in force is kept (`kept`): it holds
   in every later invocation. A cancel that the flow call made after it had received a result that a
@@ -129,7 +130,7 @@ inductive RunStep where
   | resume (resumedFrom : Bool) (unfinished : List Key) (starts : RunStarts)
   | call (flowCall : FlowCallId) (key : Option Key) (kind : Kind) (unit : String) (after : List Key)
       (error : Option GraphRefusal)
-  | notify (key : Key) (text : String) (noticeId : Option String) (question : Option Nat)
+  | notify (key : Key) (text : String) (noticeId : Option NoticeId) (question : Option Nat)
   | cancel (key : Key) (reason : String) (recorded : Bool) (kept : Bool)
   | deadline (flowCall : FlowCallId) (seconds : Option Duration) (within : Option Time) (time : Option Time)
   | started (key : Key) (attempt : Nat)
@@ -317,22 +318,32 @@ theorem RunStep.current_begins (steps : List RunStep) (step : RunStep) (begins :
   unfold RunStep.current
   simp [begins]
 
-/-- The run step of the driver's give (`FlowDriverState.give`): the next row of a key, or the next
-result; none when it gives nothing. -/
+/-- The run step of a give of the next row or question of `key` (`FlowDriverState.giveItem`): its
+number. -/
+def FlowDriverState.itemStep (s : FlowDriverState) (key : Key) : KeptItem → RunStep
+  | .row => .give key (some (s.rowsGiven key)) none none
+  | .question => .give key none (some (s.asksGivenOf key)) none
+
+@[simp] theorem FlowDriverState.itemStep_result (d : FlowDriverState) (key k : Key) (what : KeptItem)
+    (r : FlowResult) : (RunStep.give k none none (some r) = d.itemStep key what) = False := by
+  cases what <;> simp [FlowDriverState.itemStep]
+
+/-- The run step of the driver's give (`FlowDriverState.give`): the next row or question of a key,
+or the next result; none when it gives nothing. -/
 def FlowDriverState.givenSteps (s : FlowDriverState) : List RunStep :=
-  match s.emittedKept with
-  | key :: _ => [.give key (some (s.rowsGiven key)) none none]
+  match s.kept with
+  | (key, what) :: _ => [s.itemStep key what]
   | [] =>
     match s.next with
     | none => []
     | some result =>
-      if !s.isDone result.key && s.rowsGiven result.key < result.emitted then
-        [.give result.key (some (s.rowsGiven result.key)) none none]
-      else [.give result.key none none (some result)]
+      match s.owed result with
+      | some what => [s.itemStep result.key what]
+      | none => [.give result.key none none (some result)]
 
 /-- The run step of a read of an `Arrivals` of the flow call `call`: the item it gave, none when it
 waits, ended or refused the read. -/
-def arrivalSteps (call : FlowCallPath) : NextArrival → List RunStep
+def arrivalSteps (call : FlowCallPath) : NextItem → List RunStep
   | .item item => [.arrival call.id item]
   | _ => []
 
@@ -374,10 +385,10 @@ theorem single_plain {step : RunStep} (begins : step.begins = false) (started : 
 
 theorem givenSteps_plain (d : FlowDriverState) : ∀ step ∈ d.givenSteps, step.own := by
   intro step mem
-  unfold FlowDriverState.givenSteps at mem
+  unfold FlowDriverState.givenSteps FlowDriverState.itemStep at mem
   repeat (first | (split at mem) | (rw [List.mem_singleton] at mem; subst mem; exact ⟨rfl, fun _ _ no => by cases no⟩) | exact absurd mem (by simp))
 
-theorem arrivalSteps_plain (call : FlowCallPath) (next : NextArrival) : ∀ step ∈ arrivalSteps call next, step.own := by
+theorem arrivalSteps_plain (call : FlowCallPath) (next : NextItem) : ∀ step ∈ arrivalSteps call next, step.own := by
   intro step mem
   unfold arrivalSteps at mem
   split at mem
@@ -386,10 +397,10 @@ theorem arrivalSteps_plain (call : FlowCallPath) (next : NextArrival) : ∀ step
 
 theorem givenSteps_answered (d : FlowDriverState) : ∀ step ∈ d.givenSteps, ∀ pre, step.Answered pre := by
   intro step mem pre
-  unfold FlowDriverState.givenSteps at mem
+  unfold FlowDriverState.givenSteps FlowDriverState.itemStep at mem
   repeat (first | (split at mem) | (rw [List.mem_singleton] at mem; subst mem; exact True.intro) | exact absurd mem (by simp))
 
-theorem arrivalSteps_answered (call : FlowCallPath) (next : NextArrival) :
+theorem arrivalSteps_answered (call : FlowCallPath) (next : NextItem) :
     ∀ step ∈ arrivalSteps call next, ∀ pre, step.Answered pre := by
   intro step mem pre
   unfold arrivalSteps at mem
@@ -748,12 +759,10 @@ inductive ObservedStep (cfg : PipelineConfig) :
       ObservedStep cfg done began ids s steps done began ids (s.drive cfg env s.driver.cancelRest) (steps ++ (s.driveSteps cfg env s.driver.cancelRest))
   | closeRest {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
       ObservedStep cfg done began ids s steps done began ids (s.drive cfg env s.driver.closeRest) (steps ++ (s.driveSteps cfg env s.driver.closeRest))
-  | iterate {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (key : Key) :
-      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.iterate call key).1) (steps ++ (s.driveSteps cfg env (s.driver.iterate call key).1))
-  | nextRow {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (id : Nat) :
-      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.nextRow call id).1) (steps ++ (s.driveSteps cfg env (s.driver.nextRow call id).1))
-  | closeRows {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (id : Nat) :
-      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.closeRows id)) (steps ++ (s.driveSteps cfg env (s.driver.closeRows id)))
+  | read {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (key : Key) :
+      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.read call key).1) (steps ++ (s.driveSteps cfg env (s.driver.read call key).1))
+  | nextItem {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (id : Nat) :
+      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.nextItem call id).1) (steps ++ (s.driveSteps cfg env (s.driver.nextItem call id).1))
   | arrivals {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (sources : List ArrivalSource) :
       (∀ source ∈ sources, s.Sourced source) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.arrivals call (s.recordFor call) (s.marksFor call) sources).1) (steps ++ (s.driveSteps cfg env (s.driver.arrivals call (s.recordFor call) (s.marksFor call) sources).1))
   | addSource {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (id : Nat) (source : ArrivalSource) :
@@ -784,10 +793,10 @@ inductive ObservedStep (cfg : PipelineConfig) :
       s.Settles cfg key reported → ObservedStep cfg done began ids s steps done began ids (s.settle cfg key reported) steps
   | personNotice {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (text : String) :
       ObservedStep cfg done began ids s steps done began ids (s.withNotices cfg key fun log => (Notices.send .person text none none log).1) steps
-  | notify {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (id : Option String) (text : String) :
-      ObservedStep cfg done began ids s steps done began ids (s.notify cfg key id text) (steps ++ [.notify key text id none])
+  | notify {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (id : NoticeId) (text : String) :
+      ObservedStep cfg done began ids s steps done began ids (s.notify cfg key id text) (steps ++ [.notify key text (some id) none])
   | question {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (attempt : Nat) (session : String) (same : Nat → Bool) :
-      s.runs key = true → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.withEmitted cfg key fun log => (Emitted.ask (cfg.maxAsks key) attempt session same log).1) steps
+      s.runs key = true → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.withEmitted cfg key fun log => (Emitted.ask (cfg.maxEmitted key) attempt session same log).1) steps
   | pollAsk {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (written : Bool) :
       (s.runs key = true ∨ s.goesOn key = true) → s.unbegun cfg key = false → ObservedStep cfg done began ids s steps done began ids (s.pollAsk cfg key written) (steps ++ questionsGiven s.driver (s.pollAsk cfg key written).driver)
   | handAnswer {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) (session : String) (life number : Nat) :
@@ -796,12 +805,6 @@ inductive ObservedStep (cfg : PipelineConfig) :
       ObservedStep cfg done began ids s steps done began ids (s.answer cfg key number text) (steps ++ [.notify key text none (some number)])
   | closeAsked {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (ready : Bool) (now : Time) (lost : List Key) :
       ObservedStep cfg done began ids s steps done began ids (s.closeAsked cfg env ready now lost) steps
-  | iterateAsks {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (key : Key) :
-      key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.iterateAsks call key).1) (steps ++ (s.driveSteps cfg env (s.driver.iterateAsks call key).1))
-  | nextAsk {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (id : Nat) :
-      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.nextAsk call id).1) (steps ++ (s.driveSteps cfg env (s.driver.nextAsk call id).1))
-  | closeAsks {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (id : Nat) :
-      ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.closeAsks id)) (steps ++ (s.driveSteps cfg env (s.driver.closeAsks id)))
   | awaitOutcome {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : Option FlowCallPath) (i : Nat) (note : FlowNotice) :
       s.notes[i]? = some note → note.key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.awaitOutcome call i note.key (s.knownOutcome cfg i).isSome).1) (steps ++ (s.driveSteps cfg env (s.driver.awaitOutcome call i note.key (s.knownOutcome cfg i).isSome).1))
   | readNotices {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (key : Key) :
@@ -883,9 +886,8 @@ theorem ObservedStep.reachable (step : ObservedStep cfg done began ids s steps d
   | endStuck env ready  => exact .endStuck env ready h 
   | cancelRest env  => exact .cancelRest env h 
   | closeRest env  => exact .closeRest env h 
-  | iterate env call key p1 => exact .iterate env call key h p1
-  | nextRow env call id  => exact .nextRow env call id h 
-  | closeRows env id  => exact .closeRows env id h 
+  | read env call key p1 => exact .read env call key h p1
+  | nextItem env call id  => exact .nextItem env call id h 
   | arrivals env call sources p1 => exact .arrivals env call sources h p1
   | addSource env id source p1 => exact .addSource env id source h p1
   | nextArrival env call id  => exact .nextArrival env call id h 
@@ -907,9 +909,6 @@ theorem ObservedStep.reachable (step : ObservedStep cfg done began ids s steps d
   | handAnswer key session life number p1 p2 => exact .handAnswer key session life number h p1 p2
   | answer key number text  => exact .answer key number text h 
   | closeAsked env ready now lost  => exact .closeAsked env ready now lost h 
-  | iterateAsks env call key p1 => exact .iterateAsks env call key h p1
-  | nextAsk env call id  => exact .nextAsk env call id h 
-  | closeAsks env id  => exact .closeAsks env id h 
   | awaitOutcome env call i note p1 p2 => exact .awaitOutcome env call i note h p1 p2
   | readNotices key  => exact .readNotices key h 
   | stop   => exact .stop  h 
@@ -975,15 +974,12 @@ theorem Reachable.observed (h : Reachable cfg began ids s) : ∃ done steps, Obs
   | closeRest env _  ih =>
     obtain ⟨_, _, now, o⟩ := ih
     exact ⟨_, _, now, o.step (.closeRest env )⟩
-  | iterate env call key _ p1 ih =>
+  | read env call key _ p1 ih =>
     obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.iterate env call key p1)⟩
-  | nextRow env call id _  ih =>
+    exact ⟨_, _, now, o.step (.read env call key p1)⟩
+  | nextItem env call id _  ih =>
     obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.nextRow env call id )⟩
-  | closeRows env id _  ih =>
-    obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.closeRows env id )⟩
+    exact ⟨_, _, now, o.step (.nextItem env call id )⟩
   | arrivals env call sources _ p1 ih =>
     obtain ⟨_, _, now, o⟩ := ih
     exact ⟨_, _, now, o.step (.arrivals env call sources p1)⟩
@@ -1047,15 +1043,6 @@ theorem Reachable.observed (h : Reachable cfg began ids s) : ∃ done steps, Obs
   | closeAsked env ready now lost _  ih =>
     obtain ⟨_, _, first, o⟩ := ih
     exact ⟨_, _, first, o.step (.closeAsked env ready now lost )⟩
-  | iterateAsks env call key _ p1 ih =>
-    obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.iterateAsks env call key p1)⟩
-  | nextAsk env call id _  ih =>
-    obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.nextAsk env call id )⟩
-  | closeAsks env id _  ih =>
-    obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.closeAsks env id )⟩
   | awaitOutcome env call i note _ p1 p2 ih =>
     obtain ⟨_, _, now, o⟩ := ih
     exact ⟨_, _, now, o.step (.awaitOutcome env call i note p1 p2)⟩
@@ -1284,21 +1271,17 @@ theorem ObservedStep.within_steps (step : ObservedStep cfg done began ids s step
   | endStuck => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | cancelRest => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | closeRest => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | iterate => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | nextRow => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | closeRows => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | read => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | nextItem => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | arrivals => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | addSource => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | closeArrivals => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | started => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | iterateAsks => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | nextAsk => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | closeAsks => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | awaitOutcome => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | clock => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | dueRecorded => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | attach => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | give => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (givenSteps_plain _) (fun _ _ m => givenSteps_result m) (fun _ _ _ _ m => by unfold FlowDriverState.givenSteps at m; repeat (first | (split at m) | simp at m)) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | give => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (givenSteps_plain _) (fun _ _ m => givenSteps_result m) (fun _ _ _ _ m => by unfold FlowDriverState.givenSteps FlowDriverState.itemStep at m; repeat (first | (split at m) | simp at m)) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | nextArrival => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (arrivalSteps_plain _ _) (fun _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (fun _ _ _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | called env call decl unit asked after params node made _ => exact ⟨by rw [taskCall_called made]; exact drive_log cfg env { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ _ m⟩
   | refused env call decl unit asked after params why refused => exact ⟨by rw [taskCall_refused refused]; exact List.suffix_refl _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ _ m⟩
@@ -1459,7 +1442,7 @@ theorem ObservedStep.cancels_made (step : ObservedStep cfg done began ids s step
       rcases List.mem_append.1 mem with own | queued
       · first
         | simp at own
-        | (unfold FlowDriverState.givenSteps at own; repeat (first | (split at own) | simp at own))
+        | (unfold FlowDriverState.givenSteps FlowDriverState.itemStep at own; repeat (first | (split at own) | simp at own))
         | (unfold arrivalSteps at own; split at own <;> simp at own)
       · first
         | exact absurd rfl (RunStep.not_cancel_of_ofQueue (driveSteps_ofQueue _ _ _ _ _ _ queued) k r recorded kept)
@@ -1648,17 +1631,13 @@ theorem ObservedStep.graph_kept (step : ObservedStep cfg done began ids s steps 
   | endStuck => exact .inl (by rw [drive_graph])
   | cancelRest => exact .inl (by rw [drive_graph])
   | closeRest => exact .inl (by rw [drive_graph])
-  | iterate => exact .inl (by rw [drive_graph])
-  | nextRow => exact .inl (by rw [drive_graph])
-  | closeRows => exact .inl (by rw [drive_graph])
+  | read => exact .inl (by rw [drive_graph])
+  | nextItem => exact .inl (by rw [drive_graph])
   | arrivals => exact .inl (by rw [drive_graph])
   | addSource => exact .inl (by rw [drive_graph])
   | nextArrival => exact .inl (by rw [drive_graph])
   | closeArrivals => exact .inl (by rw [drive_graph])
   | started => exact .inl (by rw [drive_graph])
-  | iterateAsks => exact .inl (by rw [drive_graph])
-  | nextAsk => exact .inl (by rw [drive_graph])
-  | closeAsks => exact .inl (by rw [drive_graph])
   | awaitOutcome => exact .inl (by rw [drive_graph])
   | clock => exact .inl (by rw [drive_graph])
   | dueRecorded => exact .inl (by rw [drive_graph])
@@ -1789,17 +1768,13 @@ theorem ObservedStep.keeps_result (step : ObservedStep cfg done began ids s step
   | closeStuck env ready => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeStuck_frame _ ready).toSameRows held)
   | endStuck env ready => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.endStuck_frame _ ready).toSameRows held)
   | closeRest env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeEach_frame _ _).toSameRows held)
-  | iterate env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.iterate_frame _ call key).1 held)
-  | nextRow env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.nextRow_frame _ call id).toSameRows held)
-  | closeRows env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeRows_frame _ id).toSameRows held)
+  | read env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.read_frame _ call key).1 held)
+  | nextItem env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.nextItem_frame _ call id).toSameRows held)
   | arrivals env call sources _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.arrivals_frame _ _ _ _ _).toSameRows held)
   | addSource env id source _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.addSource_frame _ id source).toSameRows held)
   | nextArrival env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.nextArrival_frame _ _ call id).toSameRows held)
   | closeArrivals env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeArrivals_frame _ id).toSameRows held)
   | started env key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.started_frame _ key).toSameRows held)
-  | iterateAsks env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.iterateAsks_only _ call key)).toSameRows held)
-  | nextAsk env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.nextAsk_only _ call id)).toSameRows held)
-  | closeAsks env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.closeAsks_only _ id)).toSameRows held)
   | awaitOutcome env call i note _ _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.OutcomesOnly.frame (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toSameRows held)
   | clock env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows held)
   | dueRecorded env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows held)
@@ -1826,7 +1801,7 @@ theorem ObservedStep.keeps_result (step : ObservedStep cfg done began ids s step
   | answer key number text => rw [(answer_step cfg s key number text).shape]; exact held
   | closeAsked env ready now lost => rw [(closeAsked_step cfg s env ready now lost).shape]; exact held
   | cancelTask env key reason _ => exact cancelTask_keeps_result cfg env s key reason held
-  | deadline env call seconds inside => rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact held | exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ call time fresh)).toSameRows held)
+  | deadline env call seconds inside => rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact held | exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.CountsOnly.frame (FlowDriverState.deadline_only _ call time fresh)).toSameRows held)
   | resume => exact absurd same (by simp)
 
 /-- Along the steps of one invocation, the driver keeps every result it keeps or gave. -/
@@ -2110,8 +2085,8 @@ resume does, of the run or of a run that resumes from another, flow code gets on
 with the rows and the questions of the attempt the run recorded and the reason of the cancel the run
 holds. -/
 theorem result_final (run : ObservedRun cfg) (apart : run.Apart) {key : Key} (skipped : run.skipped key) :
-    ∃ emitted asked, ∀ r, run.gets key r →
-      r = { key, stop := Stop.skipped, emitted, asked, reason := run.cancelReason key } := by
+    ∃ emitted asks, ∀ r, run.gets key r →
+      r = { key, stop := Stop.skipped, emitted, asks, reason := run.cancelReason key } := by
   obtain ⟨result, finished, same, stop⟩ := skipped
   obtain ⟨_, _, _, _, _, n, _, all⟩ :=
     PipelineState.Promises.result_final run.invocations apart.2 run.reached apart.1 finished stop

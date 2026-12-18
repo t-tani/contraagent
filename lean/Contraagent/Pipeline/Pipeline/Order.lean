@@ -179,12 +179,10 @@ theorem Reachable.results_traced {cfg : PipelineConfig} {began : PipelineState} 
       (sameRows_sub (s := _) (t := FlowDriverState.cancelRest _) ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩) _
   | closeRest env reached ih =>
     intro apart; exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.closeEach_frame _ _).toSameRows) _
-  | iterate env call key reached _ ih =>
-    intro apart; exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.iterate_frame _ _ _).1) _
-  | nextRow env call id reached ih =>
-    intro apart; exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.nextRow_frame _ _ _).toSameRows) _
-  | closeRows env id reached ih =>
-    intro apart; exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.closeRows_frame _ _).toSameRows) _
+  | read env call key reached _ ih =>
+    intro apart; exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.read_frame _ _ _).1) _
+  | nextItem env call id reached ih =>
+    intro apart; exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.nextItem_frame _ _ _).toSameRows) _
   | arrivals env call sources reached _ ih =>
     intro apart; exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.arrivals_frame _ _ _ _ _).toSameRows) _
   | addSource env id source reached _ ih =>
@@ -226,15 +224,6 @@ theorem Reachable.results_traced {cfg : PipelineConfig} {began : PipelineState} 
   | @answer _ _ s key number text reached ih => intro apart; exact (ih apart).asksStep (answer_step cfg s key number text)
   | @closeAsked _ _ s env ready now lost reached ih =>
     intro apart; exact (ih apart).asksStep (closeAsked_step cfg s env ready now lost)
-  | iterateAsks env call key reached _ ih =>
-    intro apart
-    exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.AsksOnly.frame (FlowDriverState.iterateAsks_only _ _ _)).toSameRows) _
-  | nextAsk env call id reached ih =>
-    intro apart
-    exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.AsksOnly.frame (FlowDriverState.nextAsk_only _ _ _)).toSameRows) _
-  | closeAsks env id reached ih =>
-    intro apart
-    exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.AsksOnly.frame (FlowDriverState.closeAsks_only _ _)).toSameRows) _
   | awaitOutcome env call i note reached _ _ ih =>
     intro apart
     exact (ih apart).drive cfg env
@@ -244,7 +233,7 @@ theorem Reachable.results_traced {cfg : PipelineConfig} {began : PipelineState} 
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih apart
     · exact (ih apart).drive cfg env
-        (sameRows_sub (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows) _
+        (sameRows_sub (FlowDriverState.CountsOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows) _
   | clock env reached ih =>
     intro apart
     exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows) _
@@ -397,16 +386,12 @@ theorem ObservedStep.result_steps (step : ObservedStep cfg done began ids s step
   | endStuck => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | cancelRest => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | closeRest => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
-  | iterate => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
-  | nextRow => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
-  | closeRows => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
+  | read => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
+  | nextItem => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | arrivals => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | addSource => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | closeArrivals => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | started => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
-  | iterateAsks => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
-  | nextAsk => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
-  | closeAsks => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | awaitOutcome => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | clock => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | dueRecorded => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
