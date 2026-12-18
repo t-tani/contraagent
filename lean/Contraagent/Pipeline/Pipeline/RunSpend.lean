@@ -175,15 +175,12 @@ theorem drive_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineStat
   exact List.prefix_refl _
 
 theorem taskCall_frame (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    SpendFrame s (s.taskCall cfg env call decl unit asked after) := by
-  cases made : (s.graphCall call decl unit asked after).2 with
-  | error why =>
-    rw [taskCall_refused made]
-    exact SpendFrame.same rfl rfl rfl
-  | ok node =>
-    rw [taskCall_called made]
-    exact (SpendFrame.same (s := s) (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl rfl rfl).trans
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    SpendFrame s (s.taskCall cfg env call decl unit asked after params) := by
+  unfold PipelineState.taskCall
+  split
+  · exact SpendFrame.same rfl rfl rfl
+  · exact (SpendFrame.same (s := s) (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl rfl rfl).trans
       (drive_frame cfg env _ _ _)
 
 theorem poll_frame (cfg : PipelineConfig) (s : PipelineState) (key : Key) : SpendFrame s (s.poll cfg key) := by
@@ -789,8 +786,8 @@ theorem Reachable.spendSince {cfg : PipelineConfig} {began : PipelineState} {ids
     exact SpendSince.fresh cfg δ _
       ⟨rfl, ⟨[], .start⟩, rfl, rfl, rfl, List.nodup_nil, fun _ mem => (nomatch mem), fun _ mem => (nomatch mem),
         fun _ mem => (nomatch mem), UnsettledOnce.nil, ChargedAsSettled.nil _⟩ rfl
-  | called env call decl unit asked after _ _ _ _ ih => exact ih.frame (taskCall_frame cfg env _ call decl unit asked after)
-  | refused env call decl unit asked after _ _ _ ih => exact ih.frame (taskCall_frame cfg env _ call decl unit asked after)
+  | called env call decl unit asked after params _ _ _ _ ih => exact ih.frame (taskCall_frame cfg env _ call decl unit asked after params)
+  | refused env call decl unit asked after params _ _ _ ih => exact ih.frame (taskCall_frame cfg env _ call decl unit asked after params)
   | createTop env _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | create env _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)
   | wait env _ _ _ _ ih => exact ih.frame (drive_frame cfg env _ _ _)

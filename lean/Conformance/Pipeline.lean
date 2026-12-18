@@ -845,7 +845,8 @@ def withFound (cfg : PipelineConfig) (s : PipelineState) (f : FoundSpec) : Pipel
     inflight := f.inflight }
 
 /-- One step. `op` names it, and the fields it reads: `call` (a task call: with `decl`, `unit`,
-`asked` and `after`; the task in `env.task`), a call of the driver (`create`, `wait`,
+`asked`, `after` and `params`, what the call gives that the description leaves out, empty when it is
+missing; the task in `env.task`, none for a call that gives a task the graph holds), a call of the driver (`create`, `wait`,
 `give`, `cancelled`, `ended`, `closeStuck`, `endStuck`, `cancelRest`, `closeRest`, `iterate`,
 `nextRow`, `closeRows`, `arrivals`, `addSource`, `nextArrival`, `closeArrivals`, `started`, with
 the fields `Conformance.Flow.Op` names), a call of the queue (`pass`, `done` with `id`, `outcome` and
@@ -913,6 +914,7 @@ structure StepSpec where
   handle : Option Nat := none
   reason : Option String := none
   seconds : Option Int := none
+  params : Option String := none
   deriving FromJson
 
 structure TraceSpec where
@@ -1000,16 +1002,19 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
     | none => { state := s, premises := ["a task call with no declaration"] }
     | some decl =>
       let d := decl.decl
-      let graphed := s.graphCall call d step.unit step.asked step.after
+      let params := step.params.getD ""
+      let graphed := s.graphCall call d step.unit step.asked step.after params
       let answer := match graphed.2 with
         | .ok node => Json.mkObj [("key", toJson node.key), ("after", toJson node.after)]
         | .error why => Json.mkObj [("refused", toJson (refusalName why))]
-      let premises := match graphed.2, step.env.task with
-        | .ok node, some _ => if env.task.graphPart == node.task env.task.id then [] else ["the task is not the graph's"]
-        | .ok _, none => ["the code refused a call the graph takes"]
-        | .error _, some _ => ["the graph refuses a call the code took"]
-        | .error _, none => []
-      { state := s.taskCall cfg env call d step.unit step.asked step.after, answer := answer, premises := premises }
+      let premises := match graphed.2, s.createdBy call d step.unit step.asked step.after params, step.env.task with
+        | .ok node, some _, some _ => if env.task.graphPart == node.task env.task.id then [] else ["the task is not the graph's"]
+        | .ok _, some _, none => ["the code made no task of a call the graph creates a task for"]
+        | .ok _, none, some _ => ["the code made a task of a call that gives a task the graph holds"]
+        | .ok _, none, none => []
+        | .error _, _, some _ => ["the graph refuses a call the code took"]
+        | .error _, _, none => []
+      { state := s.taskCall cfg env call d step.unit step.asked step.after params, answer := answer, premises := premises }
   | "create" =>
     match pathOf step.parent with
     | none =>

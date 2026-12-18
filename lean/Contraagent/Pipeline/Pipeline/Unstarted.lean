@@ -79,12 +79,12 @@ theorem startsNone_drive (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
     (startsNone_cancelEach cfg env _ _)
 
 theorem startsNone_taskCall (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    StartsNone s (s.taskCall cfg env call decl unit asked after) := by
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    StartsNone s (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact StartsNone.same rfl
-  · exact startsNone_drive cfg env { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } _ _
+  · exact startsNone_drive cfg env { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } _ _
 
 theorem startsNone_asksStep {s t : PipelineState} (step : AsksStep s t) : StartsNone s t :=
   ⟨KeepsOut.same step.woken.settling step.woken.log, Calm.same step.woken.log⟩
@@ -191,12 +191,12 @@ theorem drawn_same {ids : List Task} (apart : (ids.map (·.id)).Nodup) (keys : (
 out of the queue, before any pass. -/
 theorem called_out {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration)
-    (unit : String) (asked : Option Key) (after : List Key) (node : GraphNode)
-    (made : (s.graphCall call decl unit asked after).2 = .ok node) (decided : env.task.graphPart = node.task env.task.id)
+    (unit : String) (asked : Option Key) (after : List Key) (params : String) (node : GraphNode)
+    (made : s.Creates call decl unit asked after params node) (decided : env.task.graphPart = node.task env.task.id)
     (apart : ((env.task :: ids).map (·.id)).Nodup) (recorded : (s.cancelOf cfg node.key).isSome = true)
     (attached : s.driver.attached = true) :
-    (s.taskCall cfg env call decl unit asked after).queue.Out env.task.id := by
-  have next := Reachable.called env call decl unit asked after node h made decided
+    (s.taskCall cfg env call decl unit asked after params).queue.Out env.task.id := by
+  have next := Reachable.called env call decl unit asked after params node h made decided
   have wiredT := next.wired apart
   have apartS : (ids.map (·.id)).Nodup := (List.nodup_cons.mp (by simpa only [List.map_cons] using apart)).2
   have notIn : env.task.id ∉ ids.map (·.id) := (List.nodup_cons.mp (by simpa only [List.map_cons] using apart)).1
@@ -242,7 +242,7 @@ theorem called_out {cfg : PipelineConfig} {began : PipelineState} {ids : List Ta
   -- The step, unfolded: the queue is given the task, then the run cancels the key, then the rest.
   have doneGivenT := next.components.driver.done_given
   rw [taskCall_called made] at wiredT doneGivenT ⊢
-  generalize hg : ({ s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } :
+  generalize hg : ({ s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } :
     PipelineState) = g at wiredT doneGivenT ⊢
   have gQueue : g.queue = s.queue := by rw [← hg]
   have gDriver : g.driver = s.driver := by rw [← hg]
@@ -581,13 +581,13 @@ theorem Unstarted.pass {cfg : PipelineConfig} {began : PipelineState} {ids : Lis
 /-- A task call: of a key whose cancel the log records, the task it made leaves the queue in the step. -/
 theorem Unstarted.called {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Unstarted cfg began ids s) (reached : Reachable cfg began ids s) (env : PipelineEnv) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (node : GraphNode)
-    (made : (s.graphCall call decl unit asked after).2 = .ok node) (decided : env.task.graphPart = node.task env.task.id)
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) (node : GraphNode)
+    (made : s.Creates call decl unit asked after params node) (decided : env.task.graphPart = node.task env.task.id)
     (apart : ((env.task :: ids).map (·.id)).Nodup) :
-    Unstarted cfg began (env.task :: ids) (s.taskCall cfg env call decl unit asked after) := by
-  have q := startsNone_taskCall cfg env s call decl unit asked after
+    Unstarted cfg began (env.task :: ids) (s.taskCall cfg env call decl unit asked after params) := by
+  have q := startsNone_taskCall cfg env s call decl unit asked after params
   have key' : env.task.key = node.key := congrArg Task.key decided
-  have sentStep : (s.taskCall cfg env call decl unit asked after).driver.sent
+  have sentStep : (s.taskCall cfg env call decl unit asked after params).driver.sent
       = (s.driver.add call node.key env.task.cancelUnawaited).sent := by
     rw [taskCall_called made, drive_driverSent]
   have wiredS := reached.wired (List.nodup_cons.mp (by simpa only [List.map_cons] using apart)).2
@@ -608,7 +608,7 @@ theorem Unstarted.called {cfg : PipelineConfig} {began : PipelineState} {ids : L
       obtain ⟨reason, found⟩ := Option.isSome_iff_exists.mp recorded
       have kept := reached.cancel_kept found
       rw [key'] at kept
-      exact called_out reached env call decl unit asked after node made decided apart (by rw [kept]; rfl) attached
+      exact called_out reached env call decl unit asked after params node made decided apart (by rw [kept]; rfl) attached
     · rcases FlowDriverState.add_sent s.driver call node.key env.task.cancelUnawaited attached with ⟨same, _⟩ | fresh
       · rw [same] at given
         exact q.1.out id (out id old given)
@@ -616,7 +616,7 @@ theorem Unstarted.called {cfg : PipelineConfig} {began : PipelineState} {ids : L
         rcases List.mem_cons.mp given with rfl | before
         · -- An earlier task call made no task of the node's key, which is new.
           exfalso
-          have keysT := (Reachable.called env call decl unit asked after node reached made decided).keys_drawn
+          have keysT := (Reachable.called env call decl unit asked after params node reached made decided).keys_drawn
           have mine : (env.task.id, node.key) ∈ drawn (env.task :: ids) := by rw [← key']; exact List.mem_cons_self
           have sameId : id = env.task.id := (drawn_same apart keysT (List.mem_cons_of_mem _ old) mine).mpr rfl
           exact notIn (by rw [← drawn_ids, ← sameId]; exact List.mem_map_of_mem old)
@@ -661,13 +661,13 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
     intro _ key recorded
     simp [PipelineState.cancelOf, PipelineState.cancelsOf, PipelineState.cancelRows, initial, Log.rows, Log.read,
       Cancels.reasonOf, Cancels.inForce, Cancels.kept] at recorded
-  | @called _ ids s env call decl unit asked after node reached made decided ih =>
+  | @called _ ids s env call decl unit asked after params node reached made decided ih =>
     intro apart
     exact (ih (List.nodup_cons.mp (by simpa only [List.map_cons] using apart)).2).called reached env call decl unit asked
-      after node made decided apart
-  | @refused _ _ s env call decl unit asked after _ _ refused ih =>
+      after params node made decided apart
+  | @refused _ _ s env call decl unit asked after params _ _ refused ih =>
     intro apart
-    exact (ih apart).quiet (startsNone_taskCall cfg env _ call decl unit asked after)
+    exact (ih apart).quiet (startsNone_taskCall cfg env _ call decl unit asked after params)
       (same (by rw [taskCall_refused refused]))
   | pass env reached ih => intro apart; exact (ih apart).pass reached env apart
   | done env id outcome waitS _ _ _ _ _ _ _ ih =>

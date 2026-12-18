@@ -250,13 +250,13 @@ theorem Since.drive {cfg : PipelineConfig} {began s : PipelineState} (h : Since 
   exact Since.cancelEach cfg env _ _ ((h.same (t := (s.withDriver cfg env driver)) rfl rfl rfl).withQueue env _)
 
 theorem Since.taskCall {cfg : PipelineConfig} {began s : PipelineState} (h : Since cfg began s) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    Since cfg began (s.taskCall cfg env call decl unit asked after) := by
-  have graphed : Since cfg began { s with graph := (s.graphCall call decl unit asked after).1 } := h.same rfl rfl rfl
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    Since cfg began (s.taskCall cfg env call decl unit asked after params) := by
+  have graphed : Since cfg began { s with graph := (s.graphCall call decl unit asked after params).1 } := h.same rfl rfl rfl
   unfold PipelineState.taskCall
   split
   · exact graphed
-  · exact (show Since cfg began { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made } from h.same rfl rfl rfl).drive env _ _
+  · exact (show Since cfg began { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } from h.same rfl rfl rfl).drive env _ _
 
 /-- In every state a run reaches, each key's log is the log the current invocation began with,
 with rows after it, each `ended` row among them of a life that began in the invocation; and a
@@ -265,8 +265,8 @@ theorem Reachable.since {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     {s : PipelineState} (h : Reachable cfg began ids s) : Since cfg began s := by
   induction h with
   | start => exact Since.fresh cfg _ rfl ⟨fun _ => rfl, fun _ => rfl⟩
-  | called env call decl unit asked after _ _ _ _ ih => exact ih.taskCall env call decl unit asked after
-  | refused env call decl unit asked after _ _ _ ih => exact ih.taskCall env call decl unit asked after
+  | called env call decl unit asked after params _ _ _ _ ih => exact ih.taskCall env call decl unit asked after params
+  | refused env call decl unit asked after params _ _ _ ih => exact ih.taskCall env call decl unit asked after params
   | createTop env _ ih => exact ih.drive env _ _
   | create env _ _ _ ih => exact ih.drive env _ _
   | wait env _ _ _ _ ih => exact ih.drive env _ _

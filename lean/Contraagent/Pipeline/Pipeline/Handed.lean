@@ -882,13 +882,13 @@ theorem KeptLife.drive {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife 
 
 theorem KeptLife.taskCall {cfg : PipelineConfig} {s : PipelineState} (h : KeptLife cfg s)
     (logged : QueuedLogged s) (reached : Contraagent.Reachable cfg.queue s.queue) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    KeptLife cfg (s.taskCall cfg env call decl unit asked after)
-      ∧ QueuedLogged (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    KeptLife cfg (s.taskCall cfg env call decl unit asked after params)
+      ∧ QueuedLogged (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact ⟨h.same rfl rfl rfl rfl, logged⟩
-  · exact KeptLife.drive (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) (h.same rfl rfl rfl rfl)
+  · exact KeptLife.drive (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) (h.same rfl rfl rfl rfl)
       logged reached env _ _
 
 /-- A task's end, as its runner returned it, when an outcome that is ok has a stop the queue
@@ -940,14 +940,14 @@ theorem Reachable.keptLife {cfg : PipelineConfig} {began : PipelineState} {ids :
   revert apart
   induction h with
   | start => intro _; exact start
-  | called env call decl unit asked after node reached made decided ih =>
+  | called env call decl unit asked after params node reached made decided ih =>
     intro apart
     obtain ⟨kept, logged⟩ := ih start (List.nodup_cons.mp (by simpa using apart) |>.2)
-    exact kept.taskCall logged reached.components.queue env call decl unit asked after
-  | refused env call decl unit asked after why reached refused ih =>
+    exact kept.taskCall logged reached.components.queue env call decl unit asked after params
+  | refused env call decl unit asked after params why reached refused ih =>
     intro apart
     obtain ⟨kept, logged⟩ := ih start apart
-    exact kept.taskCall logged reached.components.queue env call decl unit asked after
+    exact kept.taskCall logged reached.components.queue env call decl unit asked after params
   | createTop env reached ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | create env _ reached _ ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
   | wait env _ _ reached _ ih => intro apart; exact (ih start apart).1.drive (ih start apart).2 reached.components.queue env _ _
@@ -1392,9 +1392,9 @@ theorem Reachable.lastRows_began {cfg : PipelineConfig} {began : PipelineState} 
     {s : PipelineState} (h : Reachable cfg began ids s) : s.lastRows = began.lastRows := by
   induction h with
   | start => rfl
-  | @called _ _ s env call decl unit asked after node _ made _ ih =>
+  | @called _ _ s env call decl unit asked after params node _ made _ ih =>
     rw [taskCall_called made, drive_lastRows]; exact ih
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]; exact ih
   | pass env _ ih => exact (handleAll_lastRows cfg env _ _).trans ih
   | done env _ _ _ _ _ _ _ _ _ _ ih => exact (handleAll_lastRows cfg env _ _).trans ih

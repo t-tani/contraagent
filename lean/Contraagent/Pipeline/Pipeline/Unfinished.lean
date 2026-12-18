@@ -394,14 +394,14 @@ theorem FilesKeep.taskCall {cfg : PipelineConfig} {U : List Key}
     {Q : List QueueEvent → Log → List (Key × Nat) → List (Key × Option Nat) → (Key → Bool) → Prop}
     (keeps : FilesKeep cfg U Q) (env : PipelineEnv) {s : PipelineState} (u : s.unfinished = U)
     (h : Q s.queue.log s.journal s.inflight s.failed (s.unbegun cfg))
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    Q (s.taskCall cfg env call decl unit asked after).queue.log (s.taskCall cfg env call decl unit asked after).journal
-      (s.taskCall cfg env call decl unit asked after).inflight (s.taskCall cfg env call decl unit asked after).failed
-      ((s.taskCall cfg env call decl unit asked after).unbegun cfg) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    Q (s.taskCall cfg env call decl unit asked after params).queue.log (s.taskCall cfg env call decl unit asked after params).journal
+      (s.taskCall cfg env call decl unit asked after params).inflight (s.taskCall cfg env call decl unit asked after params).failed
+      ((s.taskCall cfg env call decl unit asked after params).unbegun cfg) := by
   unfold PipelineState.taskCall
   split
   · exact h
-  · exact keeps.drive env (s := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) u h _ _
+  · exact keeps.drive env (s := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) u h _ _
 
 /-- In an invocation, the keys whose attempts the end of the previous invocation cut, as the
 invocation read them as it began, stay what the resume's skip reads. -/
@@ -409,10 +409,10 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
     {s : PipelineState} (h : Reachable cfg began ids s) : s.unfinished = began.unfinished := by
   induction h with
   | start => rfl
-  | @called _ _ s env call decl unit asked after node _ made _ ih =>
+  | @called _ _ s env call decl unit asked after params node _ made _ ih =>
     rw [taskCall_called made]
     exact (extends_drive cfg env _ _ _).unfinished.trans ih
-  | @refused _ _ s env call decl unit asked after why _ refused ih =>
+  | @refused _ _ s env call decl unit asked after params why _ refused ih =>
     rw [taskCall_refused refused]
     exact ih
   | pass env _ ih => exact (extends_withQueue cfg env _ _).unfinished.trans ih
@@ -469,10 +469,10 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
     Q s.queue.log s.journal s.inflight s.failed (s.unbegun cfg) := by
   induction h with
   | start => exact start
-  | called env call decl unit asked after _ reached _ _ ih =>
-    exact keeps.taskCall env reached.unfinished_began (ih keeps start) call decl unit asked after
-  | refused env call decl unit asked after _ reached _ ih =>
-    exact keeps.taskCall env reached.unfinished_began (ih keeps start) call decl unit asked after
+  | called env call decl unit asked after params _ reached _ _ ih =>
+    exact keeps.taskCall env reached.unfinished_began (ih keeps start) call decl unit asked after params
+  | refused env call decl unit asked after params _ reached _ ih =>
+    exact keeps.taskCall env reached.unfinished_began (ih keeps start) call decl unit asked after params
   | pass env reached ih => exact keeps.withQueue env reached.unfinished_began (ih keeps start) (pass_suffix _ _ _ _)
   | done env _ _ _ reached _ _ _ _ _ _ ih =>
     exact keeps.withQueue env reached.unfinished_began (ih keeps start) (done_suffix _ _ _ _ _ _ _)
@@ -842,12 +842,12 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
     (h : Reachable cfg began ids s) : (s.inflight.map (·.1)).Nodup := by
   induction h with
   | start => exact List.nodup_nil
-  | called env call decl unit asked after _ reached _ _ ih =>
+  | called env call decl unit asked after params _ reached _ _ ih =>
     exact (markersOnce_keeps cfg _).taskCall (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
-      reached.unfinished_began ih call decl unit asked after
-  | refused env call decl unit asked after _ reached _ ih =>
+      reached.unfinished_began ih call decl unit asked after params
+  | refused env call decl unit asked after params _ reached _ ih =>
     exact (markersOnce_keeps cfg _).taskCall (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
-      reached.unfinished_began ih call decl unit asked after
+      reached.unfinished_began ih call decl unit asked after params
   | pass env reached ih =>
     exact (markersOnce_keeps cfg _).withQueue (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih (pass_suffix _ _ _ _)
@@ -1159,14 +1159,14 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
     ∀ m ∈ s.inflight, m.2 ≤ (journalRows cfg.format s.journal).length := by
   induction h with
   | start => intro _ mem; cases mem
-  | called env call decl unit asked after _ reached _ _ ih =>
+  | called env call decl unit asked after params _ reached _ _ ih =>
     exact (markersBelow_keeps cfg _).taskCall
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
-      reached.unfinished_began ih call decl unit asked after
-  | refused env call decl unit asked after _ reached _ ih =>
+      reached.unfinished_began ih call decl unit asked after params
+  | refused env call decl unit asked after params _ reached _ ih =>
     exact (markersBelow_keeps cfg _).taskCall
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
-      reached.unfinished_began ih call decl unit asked after
+      reached.unfinished_began ih call decl unit asked after params
   | pass env reached ih =>
     exact (markersBelow_keeps cfg _).withQueue
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env

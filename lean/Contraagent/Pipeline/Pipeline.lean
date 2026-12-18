@@ -48,9 +48,11 @@ says the life goes on, so a person's `notice send` adds its notice to the file, 
 cancelled agent task, in the moment before its launch stops, may be handed a notice, a handing the
 run reads.
 
-Flow code calls a task as one step (`taskCall`): the graph takes the call (`addTask`), and
-when it holds a task for it, the driver adds the task's key (`FlowDriver.add`), and the queue
-is given the task `task_of` makes of the graph's node. Of that task, the graph's description
+Flow code calls a task as one step (`taskCall`): the graph takes the call (`addCall`), and
+when it creates a task for it, the driver adds the task's key (`FlowDriver.add`), and the queue
+is given the task `task_of` makes of the graph's node. A call whose options give the key of a task
+the graph holds, the same call as the one that created it, gives that task and changes nothing
+(`addKeyed`): a key names one task in an invocation. Of that task, the graph's description
 decides the kind, the unit, the key, the tasks it waits for (`GraphNode.task`), and the id
 `uuid4` makes for it; the rest, its fingerprint and the parts of it, its outside state,
 whether its fingerprint is complete only as it starts, whether it reruns on resume, whether
@@ -1106,22 +1108,40 @@ def deadline (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (cal
       else s.drive cfg env (s.driver.deadline call (env.now + seconds) true).1
 
 /-- What the graph does with a task call of flow code in the flow call `call` (`Graph.add`):
-the graph after it, and the task it holds for the call or why it refuses it. -/
+the graph after it, and the task it holds for the call or why it refuses it. `asked`: the key of its
+call options; `params`: what the call gives that the description leaves out (`GraphNode.params`). -/
 def graphCall (s : PipelineState) (call : Option FlowCallPath) (decl : Declaration) (unit : String)
-    (asked : Option Key) (after : List Key) : GraphState × Except GraphRefusal GraphNode :=
-  addTask s.graph decl unit asked after (callIdOf call)
+    (asked : Option Key) (after : List Key) (params : String) : GraphState × Except GraphRefusal GraphNode :=
+  addCall s.graph decl unit asked after (callIdOf call) params
+
+/-- The task a task call of flow code creates: the task the graph takes the call with, when the graph
+did not hold its key; none when the graph refuses the call, or gives a task it holds, by the key of the
+call's options (`addCall_ok`). -/
+def createdBy (s : PipelineState) (call : Option FlowCallPath) (decl : Declaration) (unit : String)
+    (asked : Option Key) (after : List Key) (params : String) : Option GraphNode :=
+  match (s.graphCall call decl unit asked after params).2 with
+  | .ok node => if s.graph.nodes.any (·.key == node.key) then none else some node
+  | .error _ => none
+
+/-- A task call of flow code creates the task `node`: the graph takes the call with a task of a key
+it did not hold. -/
+def Creates (s : PipelineState) (call : Option FlowCallPath) (decl : Declaration) (unit : String)
+    (asked : Option Key) (after : List Key) (params : String) (node : GraphNode) : Prop :=
+  (s.graphCall call decl unit asked after params).2 = .ok node ∧ node.key ∉ s.graph.nodes.map (·.key)
 
 /-- Flow code calls a task in the flow call `call` (`Graph.add`): the graph takes the call;
-when it holds a task for it, the run keeps the task `task_of` makes (`env.task`, `made`), the driver
+when it creates a task for it, the run keeps the task `task_of` makes (`env.task`, `made`), the driver
 adds the task's key (`FlowDriver.add`), `cancelUnawaited` as the task is, and the queue is given the task,
 when the driver queues it: at once once the run attached the driver, else as it attaches it
-(`attach`). A refused call changes nothing else: the code raises at the call. -/
+(`attach`). A call that gives a task the graph holds, by the key of its call options, changes
+nothing: flow code gets the task's `Pending` again. A refused call changes nothing else: the code
+raises at the call. -/
 def taskCall (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : Option FlowCallPath)
-    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) : PipelineState :=
-  let graphed := { s with graph := (s.graphCall call decl unit asked after).1 }
-  match (s.graphCall call decl unit asked after).2 with
-  | .error _ => graphed
-  | .ok node =>
+    (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) : PipelineState :=
+  let graphed := { s with graph := (s.graphCall call decl unit asked after params).1 }
+  match s.createdBy call decl unit asked after params with
+  | none => graphed
+  | some node =>
     { graphed with made := env.task :: s.made }.drive cfg env (s.driver.add call node.key env.task.cancelUnawaited)
       [env.task]
 

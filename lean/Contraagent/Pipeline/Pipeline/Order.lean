@@ -127,12 +127,12 @@ theorem ResultsTraced.drive {s : PipelineState} (h : ResultsTraced s) (env : Pip
     (extend_suffix _ _ _))
 
 theorem ResultsTraced.taskCall {s : PipelineState} (h : ResultsTraced s) (env : PipelineEnv)
-    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) :
-    ResultsTraced (s.taskCall cfg env call decl unit asked after) := by
+    (call : Option FlowCallPath) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    ResultsTraced (s.taskCall cfg env call decl unit asked after params) := by
   unfold PipelineState.taskCall
   split
   · exact h.same rfl rfl
-  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after).1, made := env.task :: s.made }) rfl
+  · exact (h.same (t := { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made }) rfl
       rfl).drive cfg env (sameRows_sub (FlowDriverState.add_frame _ _ _ _).toSameRows) _
 
 theorem ResultsTraced.asksStep {s t : PipelineState} (h : ResultsTraced s) (step : AsksStep s t) : ResultsTraced t := by
@@ -147,11 +147,11 @@ theorem Reachable.results_traced {cfg : PipelineConfig} {began : PipelineState} 
   revert apart
   induction h with
   | start => intro _ key r held; simp [FlowDriverState.resultsOf, initial] at held
-  | @called _ ids s env call decl unit asked after node reached made decided ih =>
+  | @called _ ids s env call decl unit asked after params node reached made decided ih =>
     intro apart
-    exact (ih (List.nodup_cons.mp (by simpa using apart) |>.2)).taskCall cfg env call decl unit asked after
-  | refused env call decl unit asked after _ reached _ ih =>
-    intro apart; exact (ih apart).taskCall cfg env call decl unit asked after
+    exact (ih (List.nodup_cons.mp (by simpa using apart) |>.2)).taskCall cfg env call decl unit asked after params
+  | refused env call decl unit asked after params _ reached _ ih =>
+    intro apart; exact (ih apart).taskCall cfg env call decl unit asked after params
   | createTop env reached ih =>
     intro apart; exact (ih apart).drive cfg env (sameRows_sub (FlowDriverState.create_frame _ _).toSameRows) _
   | create env up reached _ ih =>
@@ -335,16 +335,19 @@ theorem driveSteps_result (s : PipelineState) (env : PipelineEnv) (driver : Flow
     (cancelEachSteps_result cfg env _ _)
 
 theorem taskCallSteps_result (s : PipelineState) (env : PipelineEnv) (call : Option FlowCallPath) (decl : Declaration)
-    (unit : String) (asked : Option Key) (after : List Key) :
-    ResultStepped s.queue.log (s.taskCall cfg env call decl unit asked after).queue.log
-      (s.taskCallSteps cfg env call decl unit asked after) := by
+    (unit : String) (asked : Option Key) (after : List Key) (params : String) :
+    ResultStepped s.queue.log (s.taskCall cfg env call decl unit asked after params).queue.log
+      (s.taskCallSteps cfg env call decl unit asked after params) := by
   unfold taskCallSteps
   split
-  · rename_i why refused
-    rw [taskCall_refused refused]
+  · rename_i none_
+    have same : (s.taskCall cfg env call decl unit asked after params).queue = s.queue := by
+      unfold PipelineState.taskCall
+      rw [none_]
+    rw [same]
     exact ResultStepped.same rfl _
   · rename_i node made
-    rw [taskCall_called made]
+    rw [taskCall_called (createdBy_eq.mp made)]
     exact driveSteps_result cfg _ env _ _
 
 theorem deadlineSteps_result (s : PipelineState) (env : PipelineEnv) (call : FlowCallPath) (seconds : Option Duration) :
@@ -410,8 +413,8 @@ theorem ObservedStep.result_steps (step : ObservedStep cfg done began ids s step
   | attach => exact ⟨_, rfl, driveSteps_result cfg _ _ _ _⟩
   | give => exact ⟨_, List.append_assoc _ _ _, (driveSteps_result cfg _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
   | nextArrival => exact ⟨_, List.append_assoc _ _ _, (driveSteps_result cfg _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
-  | called => exact ⟨_, List.append_assoc _ _ _, (taskCallSteps_result cfg _ _ _ _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
-  | refused => exact ⟨_, List.append_assoc _ _ _, (taskCallSteps_result cfg _ _ _ _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
+  | called => exact ⟨_, List.append_assoc _ _ _, (taskCallSteps_result cfg _ _ _ _ _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
+  | refused => exact ⟨_, List.append_assoc _ _ _, (taskCallSteps_result cfg _ _ _ _ _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
   | pass => exact ⟨_, rfl, queueSteps_result cfg _ _ _ (pass_suffix _ _ _ _)⟩
   | done => exact ⟨_, rfl, queueSteps_result cfg _ _ _ (done_suffix _ _ _ _ _ _ _)⟩
   | giveUp => exact ⟨_, rfl, queueSteps_result cfg _ _ _ (giveUp_suffix _ _)⟩
@@ -441,6 +444,7 @@ theorem ObservedStep.result_steps (step : ObservedStep cfg done began ids s step
     exact ⟨_, List.append_assoc _ _ _, (cancelTaskSteps_result cfg _ _ _ _).mono fun _ m => List.mem_append_left _ m⟩
   | deadline env call seconds =>
     exact ⟨_, List.append_assoc _ _ _, (deadlineSteps_result cfg _ _ _ _).mono fun _ m => List.mem_append_right _ m⟩
+  | found => exact ⟨_, rfl, ResultStepped.same rfl _⟩
   | checkpoint => exact ⟨_, rfl, ResultStepped.same rfl _⟩
   | resume => exact absurd same (by simp)
 
