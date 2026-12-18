@@ -728,10 +728,9 @@ def cancelOf (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Option Str
 cancels log recorded its cancel as the invocation began (`replays`), no attempt of the key that the end
 of an earlier invocation cut came after its last journal row (`unfinished`), and that row records an
 attempt that ended ok or `cancelled`, and, of a kind that emits rows or asks questions, names no life
-or one whose count the key's emitted rows log gives. (The code replays too a cancel whose row names a
-life the log never began, of a task cancelled before it started; this description runs such a task
-again, for a skip it accepts stays accepted as the logs grow, which a life not begun yet does not.) The queue skips its task, as it skips
-a task that finished before (`queueEnv`), so the task does not start, no row is journaled, and the
+or one whose count the key's emitted rows log gives. (A life the log never began, of a task cancelled
+before it started, has no count: the task is queued again, and the cancel in force cancels it before it
+starts, `cancel_final`.) The queue skips its task, as it skips a task that finished before (`queueEnv`), so the task does not start, no row is journaled, and the
 driver gets the result a resume gives a task it skips (`skippedResult`): the rows of the life the row
 names, in their order, and then, with the reason the log records (`withCancel`), the cancel. -/
 def cancelReplays (s : PipelineState) (cfg : PipelineConfig) (key : Key) : Bool :=

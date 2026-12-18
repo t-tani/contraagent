@@ -671,7 +671,7 @@ class RunTrace:
         notice to the task, is so a step before it, as it is in the description; one in a log the
         step appended nothing to came after the step's reads. Without it, a notice sent as the step
         began would be noted as the step's own write."""
-        if step.op in ("person", "outside") or not step.delta.get("notices"):
+        if step.op in ("person", "send", "outside") or not step.delta.get("notices"):
             return
         before: list[Step] = []
         after: list[Step] = []
@@ -1105,9 +1105,10 @@ def install(rec: Recorder) -> None:
         trace = rec.current
         if trace is not None and key is not None and sender == "flow":
             trace.caps[key] = (max_notices, max_length)
-        # A notice of flow code that another than `Pending.notify` sends (a test, as flow code
-        # sends it) is a notice of flow code all the same.
-        with rec.step("notify" if sender == "flow" else "person", "notice", key=key or "", text=text):
+        # A notice of flow code that a test writes to the log itself has no id: a write of the log
+        # as `notices.send` makes it (`send`), as a person's is (`person`); flow code's notices go
+        # through `notices.notify`, each with its id.
+        with rec.step("send" if sender == "flow" else "person", "notice", key=key or "", text=text):
             return real_send(log, text, sender=sender, max_notices=max_notices, max_length=max_length)
 
     rec._patch(notices_log, "send", send)

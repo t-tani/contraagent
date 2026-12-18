@@ -864,8 +864,9 @@ numbers of the questions of the life that have the value of the one asked; `poll
 and `written`, whether the answer with no value it sends was written, true when it is missing;
 `handAnswer` with `key`, `session`, `life`, the life of the emitted rows the question was asked in,
 0 when it is missing, and `question`), a notice (`person` and `notify`, with `key` and `text`, and of
-`notify` `noticeId`, the id the notice has, a name or a position (`Conformance.Notices.idOf`); a
-notice of flow code answers its ticket, its number or its refusal, null while the run holds it; `notifyFailed`, a
+`notify` `noticeId`, the id the notice has, a name or a position (`Conformance.Notices.idOf`); `send`,
+a notice of flow code with no id that a test writes to the log as `notices.send` writes it, as a person's
+notice is written, `Notices.send`; a notice of flow code answers its ticket, its number or its refusal, null while the run holds it; `notifyFailed`, a
 notice whose append failed), a wait of flow code for the outcome of a notice (`awaitOutcome`, with
 `call` and `handle`, the notice's place among those flow code sent in the invocation; it answers the
 outcome when the wait ends at once, null when it waits), the run's read of a notices log at the
@@ -1114,9 +1115,14 @@ def playStep (p : Play) (step : StepSpec) (env : PipelineEnv) : Played :=
     { state := s.settle cfg step.key step.cost, premises := premises }
   | "person" =>
     { state := s.withNotices cfg step.key fun log => (Notices.send .person step.text none none log).1 }
+  | "send" =>
+    { state := s.withNotices cfg step.key fun log => (Notices.send .flow step.text none none log).1 }
   | "notify" =>
-    let state := s.notify cfg step.key ((step.noticeId.map Conformance.Notices.idOf).getD (.named "")) step.text
-    { state := state, answer := ticketJson ((state.notes.getLast?).bind (·.ticket)) }
+    match step.noticeId with
+    | none => { state := s, premises := ["a notice of flow code with no id"] }
+    | some id =>
+      let state := s.notify cfg step.key (Conformance.Notices.idOf id) step.text
+      { state := state, answer := ticketJson ((state.notes.getLast?).bind (·.ticket)) }
   | "notifyFailed" => { state := s.notifyFailed }
   | "awaitOutcome" =>
     let i := step.handle.getD 0
