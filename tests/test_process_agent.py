@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, TaskFailed, agent_task
+from contraagent import Pipeline, TaskFailed, agent_task, python_task
 from contraagent.testing import Acts, ProcessAgent
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the process agent's program is a #! script, which Windows does not start")
@@ -102,12 +102,25 @@ def test_a_launch_takes_the_notices_flow_code_sends_it_through_the_notice_hooks(
 
 
 def test_a_launch_asks_and_its_answer_round_reads_the_answer(tmp_path):
+    """The launch asks, finds no answer and ends its turn; flow code answers once that turn ended,
+    and the answer round reads the answer. The `ask` tool looks for the answer after it recorded
+    the question, so flow code that answered at once could answer before the tool looked, and the
+    first launch would read the answer itself (`Acts.asks`)."""
     ask = Acts().asks(Question(topic="parser"))
     agent = ProcessAgent({"asking": [ask, ask.exits(Note(text="answered"))]}, home=tmp_path / "agent")
+
+    @python_task
+    def turn_ended() -> None:
+        """Return once the asking launch noted its end, which follows the tool's answer."""
+        deadline = time.monotonic() + 120
+        while not any(launch.exit_code is not None for launch in agent.launches):
+            assert time.monotonic() < deadline, "the asking launch never ended its turn"
+            time.sleep(0.05)
 
     async def flow():
         pending = asking("q")
         async for question in pending:
+            await turn_ended()
             question.answer(Said(text=f"look at the {question.question.topic}"))
         return (await pending).text
 
