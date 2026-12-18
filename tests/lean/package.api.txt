@@ -72,22 +72,23 @@ Contraagent.WorkerAsInstalled : Contraagent.Hello → Contraagent.Hello → Prop
                       row ∈ Contraagent.journalRows cfg.format began.journal ∧
                         (row.ok = true ∨
                             s.cancelReplays cfg result.task.key = true ∧ row.stop = Contraagent.Stop.cancelled) ∧
-                          (∃ r attempt filledAfter filledFile life N,
-                              row = Contraagent.recordAttempt r attempt filledAfter filledFile life N) ∧
+                          (∃ r attempt filledAfter filledFile N,
+                              row = Contraagent.recordAttempt r attempt filledAfter filledFile N) ∧
                             ∃ n,
-                              (row.emittedLife = none ∧ n = 0 ∨
-                                  ∃ life,
-                                    row.emittedLife = some life ∧
-                                      Contraagent.Emitted.countOf life (s.emittedOf cfg result.task.key) = some n ∧
-                                        Contraagent.Emitted.complete life (s.emittedOf cfg result.task.key) = true ∧
-                                          List.map (fun x => x.fst)
-                                              (Contraagent.Emitted.rowsOf life (s.emittedOf cfg result.task.key)) =
-                                            List.range n) ∧
+                              ((row.life = none → n = 0) ∧
+                                  (cfg.emits result.task.key = true →
+                                    ∀ (life : Nat),
+                                      row.life = some life →
+                                        Contraagent.Emitted.countOf life (s.emittedOf cfg result.task.key) = some n ∧
+                                          Contraagent.Emitted.complete life (s.emittedOf cfg result.task.key) = true ∧
+                                            List.map (fun x => x.fst)
+                                                (Contraagent.Emitted.rowsOf life (s.emittedOf cfg result.task.key)) =
+                                              List.range n)) ∧
                                 ∀ (r : Contraagent.FlowResult),
                                   r ∈ s.driver.resultsOf result.task.key →
                                     r =
                                       { key := result.task.key, stop := Contraagent.Stop.skipped, emitted := n,
-                                        asked := s.skipAsks cfg result.task.key,
+                                        asks := s.skipAsks cfg result.task.key,
                                         reason := s.cancelOf cfg result.task.key }
 @Contraagent.PipelineState.Promises.taken_over : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {ended : Contraagent.PipelineState},
@@ -170,8 +171,8 @@ Contraagent.WorkerAsInstalled : Contraagent.Hello → Contraagent.Hello → Prop
                                   (row.ok = true ∨
                                       s.cancelReplays cfg result.task.key = true ∧
                                         row.stop = Contraagent.Stop.cancelled) ∧
-                                    ∃ r attempt filledAfter filledFile life N,
-                                      row = Contraagent.recordAttempt r attempt filledAfter filledFile life N
+                                    ∃ r attempt filledAfter filledFile N,
+                                      row = Contraagent.recordAttempt r attempt filledAfter filledFile N
 @Contraagent.PipelineState.Promises.resent_unhanded : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →
@@ -180,7 +181,7 @@ Contraagent.WorkerAsInstalled : Contraagent.Hello → Contraagent.Hello → Prop
         Contraagent.QueueEvent.ended result attempt ∈ s.queue.log →
           result.stop = Contraagent.Stop.skipped →
             Contraagent.Notices.closed (s.noticesOf cfg result.task.key) = true ∧
-              (∀ (id : Option String) (text : String),
+              (∀ (id : Contraagent.NoticeId) (text : String),
                   Contraagent.Notices.notices
                       ((Contraagent.PipelineState.notify cfg s result.task.key id text).noticesOf cfg result.task.key) =
                     Contraagent.Notices.notices (s.noticesOf cfg result.task.key)) ∧
@@ -191,7 +192,7 @@ Contraagent.WorkerAsInstalled : Contraagent.Hello → Contraagent.Hello → Prop
 @Contraagent.PipelineState.Promises.notice_once : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →
-    ∀ (key : Contraagent.Key) (l : Nat) (i : String),
+    ∀ (key : Contraagent.Key) (l : Nat) (i : Contraagent.NoticeId),
       List.countP (fun p => p.fst == l && Contraagent.Notices.sentWithId i p.snd.snd)
           (Contraagent.Notices.placed 0 0 (s.noticesOf cfg key)) ≤
         1
@@ -254,12 +255,12 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                 ∃ row N rest,
                   List.find? (fun x => x.key == result.task.key) s.lastRows = some row ∧
                     row ∈ Contraagent.journalRows cfg.format began.journal ∧
-                      (∃ r attempt filledAfter filledFile life,
+                      (∃ r attempt filledAfter filledFile,
                           r.task.key = result.task.key ∧
-                            row = Contraagent.recordAttempt r attempt filledAfter filledFile life N) ∧
-                        row.noticesLife = some (Contraagent.Notices.life N) ∧
+                            row = Contraagent.recordAttempt r attempt filledAfter filledFile N) ∧
+                        row.life = some (Contraagent.Notices.life N) ∧
                           s.noticesOf cfg result.task.key = N ++ rest ∧
-                            (∀ (i : String) (entry : (String × Option Nat) × Contraagent.NoticeTicket),
+                            (∀ (i : Contraagent.NoticeId) (entry : (String × Option Nat) × Contraagent.NoticeTicket),
                                 Contraagent.Notices.named (Contraagent.Notices.life N) i N = some entry →
                                   Contraagent.Notices.named (Contraagent.Notices.life N) i
                                       (s.noticesOf cfg result.task.key) =
@@ -281,14 +282,13 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
       ∀ {r : Contraagent.TaskResult} {a : Nat},
         Contraagent.QueueEvent.ended r a ∈ s.queue.log →
           r.stop = Contraagent.Stop.skipped →
-            ∀ (id : Option String) (text : String),
+            ∀ (id : Contraagent.NoticeId) (text : String),
               (s.noticeLife cfg r.task.key =
-                  (List.find? (fun x => x.key == r.task.key) s.lastRows).bind fun x => x.noticesLife) ∧
-                ((∃ l i ticket,
+                  (List.find? (fun x => x.key == r.task.key) s.lastRows).bind fun x => x.life) ∧
+                ((∃ l ticket,
                       s.noticeLife cfg r.task.key = some l ∧
-                        id = some i ∧
-                          Contraagent.Notices.named l i (s.noticesOf cfg r.task.key) =
-                            some (Contraagent.Notices.recorded text (cfg.maxLength r.task.key), ticket)) →
+                        Contraagent.Notices.named l id (s.noticesOf cfg r.task.key) =
+                          some (Contraagent.Notices.recorded text (cfg.maxLength r.task.key), ticket)) →
                     (∀ (other : Contraagent.Key),
                         (Contraagent.PipelineState.notify cfg s r.task.key id text).noticesOf cfg other =
                           s.noticesOf cfg other) ∧
@@ -297,18 +297,24 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                             s.notes ++ [{ key := r.task.key, id := id, text := text, ticket := some ticket }] ∧
                           (Contraagent.PipelineState.notify cfg s r.task.key id text).outcomeOf cfg s.notes.length ≠
                             none) ∧
-                  ((¬∃ l i ticket,
+                  ((¬∃ l ticket,
                         s.noticeLife cfg r.task.key = some l ∧
-                          id = some i ∧
-                            Contraagent.Notices.named l i (s.noticesOf cfg r.task.key) =
-                              some (Contraagent.Notices.recorded text (cfg.maxLength r.task.key), ticket)) →
-                    ∃ reason,
-                      (Contraagent.PipelineState.notify cfg s r.task.key id text).notes =
-                          s.notes ++
-                            [{ key := r.task.key, id := id, text := text, ticket := some (Except.error reason) }] ∧
-                        Contraagent.Notices.notices
-                            ((Contraagent.PipelineState.notify cfg s r.task.key id text).noticesOf cfg r.task.key) =
-                          Contraagent.Notices.notices (s.noticesOf cfg r.task.key))
+                          Contraagent.Notices.named l id (s.noticesOf cfg r.task.key) =
+                            some (Contraagent.Notices.recorded text (cfg.maxLength r.task.key), ticket)) →
+                    (Contraagent.PipelineState.notify cfg s r.task.key id text).notes =
+                        s.notes ++
+                          [{ key := r.task.key, id := id, text := text,
+                              ticket :=
+                                some
+                                  (Except.error
+                                    (match
+                                      (s.noticeLife cfg r.task.key).bind fun l =>
+                                        Contraagent.Notices.named l id (s.noticesOf cfg r.task.key) with
+                                    | some val => Contraagent.NoticeRefusal.reused
+                                    | none => Contraagent.NoticeRefusal.ended)) }] ∧
+                      Contraagent.Notices.notices
+                          ((Contraagent.PipelineState.notify cfg s r.task.key id text).noticesOf cfg r.task.key) =
+                        Contraagent.Notices.notices (s.noticesOf cfg r.task.key))
 @Contraagent.PipelineState.Promises.cancel_recorded_first : ∀ {cause : Contraagent.CancelCause}
   {cfg : Contraagent.PipelineConfig} {began : Contraagent.PipelineState} {ids : List Contraagent.Task}
   {s : Contraagent.PipelineState},
@@ -403,10 +409,10 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                                                           Contraagent.ArrivalMark.life
                                                             (Contraagent.Emitted.firstLife (s.emittedOf cfg item.key)
                                                               life n))
-                                                        row.emittedLife
+                                                        row.life
                                                     | none => some (Contraagent.ArrivalMark.attempt row.attemptId)) ∧
                                             ((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).snd =
-                                                  Contraagent.NextArrival.item item ∧
+                                                  Contraagent.NextItem.item item ∧
                                                 (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).fst.arrivalsOf
                                                       a.id =
                                                     some
@@ -415,7 +421,7 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                                                         oracle := a.oracle, state := a.state, marks := a.marks } ∧
                                                   a.markAt.isSome = true ∧ s.markOf cfg item = a.markAt ∨
                                               (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).snd =
-                                                    Contraagent.NextArrival.waits ∧
+                                                    Contraagent.NextItem.waits ∧
                                                   (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).fst.arrivalsOf
                                                         a.id =
                                                       some
@@ -457,7 +463,7 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                                     result.stop = Contraagent.Stop.skipped →
                                       result.task.key = item.key →
                                         (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).snd =
-                                            Contraagent.NextArrival.item item →
+                                            Contraagent.NextItem.item item →
                                           (∀ (b : Contraagent.Arrivals),
                                               (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).fst.arrivalsOf
                                                     a.id =
@@ -474,7 +480,7 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                                                           Contraagent.ArrivalMark.life
                                                             (Contraagent.Emitted.firstLife (s.emittedOf cfg item.key)
                                                               life n))
-                                                        row.emittedLife
+                                                        row.life
                                                     | none => some (Contraagent.ArrivalMark.attempt row.attemptId)
 @Contraagent.PipelineState.Promises.resume_takes_refused : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
@@ -492,7 +498,7 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
                         (s.notesTo key)[place]? = some note →
                           note.ticket = some (Except.error r) →
                             (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).snd =
-                                Contraagent.NextArrival.item (Contraagent.outcomeItem key place) ∧
+                                Contraagent.NextItem.item (Contraagent.outcomeItem key place) ∧
                               (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).fst.arrivalsOf a.id =
                                   some
                                     { id := a.id, call := a.call, number := a.number, sources := a.sources,
@@ -521,58 +527,72 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
       List.map (fun x => x.fst) (Contraagent.Emitted.rowsOf life (s.emittedOf cfg key)) =
         List.range (Contraagent.Emitted.rowsOf life (s.emittedOf cfg key)).length
 @Contraagent.PipelineState.Promises.keep_goes_on : ∀ {cfg : Contraagent.PipelineConfig}
-  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
-  Contraagent.PipelineState.Reachable cfg began ids s →
-    ∀ {env : Contraagent.PipelineEnv} {task : Contraagent.Task} {attempt running slots : Nat},
-      s.unbegun cfg task.key = true →
-        env.beginFails task.key = false →
-          task.onResume = Contraagent.OnResume.keep →
-            Contraagent.Emitted.beganWith (s.emittedOf cfg task.key) = some task.fingerprint →
-              ∃ source count,
-                Contraagent.Emitted.currentLife (s.emittedOf cfg task.key) = some source ∧
-                  (Contraagent.PipelineState.handle cfg env s
-                          (Contraagent.QueueEvent.start task attempt running slots)).carried =
-                      (task.key, source, count) :: s.carried ∧
-                    List.lookup task.key
-                          (Contraagent.PipelineState.handle cfg env s
-                              (Contraagent.QueueEvent.start task attempt running slots)).polled =
-                        some 0 ∧
-                      Contraagent.Emitted.rowsOf (Contraagent.Emitted.lives (s.emittedOf cfg task.key))
-                            ((Contraagent.PipelineState.handle cfg env s
-                                  (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
-                              cfg task.key) =
-                          List.take
-                            (Contraagent.Emitted.carryCount (cfg.maxEmitted task.key)
-                              (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)).length)
-                            (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)) ∧
-                        Contraagent.Emitted.told
-                            ((Contraagent.PipelineState.handle cfg env s
-                                  (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
-                              cfg task.key) =
-                          List.take
-                            (Contraagent.Emitted.carryCount (cfg.maxEmitted task.key)
-                              (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)).length)
-                            (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key))
+  {done : List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState)}
+  {began : Contraagent.PipelineState},
+  Contraagent.PipelineState.Invocations cfg done began →
+    (∀ (inv : Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState),
+        inv ∈ done → Contraagent.IdsApart inv.snd.fst) →
+      ∀ {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+        Contraagent.PipelineState.Reachable cfg began ids s →
+          Contraagent.IdsApart ids →
+            ∀ {env : Contraagent.PipelineEnv} {task : Contraagent.Task} {attempt running slots : Nat},
+              s.unbegun cfg task.key = true →
+                Contraagent.Notices.closed (s.noticesOf cfg task.key) = false →
+                  env.beginFails task.key = false →
+                    task.onResume = Contraagent.OnResume.keep →
+                      Contraagent.Emitted.beganWith (s.emittedOf cfg task.key) = some task.fingerprint →
+                        ∃ source count,
+                          Contraagent.Emitted.currentLife (s.emittedOf cfg task.key) = some source ∧
+                            (Contraagent.PipelineState.handle cfg env s
+                                    (Contraagent.QueueEvent.start task attempt running slots)).carried =
+                                (task.key, source, count) :: s.carried ∧
+                              List.lookup task.key
+                                    (Contraagent.PipelineState.handle cfg env s
+                                        (Contraagent.QueueEvent.start task attempt running slots)).polled =
+                                  some 0 ∧
+                                Contraagent.Emitted.rowsOf (Contraagent.Notices.life (s.noticesOf cfg task.key))
+                                      ((Contraagent.PipelineState.handle cfg env s
+                                            (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
+                                        cfg task.key) =
+                                    List.take
+                                      (Contraagent.Emitted.carryCount (cfg.maxEmitted task.key)
+                                        (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)).length)
+                                      (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)) ∧
+                                  Contraagent.Emitted.told
+                                      ((Contraagent.PipelineState.handle cfg env s
+                                            (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
+                                        cfg task.key) =
+                                    List.take
+                                      (Contraagent.Emitted.carryCount (cfg.maxEmitted task.key)
+                                        (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)).length)
+                                      (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key))
 @Contraagent.PipelineState.Promises.not_keep_starts_over : ∀ {cfg : Contraagent.PipelineConfig}
-  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
-  Contraagent.PipelineState.Reachable cfg began ids s →
-    ∀ {env : Contraagent.PipelineEnv} {task : Contraagent.Task} {attempt running slots : Nat},
-      s.unbegun cfg task.key = true →
-        env.beginFails task.key = false →
-          task.onResume ≠ Contraagent.OnResume.keep →
-            (Contraagent.PipelineState.handle cfg env s
-                    (Contraagent.QueueEvent.start task attempt running slots)).carried =
-                s.carried ∧
-              Contraagent.Emitted.rowsOf (Contraagent.Emitted.lives (s.emittedOf cfg task.key))
-                    ((Contraagent.PipelineState.handle cfg env s
-                          (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
-                      cfg task.key) =
-                  [] ∧
-                Contraagent.Emitted.told
-                    ((Contraagent.PipelineState.handle cfg env s
-                          (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
-                      cfg task.key) =
-                  []
+  {done : List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState)}
+  {began : Contraagent.PipelineState},
+  Contraagent.PipelineState.Invocations cfg done began →
+    (∀ (inv : Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState),
+        inv ∈ done → Contraagent.IdsApart inv.snd.fst) →
+      ∀ {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+        Contraagent.PipelineState.Reachable cfg began ids s →
+          Contraagent.IdsApart ids →
+            ∀ {env : Contraagent.PipelineEnv} {task : Contraagent.Task} {attempt running slots : Nat},
+              s.unbegun cfg task.key = true →
+                Contraagent.Notices.closed (s.noticesOf cfg task.key) = false →
+                  env.beginFails task.key = false →
+                    task.onResume ≠ Contraagent.OnResume.keep →
+                      (Contraagent.PipelineState.handle cfg env s
+                              (Contraagent.QueueEvent.start task attempt running slots)).carried =
+                          s.carried ∧
+                        Contraagent.Emitted.rowsOf (Contraagent.Notices.life (s.noticesOf cfg task.key))
+                              ((Contraagent.PipelineState.handle cfg env s
+                                    (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
+                                cfg task.key) =
+                            [] ∧
+                          Contraagent.Emitted.told
+                              ((Contraagent.PipelineState.handle cfg env s
+                                    (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
+                                cfg task.key) =
+                            []
 Contraagent.PipelineState.Promises.run_again_not_skipped : ∀ (env : Contraagent.ResumeEnv)
   (rows : List Contraagent.JournalRow) (s : Contraagent.ResumeState) (task : Contraagent.Task),
   task.onResume = Contraagent.OnResume.runAgain → (Contraagent.resumeSkip env rows s task).snd = false
@@ -583,7 +603,7 @@ Contraagent.PipelineState.Promises.run_again_not_skipped : ∀ (env : Contraagen
       List.lookup key s.carried = some (source, count) →
         ∃ life,
           s.lifeOf cfg key = some life ∧
-            source < life ∧
+            source ≤ life ∧
               count ≤ Contraagent.lifeRows (s.emittedOf cfg key) ∧
                 ∀ (n : Nat),
                   n < count →
@@ -608,7 +628,7 @@ Contraagent.PipelineState.Promises.run_again_not_skipped : ∀ (env : Contraagen
                               List.lookup item.key s.carried = some (source, count) →
                                 n < count →
                                   ((s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).snd =
-                                        Contraagent.NextArrival.item item ∧
+                                        Contraagent.NextItem.item item ∧
                                       s.driver.givenItem item = true ∧
                                         a.markAt =
                                             some
@@ -619,7 +639,7 @@ Contraagent.PipelineState.Promises.run_again_not_skipped : ∀ (env : Contraagen
                                               (Contraagent.Emitted.rowsOf life (s.emittedOf cfg item.key))[n]? =
                                                 (Contraagent.Emitted.rowsOf source (s.emittedOf cfg item.key))[n]?) ∨
                                     (s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id).snd =
-                                          Contraagent.NextArrival.waits ∧
+                                          Contraagent.NextItem.waits ∧
                                         s.driver.givenItem item = false ∧ s.driver.isDone item.key = false ∨
                                       s.driver.nextArrival (s.arrivalsEnv cfg) a.call a.id =
                                           s.driver.liveNext (s.arrivalsEnv cfg) a false ∧
@@ -630,6 +650,39 @@ Contraagent.PipelineState.Promises.run_again_not_skipped : ∀ (env : Contraagen
                                                   (Contraagent.ArrivalMark.life
                                                     (Contraagent.Emitted.firstLife (s.emittedOf cfg item.key) source
                                                       n)))
+@Contraagent.PipelineState.Promises.reader_in_order : ∀ {cfg : Contraagent.PipelineConfig}
+  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids s →
+    ∀ (reader : Contraagent.Reader),
+      reader ∈ s.driver.readers →
+        reader.taken <+: s.driver.itemsOf reader.key ∧
+          (∃ n,
+              n ≤ s.driver.rowsGiven reader.key ∧
+                List.filter (fun item => item.row.isSome) reader.taken =
+                  List.map (fun n => { key := reader.key, row := some n }) (List.range n)) ∧
+            (∃ n,
+                n ≤ s.driver.asksGivenOf reader.key ∧
+                  List.filter (fun item => item.ask.isSome) reader.taken =
+                    List.map (Contraagent.askItem reader.key) (List.range n)) ∧
+              (reader.state = Contraagent.ReaderState.ended →
+                reader.taken = s.driver.itemsOf reader.key ∧ s.driver.isDone reader.key = true)
+@Contraagent.PipelineState.Promises.one_life : ∀ {cfg : Contraagent.PipelineConfig}
+  {done : List (Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState)}
+  {began : Contraagent.PipelineState},
+  Contraagent.PipelineState.Invocations cfg done began →
+    (∀ (inv : Contraagent.PipelineState × List Contraagent.Task × Contraagent.PipelineState),
+        inv ∈ done → Contraagent.IdsApart inv.snd.fst) →
+      ∀ {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+        Contraagent.PipelineState.Reachable cfg began ids s →
+          Contraagent.IdsApart ids →
+            ∀ (key : Contraagent.Key),
+              (∀ (env : Contraagent.PipelineEnv) (result : Contraagent.TaskResult),
+                  result.task.key = key →
+                    (Contraagent.PipelineState.rowOf cfg env s result).life =
+                      some (Contraagent.Notices.life (s.noticesOf cfg key))) ∧
+                Option.all (fun x => decide (x ≤ Contraagent.Notices.life (s.noticesOf cfg key)))
+                    (Contraagent.Emitted.currentLife (s.emittedOf cfg key)) =
+                  true
 @Contraagent.PipelineState.Promises.spend_recorded : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →
@@ -795,7 +848,7 @@ Contraagent.PipelineState.Promises.money_caps_refuse : ∀ (cfg : Contraagent.Pi
     ∀ (key : Contraagent.Key),
       ∃ X,
         s.noticesOf cfg key = began.noticesOf cfg key ++ X ∧
-          (∀ (text : String) (life q : Nat) (id : Option String),
+          (∀ (text : String) (life q : Nat) (id : Option Contraagent.NoticeId),
               Contraagent.NoticeRow.sent Contraagent.NoticeSender.flow text (some (life, q)) id ∈ X →
                 s.lifeOf cfg key = some life ∧
                   ∃ attempt session,
@@ -913,11 +966,11 @@ Contraagent.RunStep.runStart : List Contraagent.RunStep → Option Contraagent.T
   run.Apart →
     ∀ {key : Contraagent.Key},
       run.skipped key →
-        ∃ emitted asked,
+        ∃ emitted asks,
           ∀ (r : Contraagent.FlowResult),
             run.gets key r →
               r =
-                { key := key, stop := Contraagent.Stop.skipped, emitted := emitted, asked := asked,
+                { key := key, stop := Contraagent.Stop.skipped, emitted := emitted, asks := asks,
                   reason := run.cancelReason key }
 @Contraagent.ObservedRun.one_live_attempt : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {here there : Contraagent.Key → Nat},

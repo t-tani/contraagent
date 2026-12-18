@@ -1093,22 +1093,24 @@ the task starts with, which the new life begins with, and a resume appends at mo
 change, which copies none. So every row of a life is the row of that number, attempt and session of
 a life no later than it, where a session emitted it, and both lives began with one fingerprint
 (`Reachable.rows_origin`). For a task a resume skips whose journal row names a life, every row of
-that life, carried or not, was emitted by a session in a life that began with the fingerprint the
-row records (`Invocations.skipped_reuses_carried`). When the run did not record the task's cancel,
-the resume compared that fingerprint; when it did, the resume gives the task from its record, and
-the rows it gives of the task's recorded life hold the same.
+that life, carried or not, was emitted by a session in a life that began with the fingerprint that
+life began with (`Invocations.skipped_reuses_carried`). When the run did not record the task's
+cancel, the resume compared the fingerprint the row records; when it did, the resume gives the task
+from its record. That the life began with the fingerprint the row records is not proved here.
 
-`Contraagent/Pipeline/Pipeline/Recorded.lean` proves that the life a journal row names began with
-the fingerprint the row records. The life of a key's emitted rows that began in an invocation began
-at a start of the key's task that the queue's log tells of, with that task's fingerprint, and stays
-the key's current life (`Reachable.begunOk`); the queue starts every attempt of the task with that
-fingerprint (`Reachable.pinned`), so the life of the key of each queued or running task began with
-the task's fingerprint (`Reachable.entry_fits`), in each state inside a step too (`Fitting`). Every
-row of the journal is of a task that was queued or running as its result came: the end of a running
-task, the cancel of a queued one, the row the run was appending when the invocation ended, and the
-row a resume records of the cut attempt of a cancelled task. Each records the fingerprint of that
-task. So of every row the journal reads, the life the row names began with the fingerprint the row
-records, in every state of the run, across invocations (`Invocations.journalLives`).
+`Contraagent/Pipeline/Pipeline/Recorded.lean` proves that each life of a key's emitted rows that
+began in an invocation began at a start of the key's task. Every key's lives are named
+(`LivesNamed`): no life of its emitted rows is after the life its notices log names; while no life
+of it began in the invocation and its notices log is open, every row that names that life is a
+`began` row a start of the key's task wrote with its fingerprint; and a key with no notices log has
+no emitted rows. A resume keeps this, for it closes every notices log and the row of a cut append
+names no later life, so it holds as every invocation begins (`Invocations.livesNamed`) and in every
+state an invocation reaches (`Reachable.livesNamed`). The life of a key's emitted rows that began in
+an invocation began at a start of the key's task that the queue's log tells of, with that task's
+fingerprint, and stays the key's current life (`Reachable.begunOk`); the queue starts every attempt
+of the task with that fingerprint (`Reachable.pinned`), so the life of the key of each queued or
+running task began with the task's fingerprint (`Reachable.entry_fits`), in each state inside a step
+too (`Fitting`).
 
 `Contraagent/Pipeline/Pipeline/Unbegun.lean` proves that a task whose life could not begin was
 not run. As a task whose kind emits rows starts with no life of them begun in the invocation,
@@ -1825,7 +1827,8 @@ these promises (`import Contraagent`), as
 - A resume keeps every outcome that the life of the recorded attempt decided
   (`notice_outcomes_resumed`).
 - A notice that flow code sends a skipped task again with the same id and text gets the ticket of the
-  recorded notice, and any other is refused (`notice_resent`).
+  recorded notice, and any other is refused: `reused` when the recorded life holds the id with
+  another text, `ended` otherwise (`notice_resent`).
 - A running task the queue marked as cancelled has its key's row in the cancels log, and a cancel
   whose row cannot be written changes nothing (`cancel_recorded_first`).
 - Of a key whose cancel is recorded, every result flow code gets is the cancel with the recorded
@@ -1858,6 +1861,10 @@ these promises (`import Contraagent`), as
 - A resume never skips a task whose `on_resume` is `runAgain` (`run_again_not_skipped`).
 - The rows a start carries from a life an end cut are, in the new life, the rows of the same numbers
   of the cut life (`rows_carried`).
+- A reader gives its task's rows and questions in the order the driver gave them, each once, numbered
+  from 0, and all of them once it ended (`reader_in_order`).
+- The journal row of an attempt names the life of its key's notices log, and no life of the key's
+  emitted rows is after that one (`one_life`).
 - A resume that follows its record gives flow code each carried row again at its recorded place
   (`carried_reread`).
 - A settle appends one `charged` row of the reported cost, or of the reservation and marked unknown
