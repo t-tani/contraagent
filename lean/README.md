@@ -459,8 +459,9 @@ notice to the task, which the start does not decide.
 
 A run therefore ends when its flow code creates a bounded number of tasks and of flow
 calls, and each kind that declares emitted rows caps them (`max_emitted`). A run bounds
-the driver's gives, the queue's poll and the queue's rounds by the tasks the graph made and
-the caps (`Reachable.work_bounded` in `Pipeline/Pipeline/Work.lean`, below), and each settle
+the results and rows the driver gave flow code, the queue's poll and the queue's rounds by the
+tasks the graph made and the caps (`Reachable.work_bounded` in `Pipeline/Pipeline/Work.lean`,
+below), and each settle
 after that ends the flow calls or brings new work (`Reachable.settles` in
 `Pipeline/Pipeline/Settles.lean`). With no cap, a task may emit rows for as long as it runs,
 so its rows are not bounded, and neither are the driver's work and the run.
@@ -970,9 +971,10 @@ the functions of the descriptions made of the rows, so their theorems hold of wh
 A resume ends the line a cut append left, as the run's open does. A cut notices row is never
 read: the resume reads the rows the log held before and closes the life, and every state of the
 next invocation reads those rows first (`Reachable.cut_notices_unread`). A cut `ended` row of an
-emitted life leaves the life incomplete in every state of the next invocation, which ends only
-lives it began, so its resume's skip does not skip a task whose key's last row names that life,
-and runs it again (`emittedCut`, `Reachable.cut_ended_reruns`).
+emitted life leaves the life incomplete as the resume reads the log, so its resume's skip does
+not skip a task whose key's last row names that life, and runs it again (`emittedCut`,
+`Reachable.cut_ended_reruns`). That no later state of that invocation ends the life is not
+proved: it rests on the notices log, which numbers the lives, as below.
 
 `Contraagent/Dispatch/Queue/Given.lean` proves that a queue whose `follow_up` queues nothing
 holds and reports only the tasks it was given (`QueueState.Given`): every function of the queue
@@ -1002,19 +1004,17 @@ a flow call in it (`Reachable.settles`).
 
 `Contraagent/Pipeline/Pipeline/Lives.lean` proves that a life of a task's emitted rows belongs
 to one invocation of the run. The emitted rows are a file of the run, and an invocation finds
-the lives earlier invocations began, the last of them perhaps cut. Each `ended` row an
-invocation writes ends a life that began in it (`Reachable.ends_own_lives`). The count of rows
-that the result of a task a resume did not skip gives the driver is the number of rows of a
-life that began in the invocation, and 0 for a task that did not start in it, such as one a
-cancel took out of the queue, or one whose life could not begin (`Reachable.result_rows`). So
-the driver never gives flow code the rows of a life of an earlier invocation as a task's result;
-a resume gives it the rows the journal recorded of a task it skips. Nor does a journal row name
-such a life: the row the run records of any result, at a `result` event or as the row it was
-appending as the invocation ended, names the life the run began for the task in the invocation
-(`lifeOf`, which `Journal.life_of` is in the code), or none, and the key's log holds the `began`
-row of the life it names and did not hold it as the invocation began
-(`Reachable.row_own_life`). So the count a later resume gives of that life is the count of the
-rows that the recorded attempt emitted.
+the lives earlier invocations began, the last of them perhaps cut. In every state a run
+reaches, each key's log is the log the invocation began with, with rows after it, and a key the
+run noted has a current life (`Reachable.since`). The count of rows that the result of a task a
+resume did not skip gives the driver is the number of rows of the current life of a key the run
+noted, and 0 for a task that did not start in the invocation, such as one a cancel took out of
+the queue, or one whose life could not begin (`Reachable.result_rows`); a resume gives the
+driver the rows the journal recorded of a task it skips. That the life a task begins in an
+invocation is one no earlier invocation began, so that an invocation ends only lives it began
+and a journal row never names a life of an earlier invocation, rests on the notices log, which
+numbers the lives: a resume closes every life, and the task's first queue in the invocation
+begins the next. The description does not prove it of the two logs together.
 
 `Contraagent/Runs/Emitted/Carry.lean` proves what a carry (`carry`) does to a task's emitted rows.
 A carry is a begin followed by emits under the cap of the life it begins, so a log a carry reaches is
@@ -1150,8 +1150,9 @@ key that ended got the rows 0 to `n − 1`. No hypothesis on the driver's calls 
 driver gave flow code of a key are at most the rows of the life of its emitted rows that began
 in the invocation, or the count a resume gives of a skipped task, or none
 (`Reachable.rows_bounded`). With a cap of each key's rows (`max_emitted`), they are at most the
-cap (`Reachable.rows_capped`). Then the driver's gives, the results and rows it gave flow code,
-are at most one result of each task the graph made and the rows of its cap; the rows the
+cap (`Reachable.rows_capped`). Then the results and rows the driver gave flow code are at most
+one result of each task the graph made and the rows of its cap; the questions it gave are not
+counted there, though the cap counts them with the rows; the rows the
 queue's poll gave the driver are at most the caps; and the queue was given at most the tasks
 the graph made, so its loop makes at most seven rounds for each, and three for each time a task
 stopped to wait for an answer (`Reachable.work_bounded`).

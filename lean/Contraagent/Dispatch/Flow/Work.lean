@@ -11,8 +11,9 @@ raises it by one exactly when it gives something (`give_gives`). No other functi
 counts (`SameRows` with the questions given, and `followUp`, `emitted`, `asked` and `read`, which
 leave the results, the rows and the questions given as they were). So the `gives` of a record the
 driver reaches is the number of `give` calls that gave the flow code a row, a question or a result
-since the driver began. A run bounds it by the tasks the graph made and the caps of their rows and
-questions (`Reachable.work_bounded` in `Pipeline/Pipeline/Work.lean`).
+since the driver began. A run bounds the results and rows among them by the tasks the graph made
+and the caps of their rows (`Reachable.work_bounded` in `Pipeline/Pipeline/Work.lean`); that it
+bounds the questions too, which the cap counts with the rows, is not proved there.
 -/
 
 namespace Contraagent

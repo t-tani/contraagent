@@ -15,7 +15,8 @@ with a cap of each key the driver gives at most that many rows of the key
 The steps of an invocation that are not flow code's own are bounded by the tasks the graph
 made in it, and the caps (`Reachable.work_bounded`). The driver counts what it gave the flow
 code (`FlowDriverState.gives`: `give_gives` in `Dispatch/Flow/Work.lean`), and gave at most
-one result of each of those tasks and the rows of each cap. The queue's poll gave the driver
+one result of each of those tasks and the rows of each cap; the questions it gave are not
+counted here. The queue's poll gave the driver
 at most the rows of each cap. The queue was given at most those tasks, so its loop makes at
 most seven rounds for each, and three for each run of a task that ended with the stop `asked`
 (`Rounds.from_empty` in `Dispatch/Queue/Ends.lean`).

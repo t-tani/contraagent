@@ -24,10 +24,10 @@ unless flow code creates a task or a flow call in it (`Reachable.settles`, with 
 once its time passes, and wakes it (`Pipeline/Pipeline/Deadlines.lean`).
 
 A run whose flow code creates a bounded number of tasks and of flow calls, and whose tasks
-emit a bounded number of rows, therefore ends: the queue's own work and the driver's are
-bounded by the tasks the graph made and the caps of their rows (`Reachable.work_bounded` in
-`Pipeline/Pipeline/Work.lean`), and each settle after both ends the flow calls or brings new
-work.
+emit a bounded number of rows, therefore ends: the queue's own work and the results and rows
+the driver gives are bounded by the tasks the graph made and the caps of their rows
+(`Reachable.work_bounded` in `Pipeline/Pipeline/Work.lean`), and each settle after both ends the
+flow calls or brings new work.
 -/
 
 namespace Contraagent
