@@ -66,7 +66,7 @@ async def checked(unit: str, path: str) -> Review:
     first = review(unit, ReviewParams(path=path))
 
     async def second_look() -> None:
-        await review.options(key=f"review-{unit}-again", after=[first], cancellable=True)(unit, ReviewParams(path=path))
+        await review.options(key=f"review-{unit}-again", after=[first], cancel_unawaited=True)(unit, ReviewParams(path=path))
 
     async with asyncio.TaskGroup() as group:
         group.create_task(second_look())

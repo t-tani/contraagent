@@ -52,8 +52,8 @@ class Board:
         return False
 
 
-def t(key: str, *, cancellable: bool = False) -> Task:
-    return Task("step", key=key, cancellable=cancellable)
+def t(key: str, *, cancel_unawaited: bool = False) -> Task:
+    return Task("step", key=key, cancel_unawaited=cancel_unawaited)
 
 
 def finished(driver: FlowDriver, board: Board, key: str, stop: str = "completed", *, emitted: int = 0) -> None:
@@ -192,7 +192,7 @@ def test_each_item_is_recorded_at_its_place_before_it_reaches_the_flow_code():
 
 def _race(driver: FlowDriver, won: list[str]) -> Any:
     async def flow():
-        a, b = t("a", cancellable=True), t("b", cancellable=True)
+        a, b = t("a", cancel_unawaited=True), t("b", cancel_unawaited=True)
         driver.add(a)
         driver.add(b)
         async with arrivals(a, b) as arrived:
@@ -267,7 +267,7 @@ def test_a_task_that_starts_wakes_an_arrivals_that_waits_for_its_recorded_item()
     driver = driver_in(GivenRun(mark_of=same_attempt, records=_recorded(record)), replay={"b": 0})
 
     async def flow():
-        async for _, item in arrivals(t("a", cancellable=True), t("b")):
+        async for _, item in arrivals(t("a", cancel_unawaited=True), t("b")):
             seen.append(named(item))
 
     drive(
@@ -290,7 +290,7 @@ def test_a_race_on_a_resume_cancels_the_task_that_runs_again_once_it_starts():
     cancels: list[list[str]] = []
 
     async def flow():
-        a, b = t("a", cancellable=True), t("b", cancellable=True)
+        a, b = t("a", cancel_unawaited=True), t("b", cancel_unawaited=True)
         driver.add(a)
         driver.add(b)
         async with arrivals(a, b) as arrived:
@@ -463,14 +463,14 @@ def test_a_wait_for_the_record_s_item_is_answered_and_closes_no_flow_call():
 # --- closing and cancelling ---------------------------------------------------------------------
 
 
-def test_closing_cancels_the_cancellable_sources_it_still_waited_on_that_nothing_else_waits_for():
+def test_closing_cancels_the_cancel_unawaited_sources_it_still_waited_on_that_nothing_else_waits_for():
     driver = FlowDriver()
 
     async def other():
-        return (await driver.wait(t("c", cancellable=True))).stop
+        return (await driver.wait(t("c", cancel_unawaited=True))).stop
 
     async def flow():
-        tasks = [t(key, cancellable=True) for key in "abc"]
+        tasks = [t(key, cancel_unawaited=True) for key in "abc"]
         for task in tasks:
             driver.add(task)
         waiter = asyncio.create_task(other())
@@ -487,7 +487,7 @@ def test_closing_cancels_the_cancellable_sources_it_still_waited_on_that_nothing
 
 def test_closing_closes_the_rows_it_reads_and_a_read_that_waits_ends():
     """Another flow call closes the `Arrivals` while its reader waits: the read ends, the rows it
-    reads are closed, and their cancellable task, which nothing else waits for, is cancelled."""
+    reads are closed, and their `cancel_unawaited` task, which nothing else waits for, is cancelled."""
     driver = FlowDriver()
 
     async def closer(made: Arrivals):
@@ -495,7 +495,7 @@ def test_closing_closes_the_rows_it_reads_and_a_read_that_waits_ends():
         await made.aclose()
 
     async def flow():
-        survey = t("survey", cancellable=True)
+        survey = t("survey", cancel_unawaited=True)
         driver.add(survey)
         made = arrivals(driver.iterate(survey))
         child = asyncio.create_task(closer(made))
@@ -512,7 +512,7 @@ def test_an_arrivals_left_by_a_break_closes_as_its_flow_call_ends_and_cancels_no
     driver = FlowDriver()
 
     async def flow():
-        a, b = t("a", cancellable=True), t("b", cancellable=True)
+        a, b = t("a", cancel_unawaited=True), t("b", cancel_unawaited=True)
         driver.add(a)
         driver.add(b)
         made = arrivals(a, b)
@@ -683,7 +683,7 @@ def wait_for(ready: Any, timeout: float = 10.0) -> bool:
 
 async def race() -> tuple[str, int]:
     """The first of two fixes to end, applied; leaving the block cancels the other."""
-    tries = [fix.options(cancellable=True)(way) for way in ("a", "b")]
+    tries = [fix.options(cancel_unawaited=True)(way) for way in ("a", "b")]
     async with arrivals(*tries) as arrived:
         async for _, done in arrived:
             won = done.unit
@@ -758,7 +758,7 @@ def test_a_resume_of_a_race_takes_the_recorded_winner_and_skips_what_followed_fr
 async def race_ok() -> tuple[str | None, int]:
     """The first fix that ends ok wins, a failed one is passed over, and leaving the block
     cancels the other."""
-    tries = [fix.options(cancellable=True)(way) for way in ("a", "b")]
+    tries = [fix.options(cancel_unawaited=True)(way) for way in ("a", "b")]
     won: str | None = None
     async with arrivals(*tries) as arrived:
         async for _, done in arrived:
@@ -1021,12 +1021,12 @@ def test_a_row_that_could_not_be_written_ends_the_record_there(tmp_path: Path, m
 
 
 async def quorum(enough: int = 2) -> list[str]:
-    surveys = [survey.options(cancellable=True)(unit) for unit in ("a", "b")]
+    surveys = [survey.options(cancel_unawaited=True)(unit) for unit in ("a", "b")]
     real: list[str] = []
     async with arrivals(*(s.emitted() for s in surveys)) as arrived:
         async for _, item in arrived:
             if isinstance(item, Finding):
-                arrived.add(verify.options(cancellable=True)(item.id))
+                arrived.add(verify.options(cancel_unawaited=True)(item.id))
                 continue
             try:  # a verify an earlier invocation cancelled stays cancelled
                 verdict = await item

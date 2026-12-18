@@ -13,7 +13,7 @@ export function cancelReason(reason: string | null | undefined, cause?: CancelCa
     reason === 'unawaited'
       ? msg('No flow call waited for it', {
           id: 'cancel-unawaited',
-          desc: 'Why the run cancelled a task: it was called with cancellable=True, and no flow call waited for its result any longer',
+          desc: 'Why the run cancelled a task: it was called with cancel_unawaited=True, and no flow call waited for its result any longer',
         })
       : reason;
   if (cause !== 'redone') return why;

@@ -169,7 +169,7 @@ class RunReport:
     A deferred task (stop `deferred`: its last attempt launched nothing and spent nothing; an
     attempt before it that failed and was retried may have) is not a failure: it is
     in `deferred`, never in `failed`; nor is a cancelled one (stop `cancelled`: flow code cancelled
-    it, `Pending.cancel`, or it was called with `.options(cancellable=True)` and waited for by no
+    it, `Pending.cancel`, or it was called with `.options(cancel_unawaited=True)` and waited for by no
     flow call any longer), in `cancelled`: a cancel is the flow's own decision, and never succeeded.
     `ok` is True when no task failed and there is no flow
     error: no top flow call raised, and no flow call raised an exception of its own. A
@@ -214,7 +214,7 @@ class RunReport:
     @property
     def cancelled(self) -> list[TaskResult]:
         """The cancelled tasks' results (stop `cancelled`, the cancel's reason as `reason`): flow code
-        cancelled them (`Pending.cancel`), or they were called with `.options(cancellable=True)` and
+        cancelled them (`Pending.cancel`), or they were called with `.options(cancel_unawaited=True)` and
         waited for by no flow call any longer (`unawaited`); not launched, or their launch stopped."""
         return [r for r in self.results.values() if r.stop == STOP_CANCELLED]
 
@@ -334,7 +334,7 @@ class _Wiring:
       held for it.
 
     * A cancel (`cancel`, `Pipeline.lean`'s `cancelTask`), flow code's (`Pending.cancel`) or the
-      driver's of a cancellable task no flow call waits for any more (`runs.cancels.UNAWAITED`),
+      driver's of a `cancel_unawaited` task no flow call waits for any more (`runs.cancels.UNAWAITED`),
       of a cause (`runs.cancels.CAUSES`): late, and nothing, once the driver was given the task's
       result; else the run appends its row to the cancels log (`runs.cancels`), on disk, before
       the driver tells the queue, and none for a key whose cancel is in force: one the log

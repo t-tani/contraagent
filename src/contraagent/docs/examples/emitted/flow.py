@@ -8,7 +8,7 @@ the finding's own id, so that its key does not depend on the order the rows came
 
 `audit` needs only the first findings: it reads the rows inside `async with`, and
 leaves the block once it has `enough`. The survey is called with
-`.options(cancellable=True)`, so leaving the block cancels it: no flow call waits for
+`.options(cancel_unawaited=True)`, so leaving the block cancels it: no flow call waits for
 it any more. The verify tasks it created run to their end.
 
 `steer` verifies every finding, each in a flow call of its own, and tells the survey,
@@ -72,7 +72,7 @@ verify = agent_task(
 
 async def audit(unit: str, enough: int = 3) -> list[Verdict]:
     """The first `enough` findings of the survey of `unit`, each verified as soon as it comes."""
-    surveying = survey.options(cancellable=True)(unit)
+    surveying = survey.options(cancel_unawaited=True)(unit)
     checks: list[Pending[Verdict]] = []
     async with surveying.emitted() as rows:
         async for finding in rows:

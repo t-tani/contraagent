@@ -366,7 +366,7 @@ def notices() -> Iterator[str]:
     notice send RUN_DIR KEY TEXT` by a person, `Pending.notify(text)` by flow code). It asks the
     task's notices log again every `ASK_S` seconds while none waits, and ends once the task's
     current life of its notices ended: when the task is cancelled while it runs
-    (`.options(cancellable=True)`, and the flow stopped reading its rows), or when the run is
+    (`.options(cancel_unawaited=True)`, and the flow stopped reading its rows), or when the run is
     stopped. Of an earlier life, it is handed a person's notices, not flow code's: on a resume
     that runs the task again it reads them again from the first, so it can emit the same rows
     in the same order. The run waits for the task while it reads its notices: a flow that

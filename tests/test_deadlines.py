@@ -270,7 +270,7 @@ def test_questions_arrive_as_items_in_the_order_given_and_an_arrivals_reading_th
     unread: list[bool] = []
 
     async def flow():
-        a = Task("step", key="a", cancellable=True)
+        a = Task("step", key="a", cancel_unawaited=True)
         async with contraagent.arrivals(contraagent_asks(a), Task("step", key="b")) as arrived:
             async for _, item in arrived:
                 seen.append(named(item))
@@ -424,7 +424,7 @@ def wrap_up(unit: str) -> str:
 async def until_the_run_s_deadline(wait: float) -> list[str]:
     """Reads a slow task and the run's deadline in one order: once the run's deadline came first, it
     cancels the task and wraps up with a task of a finishing kind."""
-    pending = slow.options(cancellable=True)("x", seconds=wait)
+    pending = slow.options(cancel_unawaited=True)("x", seconds=wait)
     end = contraagent.deadline()
     seen: list[str] = []
     async with contraagent.arrivals(pending, end) as arrived:

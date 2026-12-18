@@ -5,7 +5,7 @@
 in the order they come, and adds a `verify` task for each finding to the same `Arrivals`, so
 that the verdicts come in that order too. Once `enough` verdicts say real, it leaves the
 `async with` block: the surveys and the verify tasks that still run are called with
-`.options(cancellable=True)`, and nothing waits for them any more, so they are cancelled.
+`.options(cancel_unawaited=True)`, and nothing waits for them any more, so they are cancelled.
 
 Which findings are verified first, and so which are kept, depends on the order the rows and
 verdicts come in. The run records that order, and a resume gives it again while the items come
@@ -67,12 +67,12 @@ verify = agent_task(
 async def quorum(units: list[str], enough: int = 3) -> list[str]:
     """The ids of the first `enough` findings of the surveys of `units` that their verify tasks
     say are real; fewer when the surveys find fewer."""
-    surveys = [survey.options(cancellable=True)(unit) for unit in units]
+    surveys = [survey.options(cancel_unawaited=True)(unit) for unit in units]
     real: list[str] = []
     async with contraagent.arrivals(*(s.emitted() for s in surveys)) as arrived:
         async for _, item in arrived:
             if isinstance(item, Finding):  # a row of a survey: verify it, as one more source
-                arrived.add(verify.options(cancellable=True)(item.id, VerifyParams(finding=item)))
+                arrived.add(verify.options(cancel_unawaited=True)(item.id, VerifyParams(finding=item)))
                 continue
             checked: Pending[Verdict] = item  # a verify task's result, done
             try:

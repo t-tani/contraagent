@@ -641,7 +641,7 @@ def test_a_failed_attempt_that_waited_removes_no_file_of_a_task_whose_changes_ov
 
 
 def test_a_task_cancelled_while_it_waits_ends_its_attempt_with_its_launch(tmp_path):
-    """A cancellable task that waits is cancelled when flow code stops reading it: its attempt
+    """A `cancel_unawaited` task that waits is cancelled when flow code stops reading it: its attempt
     ends `cancelled` without a launch, and its journal row holds the launch that asked."""
 
     @python_task(kind="gate")
@@ -661,7 +661,7 @@ def test_a_task_cancelled_while_it_waits_ends_its_attempt_with_its_launch(tmp_pa
     got = asyncio.Event()
 
     async def asker():
-        async for _ in edit_a.options(cancellable=True)("a").asks():
+        async for _ in edit_a.options(cancel_unawaited=True)("a").asks():
             got.set()
             await asyncio.Event().wait()  # holds the question, never answers
 

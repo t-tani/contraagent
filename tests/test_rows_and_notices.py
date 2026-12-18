@@ -120,7 +120,7 @@ def test_an_agent_task_s_rows_reach_the_flow_while_it_runs(tmp_path):
     assert row["emitted_life"] == 0 and row["notified"] is False
 
 
-def test_leaving_async_with_early_cancels_a_cancellable_producer(tmp_path):
+def test_leaving_async_with_early_cancels_a_cancel_unawaited_producer(tmp_path):
     stopped: list[bool] = []
 
     def surveys(launch):
@@ -129,7 +129,7 @@ def test_leaving_async_with_early_cancels_a_cancellable_producer(tmp_path):
         return fails(reason="stub: stopped")
 
     async def flow():
-        s = survey.options(cancellable=True)("alpha")
+        s = survey.options(cancel_unawaited=True)("alpha")
         seen = []
         async with s.emitted() as rows:
             async for finding in rows:
@@ -627,7 +627,7 @@ def approvals() -> None:
 
 async def _decided():
     decisions = []
-    async with approvals.options(cancellable=True)().emitted() as rows:
+    async with approvals.options(cancel_unawaited=True)().emitted() as rows:
         async for decision in rows:
             decisions.append(decision)
             if len(decisions) == 2:

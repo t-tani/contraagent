@@ -10,7 +10,7 @@ cancel them with a reason (`Pending.cancel`), and run part of the flow in a chil
 tasks are agent tasks the stub agent plays, which write their output, emit rows, ask questions
 and stop to wait for the answers, fail, fail once and are retried, and cost what the script says,
 and Python tasks that return, fail, emit rows and read a notice of flow code. A run has a size of
-its own, some kinds of it cancellable, and sometimes a run spend cap, under which tasks are
+its own, some kinds of it `cancel_unawaited`, and sometimes a run spend cap, under which tasks are
 deferred once the run spent it; and it is resumed, with the same cap or a larger one. Some runs
 end as an interrupt ends them, while a task the flow cancelled still runs (`pycut`): the resume
 records that attempt as the cancel; or while a task that emitted rows still runs, cut in the
@@ -156,7 +156,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
             return rng.choice(list(tasks))
         name = f"t{len(tasks)}"
         kind = rng.choice(["work", "work", "rows", "pywork", "pyrows", "asking"])
-        spec: dict[str, Any] = {"kind": kind, "cancellable": rng.random() < 0.4}
+        spec: dict[str, Any] = {"kind": kind, "cancel_unawaited": rng.random() < 0.4}
         if kind == "asking":
             spec["script"] = [["asks", 0.25, rng.randint(1, 2)]]
         elif kind in ("work", "rows"):
@@ -209,11 +209,11 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     flow = steps(2)
     if rng.random() < 0.3:  # the flow cancels a task that runs, and the run ends while it still runs
         name = f"t{len(tasks)}"
-        tasks[name] = {"kind": "pycut", "cancellable": False, "count": rng.randint(1, 3)}
+        tasks[name] = {"kind": "pycut", "cancel_unawaited": False, "count": rng.randint(1, 3)}
         flow.insert(rng.randint(0, len(flow)), ["cut", name, rng.choice(["enough", "not needed"])])
     if rng.random() < 0.3:  # a task that emits rows runs as the run ends, and no cancel ended it
         name = f"t{len(tasks)}"
-        tasks[name] = {"kind": rng.choice(["pykill", "pykill", "pyfresh"]), "cancellable": False, "count": rng.randint(1, 3)}
+        tasks[name] = {"kind": rng.choice(["pykill", "pykill", "pyfresh"]), "cancel_unawaited": False, "count": rng.randint(1, 3)}
         flow.insert(rng.randint(0, len(flow)), ["kill", name, rng.choice(["read", "merge", "wait"])])
     capped = rng.random() < 0.4
     return {
@@ -232,7 +232,7 @@ def _flow(sc: dict[str, Any]) -> Any:
     def call(name: str) -> Any:
         spec = tasks[name]
         kind = spec["kind"]
-        options = {"cancellable": True} if spec["cancellable"] else {}
+        options = {"cancel_unawaited": True} if spec["cancel_unawaited"] else {}
         if kind == "work":
             return work.options(**options)(name) if options else work(name)
         if kind == "rows":

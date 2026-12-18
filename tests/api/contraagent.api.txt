@@ -58,7 +58,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
         credential: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
-        cancellable: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
+        cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self
@@ -523,7 +523,7 @@ class PythonTask[**P, Out]
         key: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
-        cancellable: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
+        cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
         once: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self
     output_format = 'json'
@@ -663,13 +663,13 @@ class Task
         outside: str = '',
         credential: str = '',
         fingerprint_parts: dict[str, str] = dict(),
-        cancellable: bool = False,
+        cancel_unawaited: bool = False,
         cwd: Path | None = None,
     ) -> None
     after: tuple[str, ...] = ()
     attempt: int = 0
     base_kind: str = ''
-    cancellable: bool = False
+    cancel_unawaited: bool = False
     claims: tuple[str, ...] = ()
     credential: str = ''
     cwd: Path | None = None
@@ -3874,7 +3874,7 @@ class PlanNode(PlanRow)
     after: list[str] = Field(default_factory=list, description='task keys it waits for')
     attempts: int = 1
     base_kind: str = Field('', description="an implementation kind's base kind (`agent_task(implementations=)`), its group unless `groups` lists it; else empty")
-    cancelled: str = Field('', description='why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not')
+    cancelled: str = Field('', description='why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancel_unawaited=True)`, and no flow call waited for it any longer); empty when it was not')
     cancelled_cause: CancelCause | None = Field(None, description='the cause of that cancel (`cancels.jsonl`): `flow`, flow code chose it, and it holds in every later invocation; `redone`, a result that a resume redoes led to it (a deferral, a failure), it held in its invocation only, and a resume runs the task again; null when it was not cancelled')
     claims: list[str] = Field(default_factory=list, description="the names it holds while it runs, its kind's `claims` filled in")
     created_from: list[str] = Field(default_factory=list, description="keys of the results that reached its flow call between that flow call's previous resume and the one in which it created the task")

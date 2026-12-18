@@ -147,7 +147,7 @@ asks flow code to restart it, and a Python task restarts it with
 a cancelled one included, as it does for one whose output does not pass its checks.
 Read `.output` only of a task that ended ok, or catch the error.
 
-The cancel of a task called with `.options(cancellable=True)` that no flow call waits
+The cancel of a task called with `.options(cancel_unawaited=True)` that no flow call waits
 for any more is now recorded in `cancels.jsonl`, with the reason `unawaited`. When flow
 code chose it (the cause `flow`), a resume does not run such a task again: it gives flow
 code the same cancel. On 0.14 a resume ran it. When a result that a resume redoes led
@@ -221,6 +221,8 @@ argument.
 |---|---|
 | `Pipeline(log=)` and `Pipeline.log`, the function given each progress line | `Pipeline(progress=)` and `Pipeline.progress`; `contraagent.log(name, row)` keeps its name |
 | `contraagent.engine.Run(log=)` | `Run(progress=)` |
+| `.options(cancellable=True)` | `.options(cancel_unawaited=True)`: the run cancels the task once no flow call waits for it; any task can be cancelled with `pending.cancel(reason)` |
+| `Task.cancellable` | `Task.cancel_unawaited` |
 
 ## New in 0.15, and optional
 

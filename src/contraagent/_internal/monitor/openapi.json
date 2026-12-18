@@ -5034,7 +5034,7 @@
           "cancelled": {
             "type": "string",
             "title": "Cancelled",
-            "description": "why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not",
+            "description": "why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancel_unawaited=True)`, and no flow call waited for it any longer); empty when it was not",
             "default": ""
           },
           "cancelled_cause": {
@@ -6730,7 +6730,7 @@
           "skipped"
         ],
         "title": "TaskCounts",
-        "description": "A run's tasks (not attempts) by how they ended. `not_started`: refused for\nan input, or waiting behind a task that failed; `running`: running now (in a\nlive run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a\nrun that is no longer live (it will not run); `cancelled`: cancelled by flow code\n(`Pending.cancel`), or once no flow call waited for it (called with\n`.options(cancellable=True)`)."
+        "description": "A run's tasks (not attempts) by how they ended. `not_started`: refused for\nan input, or waiting behind a task that failed; `running`: running now (in a\nlive run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a\nrun that is no longer live (it will not run); `cancelled`: cancelled by flow code\n(`Pending.cancel`), or once no flow call waited for it (called with\n`.options(cancel_unawaited=True)`)."
       },
       "TaskDefinition": {
         "properties": {

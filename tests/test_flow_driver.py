@@ -684,13 +684,13 @@ def test_the_rows_of_a_skipped_task_come_right_before_its_result_in_the_order_of
     assert seen == ["b-1 row 0", "b-1 row 1", "b-1", "a-1 row 0", "a-1"]
 
 
-def test_leaving_the_rows_by_async_with_cancels_a_cancellable_task_nothing_else_waits_for():
+def test_leaving_the_rows_by_async_with_cancels_a_cancel_unawaited_task_nothing_else_waits_for():
     """The flow call that created the task goes on, and returns: closing the rows is enough."""
     driver = FlowDriver()
     board = Board()
 
     async def flow():
-        survey = Task("survey", key="survey-1", cancellable=True)
+        survey = Task("survey", key="survey-1", cancel_unawaited=True)
         driver.add(survey)
         async with driver.iterate(survey) as rows:
             async for number in rows:
@@ -722,7 +722,7 @@ def test_closing_the_rows_cancels_nothing_while_another_flow_call_waits_for_the_
             return number
 
     async def flow():
-        driver.add(Task("survey", key="survey-1", cancellable=True))
+        driver.add(Task("survey", key="survey-1", cancel_unawaited=True))
         return await asyncio.gather(waiter(), reader())
 
     with driver.driving():
@@ -744,7 +744,7 @@ def test_rows_left_by_a_break_close_as_their_flow_call_ends_and_cancel_nothing()
     board = Board()
 
     async def flow():
-        survey = Task("survey", key="survey-1", cancellable=True)
+        survey = Task("survey", key="survey-1", cancel_unawaited=True)
         driver.add(survey)
         rows = driver.iterate(survey)
         async for _ in rows:
@@ -880,7 +880,7 @@ def test_a_cancel_that_a_result_a_resume_redoes_led_to_is_of_the_cause_redone(st
                 raise RuntimeError("a placeholder")
 
         async def waits_wanted():
-            wanted = Task("step", key="wanted", cancellable=True)
+            wanted = Task("step", key="wanted", cancel_unawaited=True)
             driver.add(wanted)  # a task call: this flow call creates it
             await driver.wait(wanted)
 
@@ -902,7 +902,7 @@ def test_a_cancel_that_an_ok_result_led_to_is_flow_code_s_unless_the_task_runs_a
     def chooses(rerun: bool):
         async def flow(driver: FlowDriver):
             async def waits_wanted():
-                wanted = Task("step", key="wanted", cancellable=True)
+                wanted = Task("step", key="wanted", cancel_unawaited=True)
                 driver.add(wanted)
                 await driver.wait(wanted)
 
@@ -921,21 +921,21 @@ def test_a_cancel_that_a_cancel_of_the_cause_redone_led_to_is_of_that_cause_too(
     the cancel, and closes the flow call of `other`, whose cancel a resume does not keep either."""
 
     async def flow(driver: FlowDriver):
-        async def waits(key: str, cancellable: bool = False):
-            task = Task("step", key=key, cancellable=cancellable)
-            if cancellable:
+        async def waits(key: str, cancel_unawaited: bool = False):
+            task = Task("step", key=key, cancel_unawaited=cancel_unawaited)
+            if cancel_unawaited:
                 driver.add(task)  # a task call: this flow call creates it
             await driver.wait(task)
 
         async def second():
             async with asyncio.TaskGroup() as group:
                 group.create_task(waits("wanted"))
-                group.create_task(waits("other", cancellable=True))
+                group.create_task(waits("other", cancel_unawaited=True))
 
         try:
             async with asyncio.TaskGroup() as group:
                 group.create_task(waits("late"))
-                group.create_task(waits("wanted", cancellable=True))
+                group.create_task(waits("wanted", cancel_unawaited=True))
         except* TaskFailed:
             pass
         try:
@@ -951,7 +951,7 @@ def test_a_cancel_that_a_cancel_of_the_cause_redone_led_to_is_of_that_cause_too(
 
 def test_leaving_the_rows_as_a_deferral_passes_is_a_cancel_of_the_cause_redone_and_flow_code_s_own_cancel_is_its_choice():
     async def leaves(driver: FlowDriver):
-        survey = Task("step", key="survey", cancellable=True)
+        survey = Task("step", key="survey", cancel_unawaited=True)
         driver.add(survey)
         async with driver.iterate(survey):
             await driver.wait(Task("step", key="late"))  # TaskDeferred leaves the `async with`
@@ -959,7 +959,7 @@ def test_leaving_the_rows_as_a_deferral_passes_is_a_cancel_of_the_cause_redone_a
     assert cancels_of(leaves, ("late", "deferred")) == [("survey", "unawaited", "redone")]
 
     async def cancels(driver: FlowDriver):
-        survey = Task("step", key="survey", cancellable=True)
+        survey = Task("step", key="survey", cancel_unawaited=True)
         driver.add(survey)
         try:
             await driver.wait(Task("step", key="late"))

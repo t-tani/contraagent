@@ -2556,7 +2556,7 @@ export type components = {
             deferred_at?: string;
             /**
              * Cancelled
-             * @description why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancellable=True)`, and no flow call waited for it any longer); empty when it was not
+             * @description why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancel_unawaited=True)`, and no flow call waited for it any longer); empty when it was not
              * @default
              */
             cancelled?: string;
@@ -3445,7 +3445,7 @@ export type components = {
          *     live run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a
          *     run that is no longer live (it will not run); `cancelled`: cancelled by flow code
          *     (`Pending.cancel`), or once no flow call waited for it (called with
-         *     `.options(cancellable=True)`).
+         *     `.options(cancel_unawaited=True)`).
          */
         TaskCounts: {
             /** Total */

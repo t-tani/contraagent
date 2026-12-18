@@ -168,7 +168,7 @@ A runner that finds the same once the task has started returns a `deferred`
 result, finished as a deferral too. A deferral is reported with its reason and its
 cause as data (`on_event("deferred", task, reason=, cause=)`, a `DeferralCause`).
 
-`cancel(key)` cancels a task (`FlowDriver` calls it for a `Task.cancellable` task no flow
+`cancel(key)` cancels a task (`FlowDriver` calls it for a `Task.cancel_unawaited` task no flow
 call waits for any longer): one queued finishes `cancelled` at once, without launching,
 its result given to `on_result` as attempt 0: the result is the queue's own, not an
 attempt's; but one whose attempt goes on gives the result of that attempt (`end_asked`, above),
