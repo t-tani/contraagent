@@ -26,8 +26,8 @@ closes it (`closeArrivals`). Flow code answers a question it was given (`answer`
 Flow code sends a task a notice, which the driver numbers among the notices its flow call sent
 the task (`notify`); it awaits the outcome of a notice it sent, by the notice's handle
 (`awaitOutcome`, `await sent`), or reads it as a source of an `Arrivals`, and the run tells the
-driver of each notice whose outcome it knows (`decided`). Flow code makes a deadline in a flow call
-(`deadline`, `contraagent.deadline`), and the run reads the clock (`tick`) and lets the records of
+driver of each notice whose outcome it knows (`decided`). Flow code enters a time box in a flow call,
+which fixes its deadline (`deadline`, `contraagent.time_box`), and the run reads the clock (`tick`) and lets the records of
 the `Arrivals` give the deadlines they name (`dueRecorded`). Which call comes when is the business
 of asyncio and of the flow code, and is not described.
 
@@ -220,8 +220,8 @@ inductive NextItem where
 of `key`, through its `Pending`, which gives the task's rows and questions in the order the driver
 gave them, then its result; the outcome of a notice flow code sent the task of `key`, the
 `place`-th of the notices flow code sent the task in the invocation, from 0, through the notice
-(`SentNotice`); or the `number`-th deadline that the flow call of id `call` made, through the
-deadline (`contraagent.deadline`). -/
+(`SentNotice`); or the deadline of the `number`-th time box that the flow call of id `call`
+entered, through the box (`TimeBox`). -/
 inductive ArrivalSource where
   | task (key : Key)
   | outcome (key : Key) (place : Nat)
@@ -278,9 +278,10 @@ def ArrivalItem.source (item : ArrivalItem) : ArrivalSource :=
 def ArrivalItem.ofReader (key : Key) (item : ArrivalItem) : Bool :=
   item.key == key && (item.row.isSome || item.ask.isSome)
 
-/-- A deadline flow code made (`Deadline`, what `contraagent.deadline` returns): the flow call that
-made it, its number among the deadlines that flow call made, from 0, and the time it passes, by the
-wall clock, as the run wrote it or read it from its record. -/
+/-- The deadline of a time box that flow code entered, as a source of an `Arrivals` (`TimeBox`, what
+`contraagent.time_box` gives): the flow call that entered the box, its number among the boxes that
+flow call entered, from 0, and the time it passes, by the wall clock, as the run wrote it or read it
+from its record. -/
 structure Deadline where
   call : FlowCallPath
   number : Nat
@@ -1158,7 +1159,7 @@ def waitsForTasks (s : FlowDriverState) (ready : Bool) : Bool :=
 
 /-! ## Deadlines -/
 
-/-- Flow code in the flow call `call` makes a deadline (`contraagent.deadline`) that passes at `time`
+/-- Flow code in the flow call `call` enters a time box (`contraagent.time_box`) whose deadline passes at `time`
 by the wall clock: the next deadline of the flow call, which counts one more. `fresh`: no record held
 its time, so the driver records its row (`deadlineRows`), which the run writes before the deadline
 exists. With its number. Outside any flow call there is none, and nothing changes. -/

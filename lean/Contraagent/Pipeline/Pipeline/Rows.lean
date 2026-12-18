@@ -38,8 +38,8 @@ key's log, whose `n` rows are numbered 0, 1, …, n − 1 in the file; the drive
 the resume gives (`skippedResult`), which counts those `n` rows, and no other result of the
 key; no row of the key was polled, for its task never started; the flow code was given at
 most `n` rows of the key, and all `n` once the key's result was given; and every
-`EmittedRows` of the key got the rows numbered from 0 to below what it took, and one that
-ended got the rows 0 to `n − 1`. This is the emitted rows' half of the argument that a resume
+reader of the key took the rows numbered from 0 to below what it took, and one that
+ended took the rows 0 to `n − 1`. This is the emitted rows' half of the argument that a resume
 is sound (`Pipeline/Pipeline/Reuse.lean` joins it with the rest), with no hypothesis on the
 driver's calls.
 -/

@@ -1282,9 +1282,9 @@ def keyedLogs {α : Type} (entries : List (Key × Log)) (format : RowFormat α) 
 /-- What the run holds as an invocation ends: the rows of every log, the in-flight markers, the
 results whose journal row could not be written, what the run spent and holds under its cap, and
 the driver's state: the results it gave the flow code with their stops, the rows it gave of each
-key, the keys it gave the queue and cancelled on it, each flow call's state, each `EmittedRows`
-and each `Arrivals`; the questions it gave and took of each key, each reader with what it gave and
-whether it waits, and the questions that got an answer; and, when flow code sent a notice in the
+key, the keys it gave the queue and cancelled on it, each flow call's state, each reader and each
+`Arrivals`; the questions it gave and took of each key, each reader with what it gave and whether
+it waits, and the questions that got an answer; and, when flow code sent a notice in the
 invocation, each notice it sent, `[key, id, ticket, outcome]` (`outcomeOf`). -/
 def stateJson (cfg : PipelineConfig) (s : PipelineState) : Json :=
   let d := s.driver

@@ -1152,8 +1152,8 @@ life that is complete in the key's log with its `n` rows numbered 0, 1, …, n �
 got the result the resume gives, which counts `n`, with the reason of the cancel the cancels log
 records of the key, if any (`Reachable.reasons`), and no other result of the key; the log
 shows no task of the key start, so no row of the key was polled; the flow code was given at
-most `n` rows of the key, and all `n` once its result was given; and every `EmittedRows` of the
-key that ended got the rows 0 to `n − 1`. No hypothesis on the driver's calls is needed.
+most `n` rows of the key, and all `n` once its result was given; and every reader of the
+key that ended took the rows 0 to `n − 1`. No hypothesis on the driver's calls is needed.
 
 `Contraagent/Pipeline/Pipeline/Work.lean` proves what bounds an invocation's work. The rows the
 driver gave flow code of a key are at most the rows of the life of its emitted rows that began
@@ -1538,7 +1538,7 @@ holds every notice and answer it hands. Third, for a count `n`, the row names no
 `n` is 0, or it names a life that is complete in the key's log with its `n` rows numbered 0, 1,
 …, n − 1. The driver got the skipped result that counts `n`, and no other result of `k`. The
 task never started in the invocation, and no row of `k` was polled. The flow code was given at
-most `n` rows of `k`, and all `n` once `k` is done, and every `EmittedRows` of `k` that ended got
+most `n` rows of `k`, and all `n` once `k` is done, and every reader of `k` that ended took
 the rows 0 to `n − 1`. So the task's inputs were its params, its input files and its outside
 state, which the fingerprint compares; what it was sent while it ran, by a person or by flow code,
 it was handed from the notices log the record holds, which the resume does not compare. A
@@ -1733,12 +1733,12 @@ number, and its notices log is closed and gained no answer in the invocation
 (`Reachable.skipped_sends_unhanded`). Of a task a resume skipped, the questions its
 recorded life asked reach the flow code as that life asked them: the life the key's last row names
 is complete, its `m` questions are numbered 0, 1, …, m − 1, every result of the task counts `m`,
-the driver gave the flow code all `m` before the result, and every `Asks` of the task gave them in
+the driver gave the flow code all `m` before the result, and every reader of the task gave them in
 order from the first (`Reachable.skipped_asks`); across invocations, that row is one the journal
 held as the invocation began, which the run recorded of an attempt of the key from its notices
 log, which holds every answer the tool handed a session of the recorded life
-(`Invocations.skipped_asks`). An `Asks` that waits never has its next question or its task's
-result to give (`Reachable.asks_waiting`).
+(`Invocations.skipped_asks`). A reader that waits for an item is open, gave every row and question
+of its task given, and its task's result was not given (`Reachable.reader_waiting`).
 
 `Contraagent/Pipeline/Pipeline/Waits.lean` proves what the run does with a task that waits for an
 answer. The tool `ask` never waits: a run of a task whose agent ended its turn while a question of
@@ -2174,7 +2174,8 @@ in a few places on purpose. None of them changes a theorem:
 - How the tool `ask` compares the value of a question with the questions its life holds is left
   out. The description takes the comparison as the outside's answer (`same` of `Emitted.ask`): a
   question with the value of one the life holds is that question, under its number.
-- That flow code opens `Pending.asks()` before the first question of its task comes rests on the
+- That flow code begins to read a task (`async for item in pending`) before the first question of
+  the task comes rests on the
   order of the event loop: the flow code runs until it is quiescent before the queue starts the
   tasks it created. The description lets the queue start a task at any time. Either way, a
   question that comes while no flow call reads its task's questions is answered at once with no
@@ -2648,17 +2649,16 @@ the Python package:
   the tasks it gives the queue, the keys it cancels and how each flow call ends are
   compared (`Conformance/Flow.lean`, `tests/lean/flow_scenarios.py`, 40 scenarios
   in `tests/lean/flow_scenarios.jsonl`). The player also plays the calls of a flow
-  that reads emitted rows (`emitted`, `iterate`, `nextRow` with the flow call that reads,
-  `closeRows`, and the count of rows a result carries), and then reports which rows each
-  `EmittedRows` got; and the calls of a flow that reads through an `Arrivals` (`arrivals` with its
+  that reads a task's rows and questions (`emitted` and `asked`, the run's word that the task sent
+  one; `read` with the flow call that reads, `nextItem` with the reader, `answer`,
+  `waitsForTasks`, and the count of rows and questions a result carries), and then reports what
+  each reader took and its state, the questions that got an answer, and the readers that wait
+  before each call and after the last (`readerWaits`); and the calls of a flow that reads through an `Arrivals` (`arrivals` with its
   sources, its record and the record's marks, `addSource`, `nextArrival` with the marks the run
   answers, `closeArrivals`, and `started`, the run's word that the queue started a task), and then
   reports what each `Arrivals` gave, whether it follows its record and its state, the rows the
   driver recorded with their marks, and the `Arrivals` that wait before each call and after the
-  last (`waits`); and the calls of a flow that reads questions (`asked`, `iterateAsks`, `nextAsk`
-  with the flow call that reads, `closeAsks`, `answer`, `waitsForTasks`, and the count of
-  questions a result carries), and then reports what each `Asks` gave, the questions that got an
-  answer, and the `Asks` that wait before each call and after the last (`asksWaits`). Which
+  last (`waits`). Which
   call comes when is decided by asyncio and by the flow code, and the specification
   does not describe it. A scenario of
   a prune is what a hub holds: runs with their activity and file refs, transcripts of
@@ -2746,9 +2746,9 @@ contraagent-lean pipeline` plays the steps on `PipelineState` through the functi
 uses (`Conformance/Pipeline.lean`), and reports after each step the same, with the premises of
 `Reachable` that the step does not meet; and as each invocation ends, the rows of every log, the
 markers, and the driver's results given, each with the reason the cancels log records of its key,
-rows given, flow calls, `EmittedRows` and `Arrivals`
+rows given, flow calls, readers and `Arrivals`
 (their items, whether they follow their record, and whether they wait), the questions it gave of
-each key, each `Asks` with whether it waits, the questions that got an answer, and, when flow code
+each key, the questions that got an answer, and, when flow code
 sent a notice with an id, each notice it sent with its id, its ticket and the outcome its key's log
 decided (`outcomeOf`). The player also
 plays a question of a running task, its poll, an answer of flow code, the tool's handing of an
