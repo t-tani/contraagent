@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import dataclasses
 import functools
 import html
 import importlib.util
@@ -257,12 +258,14 @@ async def run_feed(monitor: Monitor, run: str, is_disconnected: Callable[[], Awa
 
 class _TaskLogs:
     """What one client's run feed sent of the tasks' emitted rows, notices and questions:
-    each log's size when it was read, the place the feed read an emitted rows log up to, the
-    questions read of it, and each task's notices and questions as sent."""
+    each log's size when it was read, the place the feed read an emitted rows log up to and
+    how many rows of each life it read there, the questions read of it, and each task's
+    notices and questions as sent."""
 
     def __init__(self) -> None:
         self.sizes: dict[str, int] = {}
         self.at: dict[str, LogPosition] = {}
+        self.held: dict[str, dict[int, int]] = {}
         self.sent: dict[str, str] = {}
         self.questions: dict[str, list[emitted.Asked]] = {}
         self.asks_sent: dict[str, str] = {}
@@ -283,11 +286,17 @@ class _TaskLogs:
                 continue
             if size < self.sizes.get(log, -1):
                 self.at.pop(log, None)
+                self.held.pop(log, None)
                 if log.startswith(layout.EMITTED + "/"):
                     self.questions.pop(key, None)
             self.sizes[log] = size
             if log.startswith(layout.EMITTED + "/"):
                 lives, questions, self.at[log] = monitor._emitted_from(run, key, self.at.get(log, LogPosition(0, 0)))
+                # A question's place counts the rows of its life read before these lines too.
+                held = self.held.setdefault(log, {})
+                questions = [dataclasses.replace(q, after=held.get(q.life, 0) + q.after) for q in questions]
+                for life in lives:
+                    held[life["life"]] = held.get(life["life"], 0) + len(life["rows"])
                 if lives:
                     out.append({"event": "emitted", "data": serialize(api.TaskEmitted, {"key": key, "lives": lives})})
                 if questions:

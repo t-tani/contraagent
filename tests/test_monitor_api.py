@@ -796,6 +796,52 @@ def test_a_task_s_questions_hold_their_answers_and_a_task_waits_for_one_while_th
     assert row["tasks"]["asked"] == 0
 
 
+def test_a_question_holds_its_place_among_the_rows_of_its_life(demo_runs, tmp_path, monkeypatch):
+    """A question says how many rows of its life the task emitted before it (`after`): in the
+    detail, and in the run feed when its line comes after the feed sent the rows before it."""
+    monkeypatch.setattr(server, "TICK_S", 0.01)
+    monkeypatch.setattr(core, "TASK_LOGS_S", 0.0)
+    shutil.copytree(demo_runs / "docs", tmp_path / "docs")
+    run, key = tmp_path / "docs", "review-gamma"
+    call = run / "calls" / f"{key}.json"  # its kind emits rows
+    call.write_text(json.dumps({**json.loads(call.read_text()), "emits": {"log": "", "json_schema": {}}}))
+    (run / "emitted").mkdir()
+    log = run / "emitted" / f"{key}.jsonl"
+    journal = [json.loads(line) for line in (run / "journal.jsonl").read_text().splitlines()]
+    attempt = 1 + max(r["attempt"] for r in journal if r["key"] == key)  # no journal row: the task waits for an answer
+    by = {"attempt": attempt, "session": f"{attempt}.a1"}
+    log.write_text(
+        _lines(
+            {"life": 0, "began": True},
+            {"life": 0, "seq": 0, **by, "row": {"id": "f1"}},
+            {"life": 0, "asked": True, "number": 0, **by, "question": {"command": "pytest"}},
+            {"life": 0, "seq": 1, **by, "row": {"id": "f2"}},
+        ),
+        newline="\n",
+    )
+    snap = empty_snapshot("docs", json.loads((run / "run.json").read_text()), True)
+    mon = Monitor(tmp_path, liveness=StaticLiveness(DirectorySource(tmp_path), live=["docs"], snapshots={"docs": snap}))
+    assert [(q["number"], q["after"]) for q in mon.task_detail("docs", key)["asks"]] == [(0, 1)]
+
+    async def feed() -> list[dict]:
+        async def connected() -> bool:
+            return False
+
+        got: list[dict] = []
+        async for msg in server.run_feed(mon, "docs", connected):
+            if msg["event"] == "asks":
+                got.append(json.loads(msg["data"]))
+            if msg["event"] == "ready":
+                with open(log, "a", encoding="utf-8", newline="\n") as f:
+                    f.write(_lines({"life": 0, "asked": True, "number": 1, **by, "question": {"command": "ruff"}}))
+            if len(got) == 2:
+                return got
+        raise AssertionError("the feed ended")
+
+    got = asyncio.run(asyncio.wait_for(feed(), 30))
+    assert [[(q["number"], q["after"]) for q in sent["asks"]] for sent in got] == [[(0, 1)], [(0, 1), (1, 2)]]
+
+
 def test_the_run_feed_sends_a_notice_refused_to_a_task_that_ended(demo_runs, tmp_path, monkeypatch):
     """Flow code that sends a notice to a task that ended has it refused into the task's log,
     and the plan does not change: the feed of a live run sends it all the same, by a look at
@@ -840,9 +886,10 @@ def test_the_run_feed_sends_a_notice_refused_to_a_task_that_ended(demo_runs, tmp
 
 
 def test_a_notice_of_flow_code_carries_its_id_and_what_became_of_it(demo_runs, tmp_path):
-    """Each notice of flow code carries the id it was given and its outcome as `SentNotice.outcome()`
-    reads it: `handed` once a session took it, `untaken` once its life ended first, its refusal (an
-    id sent again with another text, `reused`), null while its life goes on; a person's has none."""
+    """Each notice of flow code carries its id, a name flow code gave it or its position, and its
+    outcome as `await sent` reads it: `handed` once a session took it, `untaken` once its life ended
+    first, its refusal (an id sent again with another text, `reused`), null while its life goes on;
+    a person's has neither."""
     shutil.copytree(demo_runs / "docs", tmp_path / "docs")
     run, key = tmp_path / "docs", "summarize-alpha"
     log = run / "notices" / f"{key}.jsonl"
@@ -852,7 +899,7 @@ def test_a_notice_of_flow_code_carries_its_id_and_what_became_of_it(demo_runs, t
             {"sent": "Look at f1.", "sender": "flow", "id": "f1"},
             {"sent": "Look at the tests too."},
             {"refused": "reused", "text": "Look at f2.", "id": "f1"},
-            {"sent": "Stop after f2.", "sender": "flow"},
+            {"sent": "Stop after f2.", "sender": "flow", "id": {"call": "0.1", "number": 0}},
             {"handed": [1, 2], "session": "0.a1", "point": "turn"},
             {"closed": True},
             {"reopened": True},
@@ -865,7 +912,7 @@ def test_a_notice_of_flow_code_carries_its_id_and_what_became_of_it(demo_runs, t
         (0, "flow", 0, "f1", "untaken"),
         (1, "person", 0, None, None),
         (None, "flow", 0, "f1", "reused"),
-        (2, "flow", 0, None, "handed"),
+        (2, "flow", 0, {"call": "0.1", "number": 0}, "handed"),
         (3, "flow", 1, "f1", None),
     ]
     assert detail["notices"][2]["refused"] == "reused"

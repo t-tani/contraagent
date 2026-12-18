@@ -2238,7 +2238,7 @@
           "life": {
             "type": "integer",
             "title": "Life",
-            "description": "the life's number, from 0"
+            "description": "the life's number, from 0, as the task's notices log numbers it (numbers may skip)"
           },
           "rows": {
             "items": {
@@ -2275,7 +2275,7 @@
           "count"
         ],
         "title": "EmittedLife",
-        "description": "One life of the task's emitted rows: one run of the task in one invocation of the run,\nevery attempt of it in that invocation included."
+        "description": "The rows the task emitted in one of its lives: the task in one invocation of the run,\nevery attempt of it in that invocation included. A life's questions are `TaskAsk`s and its\nnotices `TaskNotice`s, which name it by the same number."
       },
       "EmittedMessage": {
         "additionalProperties": false,
@@ -2302,7 +2302,7 @@
           "seq": {
             "type": "integer",
             "title": "Seq",
-            "description": "its number in its life, from 0, in the order emitted"
+            "description": "its number in its life, from 0, in the order emitted; a question is numbered apart (`TaskAsk.number`)"
           },
           "attempt": {
             "type": "integer",
@@ -3764,7 +3764,7 @@
             "title": "Notified",
             "default": false
           },
-          "emitted_life": {
+          "life": {
             "anyOf": [
               {
                 "type": "integer"
@@ -3773,18 +3773,7 @@
                 "type": "null"
               }
             ],
-            "title": "Emitted Life"
-          },
-          "notices_life": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notices Life"
+            "title": "Life"
           },
           "attempt_id": {
             "type": "string",
@@ -4313,6 +4302,28 @@
         ],
         "title": "NoticeHanding",
         "description": "One time a session of the task was handed a notice."
+      },
+      "NoticePosition": {
+        "properties": {
+          "call": {
+            "type": "string",
+            "title": "Call",
+            "description": "the flow call that sent it (`FlowCallNode.id`); empty for one sent outside every flow call"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "its number among the notices that flow call sent to the task, from 0"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "call",
+          "number"
+        ],
+        "title": "NoticePosition",
+        "description": "The id a notice of flow code has when flow code names none: the flow call that sent it\nand its number among the notices that flow call sent to the task."
       },
       "NoticesMessage": {
         "additionalProperties": false,
@@ -6590,12 +6601,17 @@
           "life": {
             "type": "integer",
             "title": "Life",
-            "description": "the life of the task's emitted rows it was asked in, from 0"
+            "description": "the life of the task it was asked in, from 0 (`EmittedLife.life`)"
           },
           "number": {
             "type": "integer",
             "title": "Number",
             "description": "its number among the questions of its life, from 0, in the order asked"
+          },
+          "after": {
+            "type": "integer",
+            "title": "After",
+            "description": "how many rows of its life the task emitted before it: its place among them, in the order the task sent them"
           },
           "attempt": {
             "type": "integer",
@@ -6633,6 +6649,7 @@
         "required": [
           "life",
           "number",
+          "after",
           "attempt",
           "session",
           "at",
@@ -7083,7 +7100,7 @@
             },
             "type": "array",
             "title": "Asks",
-            "description": "the questions it asked, in the order of the log, each with its answer; empty for a task whose kind asks none (the run feed's `asks`)"
+            "description": "the questions it asked, in the order of the log, each with its answer and its place among the rows of its life (`after`); empty for a task whose kind asks none (the run feed's `asks`)"
           },
           "task_detail_error": {
             "anyOf": [
@@ -7419,16 +7436,19 @@
                 "type": "string"
               },
               {
+                "$ref": "#/components/schemas/NoticePosition"
+              },
+              {
                 "type": "null"
               }
             ],
             "title": "Id",
-            "description": "the id flow code gave it (`Pending.notify(id=)`); null for a notice with none"
+            "description": "of a notice of flow code, its id: the name flow code gave it (`Pending.notify(id=)`), else its position; null for a person's notice"
           },
           "life": {
             "type": "integer",
             "title": "Life",
-            "description": "the life of the task it was sent or refused in, from 0"
+            "description": "the life of the task it was sent or refused in, from 0 (`EmittedLife.life`)"
           },
           "at": {
             "type": "string",
@@ -7491,7 +7511,7 @@
               }
             ],
             "title": "Outcome",
-            "description": "of a notice of flow code, what became of it, as `SentNotice.outcome()` gives it: `handed` once a session of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither happened, and for a person's notice"
+            "description": "of a notice of flow code, what became of it, as `await sent` gives it (`SentNotice`): `handed` once a session of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither happened, and for a person's notice"
           }
         },
         "additionalProperties": false,
