@@ -326,7 +326,7 @@ def _pipeline(
             "workers": {
                 "box": {
                     "command": _worker(cache, *left_out, env=worker_env),
-                    "grace_s": 5,
+                    "timeout_grace_s": 5,
                     "kill_grace_s": 11,
                     "offer": offer or [],
                     "read": worker_read or [],

@@ -546,7 +546,7 @@ read: a hop may have read a file that another task changed meanwhile, as two tas
 once on this host may.
 
 Nothing else comes back. A launch that the run ends itself leaves the run's files as they
-were: one past its deadline (`timeout_s` and the worker's `grace_s`), one whose task was
+were: one past its deadline (`timeout_s` and the worker's `timeout_grace_s`), one whose task was
 cancelled, and one whose connection was cut. The run gives such a launch its stop
 (`timeout`, `launch_failed`) without the worker's word, and takes no output and no change of
 it. Such a launch still returns to its task, which may then start its next attempt on any
@@ -686,7 +686,7 @@ the run's own user, as its launches can then read every file and variable the fl
 
 ## Times
 
-`grace_s` is how long past a launch's `timeout_s` the run waits for the worker's end
+`timeout_grace_s` is how long past a launch's `timeout_s` the run waits for the worker's end
 (30 seconds); `kill_grace_s`, how long the run waits for the worker to stop a launch it
 ended, a deadline or a cancel, before it cuts the connection (30); `start_timeout_s`, how
 long the worker may take to answer once its command starts (120). A connection that was cut

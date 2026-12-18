@@ -153,7 +153,7 @@ class _Wire:
     def __init__(self, client: WorkerClient, incarnation: int) -> None:
         self.client = client
         self.incarnation = incarnation
-        self.connection = Connection(client.grace_s, client.kill_grace_s, client.lease_s)
+        self.connection = Connection(client.timeout_grace_s, client.kill_grace_s, client.lease_s)
         #: When the run last wrote a frame, and when it lost the connection.
         self.wrote = time.monotonic()
         self.lost_at: float | None = None
@@ -393,7 +393,7 @@ def _read(stream: IO[bytes] | None) -> dict[str, Any] | None:
 class WorkerClient:
     """The run's side of one worker, by its name in the config (`[workers.<name>]`). `command`
     starts it with the connection on its stdin and stdout; `run` names the run on the worker's
-    host (the run's uid); `grace_s`, `kill_grace_s`: those of `Connection`; `start_timeout_s`: how
+    host (the run's uid); `timeout_grace_s`, `kill_grace_s`: those of `Connection`; `start_timeout_s`: how
     long the worker may take to say hello; `read`, `network`, `offer`: those of its table, which its hello
     tells the worker for the plans of its confined launches; `on_hello`: told the worker's hello
     on each connection, with the connection's number (`workers.jsonl`); `lost`: told of each
@@ -405,7 +405,7 @@ class WorkerClient:
         command: Sequence[str],
         run: str,
         *,
-        grace_s: float = 30.0,
+        timeout_grace_s: float = 30.0,
         kill_grace_s: float = 30.0,
         lease_s: float = LEASE_S,
         start_timeout_s: float = 120.0,
@@ -425,7 +425,7 @@ class WorkerClient:
         self.read = tuple(read)
         self.network = tuple(network)
         self.offer = tuple(offer)
-        self.grace_s = grace_s
+        self.timeout_grace_s = timeout_grace_s
         self.kill_grace_s = kill_grace_s
         self.lease_s = lease_s
         self.start_timeout_s = start_timeout_s

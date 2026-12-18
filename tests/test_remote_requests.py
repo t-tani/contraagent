@@ -111,7 +111,7 @@ def test_the_run_replies_only_while_the_connection_takes_a_request(tmp_path: Pat
     sent, and request 3, of the launch once it ended, are refused and reach no `Replier`."""
     written = tmp_path / "replies.json"
     client = WorkerClient(
-        "asking", [sys.executable, str(HERE / "requesting_worker.py"), str(written)], run="uid-r", grace_s=5, kill_grace_s=5
+        "asking", [sys.executable, str(HERE / "requesting_worker.py"), str(written)], run="uid-r", timeout_grace_s=5, kill_grace_s=5
     )
     taken: list[dict[str, Any]] = []
 

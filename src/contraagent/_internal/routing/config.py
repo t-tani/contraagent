@@ -101,7 +101,7 @@ TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS, *NOTICE_K
 
 
 #: The keys of a worker's table (`[workers.<name>]`).
-WORKER_KEYS = ("command", "exclude", "read", "offer", "network", "grace_s", "kill_grace_s", "start_timeout_s")
+WORKER_KEYS = ("command", "exclude", "read", "offer", "network", "timeout_grace_s", "kill_grace_s", "start_timeout_s")
 #: How long a worker waits after it asks a launch's process group to stop before it kills the
 #: group, and how often it looks at its clock, in seconds (`remote/serve.py`).
 WORKER_KILL_AFTER_S = 10.0
@@ -125,7 +125,7 @@ class WorkerSpec:
     """A worker, as its `[workers.<name>]` table gives it: the command that starts it with the
     connection on its stdin and stdout; the paths of a task's working directory its copies leave
     out (`exclude`, patterns as a task's `changes`); how long past a launch's `timeout_s` the run waits for
-    the worker's end (`grace_s`); how long after the run ends a launch itself it waits for the
+    the worker's end (`timeout_grace_s`); how long after the run ends a launch itself it waits for the
     worker to say the launch's processes ended before it cuts the connection (`kill_grace_s`);
     and how long the worker may take to answer once its command starts (`start_timeout_s`).
     For the kinds with a confinement it runs: the paths of its host every launch sees read-only
@@ -136,7 +136,7 @@ class WorkerSpec:
     name: str
     command: tuple[str, ...]
     exclude: tuple[str, ...] = ()
-    grace_s: float = 30.0
+    timeout_grace_s: float = 30.0
     kill_grace_s: float = 30.0
     start_timeout_s: float = 120.0
     read: tuple[str, ...] = ()

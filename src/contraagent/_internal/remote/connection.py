@@ -130,15 +130,15 @@ class _Launch:
 
 
 class Connection:
-    """The run's side of one connection to a worker. `grace_s`: how long past a launch's
+    """The run's side of one connection to a worker. `timeout_grace_s`: how long past a launch's
     `timeout_s` it waits for the worker's end. `kill_grace_s`: how long after it ends a launch
     itself it waits for the worker's `Ended` before it cuts the connection. `lease_s`: how long
     the worker goes on with no frame from the run before it stops its launches, as at the end of
     its connection (the run's hello tells the worker; the run writes a frame at least four
     times within it)."""
 
-    def __init__(self, grace_s: float, kill_grace_s: float, lease_s: float = 0.0) -> None:
-        self.grace_s = grace_s
+    def __init__(self, timeout_grace_s: float, kill_grace_s: float, lease_s: float = 0.0) -> None:
+        self.timeout_grace_s = timeout_grace_s
         self.kill_grace_s = kill_grace_s
         self.lease_s = lease_s
         self.closed = False
@@ -156,7 +156,7 @@ class Connection:
         for other in self._launches:
             if other.key == key or other.workspace == workspace:
                 return Waits(other.id), []
-        launch = _Launch(self._next, key, workspace, now + timeout_s + self.grace_s)
+        launch = _Launch(self._next, key, workspace, now + timeout_s + self.timeout_grace_s)
         self._launches.append(launch)
         self._next += 1
         return Sent(launch.id), [SentLaunch(launch.id, key, workspace)]

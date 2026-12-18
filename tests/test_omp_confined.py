@@ -538,7 +538,7 @@ def test_omp_runs_confined_on_a_copy_of_its_login_which_comes_back_refreshed(tmp
     worker = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, "-m", "contraagent", "worker"]
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": worker, "grace_s": 5, "kill_grace_s": 11}},
+            "workers": {"box": {"command": worker, "timeout_grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"login": {"type": "subscription", "profile": "work"}},
             "tasks": {
                 "fix": {
@@ -600,7 +600,7 @@ def test_omp_runs_confined_on_a_login_of_a_provider_an_extension_adds_and_loads_
     network = ["api.fake.example", "id.fake.example"]
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": worker, "grace_s": 5, "kill_grace_s": 11, "offer": [str(outside_tmp / "dev")]}},
+            "workers": {"box": {"command": worker, "timeout_grace_s": 5, "kill_grace_s": 11, "offer": [str(outside_tmp / "dev")]}},
             "credentials": {"login": {"type": "subscription", "provider": "fake-ext"}},
             "tasks": {
                 "fix": {

@@ -151,7 +151,9 @@ class WorkerTable(_Table):
         ),
     )
     network: list[NetworkName] | None = Field(None, description="the names every confined launch may connect to, besides its confinement's")
-    grace_s: float | None = Field(None, ge=0, description="seconds past a launch's timeout_s the run waits for the worker's end (30)")
+    timeout_grace_s: float | None = Field(
+        None, ge=0, description="seconds past a launch's timeout_s the run waits for the worker's end (30)"
+    )
     kill_grace_s: float | None = Field(
         None,
         ge=MIN_KILL_GRACE_S,

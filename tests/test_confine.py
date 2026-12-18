@@ -230,7 +230,7 @@ def test_the_run_s_start_refuses_a_worker_that_does_not_confine(tmp_path: Path):
     project.mkdir()
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": _worker(tmp_path), "grace_s": 5, "kill_grace_s": 11}},
+            "workers": {"box": {"command": _worker(tmp_path), "timeout_grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"key": {"type": "api_key", "provider": "anthropic", "key": "env:NO_SUCH_KEY"}},
             "tasks": {"fix": {"agent": "stub", "worker": "box", "credential": "key", "confinement": {"read": ["**"]}}},
         }
@@ -256,7 +256,7 @@ def _launch(tmp_path: Path) -> Launch:
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 def test_the_run_sends_no_confined_launch_to_a_worker_that_does_not_confine(tmp_path: Path):
-    client = WorkerClient("box", _worker(tmp_path), run="uid-c1", grace_s=5, kill_grace_s=5)
+    client = WorkerClient("box", _worker(tmp_path), run="uid-c1", timeout_grace_s=5, kill_grace_s=5)
     try:
         assert client.hello().canary == () and not client.hello().confines()
         result = RemoteBackend(ClaudeBackend(), client).run(_launch(tmp_path))
@@ -268,7 +268,7 @@ def test_the_run_sends_no_confined_launch_to_a_worker_that_does_not_confine(tmp_
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 def test_a_worker_that_does_not_confine_refuses_a_confined_launch(tmp_path: Path):
-    client = WorkerClient("box", _worker(tmp_path), run="uid-c2", grace_s=5, kill_grace_s=5)
+    client = WorkerClient("box", _worker(tmp_path), run="uid-c2", timeout_grace_s=5, kill_grace_s=5)
     passed = confine.Hello("linux", confine.Bwrap.FOUND, tuple((p.item, p.expected[0]) for p in confine.PROBES))
     try:
         client._open().confinement = passed  # a run that believes the worker confines sends it

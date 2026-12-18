@@ -271,7 +271,7 @@ def _launch(tmp_path: Path, outside_tmp: Path, agent: str, version: str, credent
     worker = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, "-m", "contraagent", "worker"]
     config = PipelineConfig(
         {
-            "workers": {"box": {"command": worker, "grace_s": 5, "kill_grace_s": 11}},
+            "workers": {"box": {"command": worker, "timeout_grace_s": 5, "kill_grace_s": 11}},
             "credentials": {"key": credential},
             "tasks": {"fix": {"agent": agent, "worker": "box", "credential": "key", "confinement": {"write": ["src"]}}},
         }

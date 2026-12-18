@@ -24,8 +24,8 @@ Do these steps in this order for a pipeline that runs in production.
    declare the billing of each credential that a coding agent can take for the wrong
    kind, and decide each cap of money again for the
    [routes under a cap of money](#routes-under-a-cap-of-money).
-3. Give each [worker](#workers) a `kill_grace_s` of 10.5 seconds or more, and install
-   0.15 on each worker's host.
+3. Give each [worker](#workers) a `kill_grace_s` of 10.5 seconds or more, rename its
+   `grace_s` to `timeout_grace_s`, and install 0.15 on each worker's host.
 4. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
    of [the monitor's API](#the-monitor).
 5. [Render again](#plugins-render-them-again) each plugin with hooks.
@@ -122,8 +122,10 @@ route that reports its cost, or remove its caps of money and bound it by
 A `[workers.<name>]` table refuses a `kill_grace_s` below 10.5 seconds, and
 `contraagent check` reports it. After a lost connection the run waits the lease and
 `kill_grace_s`, and a worker takes up to 10 seconds to kill a launch it was asked to
-stop. A [worker's host](workers.md#start-a-worker) runs the same version of contraagent as
-the run, so install 0.15 there too.
+stop. A worker's `grace_s`, how long past a launch's `timeout_s` the run waits for the
+worker's end, is now `timeout_grace_s`; a run refuses a table that still names `grace_s`
+as it starts. A [worker's host](workers.md#start-a-worker) runs the same version of
+contraagent as the run, so install 0.15 there too.
 
 ## A launch ends with its processes
 
@@ -214,8 +216,9 @@ asks questions.
 ## Renamed names
 
 Each of these names had a second meaning in 0.14, and 0.15 gives each meaning a name of
-its own. Rename them in a flow's code and in its program. A type checker finds a renamed
-argument.
+its own. Rename them in a flow's code, in its program and in its config. A type checker
+finds a renamed argument, and a run refuses a renamed key of the config (`ConfigError`)
+as it starts.
 
 | 0.14 | 0.15 |
 |---|---|
@@ -223,6 +226,7 @@ argument.
 | `contraagent.engine.Run(log=)` | `Run(progress=)` |
 | `.options(cancellable=True)` | `.options(cancel_unawaited=True)`: the run cancels the task once no flow call waits for it; any task can be cancelled with `pending.cancel(reason)` |
 | `Task.cancellable` | `Task.cancel_unawaited` |
+| `[workers.<name>] grace_s` and `WorkerSpec.grace_s`, how long past a launch's `timeout_s` the run waits for the worker's end | `timeout_grace_s`; the `grace_s` of a deadline and of a time box keeps its name |
 
 ## New in 0.15, and optional
 

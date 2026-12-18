@@ -1389,7 +1389,7 @@ class WorkerSpec
         name: str,
         command: tuple[str, ...],
         exclude: tuple[str, ...] = (),
-        grace_s: float = 30.0,
+        timeout_grace_s: float = 30.0,
         kill_grace_s: float = 30.0,
         start_timeout_s: float = 120.0,
         read: tuple[str, ...] = (),
@@ -1398,13 +1398,13 @@ class WorkerSpec
     ) -> None
     command: tuple[str, ...]
     exclude: tuple[str, ...] = ()
-    grace_s: float = 30.0
     kill_grace_s: float = 30.0
     name: str
     network: tuple[str, ...] = ()
     offer: tuple[str, ...] = ()
     read: tuple[str, ...] = ()
     start_timeout_s: float = 120.0
+    timeout_grace_s: float = 30.0
 
 class WorkloadIdentity(Credential)
     federation_rule_id: str
