@@ -83,9 +83,10 @@ live, one tab each:
   one did; each question with its answer and when a session was handed it; and each notice
   with who sent it and when, its id when flow code named one, where its agent session was
   handed it ("handed after tool calls") or why a notice of flow code was not sent ("not
-  sent: notice limit"), and what became of it. A row the task
-  [carried](tasks.md#a-task-that-starts-again-goes-on-from-its-rows) from an earlier run
-  start is marked "carried", with the time and the session of the row it copies. In a live
+  sent: notice limit"), and what became of it. A row that the task
+  [copied](tasks.md#lives-across-attempts-and-resumes) from an earlier run start, as a
+  resume ran it again, is marked "carried", with the time and the session of the row it
+  copies. In a live
   run the run's feed brings each new row and each change of the questions and the notices as
   it is written; a notice of flow code refused because its task had ended comes within ten
   seconds.
