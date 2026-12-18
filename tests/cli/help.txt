@@ -454,8 +454,8 @@ options:
                         answered runs on the first route that answered (substitute) or refuses the
                         run (stop); off: no probe (default: [run] preflight, else off)
   --deadline-s SECONDS  the run's deadline, in seconds from the start it counts from: past it only
-                        the finishing kinds launch, for the grace window, and every other task is
-                        deferred (default: [run] deadline_s, else none)
+                        the tasks of a shield box launch, for the grace window, and every other
+                        task is deferred (default: [run] deadline_s, else none)
   --deadline-from {invocation,run,chain}
                         how the deadlines are fixed, the run's and every time box's: invocation,
                         on this invocation, counted from its start; run, on the run's first

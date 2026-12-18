@@ -797,8 +797,8 @@ def hold(unit: str, seconds: float) -> int:
 def boxed(decides: bool):
     """A time box whose `asyncio.TaskGroup` closes the flow call that waits for a probe: the
     group's other flow call awaits `late`, which the box defers at its deadline, and lets the
-    deferral pass. The probe is of a finishing kind of the box and waits for a task outside it,
-    so it is still queued as the group closes. Called with `cancel_unawaited=True`, the close cancels
+    deferral pass. The probe is created in a shield box inside it and waits for a task outside
+    it, so it is still queued as the group closes. Called with `cancel_unawaited=True`, the close cancels
     it (`decides` False); else flow code cancels it with a reason as it catches the deferral."""
 
     async def part(block):
@@ -806,10 +806,11 @@ def boxed(decides: bool):
 
         async def waits_late():
             await hold("hold", 0.4)  # past the box's deadline
-            await late("x")  # deferred: not a finishing kind
+            await late("x")  # deferred by the box
 
         async def waits_probe():
-            made.append(pending := probe.options(cancel_unawaited=not decides, after=[block])("wanted"))
+            async with contraagent.time_box(60, shield=True):  # launches past the box's deadline
+                made.append(pending := probe.options(cancel_unawaited=not decides, after=[block])("wanted"))
             return (await pending).text
 
         said = None
@@ -828,7 +829,7 @@ def boxed(decides: bool):
 
     async def flow(deadline_s: float):
         block = hold("block", 1.0)
-        async with contraagent.time_box(deadline_s, grace_s=60, finishing_kinds=["probe"]):
+        async with contraagent.time_box(deadline_s):
             said, wanted = await part(block)
         return said, await reason_of(wanted)
 

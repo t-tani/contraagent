@@ -17,8 +17,8 @@ Each test runs a small flow once per coding agent:
   and a task with no hop left is deferred (`deferred.jsonl`);
 * a light launch (`tools=()`): one call with no tools and the role as the system prompt,
   its input a small part of the same judgement's with the agent's tools.
-* a time box: past a flow call's own deadline its writes are deferred, its finishing kind
-  still launches, and a task after the box launches.
+* a time box: past a flow call's own deadline its writes are deferred, the task of a shield
+  box in it still launches, and a task after the box launches.
 * the cost of a fix-up round: an attempt costs what its rounds cost, each counted once,
   though Claude Code reports a resumed session's cost so far;
 * `unwrap`: a final message that wraps its JSON passes in one round with `unwrap=True`,
@@ -680,11 +680,12 @@ def test_a_time_box_cuts_its_own_work_and_the_flow_goes_on_after_it(ws, agent):
             except TaskDeferred:
                 break
             done.append(topic)
-        await wrap("all")  # a finishing kind: launches past the deadline, in the grace window
+        async with time_box(120, shield=True):  # the clean-up: launches past the deadline of the box it is in
+            await wrap("all")
         return done
 
     async def flow():
-        async with time_box(12, grace_s=120, finishing_kinds=[f"wrap_{agent}"]):
+        async with time_box(12):
             done = await work([f"t{i}" for i in range(6)])
         await after("next")  # after the block, outside the box: its deadline does not hold here
         return done
@@ -700,8 +701,9 @@ def test_a_time_box_cuts_its_own_work_and_the_flow_goes_on_after_it(ws, agent):
     assert deferred and all(d["cause"]["cause"] in ("deadline", "cannot_finish") and d["cause"]["time_box"] == "0#0" for d in deferred)
     assert by_key[f"wrap_{agent}-all"]["ok"] and by_key[f"after_{agent}-next"]["ok"]
     calls = [json.loads(line) for line in (report.run_dir / "flow_calls.jsonl").read_text().splitlines()]
-    [boxed] = [c for c in calls if c["event"] == "time_box"]
+    [boxed, shielded] = [c for c in calls if c["event"] == "time_box"]
     assert boxed["id"] == "0" and boxed["time_box"]["number"] == 0 and boxed["time_box"]["deadline_s"] == 12
+    assert shielded["time_box"]["number"] == 1 and shielded["time_box"]["shield"]
 
 
 # --- the account a reading is of ---------------------------------------------------------

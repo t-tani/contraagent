@@ -737,8 +737,8 @@ on, and the report joins the units that got through (see
   `.key`, `.result`, and `.item`, the task call); a refused task too
   (`invalid_input`), and an output that no longer passes its checks
   (`invalid_output`). A task not launched by the deadline, or unlikely to finish
-  before it while other tasks take every slot, raises `TaskDeferred`, which a flow may answer
-  with a task of a `finishing_kinds` kind. An exception that ends a child flow
+  before it while other tasks take every slot, raises `TaskDeferred`, which the time box that
+  deferred the task catches. An exception that ends a child flow
   call is raised again at its parent's `await`. What a failure stops, and what
   goes on, is in [Failures](#failures-the-run-keeps-going).
 - One failure is tolerated with `try`/`except` around its `await`. Without more
@@ -857,8 +857,8 @@ orders tasks the queue would otherwise start in the order they were queued:
 among ready tasks with equal work after them, the highest priority starts
 first. It is a tie-breaker only. A task with longer work after it still starts
 first, whatever the priorities; so does a task that has waited past
-`overdue_s`, and near a deadline the time box's order (its finishing kinds,
-then the shortest remaining work) comes before it too. A priority is not part
+`overdue_s`, and near a deadline the time box's order (the shortest remaining
+work first) comes before it too. A priority is not part
 of the fingerprint: a resumed run that changes one skips the same tasks.
 `plan.jsonl` records it.
 
@@ -966,9 +966,9 @@ error that leaves the run not ok. A loop whose bound is part of its design takes
 range, and `max_passes` stays the guard.
 
 The deadline is a time box: `refine` runs its loop in `async with
-contraagent.time_box(seconds)`, since flow code has no clock to read. Past the deadline,
-the next critique or revision is deferred, and `refine` receives `TaskDeferred` at its
-`await`, catches it and returns the draft it has. With `deadline_from = "invocation"`, the
+contraagent.time_box(seconds) as box`, since flow code has no clock to read. Past the
+deadline, the next critique or revision is deferred; the box catches the deferral and
+ends the block, and `refine` reads `box.expired` after it and returns the draft it has. With `deadline_from = "invocation"`, the
 default, the box counts again from when each invocation enters it, so a resume gives the
 loop the whole `seconds` again: the passes an earlier run finished are skipped at once,
 and the time goes to the passes that are left. A loop that stopped on its time box may
@@ -1224,50 +1224,78 @@ the item appears.
 
 A **time box** puts a deadline over a block of flow code. Enter it with `async with`:
 
-::code{file="examples/converge/flow.py" from="    try:" to="    contraagent.save("}
+::code{file="examples/converge/flow.py" from="    async with contraagent.time_box(seconds) as box:" to="    contraagent.save("}
 
 The deadline is an instant by the wall clock, fixed once, as the block enters the box:
 `seconds` from then. Every task created in the block, and in the flow calls that the block
 starts, is held to the box: it does not launch past the deadline, and flow code that awaits
 it receives `TaskDeferred`, whose `cause.time_box` names the box. A task that runs at the
 deadline goes on to its end. A task created before the block, or after it, is not held to
-the box. So when one part of a flow must end in time, and the steps after it must run
-however it went, put that part in a box and write those steps after the block.
+the box.
+
+The box catches the `TaskDeferred` of a task that it deferred itself. The block
+ends there with no exception, and `box.expired` is true after it. So a loop written in the
+block ends at the deadline, and the code after the block reads `box.expired` to know why it
+ended. Every other exception passes the box: a deferral by another box or by the run's
+deadline, one for a resting credential or for the run spend cap, and the `TaskDeferred` of a
+task that the block created and the code awaits after the block. The deferral stays in
+`deferred.jsonl`, and the monitor shows the box as expired, though no exception reached the
+flow. When one part of a flow must end in time, and the steps after it must run however it
+went, put that part in a box and write those steps after the block: the box's deadline does
+not reach them.
 
 The run's deadline is the outermost box, the **run's box**. `deadline_s` in the run table,
 `[run]`, gives it; `contraagent run --deadline-s` gives it too. Boxes nest: a task is held
 to every box it is in, the run's included, and the deadline of a box is never later than
-the deadline of the box it is in. So the earliest deadline counts. `contraagent.time_box()`,
-with no seconds, gives the box the code is in: the innermost box it entered, or, at the top
-level, the run's box.
+the deadline of the box it is in. So the earliest deadline counts, and a deferral names the
+outermost box whose deadline passed: when an inner box took the deadline of the box around
+it, the outer box catches the deferral. `contraagent.time_box()`, with no
+seconds, gives the box the code is in: the innermost box it entered, or, at the top level,
+the run's box. Flow code does not enter the run's box, so a deferral by the run's deadline
+always reaches the code that awaits the task.
 
-Inside a box, the queue orders for its deadline as for the run's: from `slack_s` before
-the deadline (default a quarter of `seconds`) its tasks go before the others, its
-`finishing_kinds` first, then the shortest remaining work. A task that is not of a
-finishing kind is late when its finish chance is below 0.35: the share of the past tasks
-with the same kind, flow path and loop passes whose own time and the work after them fit in
-the time left (`JournalEstimates.finish_chance`), asked again as tasks finish. A late task
-goes last. It still starts when a slot is free, since an idle slot finishes nothing; it is
-deferred only when other tasks take every slot. A task with no history and no `estimate_s`
-is never late. Past the deadline only the box's `finishing_kinds` launch, for its
-`grace_s`, and only while every box they are in still lets them.
+### Clean-up past the run's deadline: shield boxes
 
-Past the run's deadline only the `finishing_kinds` of the run table launch, until its
-`grace_s` after the later of the deadline and the start of the invocation. So an invocation
-that begins past the deadline, as a resume can when the deadlines are kept, still launches
-the tasks that do its clean-up, for a whole `grace_s`, and launches nothing from then on. A
-finishing task that the flow creates once the grace window ended is deferred, and a resume
-that begins later launches it in its own grace window.
+The run's box has no block in flow code, so no code comes after it. Clean-up that must run
+past the run's deadline goes in a shield box, `contraagent.time_box(seconds, shield=True)`:
 
-Flow code that awaits a deferred task receives `TaskDeferred`, before the grace window ends
-and after it, during the run or on a resume that begins past it. A flow that catches it can
-do its clean-up, such as writing the row that says the deadline passed, and return. The
-deferred tasks are in `RunReport.deferred`, not `failed`: a flow that caught the deferral and
-returned leaves the run ok, and `contraagent run` exits 0. The run ends once no task is
-queued or running and every flow call has ended. A flow call that still waits then for
-something other than a task, such as the deadline of a box, is closed once the grace window
-ends; a top flow call closed so did not return, so it is in `RunReport.flow_errors` and the
-run is not ok.
+::code{file="examples/deadline/flow.py" from="    async with contraagent.time_box(10 * 60, shield=True)" to="    return None"}
+
+A task created in a shield box launches past the deadlines of the boxes outside it, the
+run's included, until the shield box's own deadline. That deadline is `seconds` from when
+the block enters the box, and never later than the end of the run's **grace window**:
+`grace_s` in the run table (900) after the later of the run's deadline and the start of the
+invocation. The grace window bounds every clean-up of an invocation. Past its end no task
+launches: a task of a shield box is deferred with the cause `grace_window`, which no box
+catches. An invocation that begins past the deadline, as a resume can when the
+deadlines are kept, still launches the tasks of its shield boxes for a whole `grace_s`. A
+box inside a shield box holds its tasks as any box does.
+
+### How the queue orders near a deadline
+
+Inside a box, the queue orders for its deadline as for the run's: from a quarter of
+`seconds` before the deadline (for the run's box, `slack_s` in the run table) its tasks go
+before the others, the shortest remaining work first. A task is late when its finish chance
+is below 0.35: the share of the past tasks with the same kind, flow path and loop passes
+whose own time and the work after them fit in the time left
+(`JournalEstimates.finish_chance`), asked again as tasks finish. A late task goes last. It
+still starts when a slot is free, since an idle slot finishes nothing; it is deferred only
+when other tasks take every slot. A task with no history and no `estimate_s` is never late.
+A task of a shield box is ordered for the deadline of its own box, not for the deadlines
+outside it. The queue sees it only once the flow enters the shield box, so clean-up does not
+go first as the run's deadline nears.
+
+### Deferred tasks and the end of the run
+
+Flow code that awaits a deferred task receives `TaskDeferred`, unless the box that deferred
+it caught it first, before the grace window ends and after it, during the run
+or on a resume that begins past it. A flow that catches it can do its clean-up, such as
+writing the row that says the deadline passed, and return. The deferred tasks are in
+`RunReport.deferred`, not `failed`: a flow that caught the deferral and returned leaves the
+run ok, and `contraagent run` exits 0. The run ends once no task is queued or running and
+every flow call has ended. The deadline of every box comes by the end of the grace window.
+A flow call that still waits then for something other than a task is closed; a top flow call
+closed so did not return, so it is in `RunReport.flow_errors` and the run is not ok.
 
 A box is also a source of an `Arrivals`: its one item arrives once its deadline passed (see
 [Questions and deadlines](#questions-and-deadlines)). A flow that reads the run's box in one
@@ -1275,9 +1303,10 @@ order with the results of its tasks knows the place where the time of the run wa
 
 ::code{file="examples/deadline/flow.py" from="async def reviews_until_the_deadline(" to="async def review_in_time("}
 
-Here a run table of `deadline_s = ...` and `finishing_kinds = ["summary"]` gives the run its
-deadline, and the summary launches past it. In a run with no `deadline_s` the run's box has no
-deadline (`box.deadline` is None): it gives nothing, and an `Arrivals` passes over it.
+Here a run table of `deadline_s = ...` gives the run its deadline, and the summary, in a
+shield box, launches past it within `grace_s`. In a run with no `deadline_s` the run's box has
+no deadline (`box.deadline` is None): it gives nothing, and an `Arrivals` passes over it, and
+a shield box holds its tasks to its own deadline only.
 
 ### How the deadlines are fixed
 
@@ -1298,7 +1327,8 @@ flow call enters again as the same number the recorded deadline, so a box whose 
 defers its tasks at once. A box's arrival in an `Arrivals` is something the flow read: a
 resume gives it at the place the run recorded, whatever `deadline_from` says.
 `deferred.jsonl` names the box that deferred a task (`cause.time_box`), `flow_calls.jsonl`
-records each box a flow call entered, and the monitor shows them.
+records each box a flow call entered, again once it caught a deferral (`expired`), and
+the monitor shows them.
 
 ## Claims: one task at a time on a name
 

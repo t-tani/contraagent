@@ -107,7 +107,6 @@ RUN_DEFAULTS: dict[str, Any] = {
     "deadline_from": "invocation",
     "grace_s": GRACE_S,
     "slack_s": None,
-    "finishing_kinds": (),
     "overdue_s": OVERDUE_S,
     "retry_wait_s": RETRY_WAIT_S,
     "throttle_s": THROTTLE_S,
@@ -122,8 +121,8 @@ RUN_KEYS = tuple(RUN_DEFAULTS)
 _RUN_SECONDS = ("grace_s", "slack_s", "overdue_s", "retry_wait_s", "throttle_s", "service_cooloff_s")
 
 #: The keys that this release does not read and a config file may still give, as 0.14.0 or a
-#: build before this release read them, by table (`tasks`, `defaults`, `workers`): where each
-#: went. A file that gives one is refused with that, not with a guess at a near key.
+#: build before this release read them, by table (`tasks`, `defaults`, `workers`, `run`): where
+#: each went. A file that gives one is refused with that, not with a guess at a near key.
 RENAMED_KEYS: dict[str, dict[str, str]] = {
     "tasks": {
         "partial_on": "moved to the declaration, agent_task(partial_on=)",
@@ -135,6 +134,10 @@ RENAMED_KEYS: dict[str, dict[str, str]] = {
         for key in ("max_passes", "max_run_spend_usd", "deadline_s", "deadline_from", "preflight", "claim_capacity")
     },
     "workers": {"grace_s": "renamed to timeout_grace_s"},
+    "run": {
+        "finishing_kinds": "removed: the clean-up that launches past the deadline goes in a shield box, "
+        "async with contraagent.time_box(seconds, shield=True)"
+    },
 }
 
 
@@ -606,14 +609,13 @@ class PipelineConfig:
         nor on one that reports 0 for every call of the route's model (a credential's
         `billing`, else `Backend.metered`; `contraagent docs routing`, Budgets).
         `deadline_s` (none): the run's deadline, in seconds above 0 from the start that
-        `deadline_from` names. Past it only the `finishing_kinds` (a list of kinds; none) still
-        launch, until `grace_s` (900) seconds after the later of the deadline and the start of
-        the invocation, so an invocation that begins past the deadline launches them for a
-        whole `grace_s`; every other task is deferred, and flow code that awaits one receives
-        `TaskDeferred`, past the grace window too, so it can do its clean-up. The deadline is
-        the run's time box, the outermost box of every time box of flow code: flow code takes it
-        with `contraagent.time_box()` at the top level, and reads it as an item of an
-        `Arrivals`.
+        `deadline_from` names. Past it no task launches, and flow code that awaits one receives
+        `TaskDeferred`; only the tasks of a shield box (`contraagent.time_box(seconds,
+        shield=True)`), the flow's clean-up, still launch, until `grace_s` (900) seconds after
+        the later of the deadline and the start of the invocation, so an invocation that begins
+        past the deadline launches them for a whole `grace_s`. The deadline is the run's time
+        box, the outermost box of every time box of flow code: flow code takes it with
+        `contraagent.time_box()` at the top level, and reads it as an item of an `Arrivals`.
         `deadline_from` (`"invocation"`): how the deadlines are fixed, the run's and that of
         every time box of flow code. `"invocation"`: on each invocation, so a resume has the
         whole `deadline_s` again, counted from its start (`run.json` `started_at`), and each box
@@ -624,7 +626,7 @@ class PipelineConfig:
         run that resumes from another (`resume_from`) takes from that run, so the deadlines hold
         across every run of the chain (`run.json` `chain_started_at`).
         `slack_s` (a quarter of `deadline_s`): from `deadline_s - slack_s` on the tasks are
-        ordered for the deadline: `finishing_kinds` first, then the shortest remaining work.
+        ordered for the deadline: the shortest remaining work first.
         `overdue_s` (600): how long a task that can start may wait before it comes first.
         `retry_wait_s` (60): the wait before the one retry of a task that ended `api_error`,
         `no_output` or `launch_failed`. `throttle_s` (300): how long two `rate_limited` ends in
@@ -651,7 +653,7 @@ class PipelineConfig:
         if "run" in self.raw and not isinstance(self.raw["run"], dict):
             _problem(errors, f"{self.source}: run = {self.raw['run']!r} is not a table; write [run]")
         if unknown := set(entry) - set(RUN_KEYS) - {"_comment"}:
-            _problem(errors, f"{self.source}: {_unknown_keys('[run]', unknown, RUN_KEYS, tuple(TASK_KEYS))}")
+            _problem(errors, f"{self.source}: {_unknown_keys('[run]', unknown, RUN_KEYS, tuple(TASK_KEYS), RENAMED_KEYS['run'])}")
         out = dict(RUN_DEFAULTS)
         for key in ("max_concurrent", "max_passes"):
             value = entry.get(key)
@@ -676,12 +678,6 @@ class PipelineConfig:
                 out[key] = value
             else:
                 _problem(errors, f"{where}.{key} = {value!r} {says}")
-        kinds = entry.get("finishing_kinds")
-        if kinds is not None:
-            if isinstance(kinds, list | tuple) and all(isinstance(k, str) and k for k in kinds):
-                out["finishing_kinds"] = tuple(kinds)
-            else:
-                _problem(errors, f"{where}.finishing_kinds = {kinds!r} is not a list of kinds")
         if entry.get("preflight") is not None:
             from contraagent._internal.routing.preflight import check_policy
 

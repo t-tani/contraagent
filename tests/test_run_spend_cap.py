@@ -673,7 +673,7 @@ def test_a_walk_that_finds_the_run_spent_out_before_a_hop_ends_on_the_hop_that_r
 class RefusedPrimary:
     """Credential rests in which the credential of the chain's first route was refused."""
 
-    def rests(self, name, kind="", account=None, agent="", model=""):
+    def rests(self, name, account=None, agent="", model=""):
         return [Rest(credential=name, stop="auth_failed", agent=agent, model=model)] if model == "m1" else []
 
     def resting_members(self, *args, **kwargs):

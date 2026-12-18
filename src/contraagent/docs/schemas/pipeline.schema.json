@@ -792,7 +792,7 @@
               "type": "number"
             }
           ],
-          "description": "how long past the deadline the finishing kinds still launch (900)",
+          "description": "how long past the deadline the tasks of a shield box, the flow's clean-up, still launch (900)",
           "title": "Grace S"
         },
         "slack_s": {
@@ -808,14 +808,6 @@
           ],
           "description": "from how long before the deadline the queue orders for it (a quarter of deadline_s)",
           "title": "Slack S"
-        },
-        "finishing_kinds": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array",
-          "description": "the kinds that still launch past the deadline, first as it nears",
-          "title": "Finishing Kinds"
         },
         "overdue_s": {
           "anyOf": [

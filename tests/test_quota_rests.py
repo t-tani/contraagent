@@ -229,16 +229,6 @@ def test_a_pool_rests_when_every_member_does(tmp_path):
     assert r2.reason("capped") == "sub-b rests: 5-hour usage 60%, max 50%"  # the pool's cap, for a member with none
 
 
-def test_finishing_kinds_launch_for_the_grace_window(tmp_path):
-    clock = [0.0]
-    r = rests(tmp_path, finishing_kinds=("report",), grace_s=600, clock=lambda: clock[0])
-    r.observe(reading(five=95))
-    assert r.reason("personal", "write") != ""
-    assert r.reason("personal", "report") == ""
-    clock[0] = 601
-    assert r.reason("personal", "report") != ""
-
-
 # --- AgentRunner ---------------------------------------------------------------
 
 

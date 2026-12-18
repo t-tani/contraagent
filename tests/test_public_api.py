@@ -422,14 +422,14 @@ def test_the_scheduling_arguments_are_the_queues():
     from contraagent.engine import AgentRunner, CredentialRests, Run, WorkQueue
 
     queue = _keywords(WorkQueue, leave=("runner",))
-    scheduling = {"deadline_s", "grace_s", "slack_s", "finishing_kinds", "overdue_s", "retry_wait_s", "throttle_s"}
+    scheduling = {"deadline_s", "grace_s", "slack_s", "overdue_s", "retry_wait_s", "throttle_s"}
     assert {k: RUN_DEFAULTS[k] for k in scheduling} == {k: queue[k] for k in scheduling}
     assert {"max_concurrent", "claim_capacity"} <= set(queue) and {"max_concurrent", "claim_capacity"} <= set(RUN_DEFAULTS)
     run_queue = _keywords(Run.queue, leave=("runner", "resume"))
     assert set(run_queue) == set(queue) - {"on_event", "on_result", "between_passes"}  # `FlowDriver.attach` sets it
     assert [k for k in run_queue if run_queue[k] != queue[k]] == ["retry_on", "throttle_on"]  # a coding agent's stops
     assert _keywords(Run.agent_runner) == _keywords(AgentRunner, leave=("run_dir", "run_id"))
-    assert _keywords(Run.credential_rests) == _keywords(CredentialRests, leave=("on_change", "now", "clock"))
+    assert _keywords(Run.credential_rests) == _keywords(CredentialRests, leave=("on_change", "now"))
 
 
 def test_published_classes_keep_their_annotations_and_pickle():

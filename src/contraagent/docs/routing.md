@@ -63,8 +63,9 @@ file](#every-table-and-key) give each key's values and default.
 - `max_passes` (10): how many passes a `while` loop of flow code may make
   ([Loops and passes](tasks.md#loops-and-passes)).
 - `max_run_spend_usd`: the [run spend cap](#budgets).
-- `deadline_s`, `deadline_from`, `grace_s`, `finishing_kinds` and `slack_s`: the run's
-  deadline ([time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)).
+- `deadline_s`, `deadline_from`, `grace_s` and `slack_s`: the run's deadline, the grace
+  window after it, in which the tasks of a shield box still launch, and when the queue starts
+  to order for it ([time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)).
 - `overdue_s`, `retry_wait_s` and `throttle_s`: how long a task that can start waits before
   it comes first, the wait before a retry, and how long rate limits halve the tasks at once.
 - `claim_capacity`: how many tasks hold each claimed name at once, the table
@@ -544,9 +545,7 @@ failover chain (a gateway, an API key), the reason in its journal row
 it passed over in `skipped_hops`. A task with no hop left is deferred at once:
 it spent nothing and did not fail (`RunReport.deferred`, not `failed`), a task
 that reads its output is deferred with it, and `deferred.jsonl` says why, as does the
-monitor ("not run" and the cause). A task of `finishing_kinds` still launches
-on a resting credential for `grace_s` after the rest began, as it does past a
-deadline.
+monitor ("not run" and the cause).
 
 A rest by the rule lasts until the end the rule gave with its reason, and the rule
 is not asked again before it: a daily budget rests to the next day's start, a weekly

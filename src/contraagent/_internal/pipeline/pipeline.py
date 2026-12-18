@@ -39,6 +39,7 @@ import functools
 import inspect
 import json
 import os
+import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -358,11 +359,13 @@ class _Wiring:
         records: Mapping[tuple[str, int], Sequence[RecordedArrival]] | None = None,
         deadlines: Mapping[tuple[str, int], datetime] | None = None,
         run_deadline: datetime | None = None,
+        grace_end: datetime | None = None,
         deadline_from: str = "invocation",
     ) -> None:
         self._run, self._graph, self._config = run, graph, config
-        # The run's deadline in this invocation, by the wall clock; None when it has none.
-        self._run_deadline = run_deadline
+        # The run's deadline in this invocation and the end of its grace window, by the wall clock;
+        # None when it has no deadline.
+        self._run_deadline, self._grace_end = run_deadline, grace_end
         #: How the deadlines are fixed (`[run] deadline_from`): on each invocation, no time box
         #: keeps the deadline an earlier invocation recorded.
         self.deadline_from = deadline_from
@@ -759,6 +762,12 @@ class _Wiring:
         the start `deadline_from` names; None for a run with no deadline."""
         return self._run_deadline
 
+    def grace_end(self) -> datetime | None:
+        """The end of the run's grace window in this invocation, which no shield box's deadline
+        passes: `grace_s` after the later of the run's deadline and the invocation's start, as the
+        queue holds it (`hard_stop_at`); None for a run with no deadline."""
+        return self._grace_end
+
     def deadline(self, call: str, number: int, time: datetime) -> None:
         """Record the deadline of the `number`-th time box of the flow call `call`, which no
         earlier invocation kept (`FlowRun.deadline`, `Pipeline.lean`'s `deadline`): its row is
@@ -1037,7 +1046,7 @@ def attempt_totals(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 #: The keys of the run table that the run's `WorkQueue` takes as they are (`PipelineConfig.run_table`).
-_QUEUE_KEYS = ("deadline_s", "grace_s", "slack_s", "finishing_kinds", "overdue_s", "retry_wait_s", "throttle_s")
+_QUEUE_KEYS = ("deadline_s", "grace_s", "slack_s", "overdue_s", "retry_wait_s", "throttle_s")
 
 
 class Pipeline:
@@ -1480,6 +1489,9 @@ class Pipeline:
                 )
                 recorder.start()  # before the flow runs: its own side effects count too
 
+            # Whether the row of each time box, by its flow call's id and its number, says it expired.
+            boxes_recorded: dict[tuple[str, int], bool] = {}
+
             def on_flow_call(event: str, call: FlowCall) -> None:
                 if event == "create":  # its flow path is where its parent's code is now
                     graph.check_passes(graph.flow_call_created(call), f"flow call {call.id} ({call.function})", call.id)
@@ -1491,11 +1503,15 @@ class Pipeline:
                         )
                     except Exception as exc:  # the monitor's record only: the flow goes on
                         run._record_failed(layout.FLOW_CALLS, exc, f"flow call {call.id}")
-                elif event == "time_box":  # its code entered a time box: the last of its boxes
-                    try:
-                        run.record_flow_call("time_box", call.id, time_box=call.time_boxes[-1])
-                    except Exception as exc:  # the monitor's record only: the flow goes on
-                        run._record_failed(layout.FLOW_CALLS, exc, f"flow call {call.id}")
+                elif event == "time_box":  # its code entered a time box, or one of them caught a deferral
+                    for box in call.time_boxes:
+                        if boxes_recorded.get((call.id, box._number)) == box.expired:
+                            continue
+                        boxes_recorded[call.id, box._number] = box.expired
+                        try:
+                            run.record_flow_call("time_box", call.id, time_box=box)
+                        except Exception as exc:  # the monitor's record only: the flow goes on
+                            run._record_failed(layout.FLOW_CALLS, exc, f"flow call {call.id}")
                 else:
                     graph.flow_call_ended(call)
                     if not call.recorded:
@@ -1545,6 +1561,9 @@ class Pipeline:
             starts = {"invocation": run._started, "run": run._first_started, "chain": run._chain_started}
             counts_from = starts[self._run["deadline_from"]]
             deadline_s = self._run["deadline_s"]
+            # The end of its grace window: `grace_s` after the later of the deadline and now, as
+            # the queue made below holds it (`WorkQueue.hard_stop_at`).
+            grace_end = max(counts_from + deadline_s, time.time()) + self._run["grace_s"] if deadline_s else None
             wiring = _Wiring(
                 run,
                 graph,
@@ -1556,6 +1575,7 @@ class Pipeline:
                 records=run._arrival_records() if resumes else None,
                 deadlines=run._deadline_times() if resumes and self._run["deadline_from"] != "invocation" else None,
                 run_deadline=datetime.fromtimestamp(counts_from + deadline_s, tz=UTC) if deadline_s else None,
+                grace_end=datetime.fromtimestamp(grace_end, tz=UTC) if grace_end is not None else None,
                 deadline_from=self._run["deadline_from"],
             )
             driver = FlowDriver(
@@ -1629,12 +1649,7 @@ class Pipeline:
                         raise
                     run.update_info(preflight=preflight.model_dump(mode="json"))
                     plan.log()
-                    rests = run.credential_rests(
-                        plan.credentials,
-                        self.quota_rule,
-                        finishing_kinds=self._run["finishing_kinds"],
-                        grace_s=self._run["grace_s"],
-                    )
+                    rests = run.credential_rests(plan.credentials, self.quota_rule)
                     enrichers = list(self.enrichers)
                     if self.replay is not None:
                         self.replay.start(adapter.output_contracts, self.cwd)
