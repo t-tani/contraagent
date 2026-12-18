@@ -15,8 +15,9 @@ holds no row, so the rows a carry copies are rows of the log as the invocation b
 (`carried_earlier`). How that life ended, cut, deferred, failed or cancelled, and what it was
 handed do not count.
 
-The carried rows are the first rows of the life the run began, with their numbers, attempts and
-sessions, in order; the poll gives the driver the rows of that life from 0, so the carried ones
+When the begin opens a new life, the life the task's notices log holds being after the current life
+of its emitted rows log (`Emitted.begins`), the carried rows are the first rows of the life the run
+began, with their numbers, attempts and sessions, in order; the poll gives the driver the rows of that life from 0, so the carried ones
 first, each once, and the first session of the task is told them (`handle_carry_rows`). A task whose
 `on_resume` is `startOver` or `runAgain` gets none of them: it starts over, in a life with no row
 (`handle_starts_over`).
@@ -79,7 +80,7 @@ namespace PipelineState
 /-- The emitted rows logs of the run, each one the begins, the emits, the finishes and the
 questions reach. -/
 def EmittedReach (cfg : PipelineConfig) (s : PipelineState) : Prop :=
-  ∀ key, Emitted.Reachable (fun _ => cfg.maxEmitted key) (fun _ => cfg.maxAsks key) (s.emittedOf cfg key)
+  ∀ key, Emitted.Reachable (fun _ => cfg.maxEmitted key) (s.emittedOf cfg key)
 
 theorem Reachable.emittedReach {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) : EmittedReach cfg s := h.components.emitted
@@ -88,9 +89,9 @@ theorem Reachable.emittedReach {cfg : PipelineConfig} {began : PipelineState} {i
 
 theorem beginLife_emittedOf {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (task : Task) (key : Key) :
     (s.beginLife cfg task).emittedOf cfg key
-      = if key = task.key then beginRows (cfg.maxEmitted task.key) task
+      = if key = task.key then beginRows (cfg.maxEmitted task.key) task (Notices.life (s.noticesOf cfg task.key))
           (s.emittedOf cfg task.key) else s.emittedOf cfg key :=
-  emittedOf_change ended cfg task.key key _ (beginRows_prefix _ task)
+  emittedOf_change ended cfg task.key key _ (beginRows_prefix _ task _)
 
 theorem beginLife_polled (cfg : PipelineConfig) (s : PipelineState) (task : Task) (key : Key) :
     (s.beginLife cfg task).polled.lookup key = if key = task.key then some 0 else s.polled.lookup key :=
@@ -105,7 +106,8 @@ theorem handle_start_cases (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipel
         ∧ (handle cfg env s (.start task attempt running slots)).polled = s.polled
         ∧ ((handle cfg env s (.start task attempt running slots)).emitted = s.emitted
           ∨ ((handle cfg env s (.start task attempt running slots)).emitted
-            = (s.withEmitted cfg task.key fun log => (Emitted.begin task.fingerprint log).1).emitted
+            = (s.withEmitted cfg task.key
+              (Emitted.begin task.fingerprint (Notices.life (s.noticesOf cfg task.key)))).emitted
             ∧ s.unbegun cfg task.key = true))
         ∧ (s.unbegun cfg task.key = false ∨ env.beginFails task.key = true))
       ∨ ((handle cfg env s (.start task attempt running slots)).carried = (s.beginLife cfg task).carried
@@ -157,69 +159,91 @@ theorem handle_carries {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineS
       exact ⟨un, fails, keep, began, rfl, by rw [current]; rfl⟩
     · exact absurd carried (cons_ne_self _ _)
 
+/-- After `began` rows only, the current life of a log the changes reach is at least the one before
+them. -/
+theorem current_after_opened {capOf : Nat → Option Nat} {whole : List EmittedRow}
+    (reach : Emitted.Reachable capOf whole) :
+    ∀ (init b post : List EmittedRow) {c₀ : Nat}, Emitted.currentLife b = some c₀ → Opened init →
+      whole = b ++ init ++ post → ∃ c, Emitted.currentLife (b ++ init) = some c ∧ c₀ ≤ c := by
+  intro init
+  induction init with
+  | nil => intro b post c₀ cur _ _; exact ⟨c₀, by simpa using cur, Nat.le_refl _⟩
+  | cons x rest ih =>
+    intro b post c₀ cur only split
+    obtain ⟨l, f, rfl⟩ := only x (by simp)
+    have after := reach.began_after (pre := b) (post := rest ++ post) (life := l) (fingerprint := f)
+      (by rw [split]; simp)
+    rw [cur] at after
+    simp only [Option.all_some, decide_eq_true_eq] at after
+    obtain ⟨c, at_, le⟩ := ih (b ++ [.began l f]) post (Emitted.currentLife_began _ _ _)
+      (fun row mem => only row (by simp [mem])) (by rw [split]; simp)
+    exact ⟨c, by simpa using at_, by omega⟩
+
 /-- The rows a carry copies are rows of the log as the invocation began. Of a key whose life has not
 begun in the current invocation, when the current life of its log holds rows: the log is the one the
-invocation began with, and that life is one an earlier invocation began. A life the current
-invocation began whose `began` row a failed begin wrote holds no row. -/
+invocation began with, and its current life is the one that log's current life, which an earlier
+invocation began. A life the current invocation began whose `began` row a failed begin wrote holds
+no row. -/
 theorem carried_earlier {cfg : PipelineConfig} {began s : PipelineState} (unrun : UnrunAll cfg began s)
     (reach : EmittedReach cfg s) (reach₀ : EmittedReach cfg began) {key : Key} (unbegun : s.unbegun cfg key = true)
     (rows : Emitted.told (s.emittedOf cfg key) ≠ []) :
     s.emittedOf cfg key = began.emittedOf cfg key
       ∧ ∃ life, Emitted.currentLife (s.emittedOf cfg key) = some life
-        ∧ life < Emitted.lives (began.emittedOf cfg key) := by
+        ∧ Emitted.currentLife (began.emittedOf cfg key) = some life := by
   obtain ⟨⟨opened, em, only⟩, _⟩ := unrun key unbegun
   cases current : Emitted.currentLife (s.emittedOf cfg key) with
   | none => simp [Emitted.told, current] at rows
   | some life =>
     have told := Emitted.told_current _ _ current
-    have below₀ := (reach₀ key).below
     by_cases empty : opened = []
     · subst empty
       rw [List.append_nil] at em
-      refine ⟨em, life, rfl, ?_⟩
-      cases held : Emitted.rowsOf life (s.emittedOf cfg key) with
-      | nil => rw [told, held] at rows; exact absurd rfl rows
-      | cons row _ =>
-        obtain ⟨_, mem⟩ := Emitted.mem_of_rowsOf (row := row) (by rw [held]; exact List.mem_cons_self)
-        have := (reach key).below _ mem
-        rw [em] at this
-        simpa [EmittedRow.life] using this
+      exact ⟨em, life, rfl, by rw [← em]; exact current⟩
     · exfalso
       obtain ⟨init, last, rfl⟩ : ∃ init last, opened = init ++ [last] :=
         ⟨opened.dropLast, opened.getLast empty, (List.dropLast_concat_getLast empty).symm⟩
       obtain ⟨l, f, lastIs⟩ := only last (by simp)
       subst lastIs
-      have onlyInit : ∀ row ∈ init, ∃ l f, row = .began l f := fun row mem => only row (by simp [mem])
+      have onlyInit : Opened init := fun row mem => only row (by simp [mem])
       have split : s.emittedOf cfg key = (began.emittedOf cfg key ++ init) ++ .began l f :: [] := by
         rw [em]; simp
-      have next := (reach key).began_next split
       have now : Emitted.currentLife (s.emittedOf cfg key) = some l := by
         rw [split]; exact Emitted.currentLife_began _ _ _
       rw [current] at now
       cases now
+      have after := (reach key).began_after split
+      -- Every row of the log the invocation began with names a life before `life`.
+      have before : ∀ row ∈ began.emittedOf cfg key, row.life ≠ life := by
+        intro row mem same
+        obtain ⟨c₀, cur₀, le₀⟩ := (reach₀ key).below row mem
+        obtain ⟨c, at_, le⟩ := current_after_opened (reach key) init (began.emittedOf cfg key) [.began life f] cur₀
+          onlyInit (by rw [split])
+        rw [at_] at after
+        simp only [Option.all_some, decide_eq_true_eq] at after
+        omega
       have none_ : Emitted.rowsOf life (s.emittedOf cfg key) = [] := by
         rw [em, Emitted.rowsOf_append, Emitted.rowsOf_append, Emitted.rowsOf_opened life init onlyInit]
-        have old := (Emitted.none_of_life life (began.emittedOf cfg key) fun row mem same => by
-          have := below₀ row mem
-          rw [same, next, Emitted.lives_append] at this
-          omega).1
+        have old := (Emitted.none_of_life life (began.emittedOf cfg key) before).1
         simp [old, Emitted.rowsOf]
       rw [told, none_] at rows
       exact rows rfl
 
 /-- The rows of the life a carrying start begins. When the start of a task adds an entry to what the
-run carried, in a run whose emitted rows logs are the ones the changes reach: the key has its entry in
+run carried, in a run whose emitted rows logs are the ones the changes reach, and the begin opens the
+life the key's notices log holds (`Emitted.begins`; a begin of a life a failed begin wrote opens
+none, and copies nothing): the key has its entry in
 `polled` at 0, so the poll gives the driver the rows of the life from 0, each once, in order (`poll`);
 the life the run began is the current one, and its rows are the rows of the life the entry names, the
 first of them as many as the cap allows, with their numbers, their attempts and their sessions, in
 order; the first session of the task is told them (`told`); the entry and `carriedOf` count them. -/
 theorem handle_carry_rows {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {task : Task}
     {attempt running slots : Nat} {entry : Key × Nat × Nat} (ended : s.LogsEnded) (reach : EmittedReach cfg s)
+    (opens : Emitted.begins (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key) = true)
     (carried : (handle cfg env s (.start task attempt running slots)).carried = entry :: s.carried) :
     (handle cfg env s (.start task attempt running slots)).polled.lookup task.key = some 0
       ∧ Emitted.currentLife ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key)
-        = some (Emitted.lives (s.emittedOf cfg task.key))
-      ∧ Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key))
+        = some (Notices.life (s.noticesOf cfg task.key))
+      ∧ Emitted.rowsOf (Notices.life (s.noticesOf cfg task.key))
           ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key)
         = (Emitted.rowsOf entry.2.1 (s.emittedOf cfg task.key)).take
           (Emitted.carryCount (cfg.maxEmitted task.key) (Emitted.rowsOf entry.2.1 (s.emittedOf cfg task.key)).length)
@@ -241,16 +265,16 @@ theorem handle_carry_rows {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipeli
     · assumption
     · exact absurd this (cons_ne_self _ _)
   have emitted : (handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key
-      = beginRows (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
+      = beginRows (cfg.maxEmitted task.key) task (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key) := by
     have : (handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key
         = (s.beginLife cfg task).emittedOf cfg task.key := by
       unfold emittedOf emittedLog; rw [isE]
     rw [this, beginLife_emittedOf ended]; simp
   have told : Emitted.told (s.emittedOf cfg task.key) = Emitted.rowsOf entry.2.1 (s.emittedOf cfg task.key) :=
     Emitted.told_current _ _ current
-  have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task
+  have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task opens
   rw [ite_eq_left holds, told] at rows
-  have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task
+  have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task opens
   have entryIs : entry = (task.key, (Emitted.currentLife (s.emittedOf cfg task.key)).getD 0,
       lifeRows ((s.beginLife cfg task).emittedOf cfg task.key)) := by
     have := carried
@@ -282,30 +306,32 @@ theorem handle_carry_rows {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipeli
     simp
 
 /-- A task that does not carry gets none of the rows of the cut life: when `carries` does not hold,
-as for a task whose `on_resume` is `startOver` or `runAgain`, or one whose fingerprint differs from the one the current life began with, the start that begins a life
-carries nothing, and the task starts over: the life it begins holds no row, and its first session is
+as for a task whose `on_resume` is `startOver` or `runAgain`, or one whose fingerprint differs from the
+one the current life began with, the start that begins the life the key's notices log holds
+(`Emitted.begins`) carries nothing, and the task starts over: the life it begins holds no row, and its first session is
 told none. -/
 theorem handle_starts_over {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {task : Task}
     {attempt running slots : Nat} (ended : s.LogsEnded) (reach : EmittedReach cfg s)
     (unbegun : s.unbegun cfg task.key = true) (begins : env.beginFails task.key = false)
+    (opens : Emitted.begins (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key) = true)
     (uncarried : carries task (s.emittedOf cfg task.key) = false) :
     (handle cfg env s (.start task attempt running slots)).carried = s.carried
       ∧ (handle cfg env s (.start task attempt running slots)).polled.lookup task.key = some 0
-      ∧ Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key))
+      ∧ Emitted.rowsOf (Notices.life (s.noticesOf cfg task.key))
           ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key) = []
       ∧ Emitted.told ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key) = [] := by
   rcases handle_start_cases cfg env s task attempt running slots with ⟨_, _, _, un | fails⟩ | ⟨isC, isP, isE, _, _⟩
   · rw [unbegun] at un; cases un
   · rw [begins] at fails; cases fails
   have emitted : (handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key
-      = beginRows (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
+      = beginRows (cfg.maxEmitted task.key) task (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key) := by
     have : (handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key
         = (s.beginLife cfg task).emittedOf cfg task.key := by
       unfold emittedOf emittedLog; rw [isE]
     rw [this, beginLife_emittedOf ended]; simp
-  have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task
+  have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task opens
   rw [ite_eq_right (by simp [uncarried])] at rows
-  have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task
+  have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task opens
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [isC]; unfold beginLife; dsimp only; rw [ite_eq_right (by simp [uncarried])]
   · rw [isP, beginLife_polled]; simp
@@ -336,11 +362,12 @@ theorem handle_keep_carries {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipe
 driver `n` rows of a life that holds more, the next poll gives the driver one row, the row numbered `n`,
 and notes `n + 1`. -/
 theorem poll_next {cfg : PipelineConfig} {s : PipelineState} {key : Key} {n : Nat}
-    (polled : s.polled.lookup key = some n) (more : n < lifeRows (s.emittedOf cfg key)) :
+    (polled : s.polled.lookup key = some n) (more : n < lifeRows (s.emittedOf cfg key))
+    (due : s.askDue cfg key n = false) :
     (s.poll cfg key).polled.lookup key = some (n + 1) ∧ (s.poll cfg key).driver = s.driver.emitted key := by
   unfold PipelineState.poll
   rw [polled]
-  simp only [more, ↓reduceIte]
+  simp only [more, due, decide_true, Bool.not_false, Bool.and_self, ↓reduceIte]
   constructor
   · simp [withPolled]
   · first | rfl | trivial
@@ -355,7 +382,7 @@ theorem EmittedReach.same {cfg : PipelineConfig} {s t : PipelineState} (h : Emit
 
 theorem EmittedReach.withEmitted {cfg : PipelineConfig} {s : PipelineState} (h : EmittedReach cfg s)
     (ended : s.LogsEnded) (key : Key) (change : List EmittedRow → List EmittedRow) (grows : ∀ log, log <+: change log)
-    (reach : Emitted.Reachable (fun _ => cfg.maxEmitted key) (fun _ => cfg.maxAsks key) (change (s.emittedOf cfg key))) :
+    (reach : Emitted.Reachable (fun _ => cfg.maxEmitted key) (change (s.emittedOf cfg key))) :
     EmittedReach cfg (s.withEmitted cfg key change) := by
   intro other
   rw [emittedOf_change ended cfg key other change grows]
@@ -376,9 +403,9 @@ theorem EmittedReach.handle {cfg : PipelineConfig} {s : PipelineState} (h : Emit
   | start task attempt running slots =>
     rcases handle_start_cases cfg env s task attempt running slots with ⟨_, _, same | began, _⟩ | ⟨_, _, isE, _, _⟩
     · exact h.same same
-    · exact (h.withEmitted ended task.key _ (Emitted.begin_prefix _) (.begin _ (h task.key))).same began.1
-    · exact (h.withEmitted ended task.key _ (beginRows_prefix _ task)
-        (beginRows_reachable (h task.key) _ task rfl)).same isE
+    · exact (h.withEmitted ended task.key _ (Emitted.begin_prefix _ _) (.begin _ _ (h task.key))).same began.1
+    · exact (h.withEmitted ended task.key _ (beginRows_prefix _ task _)
+        (beginRows_reachable (h task.key) _ task _ rfl)).same isE
   | ended result attempt => exact (h.finishLife ended result.task.key).same rfl
   | deferred task cause => exact (h.finishLife ended task.key).same rfl
   | asked task number => rw [handle_asked]; exact h.same rfl
@@ -392,12 +419,12 @@ theorem EmittedReach.handle {cfg : PipelineConfig} {s : PipelineState} (h : Emit
 
 /-- What the run carried in the current invocation stays as it was. Of each key it carried rows of,
 from the life `source`, `count` rows: the key has its entry in `polled`; the current life of its log
-is one after `source`, holds at least `count` rows, and its first `count` rows are the first `count`
+is `source` or one after it, holds at least `count` rows, and its first `count` rows are the first `count`
 rows of `source`, with their numbers, their attempts and their sessions. -/
 def CarriedOk (cfg : PipelineConfig) (s : PipelineState) : Prop :=
   ∀ key source count, s.carried.lookup key = some (source, count) →
     (s.polled.lookup key).isSome = true ∧ ∃ life, Emitted.currentLife (s.emittedOf cfg key) = some life
-      ∧ source < life ∧ count ≤ (Emitted.rowsOf life (s.emittedOf cfg key)).length
+      ∧ source ≤ life ∧ count ≤ (Emitted.rowsOf life (s.emittedOf cfg key)).length
       ∧ (Emitted.rowsOf life (s.emittedOf cfg key)).take count
         = (Emitted.rowsOf source (s.emittedOf cfg key)).take count
 
@@ -457,6 +484,10 @@ theorem CarriedOk.grow {cfg : PipelineConfig} {s : PipelineState} (h : CarriedOk
     have current' : Emitted.currentLife (s.emittedOf cfg other ++ more) = some life := by
       unfold Emitted.currentLife at current ⊢
       rw [Emitted.lifeAfter_append, current, lifeAfter_unbegun more unbegun]
+    by_cases eq : source = life
+    · subst eq
+      refine ⟨source, current', Nat.le_refl _, ?_, rfl⟩
+      rw [Emitted.rowsOf_append, List.length_append]; omega
     have noSource : Emitted.rowsOf source more = [] :=
       rowsOf_other more source fun l n a ss c mem is => by
         have := into life current l n a ss c mem
@@ -515,17 +546,17 @@ theorem CarriedOk.unpolled {cfg : PipelineConfig} {s : PipelineState} (h : Carri
 
 /-- A failed begin, whose `began` row reached the file, keeps what the run carried. -/
 theorem CarriedOk.began {cfg : PipelineConfig} {s : PipelineState} (h : CarriedOk cfg s) (ended : s.LogsEnded)
-    (key : Key) (unpolled : (s.polled.lookup key).isSome = false) (fingerprint : String) :
-    CarriedOk cfg (s.withEmitted cfg key fun log => (Emitted.begin fingerprint log).1) := by
+    (key : Key) (unpolled : (s.polled.lookup key).isSome = false) (fingerprint : String) (life : Nat) :
+    CarriedOk cfg (s.withEmitted cfg key (Emitted.begin fingerprint life)) := by
   intro other source count found
   by_cases same : other = key
   · subst same
-    rw [show (s.withEmitted cfg other fun log => (Emitted.begin fingerprint log).1).carried = s.carried from rfl,
+    rw [show (s.withEmitted cfg other (Emitted.begin fingerprint life)).carried = s.carried from rfl,
       h.unpolled unpolled] at found
     cases found
   · obtain ⟨polled, rest⟩ := h other source count found
     refine ⟨polled, ?_⟩
-    rw [emittedOf_change ended cfg key other _ (Emitted.begin_prefix _), ite_eq_right same]
+    rw [emittedOf_change ended cfg key other _ (Emitted.begin_prefix _ _), ite_eq_right same]
     exact rest
 
 /-- The life the run begins at a task's start, a carry or not, keeps what the run carried, and notes
@@ -533,8 +564,6 @@ what it carries. -/
 theorem CarriedOk.beginLife {cfg : PipelineConfig} {s : PipelineState} (h : CarriedOk cfg s) (ended : s.LogsEnded)
     (reach : EmittedReach cfg s) (task : Task) (unpolled : (s.polled.lookup task.key).isSome = false) :
     CarriedOk cfg (s.beginLife cfg task) := by
-  have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task
-  have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task
   intro other source count found
   have polledIs : ((s.beginLife cfg task).polled.lookup other).isSome
       = if other = task.key then true else (s.polled.lookup other).isSome := by
@@ -548,33 +577,43 @@ theorem CarriedOk.beginLife {cfg : PipelineConfig} {s : PipelineState} (h : Carr
       rw [List.lookup_cons_self] at found
       cases found
       have begunLog : ((s.withEmitted cfg task.key (beginRows (cfg.maxEmitted task.key)
-          task)).withPolled task.key 0).emittedOf cfg task.key
-          = beginRows (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
+          task (Notices.life (s.noticesOf cfg task.key)))).withPolled task.key 0).emittedOf cfg task.key
+          = beginRows (cfg.maxEmitted task.key) task (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key) := by
         show (s.withEmitted cfg task.key _).emittedOf cfg task.key = _
-        rw [emittedOf_change ended cfg task.key task.key _ (beginRows_prefix _ task)]; simp
+        rw [emittedOf_change ended cfg task.key task.key _ (beginRows_prefix _ task _)]; simp
       rw [begunLog]
       obtain ⟨_, began⟩ := carries_holds holds
       obtain ⟨source, current⟩ := Emitted.beganWith_life began
-      obtain ⟨fp, mem⟩ := (Emitted.lifeAfter_some _ none source current).resolve_left (by simp)
-      have below := (reach task.key).below _ mem
-      simp only [EmittedRow.life] at below
-      rw [ite_eq_left holds, Emitted.told_current _ _ current] at rows
-      have kept := shape.2.2.2.2.1 source below
-      have takeMin : ∀ (R : List (Nat × Nat × String)) (k : Nat), R.take (R.take k).length = R.take k := by
-        intro R k
-        rw [List.length_take]
-        by_cases le : k ≤ R.length
-        · rw [Nat.min_eq_left le]
-        · rw [Nat.min_eq_right (by omega), List.take_length, List.take_of_length_le (by omega)]
-      have counted : lifeRows (beginRows (cfg.maxEmitted task.key) task
-          (s.emittedOf cfg task.key))
-          = (Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key)) (beginRows
-            (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key))).length := by
-        unfold lifeRows; rw [shape.1]
-      rw [polledIs, beginLife_emittedOf ended, counted]
+      rw [polledIs, beginLife_emittedOf ended]
       simp only [↓reduceIte, current, Option.getD_some]
-      refine ⟨trivial, _, shape.1, below, Nat.le_refl _, ?_⟩
-      rw [List.take_length, kept, rows, takeMin]
+      by_cases opens : Emitted.begins (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key) = true
+      · have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task opens
+        have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task opens
+        have below : source < (Notices.life (s.noticesOf cfg task.key)) := by
+          unfold Emitted.begins at opens
+          rw [current] at opens
+          simpa using opens
+        rw [ite_eq_left holds, Emitted.told_current _ _ current] at rows
+        have kept := shape.2.2.2.1 source below
+        have takeMin : ∀ (R : List (Nat × Nat × String)) (k : Nat), R.take (R.take k).length = R.take k := by
+          intro R k
+          rw [List.length_take]
+          by_cases le : k ≤ R.length
+          · rw [Nat.min_eq_left le]
+          · rw [Nat.min_eq_right (by omega), List.take_length, List.take_of_length_le (by omega)]
+        have counted : lifeRows (beginRows (cfg.maxEmitted task.key) task (Notices.life (s.noticesOf cfg task.key)) (s.emittedOf cfg task.key))
+            = (Emitted.rowsOf (Notices.life (s.noticesOf cfg task.key)) (beginRows (cfg.maxEmitted task.key) task (Notices.life (s.noticesOf cfg task.key))
+              (s.emittedOf cfg task.key))).length := by
+          unfold lifeRows; rw [shape.1]
+        rw [counted]
+        refine ⟨trivial, _, shape.1, Nat.le_of_lt below, Nat.le_refl _, ?_⟩
+        rw [List.take_length, kept, rows, takeMin]
+      · -- A begin of the current life writes nothing: the entry names the current life itself.
+        rw [beginRows_stays _ _ _ _ (by simpa using opens)]
+        have counted : lifeRows (s.emittedOf cfg task.key) = (Emitted.rowsOf source (s.emittedOf cfg task.key)).length := by
+          unfold lifeRows; rw [current]
+        rw [counted]
+        exact ⟨trivial, source, current, Nat.le_refl _, Nat.le_refl _, rfl⟩
     · rw [h.unpolled unpolled] at found
       cases found
   · have carried : (s.beginLife cfg task).carried.lookup other = s.carried.lookup other := by
@@ -601,7 +640,7 @@ theorem CarriedOk.handle {cfg : PipelineConfig} {s : PipelineState} (h : Carried
         have un := began.2
         simp only [unbegun, Bool.and_eq_true, Option.isNone_iff_eq_none] at un
         simp [un.2]
-      exact (h.began ended task.key unpolled task.fingerprint).same began.1 isP isC
+      exact (h.began ended task.key unpolled task.fingerprint _).same began.1 isP isC
     · have unpolled : (s.polled.lookup task.key).isSome = false := by
         simp only [unbegun, Bool.and_eq_true, Option.isNone_iff_eq_none] at un
         simp [un.2]
@@ -695,7 +734,7 @@ theorem readNotices_fields (s : PipelineState) (cfg : PipelineConfig) (key : Key
   ⟨rfl, rfl, rfl, rfl⟩
 
 theorem CarriedKept.notify {cfg : PipelineConfig} {s : PipelineState} (h : CarriedKept cfg s) (key : Key)
-    (id : Option String) (text : String) : CarriedKept cfg (s.notify cfg key id text) := by
+    (id : NoticeId) (text : String) : CarriedKept cfg (s.notify cfg key id text) := by
   rcases notify_cases cfg s key id text with is | is <;> rw [is]
   · obtain ⟨e, p, c, n⟩ := readNotices_fields { s with notes := (s.notify cfg key id text).notes } cfg key
     exact h.same e n p c
@@ -729,7 +768,7 @@ theorem CarriedKept.emit {cfg : PipelineConfig} {s : PipelineState} (h : Carried
 
 theorem CarriedKept.question {cfg : PipelineConfig} {s : PipelineState} (h : CarriedKept cfg s) (key : Key)
     (attempt : Nat) (session : String) (same : Nat → Bool) :
-    CarriedKept cfg (s.withEmitted cfg key fun log => (Emitted.ask (cfg.maxAsks key) attempt session same log).1) :=
+    CarriedKept cfg (s.withEmitted cfg key fun log => (Emitted.ask (cfg.maxEmitted key) attempt session same log).1) :=
   ⟨h.1.question h.2.2 key _ attempt session same,
     h.2.1.withEmitted h.2.2 key _ (Emitted.ask_prefix _ attempt session same) (by
       rw [ask_capped]; exact Emitted.Later.ask attempt session same (h.2.1 key)),
@@ -757,9 +796,8 @@ theorem Reachable.carriedKept {cfg : PipelineConfig} {began : PipelineState} {id
   | endStuck env _ _ ih => exact ih.drive env _ _
   | cancelRest env _ ih => exact ih.drive env _ _
   | closeRest env _ ih => exact ih.drive env _ _
-  | iterate env _ _ _ _ ih => exact ih.drive env _ _
-  | nextRow env _ _ _ ih => exact ih.drive env _ _
-  | closeRows env _ _ ih => exact ih.drive env _ _
+  | read env _ _ _ _ ih => exact ih.drive env _ _
+  | nextItem env _ _ _ ih => exact ih.drive env _ _
   | arrivals env _ _ _ _ ih => exact ih.drive env _ _
   | addSource env _ _ _ _ ih => exact ih.drive env _ _
   | nextArrival env _ _ _ ih => exact ih.drive env _ _
@@ -782,9 +820,6 @@ theorem Reachable.carriedKept {cfg : PipelineConfig} {began : PipelineState} {id
   | handAnswer key session life number _ _ _ ih => exact ih.withNotices key _
   | answer key number text reached ih => exact (carriedKept_asksKeep cfg).answer ih.2.2 ih key number text
   | closeAsked env ready now lost reached ih => exact (carriedKept_asksKeep cfg).closeAsked ih.2.2 ih env ready now lost
-  | iterateAsks env _ _ _ _ ih => exact ih.drive env _ _
-  | nextAsk env _ _ _ ih => exact ih.drive env _ _
-  | closeAsks env _ _ ih => exact ih.drive env _ _
   | awaitOutcome env _ _ _ _ _ _ ih => exact ih.drive env _ _
   | @deadline _ _ s env call seconds inside _ ih =>
     rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
@@ -803,13 +838,15 @@ theorem Reachable.carriedKept {cfg : PipelineConfig} {began : PipelineState} {id
 
 /-- Each carried row is the row of that number of the life it came from. In every state a run reaches,
 of a key the run carried `count` rows of from the life `source` in the current invocation: the key's
-life began in the invocation and is the current one, after `source`; it holds at least `count` rows,
+life began in the invocation and is the current one, `source` or one after it (`source` itself only
+when the begin opened no new life, as after a failed begin wrote its `began` row); it holds at least
+`count` rows,
 so the poll gives each of them; and each row numbered below `count` is the row of that number of
 `source`, with its attempt and its session, which stays in the log. -/
 theorem Reachable.carried {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) {key : Key} {source count : Nat}
     (found : s.carried.lookup key = some (source, count)) :
-    ∃ life, s.lifeOf cfg key = some life ∧ source < life
+    ∃ life, s.lifeOf cfg key = some life ∧ source ≤ life
       ∧ count ≤ lifeRows (s.emittedOf cfg key)
       ∧ ∀ n, n < count → (Emitted.rowsOf life (s.emittedOf cfg key))[n]? = (Emitted.rowsOf source (s.emittedOf cfg key))[n]? := by
   obtain ⟨polled, life, current, after, within, same⟩ := h.carriedKept.1 key source count found
@@ -996,13 +1033,15 @@ theorem Reachable.carried_earlier {cfg : PipelineConfig} {began : PipelineState}
     (rows : Emitted.told ((events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg key) ≠ []) :
     (events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg key = began.emittedOf cfg key
       ∧ ∃ life, Emitted.currentLife ((events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg key) = some life
-        ∧ life < Emitted.lives (began.emittedOf cfg key) :=
+        ∧ Emitted.currentLife (began.emittedOf cfg key) = some life :=
   PipelineState.carried_earlier (h.handling env q events).1 (h.handling env q events).2.1 h.began_components.emitted unbegun rows
 
 /-- `handle_carry_rows` of a start that every state a run's handling passes through handles. -/
 theorem Reachable.handle_carry_rows {cfg : PipelineConfig} {began : PipelineState} {ids : List Task}
     {s : PipelineState} (h : Reachable cfg began ids s) (env : PipelineEnv) (q : QueueState) (events : List QueueEvent)
     {task : Task} {attempt running slots : Nat} {entry : Key × Nat × Nat}
+    (opens : Emitted.begins (Notices.life ((events.foldl (handle cfg env) { s with queue := q }).noticesOf cfg task.key))
+      ((events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg task.key) = true)
     (carried : (handle cfg env (events.foldl (handle cfg env) { s with queue := q })
       (.start task attempt running slots)).carried = entry :: (events.foldl (handle cfg env) { s with queue := q }).carried) :
     (handle cfg env (events.foldl (handle cfg env) { s with queue := q }) (.start task attempt running slots)).carriedOf
@@ -1012,7 +1051,7 @@ theorem Reachable.handle_carry_rows {cfg : PipelineConfig} {began : PipelineStat
         = (Emitted.rowsOf entry.2.1 ((events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg task.key)).take
           (Emitted.carryCount (cfg.maxEmitted task.key)
             (Emitted.rowsOf entry.2.1 ((events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg task.key)).length) :=
-  let all := PipelineState.handle_carry_rows (h.handling env q events).2.2 (h.handling env q events).2.1 carried
+  let all := PipelineState.handle_carry_rows (h.handling env q events).2.2 (h.handling env q events).2.1 opens carried
   ⟨all.2.2.2.2.2, all.2.2.2.1⟩
 
 /-- `handle_starts_over` of a start that every state a run's handling passes through handles. -/
@@ -1021,6 +1060,8 @@ theorem Reachable.handle_starts_over {cfg : PipelineConfig} {began : PipelineSta
     {task : Task} {attempt running slots : Nat}
     (unbegun : (events.foldl (handle cfg env) { s with queue := q }).unbegun cfg task.key = true)
     (begins : env.beginFails task.key = false)
+    (opens : Emitted.begins (Notices.life ((events.foldl (handle cfg env) { s with queue := q }).noticesOf cfg task.key))
+      ((events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg task.key) = true)
     (uncarried : carries task
       ((events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg task.key) = false) :
     (handle cfg env (events.foldl (handle cfg env) { s with queue := q }) (.start task attempt running slots)).carried
@@ -1028,7 +1069,7 @@ theorem Reachable.handle_starts_over {cfg : PipelineConfig} {began : PipelineSta
       ∧ Emitted.told ((handle cfg env (events.foldl (handle cfg env) { s with queue := q })
           (.start task attempt running slots)).emittedOf cfg task.key) = [] :=
   let all := PipelineState.handle_starts_over (attempt := attempt) (running := running) (slots := slots)
-    (h.handling env q events).2.2 (h.handling env q events).2.1 unbegun begins uncarried
+    (h.handling env q events).2.2 (h.handling env q events).2.1 unbegun begins opens uncarried
   ⟨all.1, all.2.2.2⟩
 
 /-- The recorded merge never waits on a carried row that will not come. In every state a run
