@@ -228,10 +228,10 @@ In a `lakefile.lean`, the same line is
 The project's `lean-toolchain` names the Lean that `lean/lean-toolchain` names at that tag:
 Lake builds a dependency with the project's own Lean, and the proofs are checked with that
 Lean only. A theorem of the project imports one module, `Contraagent`, and takes a run up to
-some point as flow code observed it (`RunSteps`), and the assumptions that the promises it uses
-name. It speaks of the run through the run steps flow code observed (`RunSteps.steps`, each a
+some point as flow code observed it (`ObservedRun`), and the assumptions that the promises it uses
+name. It speaks of the run through the run steps flow code observed (`ObservedRun.steps`, each a
 `RunStep`, the steps that `contraagent.testing.RunSteps` notes, under the same names) and the
-predicates of `RunSteps`, such as what flow code gets of a task and the cancels the run holds, so
+predicates of `ObservedRun`, such as what flow code gets of a task and the cancels the run holds, so
 it names no part of the state of the description, which a release may change:
 
 ::code{file="examples/lean/Downstream.lean"}
@@ -329,30 +329,30 @@ Contraagent.PipelineState.Promises.unconfined_refused
 Contraagent.PipelineState.Promises.answer_one_question
 Contraagent.PipelineState.Promises.no_wait_left
 Contraagent.RunStep
-Contraagent.RunSteps
-Contraagent.RunSteps.reached
-Contraagent.RunSteps.invocations
-Contraagent.RunSteps.of_reachable
-Contraagent.RunSteps.Apart
-Contraagent.RunSteps.delivered
-Contraagent.RunSteps.gets
-Contraagent.RunSteps.ended
-Contraagent.RunSteps.started
-Contraagent.RunSteps.runningKeys
-Contraagent.RunSteps.running
-Contraagent.RunSteps.cancelReason
-Contraagent.RunSteps.cancelled
-Contraagent.RunSteps.cancelledAtStart
-Contraagent.RunSteps.crashed
-Contraagent.RunSteps.resumed
-Contraagent.RunSteps.follows
-Contraagent.RunSteps.delivered_gets
-Contraagent.RunSteps.result_final
-Contraagent.RunSteps.one_live_attempt
-Contraagent.RunSteps.cancel_wins
-Contraagent.RunSteps.cancel_stopped
-Contraagent.RunSteps.cancel_final
-Contraagent.RunSteps.cancel_flow_kept
+Contraagent.ObservedRun
+Contraagent.ObservedRun.reached
+Contraagent.ObservedRun.invocations
+Contraagent.ObservedRun.of_reachable
+Contraagent.ObservedRun.Apart
+Contraagent.ObservedRun.delivered
+Contraagent.ObservedRun.gets
+Contraagent.ObservedRun.ended
+Contraagent.ObservedRun.started
+Contraagent.ObservedRun.runningKeys
+Contraagent.ObservedRun.running
+Contraagent.ObservedRun.cancelReason
+Contraagent.ObservedRun.cancelled
+Contraagent.ObservedRun.cancelledAtStart
+Contraagent.ObservedRun.crashed
+Contraagent.ObservedRun.resumed
+Contraagent.ObservedRun.follows
+Contraagent.ObservedRun.delivered_gets
+Contraagent.ObservedRun.result_final
+Contraagent.ObservedRun.one_live_attempt
+Contraagent.ObservedRun.cancel_wins
+Contraagent.ObservedRun.cancel_stopped
+Contraagent.ObservedRun.cancel_final
+Contraagent.ObservedRun.cancel_flow_kept
 Contraagent.PipelineState.Observed
 Contraagent.PipelineState.Reachable.observed
 ```

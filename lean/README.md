@@ -1876,9 +1876,9 @@ the flow's end, cut by an interrupt, a signal or an error, or none for an invoca
 as the outside answers: the description does not tell these ends apart, and every promise holds after
 each.
 
-`RunSteps cfg` is a run up to some point, as flow code observed it: the run steps, and the run they
+`ObservedRun cfg` is a run up to some point, as flow code observed it: the run steps, and the run they
 are of. A theorem takes one, the assumption that the ids of each invocation do not collide
-(`RunSteps.Apart`), and the assumptions of the promises it uses, and speaks of the run through
+(`ObservedRun.Apart`), and the assumptions of the promises it uses, and speaks of the run through
 predicates: a task's start and its end in the current invocation (`started`, `ended`), a result flow
 code was given (`delivered`) and the result it gets (`gets`), the tasks that run (`runningKeys`,
 `running`), the cancels the run holds and the one in force as the invocation began (`cancelReason`,

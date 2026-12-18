@@ -21,7 +21,7 @@ invocation killed outright (`endSteps`), as the outside answers. The description
 ends apart: it takes each, and every promise holds after each. The last invocation's own end is not
 a step: a state is any point of a run, and the steps are those made before it.
 
-`RunSteps cfg` is a run up to some point as flow code sees it: the steps it observed (`steps`), with
+`ObservedRun cfg` is a run up to some point as flow code sees it: the steps it observed (`steps`), with
 the run they are of. A theorem of another Lake project takes one, and the assumptions the promises it
 uses name, and speaks of the run through the predicates of this file:
 
@@ -34,10 +34,10 @@ uses name, and speaks of the run through the predicates of this file:
 - the keys of the tasks that run (`runningKeys`, `running`);
 - a resume after an end other than the flow's (`crashed`), and a resume (`resumed`).
 
-Every promise of `Promises.lean` holds of a `RunSteps`, for its state is one an invocation reaches
-(`RunSteps.reached`, `RunSteps.invocations`). This file states some in these words, each from the
+Every promise of `Promises.lean` holds of a `ObservedRun`, for its state is one an invocation reaches
+(`ObservedRun.reached`, `ObservedRun.invocations`). This file states some in these words, each from the
 promise of `Promises.lean`: a finished result is final (`result_final`), also on a chain of runs that
-resume from one another, which a `RunSteps` spans; one attempt of a key is alive at a time
+resume from one another, which a `ObservedRun` spans; one attempt of a key is alive at a time
 (`one_live_attempt`); the cancel wins (`cancel_wins`), flow code gets a result only once its task
 stopped (`cancel_stopped`), a cancel in force as an invocation began is final (`cancel_final`), and a
 cancel of flow code's holds in the next invocation, of the run or of a run that resumes from it
@@ -598,7 +598,7 @@ invocation of the run and of each run that resumes from it in order, with the ru
 run is a state an invocation reaches (`now`), after the invocations before it (`done`) and with the
 state the current one began with and the tasks its task calls made (`began`, `ids`), as
 `PipelineState.Reachable` names them; a theorem speaks of it through the predicates below. -/
-structure RunSteps (cfg : PipelineConfig) where
+structure ObservedRun (cfg : PipelineConfig) where
   done : List (PipelineState × List Task × PipelineState)
   began : PipelineState
   ids : List Task
@@ -606,80 +606,80 @@ structure RunSteps (cfg : PipelineConfig) where
   steps : List RunStep
   observed : PipelineState.Observed cfg done began ids now steps
 
-namespace RunSteps
+namespace ObservedRun
 
 variable {cfg : PipelineConfig}
 
 /-- The run's state is one an invocation reaches. -/
-theorem reached (run : RunSteps cfg) : PipelineState.Reachable cfg run.began run.ids run.now :=
+theorem reached (run : ObservedRun cfg) : PipelineState.Reachable cfg run.began run.ids run.now :=
   run.observed.reachable
 
 /-- The invocations before the run's current one are the run's. -/
-theorem invocations (run : RunSteps cfg) : PipelineState.Invocations cfg run.done run.began :=
+theorem invocations (run : ObservedRun cfg) : PipelineState.Invocations cfg run.done run.began :=
   run.observed.invocations
 
 /-- Every state an invocation reaches is the point of a run that flow code observed. -/
 theorem of_reachable {began : PipelineState} {ids : List Task} {s : PipelineState}
-    (h : PipelineState.Reachable cfg began ids s) : ∃ run : RunSteps cfg, run.began = began ∧ run.ids = ids ∧ run.now = s :=
+    (h : PipelineState.Reachable cfg began ids s) : ∃ run : ObservedRun cfg, run.began = began ∧ run.ids = ids ∧ run.now = s :=
   let ⟨done, steps, o⟩ := h.observed
   ⟨⟨done, began, ids, s, steps, o⟩, rfl, rfl, rfl⟩
 
 /-- The ids `uuid4` made in each invocation of the run do not collide (`IdsApart`). -/
-def Apart (run : RunSteps cfg) : Prop :=
+def Apart (run : ObservedRun cfg) : Prop :=
   IdsApart run.ids ∧ ∀ inv ∈ run.done, IdsApart inv.2.1
 
 /-- Flow code was given `result` as the result of the task of `key` (a `give` step). -/
-def delivered (run : RunSteps cfg) (key : Key) (result : FlowResult) : Prop :=
+def delivered (run : ObservedRun cfg) (key : Key) (result : FlowResult) : Prop :=
   RunStep.give key none (some result) ∈ run.steps
 
 /-- Flow code gets `result` as the result of the task of `key` in the current invocation: the driver
 keeps it to give, or gave it (`FlowDriverState.resultsOf`). -/
-def gets (run : RunSteps cfg) (key : Key) (result : FlowResult) : Prop :=
+def gets (run : ObservedRun cfg) (key : Key) (result : FlowResult) : Prop :=
   result ∈ run.now.driver.resultsOf key
 
 /-- The queue ended a task of `key` with `result` in the current invocation: its log tells of the
 result as finished. -/
-def ended (run : RunSteps cfg) (key : Key) (result : TaskResult) : Prop :=
+def ended (run : ObservedRun cfg) (key : Key) (result : TaskResult) : Prop :=
   QueueEvent.finished result ∈ run.now.queue.log ∧ result.task.key = key
 
 /-- A task of `key` started in the current invocation: the queue's log tells of its start. -/
-def started (run : RunSteps cfg) (key : Key) : Prop :=
+def started (run : ObservedRun cfg) (key : Key) : Prop :=
   startedOf run.now.queue.log key = true
 
 /-- The keys of the tasks that run, one for each. -/
-def runningKeys (run : RunSteps cfg) : List Key :=
+def runningKeys (run : ObservedRun cfg) : List Key :=
   run.now.queue.running.map (·.task.key)
 
 /-- A task of `key` runs: it holds a place among the running tasks, or its attempt goes on while it
 waits for an answer (`PipelineState.runs`). -/
-def running (run : RunSteps cfg) (key : Key) : Prop :=
+def running (run : ObservedRun cfg) (key : Key) : Prop :=
   run.now.runs key = true
 
 /-- The reason of the cancel the run holds of the task of `key`, none when it holds none. -/
-def cancelReason (run : RunSteps cfg) (key : Key) : Option String :=
+def cancelReason (run : ObservedRun cfg) (key : Key) : Option String :=
   run.now.cancelOf cfg key
 
 /-- The run holds a cancel of the task of `key`, for `reason`, made of `cause`. -/
-def cancelled (run : RunSteps cfg) (key : Key) (reason : String) (cause : CancelCause) : Prop :=
+def cancelled (run : ObservedRun cfg) (key : Key) (reason : String) (cause : CancelCause) : Prop :=
   run.cancelReason key = some reason ∧ Cancels.causeOf (run.now.cancelsOf cfg) key = some cause
 
 /-- The run held a cancel of the task of `key` for `reason` as the current invocation began. -/
-def cancelledAtStart (run : RunSteps cfg) (key : Key) (reason : String) : Prop :=
+def cancelledAtStart (run : ObservedRun cfg) (key : Key) (reason : String) : Prop :=
   run.began.cancelOf cfg key = some reason
 
 /-- An invocation of the run ended other than at its flow's end, and a resume followed: its end was
 cut by an interrupt, a signal or an error, or, killed outright, it noted no end. -/
-def crashed (run : RunSteps cfg) : Prop :=
+def crashed (run : ObservedRun cfg) : Prop :=
   ∃ before after resumedFrom unfinished, run.steps = before ++ RunStep.resume resumedFrom unfinished :: after
     ∧ before.getLast? ≠ some (.«end» false)
 
 /-- The current invocation is a resume: of the run, or the first of a run that resumes from another. -/
-def resumed (run : RunSteps cfg) : Prop :=
+def resumed (run : ObservedRun cfg) : Prop :=
   run.done ≠ []
 
 /-- The current invocation of `run` is the one after the invocation `earlier` is a point of, and that
 one ended at that point: `run` resumes the run, or is a run that resumes from it, from there. -/
-def follows (run earlier : RunSteps cfg) : Prop :=
+def follows (run earlier : ObservedRun cfg) : Prop :=
   run.done = (earlier.began, earlier.ids, earlier.now) :: earlier.done
 
 /-! ## What flow code may rely on, in these words -/
@@ -687,8 +687,8 @@ def follows (run earlier : RunSteps cfg) : Prop :=
 /-- A result flow code was given is one the driver held then: of each `give` of a result, the run had
 an earlier point, whose steps are the first of the run's, where flow code gets that result. So each
 promise of `gets` holds of it at that point. -/
-theorem delivered_gets (run : RunSteps cfg) {key : Key} {result : FlowResult} (given : run.delivered key result) :
-    ∃ at_ : RunSteps cfg, at_.steps <+: run.steps ∧ (run.Apart → at_.Apart) ∧ at_.gets key result := by
+theorem delivered_gets (run : ObservedRun cfg) {key : Key} {result : FlowResult} (given : run.delivered key result) :
+    ∃ at_ : ObservedRun cfg, at_.steps <+: run.steps ∧ (run.Apart → at_.Apart) ∧ at_.gets key result := by
   obtain ⟨d, b, i, t, st, o, pre, apart, held⟩ := run.observed.given_held key result given
   exact ⟨⟨d, b, i, t, st, o⟩, pre, fun ⟨now, rest⟩ => apart ⟨now, rest⟩, held⟩
 
@@ -696,7 +696,7 @@ theorem delivered_gets (run : RunSteps cfg) {key : Key} {result : FlowResult} (g
 resume does, of the run or of a run that resumes from another, flow code gets one result, `skipped`,
 with the rows and the questions of the attempt the run recorded and the reason of the cancel the run
 holds. -/
-theorem result_final (run : RunSteps cfg) (apart : run.Apart) {key : Key} {result : TaskResult}
+theorem result_final (run : ObservedRun cfg) (apart : run.Apart) {key : Key} {result : TaskResult}
     (ended : run.ended key result) (skipped : result.stop = Stop.skipped) :
     ∃ emitted asked, ∀ r, run.gets key r →
       r = { key, stop := Stop.skipped, emitted, asked, reason := run.cancelReason key } := by
@@ -709,7 +709,7 @@ theorem result_final (run : RunSteps cfg) (apart : run.Apart) {key : Key} {resul
 /-- One attempt of a key is alive at a time (`Promises.one_live_attempt`): no two tasks of a key run
 at once, and no process of the launches of a task that does not run is alive, on the run's own host
 (`here`) or on a worker (`there`). -/
-theorem one_live_attempt (run : RunSteps cfg) {here there : Key → Nat} (local_ : LocalGroupStops run.now here)
+theorem one_live_attempt (run : ObservedRun cfg) {here there : Key → Nat} (local_ : LocalGroupStops run.now here)
     {W : Type} {hosts : W → HostPlay} {wc : W → WorkerConfig} {cc : W → ConnectionConfig}
     {launches : Key → List (W × Nat × LaunchId)} (reach : ∀ w, HostPlay.Reachable (wc w) (hosts w))
     (groups : InLaunchGroups hosts launches there) (waits : PipelineState.WaitsOver run.now hosts wc cc launches) :
@@ -719,14 +719,14 @@ theorem one_live_attempt (run : RunSteps cfg) {here there : Key → Nat} (local_
 
 /-- The cancel wins (`Promises.cancel_wins`): of a key whose cancel the run holds, every result flow
 code gets carries the cancel's reason, whatever the task's attempt ended with. -/
-theorem cancel_wins (run : RunSteps cfg) (apart : run.Apart) {key : Key} {reason : String}
+theorem cancel_wins (run : ObservedRun cfg) (apart : run.Apart) {key : Key} {reason : String}
     (held : run.cancelReason key = some reason) {r : FlowResult} (gets : run.gets key r) : r.reason = some reason :=
   PipelineState.Promises.cancel_wins run.reached apart.1 held r gets
 
 /-- Flow code gets a task's result, the cancel included, only once the task stopped
 (`Promises.cancel_stopped`): the queue ended a task of the key, and no process of the task's launches
 on the run's own host is alive. -/
-theorem cancel_stopped (run : RunSteps cfg) (apart : run.Apart) {here : Key → Nat} (stops : LocalGroupStops run.now here)
+theorem cancel_stopped (run : ObservedRun cfg) (apart : run.Apart) {here : Key → Nat} (stops : LocalGroupStops run.now here)
     {key : Key} {r : FlowResult} (gets : run.gets key r) : (∃ result, run.ended key result) ∧ here key = 0 :=
   let ⟨finished, _, stopped⟩ := PipelineState.Promises.cancel_stopped run.reached apart.1 gets stops
   ⟨finished, stopped⟩
@@ -734,7 +734,7 @@ theorem cancel_stopped (run : RunSteps cfg) (apart : run.Apart) {here : Key → 
 /-- A cancel in force as an invocation began is final (`Promises.cancel_final`): the run holds it with
 the same reason, no task of the key starts in the invocation, and every result of the key flow code
 gets carries that reason. -/
-theorem cancel_final (run : RunSteps cfg) (apart : run.Apart) {key : Key} {reason : String}
+theorem cancel_final (run : ObservedRun cfg) (apart : run.Apart) {key : Key} {reason : String}
     (atStart : run.cancelledAtStart key reason) :
     run.cancelReason key = some reason ∧ ¬ run.started key ∧ ∀ r, run.gets key r → r.reason = some reason := by
   obtain ⟨kept, unstarted, _, wins⟩ := PipelineState.Promises.cancel_final run.reached apart.1 atStart
@@ -748,7 +748,7 @@ theorem cancel_final (run : RunSteps cfg) (apart : run.Apart) {key : Key} {reaso
 the first of a run that resumes from it. A cancel the run held of cause `flow` where the invocation
 before ended is in force as the next began, with its reason. So
 `cancel_final` holds of it there, and the task runs in no later invocation. -/
-theorem cancel_flow_kept {run earlier : RunSteps cfg} (next : run.follows earlier) {key : Key} {reason : String}
+theorem cancel_flow_kept {run earlier : ObservedRun cfg} (next : run.follows earlier) {key : Key} {reason : String}
     (held : earlier.cancelled key reason .flow) :
     run.cancelledAtStart key reason := by
   obtain ⟨env, appending, taken, began⟩ := run.observed.began_resumed _ _ _ _ next
@@ -758,14 +758,14 @@ theorem cancel_flow_kept {run earlier : RunSteps cfg} (next : run.follows earlie
   rw [began]
   exact kept.trans reasonHeld
 
-end RunSteps
+end ObservedRun
 
-/-- info: 'Contraagent.RunSteps.result_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.ObservedRun.result_final' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms RunSteps.result_final
+#print axioms ObservedRun.result_final
 
-/-- info: 'Contraagent.RunSteps.delivered_gets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.ObservedRun.delivered_gets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms RunSteps.delivered_gets
+#print axioms ObservedRun.delivered_gets
 
 end Contraagent
