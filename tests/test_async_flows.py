@@ -592,11 +592,12 @@ def test_past_the_grace_window_flow_code_gets_the_deferral_on_a_resume_as_while_
             return "ended"
 
     def slow(launch):
-        time.sleep(0.5)
+        time.sleep(1.5)
         return summary_of(launch)
 
-    # While the run runs: its deadline and its grace window end as the first task runs.
-    running = pipeline(tmp_path, stub(summarize=slow), deadline_s=0.1, grace_s=0.1).run(flow, "q", run_id="running")
+    # While the run runs: its deadline and its grace window end as the first task runs. The
+    # deadline leaves the first task room to launch on a loaded host; the task outlasts both.
+    running = pipeline(tmp_path, stub(summarize=slow), deadline_s=0.5, grace_s=0.5).run(flow, "q", run_id="running")
     assert running.value == "ended" and running.ok and ends == [("q", "grace_window")]
     assert [r.task.key for r in running.deferred] == ["summarize-q"]
 

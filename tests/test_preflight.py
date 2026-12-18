@@ -202,12 +202,12 @@ def test_a_run_with_the_preflight_off_records_its_policy(tmp_path):
     assert json.loads((tmp_path / "r" / "run.json").read_text())["preflight"]["policy"] == "off"
 
 
-def test_a_policy_that_is_not_one_is_refused_where_it_is_written():
+def test_a_policy_that_is_not_one_is_refused_where_it_is_written(tmp_path):
     config = PipelineConfig({"run": {"preflight": "skip"}})
     with pytest.raises(RoutingError, match=r"\[run\]\.preflight = 'skip' is not one of substitute, stop, off"):
         RoutingPlan.build(config, ["write"], StubAgent().backends())
     with pytest.raises(RoutingError, match=r"\[run\]\.preflight = True is not one of substitute, stop, off"):
-        Pipeline({"run": {"preflight": True}}, stub=StubAgent()).run(flow)
+        Pipeline({"run": {"preflight": True}}, runs_dir=tmp_path / "runs", cwd=tmp_path, stub=StubAgent()).run(flow)
 
 
 def test_the_cli_stops_a_run_and_exits_non_zero(tmp_path, capsys, monkeypatch):
