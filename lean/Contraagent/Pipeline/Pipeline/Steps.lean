@@ -54,8 +54,9 @@ that resume from one another, which an `ObservedRun` spans; one attempt of a key
 stopped (`cancel_stopped`), a cancel in force as an invocation began is final, and no attempt of its
 task starts (`cancel_final`), a cancel of flow code's holds in the next invocation
 (`cancel_flow_kept`) and at every later point (`cancel_flow_held`), the run's deadline is the time of
-the deadline flow code makes with no seconds (`run_deadline_step`), and every `started` step comes
-after the `call` of its task (`called_before_started`).
+the deadline flow code makes with no seconds (`run_deadline_step`), every `started` step comes after
+the `call` of its task (`called_before_started`), and within one invocation, once flow code got a
+result of a key, it gets no other (`result_once`).
 
 A run step holds what the description decides. `RunStep` of `contraagent.testing` holds more: the run
 it is of (`run_id`); of `start` and `resume`, the run's first start, its chain's and its config file;
@@ -1423,6 +1424,106 @@ theorem Observed.called_first (h : Observed cfg done began ids s steps) (apart :
     · rw [step.current_resumed same] at split_
       simp at split_
 
+/-! ### Flow code gets one result of a key in an invocation -/
+
+theorem keeps_of_same {d d' : FlowDriverState} (same : FlowDriverState.SameRows d d') {key : Key} {r : FlowResult}
+    (held : r ∈ d.resultsOf key) : r ∈ d'.resultsOf key := by
+  rw [FlowDriverState.SameRows.resultsOf same]; exact held
+
+theorem drive_keeps_result (env : PipelineEnv) (s : PipelineState) (driver : FlowDriverState) (made : List Task)
+    {key : Key} {r : FlowResult} (held : r ∈ driver.resultsOf key) : r ∈ (s.drive cfg env driver made).driver.resultsOf key := by
+  unfold PipelineState.drive
+  dsimp only
+  exact cancelEach_keeps_result cfg env _ _ (withQueue_keeps_result cfg env _ _ held)
+
+/-- In every state a run reaches, when the ids of the invocation do not collide, the results of a key
+the driver keeps or gave are one at most. -/
+theorem Reachable.result_one (h : Reachable cfg began ids s) (apart : IdsApart ids) {key : Key} {r r' : FlowResult}
+    (held : r ∈ s.driver.resultsOf key) (held' : r' ∈ s.driver.resultsOf key) : r = r' :=
+  FlowDriverState.resultsOf_one (h.results_once apart) h.components.driver.done_given h.components.driver.done_once held held'
+
+/-- The driver's give keeps a result it holds: of its key it gives the one result it holds, or keeps it. -/
+theorem give_keeps (h : Reachable cfg began ids s) (apart : IdsApart ids) {key : Key} {r : FlowResult}
+    (held : r ∈ s.driver.resultsOf key) : r ∈ s.driver.give.1.resultsOf key := by
+  obtain ⟨sub, kept⟩ := FlowDriverState.give_resultsOf s.driver (h.wired apart).own key
+  obtain ⟨first, rest, is⟩ := List.exists_cons_of_ne_nil (kept (List.ne_nil_of_mem held))
+  have mem : first ∈ s.driver.give.1.resultsOf key := by rw [is]; exact List.mem_cons_self
+  have same := h.result_one apart (sub first mem) held
+  exact same ▸ mem
+
+/-- A step within an invocation keeps every result the driver keeps or gave. -/
+theorem ObservedStep.keeps_result (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
+    (same : done' = done) (h : Reachable cfg began ids s) (apart : IdsApart ids) {key : Key} {r : FlowResult}
+    (held : r ∈ s.driver.resultsOf key) : r ∈ s'.driver.resultsOf key := by
+  cases step with
+  | called env call decl unit asked after node made _ => rw [taskCall_called made]; exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.add_frame _ call node.key env.task.cancellable).toSameRows held)
+  | refused env call decl unit asked after why refused => rw [taskCall_refused refused]; exact held
+  | createTop env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.create_frame _ none).toSameRows held)
+  | create env up _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.create_frame _ _).toSameRows held)
+  | wait env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.wait_frame _ call key).toSameRows held)
+  | cancelled env call => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.cancelled_frame _ call).toSameRows held)
+  | ended env call how => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.ended_frame _ call how).toSameRows held)
+  | closeStuck env ready => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeStuck_frame _ ready).toSameRows held)
+  | endStuck env ready => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.endStuck_frame _ ready).toSameRows held)
+  | closeRest env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeEach_frame _ _).toSameRows held)
+  | iterate env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.iterate_frame _ call key).1 held)
+  | nextRow env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.nextRow_frame _ call id).toSameRows held)
+  | closeRows env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeRows_frame _ id).toSameRows held)
+  | arrivals env call sources _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.arrivals_frame _ _ _ _ _).toSameRows held)
+  | addSource env id source _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.addSource_frame _ id source).toSameRows held)
+  | nextArrival env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.nextArrival_frame _ _ call id).toSameRows held)
+  | closeArrivals env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.closeArrivals_frame _ id).toSameRows held)
+  | started env key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.started_frame _ key).toSameRows held)
+  | iterateAsks env call key _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.iterateAsks_only _ call key)).toSameRows held)
+  | nextAsk env call id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.nextAsk_only _ call id)).toSameRows held)
+  | closeAsks env id => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.AsksOnly.frame (FlowDriverState.closeAsks_only _ id)).toSameRows held)
+  | awaitOutcome env call i note _ _ => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.OutcomesOnly.frame (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toSameRows held)
+  | clock env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows held)
+  | dueRecorded env => exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DecidedOnly.frame (FlowDriverState.due_only _ _ _)).toSameRows held)
+  | attach env => exact drive_keeps_result env _ _ _ held
+  | cancelRest env => exact drive_keeps_result env _ _ _ held
+  | give env => exact drive_keeps_result env _ _ _ (give_keeps h apart held)
+  | pass => exact withQueue_keeps_result cfg _ _ _ held
+  | done => exact withQueue_keeps_result cfg _ _ _ held
+  | giveUp => exact withQueue_keeps_result cfg _ _ _ held
+  | take => exact held
+  | ask => exact held
+  | emit => exact held
+  | reserve => exact held
+  | settle => exact held
+  | personNotice => exact held
+  | question => exact held
+  | handAnswer => exact held
+  | stop => exact held
+  | milestone => exact held
+  | poll key _ _ => unfold PipelineState.poll; split <;> (try split) <;> first | exact held | (rw [FlowDriverState.emitted_resultsOf]; exact held)
+  | readNotices key => unfold PipelineState.readNotices; rw [decidedOnly_resultsOf (FlowDriverState.decided_only _ _ _)]; exact held
+  | notify key id text => rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> unfold PipelineState.readNotices <;> rw [decidedOnly_resultsOf (FlowDriverState.decided_only _ _ _)] <;> exact held
+  | pollAsk key written _ _ => rw [(pollAsk_step cfg s key written).shape]; exact held
+  | answer key number text => rw [(answer_step cfg s key number text).shape]; exact held
+  | closeAsked env ready now lost => rw [(closeAsked_step cfg s env ready now lost).shape]; exact held
+  | cancelTask env key reason _ => exact cancelTask_keeps_result cfg env s key reason held
+  | deadline env call seconds => rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact held | exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ call time fresh)).toSameRows held)
+  | resume => exact absurd same (by simp)
+
+/-- Along the steps of one invocation, the driver keeps every result it keeps or gave. -/
+theorem ObservedFrom.keeps_result (h : ObservedFrom cfg done₀ began₀ ids₀ s₀ steps₀ done began ids s steps)
+    (base : Reachable cfg began₀ ids₀ s₀) (same : done = done₀) (apart : IdsApart ids ∧ ∀ inv ∈ done, IdsApart inv.2.1)
+    {key : Key} {r : FlowResult} (held : r ∈ s₀.driver.resultsOf key) : r ∈ s.driver.resultsOf key := by
+  induction h with
+  | refl => exact held
+  | @step done began ids s steps done' began' ids' s' steps' o step ih =>
+    have mid : done = done₀ := by
+      rcases step.done_cases with eq | more
+      · exact eq ▸ same
+      · exfalso
+        have below := o.done_suffix.length_le
+        rw [← same, more] at below
+        simp only [List.length_cons] at below
+        omega
+    exact step.keeps_result (same.trans mid.symm) (o.reachable base) (step.apart apart).1
+      (ih mid (step.apart apart))
+
 end PipelineState
 
 /-- A run up to some point, as flow code observed it: the run steps it observed (`steps`), every
@@ -1646,6 +1747,15 @@ theorem called_before_started (run : ObservedRun cfg) (apart : run.Apart) {pre p
     ∃ call kind unit after, RunStep.call call (some key) kind unit after none ∈ pre :=
   run.observed.called_first apart pre post key attempt split_
 
+/-- Within one invocation, once flow code got a result of a key, it gets no other result of that key:
+at every later point of the invocation, every result of the key flow code gets is the one it got
+(`PipelineState.Reachable.result_one`, `PipelineState.ObservedFrom.keeps_result`). With
+`result_final`, which holds across resumes and on a chain of runs, flow code gets one result of a
+finished task. -/
+theorem result_once {run later : ObservedRun cfg} (within : run.Within later) (apart : later.Apart) {key : Key}
+    {r r' : FlowResult} (got : run.gets key r) (gets : later.gets key r') : r' = r :=
+  later.reached.result_one apart.1 gets (PipelineState.ObservedFrom.keeps_result within.1 run.reached within.2 apart got)
+
 end ObservedRun
 
 /-- info: 'Contraagent.ObservedRun.delivered_gets' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1671,5 +1781,9 @@ end ObservedRun
 /-- info: 'Contraagent.ObservedRun.called_before_started' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms ObservedRun.called_before_started
+
+/-- info: 'Contraagent.ObservedRun.result_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms ObservedRun.result_once
 
 end Contraagent

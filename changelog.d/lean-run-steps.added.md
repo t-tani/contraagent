@@ -8,7 +8,8 @@ flow's, a resume, and a later point of the same run (`ObservedRun.Later`). The p
 finished result, of one live attempt of a key and of cancels are stated in these words too
 (`ObservedRun.result_final`, `ObservedRun.one_live_attempt`, `ObservedRun.cancel_wins`,
 `ObservedRun.cancel_stopped`, `ObservedRun.cancel_final`, `ObservedRun.cancel_flow_kept`), with
-three more: a cancel of flow code's holds at every later point (`ObservedRun.cancel_flow_held`),
+four more: within one invocation, once flow code got a result of a key it gets no other
+(`ObservedRun.result_once`), a cancel of flow code's holds at every later point (`ObservedRun.cancel_flow_held`),
 the deadline flow code makes with no seconds is the run's (`ObservedRun.run_deadline_step`), and
 every start of an attempt comes after the task call of its task (`ObservedRun.called_before_started`).
 `contraagent docs compatibility` lists the new names.

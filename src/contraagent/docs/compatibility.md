@@ -367,6 +367,7 @@ Contraagent.ObservedRun.cancel_stopped
 Contraagent.ObservedRun.cancel_final
 Contraagent.ObservedRun.cancel_flow_kept
 Contraagent.ObservedRun.cancel_flow_held
+Contraagent.ObservedRun.result_once
 Contraagent.ObservedRun.run_deadline_step
 Contraagent.ObservedRun.started_logged
 Contraagent.ObservedRun.called_before_started

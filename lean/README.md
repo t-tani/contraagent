@@ -1936,8 +1936,11 @@ These promises are stated in those words, each from the promise of `Promises.lea
 
 - A result flow code was given is one the run held at an earlier point, from which it reached this
   one, so every promise of what flow code gets holds of it there (`delivered_gets`).
-- Of a task the run skipped, of the run or of a run that resumes from another, flow code gets one
-  result, `skipped`, with the reason of the cancel the run holds (`result_final`).
+- Within one invocation, once flow code got a result of a key, it gets no other result of that key
+  at any later point of the invocation (`result_once`): the driver keeps every result it holds, and
+  holds one result of a key at most. Of a task the run skipped, of the run or of a run that resumes
+  from another, flow code gets one result, `skipped`, with the reason of the cancel the run holds
+  (`result_final`).
 - No two tasks of a key run at once, and no process of a task that does not run is alive
   (`one_live_attempt`).
 - Every result of a key whose cancel the run holds carries the cancel's reason (`cancel_wins`), and

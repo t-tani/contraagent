@@ -938,6 +938,9 @@ Contraagent.ObservedRun : Contraagent.PipelineConfig → Type
   run.Later later →
     ∀ {key : Contraagent.Key} {reason : String},
       run.cancelled key reason Contraagent.CancelCause.flow → later.cancelled key reason Contraagent.CancelCause.flow
+@Contraagent.ObservedRun.result_once : ∀ {cfg : Contraagent.PipelineConfig} {run later : Contraagent.ObservedRun cfg},
+  run.Within later →
+    later.Apart → ∀ {key : Contraagent.Key} {r r' : Contraagent.FlowResult}, run.gets key r → later.gets key r' → r' = r
 @Contraagent.ObservedRun.run_deadline_step : ∀ {cfg : Contraagent.PipelineConfig} (run : Contraagent.ObservedRun cfg)
   {call : Contraagent.FlowCallId} {time : Contraagent.Time},
   Contraagent.RunStep.deadline call none (some time) ∈ run.steps → cfg.runDeadline = some time
