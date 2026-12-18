@@ -135,7 +135,17 @@ def max_passes[F: Callable[..., Any]](n: int, /) -> Callable[[F], F]:
     It returns the function itself. Loops with different bounds go in functions of their own
     (`await helper()` runs one in the same flow call). An `n` that is not a positive integer
     raises ValueError; a function that is not an `async def` function, or has no `while` loop
-    (a `for` loop ends with its iterable), raises TypeError."""
+    (a `for` loop ends with its iterable), raises TypeError.
+
+    A pass is one iteration of one loop (`contraagent docs concepts`, pass): 1 as the loop is
+    entered, and one more each time it goes back to its start (the end of its body, or
+    `continue`), whether or not that iteration created a task. A loop entered again starts
+    again at pass 1, and each flow call counts its own: two flow calls of one function share
+    no passes. A `for` or `async for` loop and a comprehension have no bound. Passes are
+    counted from the loops' back edges as the flow runs (`sys.monitoring`, about 1 µs each);
+    when the two monitoring tool ids it can use (3 and 4) are both taken, a frame's pass is
+    null and no loop is bounded. A loop of code outside flow code (the standard library,
+    contraagent) is not counted."""
     if isinstance(n, bool) or not isinstance(n, int) or n < 1:
         raise ValueError(f"max_passes({n!r}): the passes of a `while` loop are a positive integer")
 

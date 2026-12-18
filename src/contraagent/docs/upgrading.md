@@ -178,7 +178,7 @@ does not run such a task again: it gives flow code the same cancel. On 0.14 a re
 it. When the flow call that made the cancel had received a result that a resume redoes,
 as when a time box deferred a task, or a task failed, and an `asyncio.TaskGroup` then
 closed the flow call that waited for the cancelled one, a resume runs the task again, as
-on 0.14. See [What a resume runs again](tasks.md#what-a-resume-runs-again).
+on 0.14. See [What a resume does](tasks.md#what-a-resume-does) and `contraagent docs Pending.cancel`.
 
 A cancelled task is counted on its own. `RunReport.summary` holds the keys of the
 cancelled tasks (`cancelled`), and its `ok` never counts one, also when its attempt
@@ -244,7 +244,7 @@ the task the first call created when it is the same call, and raises `ValueError
 names what differs, when it is not. A call from another flow call with `k` raised on 0.14,
 and now gives the task too. A flow that calls one key twice for two tasks gives each its
 own key. A call with no key is numbered as on 0.14: `<kind>-<unit>~2`. See
-[One key, one task](tasks.md#one-key-one-task).
+[Call options](tasks.md#call-options).
 
 ## The monitor
 

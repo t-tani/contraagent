@@ -197,8 +197,8 @@ the next hop of the failover chain, `no later round launches: ...` for a correct
 continuation round, after the errors of the checks that the correction would have sent back,
 and `no fresh attempt follows: ...` for a fresh attempt. The spend cap of a task is named in
 the same way. An attempt that launched nothing is deferred. A round whose reservation cannot
-be written to the spend log does not launch: [a record that cannot be
-written](tasks.md#when-a-record-cannot-be-read-or-written) says what follows.
+be written to the spend log does not launch, as `contraagent docs Pipeline.run` says with
+the other records that cannot be written.
 
 A deferred task runs on a resume. A resume counts what the earlier invocations of the run
 spent, from the run's spend log (`spend.jsonl`), so give the resume a larger

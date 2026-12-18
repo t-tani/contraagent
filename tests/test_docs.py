@@ -3,6 +3,7 @@
 The examples are the documentation's code: they run here, so they cannot go stale.
 """
 
+import inspect
 import json
 import os
 import re
@@ -13,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+import contraagent
 from contraagent import CheckReport
 from contraagent._internal import docs
 from contraagent._internal.cli import main
@@ -97,6 +99,39 @@ def test_a_topic_is_printed_and_an_unknown_one_named(capsys):
     assert capsys.readouterr().out.startswith("# Checking and testing")
     assert main(["docs", "nope"]) == 1
     assert "the topics: tutorial, guide, concepts" in capsys.readouterr().err
+
+
+def test_each_name_a_topic_points_to_has_a_reference():
+    """A topic points to the exact rules as `contraagent docs <name>`: each such name that is
+    no topic is a public name, whose reference that command prints."""
+    topics = {t.name for t in docs.topics()}
+    for page in docs.DIR.glob("*.md"):
+        for name in re.findall(r"`contraagent docs ([A-Za-z_][\w.]*)`", page.read_text(encoding="utf-8")):
+            if name not in topics:
+                try:
+                    docs.reference(name)
+                except docs.DocsError:
+                    pytest.fail(f"{page.name}: `contraagent docs {name}` names no topic and no public name")
+
+
+def test_a_public_name_prints_its_signature_and_docstring(capsys):
+    """`contraagent docs <name>` is the reference the topics point to: a bare name, a member,
+    a dotted path and a module; a class shows its fields and its members' docstrings."""
+    assert main(["docs", "agent_task"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("contraagent.agent_task(kind: str, *, output: Any = None")
+    assert inspect.getdoc(contraagent.agent_task) in out
+    assert main(["docs", "Pending.cancel"]) == 0
+    assert capsys.readouterr().out.startswith("contraagent.Pending.cancel(self, reason: str) -> bool\n\nCancel the task")
+    assert main(["docs", "contraagent.config.TaskTable"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("class contraagent.config.TaskTable\n") and "\n  max_turns: int\n" in out
+    assert main(["docs", "Pending"]) == 0
+    assert "\n  cancel(self, reason: str) -> bool\n      Cancel the task" in capsys.readouterr().out
+    assert main(["docs", "contraagent.testing"]) == 0
+    assert capsys.readouterr().out.startswith("module contraagent.testing\n")
+    assert main(["docs", "TaskTable.nope"]) == 1
+    assert "no topic or public name 'TaskTable.nope'" in capsys.readouterr().err
 
 
 def test_the_pointer_names_the_commands_it_points_to(capsys):
@@ -377,7 +412,7 @@ def test_every_page_of_every_package_expands(tmp_path):
     for index, home in ((docs.INDEX, docs.DIR), *((p / "README.md", p) for p in packages)):
         for page in [index, *(e.path for e in docs.entries(index))]:
             docs.expand(page, home)
-    assert 'title="examples/demo/tasks.py"' in docs.text("tasks") and "def docs_one_review(" in docs.text("tasks")
+    assert 'title="examples/demo/tasks.py"' in docs.text("tasks") and "def review_loop(" in docs.text("tasks")
 
 
 def _collector():
@@ -444,6 +479,9 @@ def test_the_site_links_its_pages_relative_to_each_other(tmp_path, monkeypatch):
     links = [m for p in (tmp_path / "content").rglob("*.md*") for m in collect.LINK.findall(p.read_text(encoding="utf-8"))]
     assert any(link.startswith("../") for link in links)
     assert [link for link in links if link.startswith("/")] == []
+    # the Python package's last page: every public name's reference, as `contraagent docs <name>` prints it
+    reference = (tmp_path / "content" / "python" / "reference.md").read_text(encoding="utf-8")
+    assert reference.startswith('---\ntitle: "API reference"\n') and docs.reference("agent_task").strip() in reference
 
     source = docs.DIR / "tutorial.md"
     pages = {(docs.DIR / "guide.md").resolve(): {"url": "/python/guide/"}}

@@ -26,7 +26,9 @@ Any other image is copied beside the collected page, so its relative link still
 holds.
 
 The JSON Schemas of the Python package's files (`contraagent/docs/schemas/`) go
-into public/schemas/, served as they are.
+into public/schemas/, served as they are. The Python package's last page is its API
+reference, every public name's docstring (`contraagent._internal.docs.reference_page`,
+what `contraagent docs <name>` prints for each).
 """
 
 from __future__ import annotations
@@ -46,6 +48,8 @@ CONTENT = Path(__file__).resolve().parents[1] / "src" / "content" / "docs"
 COMPONENTS = Path(__file__).resolve().parents[1] / "src" / "components"
 SCHEMAS = Path(__file__).resolve().parents[1] / "public" / "schemas"
 
+#: The description of the Python package's API reference page.
+REFERENCE = "Each public name of the Python package: its signature and its docstring."
 #: Each package's index, the directory its quotes are relative to, the site section it becomes, and its name.
 SECTIONS = [
     (docs.INDEX, docs.DIR, "python", "Python package"),
@@ -197,6 +201,10 @@ def main() -> None:
             page["out"] = page["out"].with_suffix(".mdx")
         page["out"].parent.mkdir(parents=True, exist_ok=True)
         page["out"].write_text(render(source, page, pages), encoding="utf-8", newline="\n")
+    reference = docs.reference_page().splitlines()
+    meta = ["---", f"title: {json.dumps(reference.pop(0)[2:])}", f"description: {json.dumps(REFERENCE)}"]
+    meta += ["sidebar:", f"  order: {len(docs.topics()) + 1}", "---"]
+    (CONTENT / "python" / "reference.md").write_text("\n".join([*meta, *reference]) + "\n", encoding="utf-8", newline="\n")
     shutil.rmtree(SCHEMAS, ignore_errors=True)
     shutil.copytree(docs.DIR / "schemas", SCHEMAS)
     sys.stdout.write(f"collected {len(pages)} pages and {len(list(SCHEMAS.glob('*.json')))} schemas\n")

@@ -153,7 +153,14 @@ class Pending[Out]:
     """A task's future output. Await it in an async flow (its checked output, or
     `TaskFailed` / `TaskDeferred`) and pass the value on, give it in another task's
     `.options(after=[...])` for an order with no output passed on, or read `.output` after
-    the run. A task is never given a `Pending` among its params: that raises TypeError.
+    the run. A task is never given a `Pending` among its params: at any depth (in a list, a
+    dict or a model) that raises TypeError at the task call, which says how to write it, and a
+    field of a params model whose type is not `Any` refuses one as the model is built, with
+    pydantic's `ValidationError`, to which `contraagent run` and `contraagent check` add the
+    same advice. A task is given values: its params are copied as JSON at the call, so what the
+    flow does with a value afterwards does not reach the task. A task called and never awaited,
+    given in no `after=` and never returned runs all the same (an unawaited task: information,
+    never an error).
 
     While the task runs, an async flow reads the rows it emits and the questions it asks with
     `async for item in pending` (for a kind that declares `emits=` or `asks=`), answers each
@@ -265,6 +272,14 @@ class Pending[Out]:
         of its recorded run, in their order, before its result; a task that runs again sends them
         anew. `contraagent docs tasks` says more.
 
+        The run's queue looks for new rows and questions at each pass of its loop, once a second
+        at least while the task runs, and gives them to flow code before the results that came
+        with them. A task that waits for its retry does not run, so its rows come once it runs
+        again, or with its result. A row or a question reaches the flow call that reads it as a
+        result does: what the flow call creates after it is created from the task's key. An
+        emitted rows log that the queue cannot read is a warning line and a count in
+        `RunReport.summary["record_failures"]`, and the queue reads it again at its next pass.
+
         TypeError for a task whose kind declares neither `emits` nor `asks` (await it);
         RuntimeError outside the code of an async flow that a run drives."""
         spec = self._node.spec
@@ -307,6 +322,21 @@ class Pending[Out]:
         that runs again, it is a new notice of the new life. A notice of flow code is handed only
         in the run's invocation that sent it.
 
+        Each session of the task's coding agent is handed every notice once, in the order sent. A
+        session is the first round of a hop with the rounds that resume it; a fresh hop or attempt
+        is a new session, handed the notices sent so far after its prompt, and a later round of a
+        session is handed those it was not handed yet before its prompt. A notice sent while the
+        agent works reaches its model at the model's next call: after the tool calls of the turn,
+        or, when the agent was about to stop, before it stops, and the agent goes on working; a
+        tool call that runs long holds it back until the call ends. A light launch (`tools=()`)
+        loads no hook, so it is handed only the notices sent before it starts. The prompt of each
+        session says that notices may come and which line begins one, a line with a mark of the
+        session's own that no file or tool output can know; a notice is never put in a tool's
+        output. A notice counts as handed once a hook of the coding agent took it, in another
+        process, so the run learns of it as its queue reads the notices log; whether the model
+        followed it, the records do not say. A notice is no correction: it does not count against
+        `max_corrections`.
+
         TypeError for a text that is not a string or is empty, and for an id that is not a
         non-empty string; OSError when the notice could not be written (a full disk): no notice
         was sent, and flow code may send it again; RuntimeError outside a flow a run drives."""
@@ -329,14 +359,26 @@ class Pending[Out]:
         with stop `cancelled`, and `pending.result.reason` is `reason`, whatever the task's last
         attempt ended with: an attempt that ended ok as the cancel came is journaled as it ended,
         and its output never reaches flow code (`pending.output` raises, as for any task that
-        failed).
+        failed). A running agent task stops within a second, and no other hop, correction round
+        or attempt of it launches; a backend that does not run its process through contraagent's
+        `run_process` cannot be stopped, and its result is kept when it returns. A task that waits
+        for an answer ends its attempt with no launch. The journal row of an attempt that ended
+        `cancelled` holds the reason, and the files a cancelled task created under its `changes`
+        are removed, as those of a failed attempt are.
 
         A resume follows one rule (`contraagent docs tasks`, "What a resume does"): a cancel that
         the flow call made after it had received a result that a resume redoes, a deferred, failed
         or partial one among them, holds in this invocation only, and a resume runs the task again
         (cause `redone` in the log); every other cancel holds in every later invocation, and flow
         code that awaits the task there gets the same cancel with the recorded reason (cause
-        `flow`).
+        `flow`). A resume does not start a task whose cancel holds again: it gives flow code the
+        rows the task emitted before the cancel, in their order, through `async for` or an
+        `Arrivals`, then the cancel. When the run ended while a cancelled task still ran, as a
+        Python task does to its end, the resume first records that attempt in the journal as the
+        cancel and ends the life of the rows it emitted; when it cannot write them (a full disk),
+        it stops with an error before it starts any task or runs flow code. What the end of a run
+        stops is no cancel: a task no flow call waits for as the run ends is not cancelled, and a
+        resume runs it.
 
         True when the cancel holds, recorded now or by an earlier cancel of the task in force,
         whose reason and cause stay: a second cancel records nothing, and a cancel of a task the

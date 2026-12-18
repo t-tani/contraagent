@@ -115,7 +115,10 @@ unless they ask you to, and watches it with `contraagent monitor --runs-dir runs
 
 The documentation is installed with the package and matches its version:
 `contraagent docs` prints this index, `contraagent docs <topic>` a topic, and
-`contraagent docs --path` where they are. `contraagent docs --pointer` prints a
+`contraagent docs --path` where they are. `contraagent docs <name>` prints the
+reference of a public name, its signature and its docstring (`contraagent docs
+agent_task`, `contraagent docs Pending.cancel`): the topics teach, and the docstrings
+hold the exact rules of each argument, field and method. `contraagent docs --pointer` prints a
 block for the instruction file that a coding agent reads, and the person who uses
 the agent adds it there (`contraagent docs --pointer >> AGENTS.md`; Claude Code
 reads `CLAUDE.md`).

@@ -26,7 +26,8 @@ class TaskScope(Protocol):
     For an agent task the block is entered right before its first failover hop and exited
     once after its last, whichever way the attempt ends (a timeout included); for a Python
     task it is around its input check, its call and its output check. The function's
-    exception is the attempt's result, so the block exits without one. A scope returns no
+    exception is the attempt's result, so the block exits without one. A scope that raises
+    fails the task. A scope returns no
     value to the attempt (`ResultEnricher` does). A scope for some tasks only tests
     `task.kind` or `task.executor` and returns `contextlib.nullcontext()` for the others."""
 
@@ -41,7 +42,8 @@ class ResultEnricher(Protocol):
     back to the caller. `AgentRunner.run()` (an attempt of an agent task) and
     `PythonTaskRunner` (an attempt of a Python task) call `snapshot()` once
     before the attempt and `enrich()` once after, in the order `enrichers`
-    were given. `task` and `result` are frozen: `enrich()` returns the result as it should
+    were given; an agent task's result has its changes recorded by then. `task` and
+    `result` are frozen: `enrich()` returns the result as it should
     be (`dataclasses.replace(result, payload=..., ok=..., stop=...)`), or None to leave
     it as it was; the next enricher is given what it returned.
     """
