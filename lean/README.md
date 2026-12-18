@@ -599,7 +599,10 @@ is up, before it starts it again as the latest started, and answers the address 
 gave (`restart_gave`), whether the service rested or not; a start that raises fails the
 restart and leaves the service down and resting (`restart_raised`); a name that stands for
 no service and a run that is ending change nothing (`restart_noService`, `restart_ending`);
-and the run's end stops the service a restart started (`Reachable.restart_ends_with_run`).
+and the run's end stops the service a restart started (`Reachable.restart_ends_with_run`). `Contraagent/Execution/Services/Told.lean` proves that the stop of a service reads the cause
+that `services.jsonl` records with it (`service_stop_cause`): in every state the run reaches,
+the causes the stops were given, with their services' names, are the recorded stops, in the
+same order (`Reachable.told_recorded`).
 
 `Contraagent/Execution/Run/Starts.lean` proves where the run's deadline counts from, as
 `deadline_from` chooses, over the starts each run start writes (`RunStarts.opened`): from the chain

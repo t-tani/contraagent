@@ -11,7 +11,7 @@ import time
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, ServiceFailed, agent_task, python_task, restart_service, service_address
+from contraagent import Pipeline, ServiceFailed, agent_task, python_task, restart_service, service_address, service_stop_cause
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent
 
@@ -29,7 +29,8 @@ def written(launch):
 
 
 class Server:
-    """A service that counts its starts and stops, and the tasks that hold it at once."""
+    """A service that counts its starts and stops, and the tasks that hold it at once; each stop
+    notes the cause it reads (`causes`)."""
 
     def __init__(
         self,
@@ -40,6 +41,7 @@ class Server:
         start_s: float = 0.0,
     ):
         self.calls: list[tuple[str, str]] = []
+        self.causes: list[str | None] = []
         self.up: set[str] = set()
         self.fail_start, self.fail_stop, self.start_s = fail_start, fail_stop, start_s
         self.fail_starts = fail_starts  # how many starts raise fail_start (None: every one)
@@ -60,6 +62,7 @@ class Server:
             self.up.discard(name)
             with self._lock:
                 self.calls.append(("stop", name))
+                self.causes.append(service_stop_cause())
             if self.fail_stop is not None:
                 raise self.fail_stop
 
@@ -106,6 +109,7 @@ def test_the_first_claim_starts_a_service_that_tasks_share_and_the_run_s_end_sto
     assert start["event"] == "start" and start["name"] == "index" and start["address"] == "http://index.local:1"
     assert start["key"] in {f"python:look-{u}" for u in "abcd"} and "error" not in start
     assert stop["event"] == "stop" and stop["cause"] == "run_end" and "error" not in stop
+    assert server.causes == ["run_end"]
 
 
 def test_an_agent_task_finds_the_address_in_its_environment(tmp_path):
@@ -287,6 +291,7 @@ def test_ctrl_c_stops_every_started_service(tmp_path):
     assert server.calls == [("start", "index"), ("stop", "index")]
     rows = [json.loads(line) for line in (tmp_path / "runs" / "r" / "services.jsonl").read_text().splitlines()]
     assert [(r["event"], r.get("cause")) for r in rows] == [("start", None), ("stop", "interrupted")]
+    assert server.causes == ["interrupted"]
 
 
 def test_tasks_that_claim_the_name_while_it_starts_wait_for_that_start(tmp_path):
@@ -417,6 +422,7 @@ def test_a_restart_stops_the_service_and_starts_it_again_for_the_task_that_asks(
         ("start", "python:restart-r", None),
         ("stop", None, "run_end"),
     ]
+    assert server.causes == ["restart", "run_end"]  # each stop read the cause services.jsonl records with it
     spans = Monitor(tmp_path / "runs").plan(report.run_id)["services"]
     assert [(s["key"], s["stop_cause"]) for s in spans] == [("python:look-a", "restart"), ("python:restart-r", "run_end")]
 
@@ -484,6 +490,44 @@ def test_a_restart_whose_start_raises_fails_its_task_and_the_service_rests(tmp_p
         ("stop", None, "restart"),
         ("start", "OSError: port in use", None),
     ]
+
+
+def test_the_stop_cause_is_none_outside_a_stop_and_a_service_that_does_not_read_it_stops_as_before(tmp_path):
+    """None in a task, and in the exit that undoes a start whose address is no string, which
+    records no stop; a class service whose `__exit__` reads nothing stops at the run's end."""
+    seen: list[str | None] = []
+
+    @contextlib.contextmanager
+    def numbered(name: str):
+        try:
+            yield 7  # not a string: the start fails, and its exit undoes it
+        finally:
+            seen.append(service_stop_cause())
+
+    class Plain:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def __enter__(self) -> str:
+            return "plain"
+
+        def __exit__(self, *exc: object) -> None:
+            seen.append(f"{self.name} stopped")
+
+    @python_task(claims=["plain"])
+    def look(unit: str) -> Found:
+        seen.append(service_stop_cause())
+        return Found(address=service_address("plain") or "")
+
+    @python_task(claims=["numbered"])
+    def count(unit: str) -> Found:
+        return Found(address="unreached")
+
+    assert pipeline(tmp_path, services={"plain": Plain}).run(lambda: look("a"), run_id="plain").ok
+    report = pipeline(tmp_path, services={"numbered": numbered}).run(lambda: count("a"), run_id="numbered")
+    assert report.results["python:count-a"].stop == "launch_failed"
+    assert seen == [None, "plain stopped", None]
+    assert [(e["event"], "error" in e) for e in events(report)] == [("start", True)]
 
 
 def test_restart_service_names_what_it_cannot_restart(tmp_path):

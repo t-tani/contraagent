@@ -10,19 +10,29 @@ resume, so a resume that decides by it may take another path. `FlowDecides` in
 it read from the run; this module finds the calls that break it.
 
 `flow_reads(functions)` looks at the bytecode of each function of flow code that the flow
-reaches (`reach.walk`), and of the code nested in it (lambdas, comprehensions, inner functions),
-and returns each read with its file and line. A name is resolved as the function sees it: a
-global, a builtin, a value of its closure, an attribute of a module or a class among them
-(`time.monotonic`, `datetime.datetime.now`), and a module the function imports itself. A read
-is one of `READS`: a call of the standard library that `_reads` lists, by the object it names,
-however the code names it (`from time import monotonic as now`). The type of a value is known
-here when the value is (a global, a value of the closure), when it is a parameter whose
-annotation names a class, and for an attribute of a value of a known class that the class
-annotates (a field of a model): its method is resolved on its class, so `path.read_text()` of a
-`Path` is a read, and `report.read_text()` of an `InputFile`, contraagent's own and pinned by
-its hash, is none. Of a value whose type is not known, a call of a method of `pathlib.Path` that
-reads the file system is a read matched by its name alone (`by_name`): a value of another type
-with a method of that name is taken for one.
+reaches (`reach.walk`), of the code nested in it (lambdas, comprehensions, inner functions), and
+of each function of flow code that this code names but the walk did not reach (a function it
+imports itself, a method of a value of a known class), and returns each read with its file and
+line. A name is resolved as the function sees it: a global, a builtin, a value of its closure, a
+local name in the order the code binds it (`t = time`; a name a comprehension or a class body
+binds shadows the global), an attribute of a module or a class among them (`time.monotonic`,
+`datetime.datetime.now`, a submodule), and a module the function imports itself, relative
+imports included. A read is one of `READS`: a call of the standard library that `_reads` lists,
+by the object it names, however the code names it (`from time import monotonic as now`), and
+through a `functools.partial` of it. A module's `__getattr__` is never run, so a name that only it
+gives is not known. The type of a value is known here when the value is (a global, a value of the
+closure, what a known value holds in its own namespace), when it is a parameter whose annotation
+names a class (an inner function's too, from its source), for `self` and `cls` of a method of a
+class of flow code, and for an attribute of a value of a known class that the class or a base
+annotates (a field of a model). Each annotation is evaluated on its own, in its module's globals
+and the names its `if TYPE_CHECKING:` blocks import from modules already imported, so a string
+annotation evaluates and one that does not leaves the others known; `Optional`, `X | None`,
+`Annotated`, `ClassVar` and `Final` are read as the class they hold. A method is resolved on its
+class, so `path.read_text()` of a `Path` is a read, and `report.read_text()` of an `InputFile`,
+contraagent's own and pinned by its hash, is none, through a subclass too. Of a value whose type
+is not known (a value the code computes, a union of two classes), a call of a method of
+`pathlib.Path` that reads the file system is a read matched by its name alone (`by_name`): a
+value of another type with a method of that name is taken for one.
 
 Not followed: code of contraagent, of the standard library and of an installed package (under
 `site-packages`); a Python task's own function, and a task's `outside_state`, which run as part
@@ -44,7 +54,9 @@ import builtins
 import concurrent.futures
 import datetime
 import dis
+import functools
 import glob
+import importlib.util
 import inspect
 import io
 import linecache
@@ -180,81 +192,229 @@ def checked(fn: FunctionType) -> bool:
 
 
 def flow_reads(functions: Sequence[FunctionType]) -> list[Read]:
-    """The reads of `functions` that `checked` holds of, and of the code nested in them, in
-    the order of the functions and of their lines; each read once."""
+    """The reads of `functions` that `checked` holds of, of the code nested in them, and of each
+    function of flow code that their code names (`_reads`), in the order of the functions and of
+    their lines; each read once."""
+    _NAMESPACES.clear()
     out: list[Read] = []
     seen: set[tuple[str, int, str]] = set()
-    for fn in functions:
-        if not checked(fn):
+    todo = list(functions)
+    done: set[CodeType] = set()
+    while todo:
+        fn = todo.pop(0)
+        if fn.__code__ in done or not checked(fn):
             continue
-        for code, line, what, name, by_name in _reads(fn):
+        done.add(fn.__code__)
+        for code, line, what, name, by_name in _reads(fn, todo):
             if (code.co_filename, line, name) in seen:
                 continue
             seen.add((code.co_filename, line, name))
             allowed, malformed = _allowed(code.co_filename, line, what)
             out.append(Read(code.co_filename, line, code.co_qualname, what, name, allowed, malformed, by_name))
+    _NAMESPACES.clear()
     return out
 
 
-def _reads(fn: FunctionType) -> Iterator[tuple[CodeType, int, str, str, bool]]:
-    """Each read of `fn`'s code and of the code nested in it, but a task's own (`_task_codes`)."""
-    free = dict(zip(fn.__code__.co_freevars, fn.__closure__ or (), strict=False))
-    skipped = _task_codes(fn)
-    yield from _scan(fn.__code__, fn.__globals__, free, _parameters(fn))
-    todo = [c for c in fn.__code__.co_consts if isinstance(c, CodeType)]
+def _reads(fn: FunctionType, named: list[FunctionType]) -> Iterator[tuple[CodeType, int, str, str, bool]]:
+    """Each read of `fn`'s code and of the code nested in it, but a task's own (`_nested`).
+    Each function of flow code that the code names goes into `named`: one it imports itself, and
+    a method of a value of a known class.
+    The nested code sees the values of `fn`'s closure, and `fn`'s parameters of a known class
+    that no code of `fn` binds anew, by the names it does not bind itself."""
+    code = fn.__code__
+    free = dict(zip(code.co_freevars, fn.__closure__ or (), strict=False))
+    skipped, nested = _nested(fn)
+    parameters = _parameters(fn) | _first(fn)
+    yield from _scan(code, fn.__globals__, free, parameters, named)
+    rebound = _rebound(code)
+    enclosing = {n: _content(c) for n, c in free.items()} | {
+        n: v for n, v in parameters.items() if n in code.co_cellvars and n not in rebound
+    }
+    todo = [(c, enclosing) for c in code.co_consts if isinstance(c, CodeType)]
     while todo:
-        code = todo.pop(0)
+        code, enclosing = todo.pop(0)
         if (code.co_name, code.co_firstlineno) in skipped:
             continue
-        yield from _scan(code, fn.__globals__, free, {})
-        todo += [c for c in code.co_consts if isinstance(c, CodeType)]
+        seen = {n: enclosing[n] for n in code.co_freevars if n in enclosing}
+        yield from _scan(code, fn.__globals__, {}, seen | nested.get((code.co_name, code.co_firstlineno), {}), named)
+        inner = {n: v for n, v in enclosing.items() if n not in code.co_varnames and n not in code.co_cellvars}
+        todo += [(c, inner) for c in code.co_consts if isinstance(c, CodeType)]
+
+
+def _rebound(code: CodeType) -> set[str]:
+    """The names of cells that `code`, or the code nested in it, binds (`nonlocal`, or a cell
+    of its own after its start)."""
+    names: set[str] = set()
+    stack = [code]
+    while stack:
+        c = stack.pop()
+        names |= {ins.argval for ins in dis.get_instructions(c) if ins.opname in ("STORE_DEREF", "DELETE_DEREF")}
+        stack += [k for k in c.co_consts if isinstance(k, CodeType)]
+    return names
 
 
 def _parameters(fn: FunctionType) -> dict[str, Any]:
     """The parameters of `fn` whose annotation names a class (`Path`, `InputFile`, `X | None`),
     each as a value of that class."""
-    try:
-        annotations = inspect.get_annotations(fn, eval_str=True)
-    except Exception:  # an annotation that does not evaluate: none of them is known
-        return {}
+    annotations = _annotations(fn, fn.__globals__)
     code = fn.__code__
     names = code.co_varnames[: code.co_argcount + code.co_kwonlyargcount]
     return {name: typed for name in names if (typed := _of_type(annotations.get(name))) is not _UNKNOWN}
 
 
+def _first(fn: FunctionType) -> dict[str, Any]:
+    """The first parameter of a method that a class of flow code defines, when its annotation
+    does not name a class: `self` as a value of the class, `cls` of a class method as the class
+    itself. The class is found by `fn`'s qualified name among the module's globals (not for a
+    class defined inside a function)."""
+    *path, name = fn.__qualname__.split(".")
+    owner: Any = fn.__globals__.get(path[0], _UNKNOWN) if path else _UNKNOWN
+    for part in path[1:]:
+        owner = vars(owner).get(part, _UNKNOWN) if isinstance(owner, type) else _UNKNOWN
+    code = fn.__code__
+    if not isinstance(owner, type) or not code.co_argcount:
+        return {}
+    held = vars(owner).get(name)
+    if isinstance(held, classmethod):
+        return {code.co_varnames[0]: owner} if inspect.unwrap(held.__func__) is fn else {}
+    held_functions = (held.fget, held.fset, held.fdel) if isinstance(held, property) else (held,)
+    if isinstance(held, staticmethod) or not any(f is not None and inspect.unwrap(f) is fn for f in held_functions):
+        return {}
+    return {code.co_varnames[0]: _Typed(owner)}
+
+
 def _of_type(annotation: Any) -> Any:
-    """A value of the class `annotation` names, or of the one class of a union with None; not
-    known for any other annotation."""
+    """A value of the class `annotation` names (`Annotated`, `ClassVar` and `Final` read as the
+    type they hold), or of the one
+    class of a union with None; not known for any other annotation."""
+    if typing.get_origin(annotation) in (typing.Annotated, typing.ClassVar, typing.Final):
+        annotation = typing.get_args(annotation)[0]
     if isinstance(annotation, type) and not typing.get_args(annotation):
         return _Typed(annotation)
     if typing.get_origin(annotation) in (typing.Union, types.UnionType):
         classes = [a for a in typing.get_args(annotation) if a is not type(None)]
-        if len(classes) == 1 and isinstance(classes[0], type):
-            return _Typed(classes[0])
+        if len(classes) == 1:
+            return _of_type(classes[0])
     return _UNKNOWN
 
 
+#: The names each module's annotations are evaluated with (`_namespace`), while one `flow_reads` runs.
+_NAMESPACES: dict[int, tuple[dict[str, Any], dict[str, Any]]] = {}
+
+
+def _annotations(owner: Any, globals_: dict[str, Any], locals_: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The annotations of a function or of a class itself (not of its bases), each evaluated on
+    its own in `_namespace(globals_)`: one that does not evaluate is left out, and the others
+    stay known. A string annotation (`from __future__ import annotations`) and a name that
+    only `if TYPE_CHECKING:` imports evaluate too."""
+    try:
+        if sys.version_info >= (3, 14):
+            import annotationlib
+
+            raw = annotationlib.get_annotations(owner, format=annotationlib.Format.STRING)
+        else:
+            raw = inspect.get_annotations(owner)
+    except Exception:  # annotations that do not read: none is known
+        return {}
+    namespace = _namespace(globals_)
+    out: dict[str, Any] = {}
+    for name, annotation in raw.items():
+        if not isinstance(annotation, str):
+            out[name] = annotation
+            continue
+        try:
+            out[name] = eval(annotation, namespace, locals_)
+        except Exception:
+            continue
+    return out
+
+
+def _namespace(globals_: dict[str, Any]) -> dict[str, Any]:
+    """The names a module's annotations are evaluated with: its globals, and the names that its
+    `if TYPE_CHECKING:` blocks import, taken from the modules this process has already imported
+    (nothing is imported here)."""
+    held = _NAMESPACES.get(id(globals_))
+    if held is not None and held[0] is globals_:
+        return held[1]
+    checking: dict[str, Any] = {}
+    file = globals_.get("__file__")
+    try:
+        tree = ast.parse("".join(linecache.getlines(file))) if isinstance(file, str) else None
+    except (SyntaxError, ValueError):
+        tree = None
+    for node in tree.body if tree is not None else ():
+        if isinstance(node, ast.If) and ast.unparse(node.test) in ("TYPE_CHECKING", "typing.TYPE_CHECKING"):
+            for statement in node.body:
+                checking |= _bound(statement, globals_.get("__package__"))
+    namespace = {**checking, **globals_}
+    _NAMESPACES[id(globals_)] = (globals_, namespace)
+    return namespace
+
+
+def _bound(statement: ast.stmt, package: Any) -> dict[str, Any]:
+    """The names an `import` statement binds, from the modules already imported; none for another
+    statement, and none for a name whose module is not imported."""
+    out: dict[str, Any] = {}
+    if isinstance(statement, ast.Import):
+        for alias in statement.names:
+            module = sys.modules.get(alias.name if alias.asname else alias.name.partition(".")[0])
+            if module is not None:
+                out[alias.asname or alias.name.partition(".")[0]] = module
+    elif isinstance(statement, ast.ImportFrom):
+        module = _module(statement.module or "", statement.level, package)
+        for alias in statement.names:
+            value = _attribute(module, alias.name) if module is not _UNKNOWN else _UNKNOWN
+            if value is not _UNKNOWN:
+                out[alias.asname or alias.name] = value
+    return out
+
+
+def _module(name: str, level: int, package: Any) -> Any:
+    """The module `name` names, `level` dots up from `package` for a relative import, when this
+    process has imported it; not known otherwise."""
+    if level:
+        if not isinstance(package, str) or not package:
+            return _UNKNOWN
+        try:
+            name = importlib.util.resolve_name("." * level + name, package)
+        except ImportError:
+            return _UNKNOWN
+    return sys.modules.get(name, _UNKNOWN)
+
+
 def _scan(
-    code: CodeType, globals_: dict[str, Any], free: dict[str, Any], parameters: dict[str, Any]
+    code: CodeType, globals_: dict[str, Any], free: dict[str, Any], parameters: dict[str, Any], named: list[FunctionType]
 ) -> Iterator[tuple[CodeType, int, str, str, bool]]:
     """The reads of `code` alone (not of the code nested in it). Each name the code loads is
     resolved as it sees it, and each attribute it reads after it: of a module, of a class, and of
-    a value of a known class (`parameters`: the code's own parameters of a known class)."""
+    a value of a known class (`parameters`: the code's own parameters of a known class). A local
+    name keeps what the code last bound to it, in the order of the code: a module, a class or a
+    value it knows (`t = time`), and what an import binds; a read bound to a local name is
+    reported where it is loaded, once. A name that a comprehension binds is the code's own again
+    after it."""
     current: Any = _UNKNOWN
     imported: Any = _UNKNOWN  # the module an IMPORT_NAME left for the IMPORT_FROMs after it
-    local: dict[str, Any] = dict(parameters)  # a local name of a known value or class, until the code binds it anew
+    local: dict[str, Any] = dict(parameters)  # what each local name holds; _UNKNOWN once bound to what is not known
+    saved: dict[str, Any] = {}  # a local name a comprehension binds, with what it held before
     line = code.co_firstlineno
     instructions = list(dis.get_instructions(code))
     for i, ins in enumerate(instructions):
         line = ins.positions.lineno if ins.positions is not None and ins.positions.lineno else line
         op, arg = ins.opname, ins.argval
-        if op in ("LOAD_GLOBAL", "LOAD_NAME"):
+        previous = instructions[i - 1].opname if i > 0 else ""
+        if op == "LOAD_NAME":  # in a class body: a name the body bound, else a global
+            current = local[arg] if arg in local else _global(arg, globals_)
+        elif op == "LOAD_GLOBAL":
             current = _global(arg, globals_)
         elif op == "LOAD_DEREF":
             cell = free.get(arg)
-            current = _content(cell) if cell is not None else _UNKNOWN
+            current = _content(cell) if cell is not None else local.get(arg, _UNKNOWN)
+        elif op == "LOAD_FAST_AND_CLEAR":
+            saved[arg] = local.pop(arg, _UNKNOWN)
+            current = _UNKNOWN
+            continue
         elif op == "STORE_FAST_LOAD_FAST":
-            local.pop(arg[0], None)
+            local[arg[0]] = _UNKNOWN
             current = local.get(arg[1], _UNKNOWN)
         elif "LOAD_FAST" in op:  # LOAD_FAST, LOAD_FAST_BORROW, LOAD_FAST_LOAD_FAST, ...
             current = local.get(arg[-1] if isinstance(arg, tuple) else arg, _UNKNOWN)
@@ -267,18 +427,19 @@ def _scan(
         elif op == "IMPORT_NAME":
             fromlist = instructions[i - 1].argval if i > 0 else None
             level = instructions[i - 2].argval if i > 1 else 0
-            current = imported = _imported(str(arg), fromlist, level)
+            current = imported = _imported(str(arg), fromlist, level, globals_.get("__package__"))
             continue
         elif op == "IMPORT_FROM":
             current = _attribute(imported, arg) if isinstance(imported, (ModuleType, type)) else _UNKNOWN
             continue
-        elif op.startswith("STORE_FAST"):
+        elif op.startswith(("STORE_FAST", "STORE_DEREF", "STORE_NAME")):
             stored = arg if isinstance(arg, tuple) else (arg,)
-            if i > 0 and instructions[i - 1].opname in ("IMPORT_NAME", "IMPORT_FROM"):
+            if previous == "SWAP" and stored[0] in saved:  # the end of a comprehension gives the name back
+                local[stored[0]] = saved.pop(stored[0])
+            elif previous in ("IMPORT_NAME", "IMPORT_FROM") or (len(stored) == 1 and read_of(_unpartial(current)) is None):
                 local[stored[0]] = current
             else:
-                for name in stored:
-                    local.pop(name, None)
+                local.update(dict.fromkeys(stored, _UNKNOWN))
             current = _UNKNOWN
             continue
         else:
@@ -286,10 +447,21 @@ def _scan(
             continue
         if current is _UNKNOWN or isinstance(current, (ModuleType, _Typed)):
             continue
-        found = read_of(current)
+        function = current.__func__ if isinstance(current, MethodType) else current
+        if isinstance(function, FunctionType) and checked(function):
+            named.append(function)
+        found = read_of(_unpartial(current))
         if found is None or (found[1] == "asyncio.sleep" and _sleeps_0(instructions, i)):
             continue
         yield code, line, found[0], found[1], False
+
+
+def _unpartial(value: Any) -> Any:
+    """The function a `functools.partial` calls (`partial(time.sleep, 1)` sleeps); any other value
+    itself."""
+    while isinstance(value, functools.partial):
+        value = value.func
+    return value
 
 
 def _global(name: str, globals_: dict[str, Any]) -> Any:
@@ -307,30 +479,40 @@ def _content(cell: Any) -> Any:
 
 def _attribute(value: Any, name: str) -> Any:
     """The attribute `name` of a module (read from its namespace, so no module `__getattr__`
-    runs) or of a class; of a value of a known class, its member (`_member`)."""
+    runs; a submodule this process imported counts) or of a class; of a value it knows, what the
+    value holds under `name` in its own namespace (`vars`), when that is not None; else, and of a
+    value of a known class, its member (`_member`)."""
     if value is _UNKNOWN:
         return _UNKNOWN
     if isinstance(value, ModuleType):
-        return vars(value).get(name, _UNKNOWN)
+        found = vars(value).get(name, _UNKNOWN)
+        return sys.modules.get(f"{value.__name__}.{name}", _UNKNOWN) if found is _UNKNOWN else found
     if isinstance(value, type):
         try:
             return getattr(value, name)
         except Exception:  # a class whose attribute raises: not known
             return _UNKNOWN
-    return _member(value.cls if isinstance(value, _Typed) else type(value), name)
+    if isinstance(value, _Typed):
+        return _member(value.cls, name)
+    try:
+        held = object.__getattribute__(value, "__dict__").get(name)
+    except Exception:  # a value with no namespace of its own
+        held = None
+    return held if held is not None else _member(type(value), name)
 
 
 def _member(cls: type, name: str) -> Any:
     """What `name` of a value of `cls` is, read from the class and never from the value: a field
-    the class annotates, as a value of its class (`_of_type`); a method, as the function the class
-    holds, which `read_of` compares; a property, as a value of the class its getter returns. Not
-    known for anything else."""
+    the class or one of its bases annotates, as a value of its class (`_of_type`); a method, as
+    the function the class holds, which `read_of` compares; a property, as a value of the class
+    its getter returns. Not known for anything else."""
     try:
-        if name in (hints := _hints(cls)):
+        if name in (hints := _class_annotations(cls)):
             return _of_type(hints[name])
         found = inspect.getattr_static(cls, name, _UNKNOWN)
         if isinstance(found, property):
-            return _of_type(_hints(found.fget).get("return")) if found.fget is not None else _UNKNOWN
+            getter = found.fget
+            return _of_type(_annotations(getter, getattr(getter, "__globals__", {})).get("return")) if getter is not None else _UNKNOWN
         if isinstance(found, (FunctionType, BuiltinFunctionType, staticmethod, classmethod)) or inspect.ismethoddescriptor(found):
             return getattr(cls, name)
     except Exception:  # a class whose members do not read: not known
@@ -338,21 +520,21 @@ def _member(cls: type, name: str) -> Any:
     return _UNKNOWN
 
 
-def _hints(owner: Any) -> dict[str, Any]:
-    """The annotations of a class or a function, evaluated; none when they do not evaluate."""
-    try:
-        return typing.get_type_hints(owner)
-    except Exception:
-        return {}
+def _class_annotations(cls: type) -> dict[str, Any]:
+    """The annotations of `cls` and of its bases, a class's own over its bases', each evaluated in
+    its module (`_annotations`) with the class's namespace."""
+    out: dict[str, Any] = {}
+    for klass in reversed(cls.__mro__):
+        module = sys.modules.get(klass.__module__)
+        out |= _annotations(klass, vars(module) if module is not None else {}, dict(vars(klass)))
+    return out
 
 
-def _imported(name: str, fromlist: Any, level: Any) -> Any:
+def _imported(name: str, fromlist: Any, level: Any, package: Any) -> Any:
     """The module an `import` in the code binds, as far as this process has imported it: the top
-    package for `import a.b`, `a.b` for `from a.b import c`; a relative import is not known."""
-    if level:
-        return _UNKNOWN
-    module = sys.modules.get(name if fromlist else name.partition(".")[0])
-    return module if module is not None else _UNKNOWN
+    package for `import a.b`, `a.b` for `from a.b import c`, and for a relative import the module
+    it names from the code's own package."""
+    return _module(name if fromlist or level else name.partition(".")[0], level or 0, package)
 
 
 def _sleeps_0(instructions: list[dis.Instruction], at: int) -> bool:
@@ -369,15 +551,16 @@ def _sleeps_0(instructions: list[dis.Instruction], at: int) -> bool:
     )
 
 
-def _task_codes(fn: FunctionType) -> set[tuple[str, int]]:
-    """The code nested in `fn` that runs as part of a task, not as flow code, by its name and
-    first line: an inner function decorated with `python_task`, and a lambda given as a task's
-    `outside_state=`. Found in `fn`'s source; none when it has no source."""
+def _nested(fn: FunctionType) -> tuple[set[tuple[str, int]], dict[tuple[str, int], dict[str, Any]]]:
+    """Of the code nested in `fn`, by its name and first line: the code that runs as part of a
+    task, not as flow code (an inner function decorated with `python_task`, and a lambda given as
+    a task's `outside_state=`); and the parameters of each inner function whose annotation names
+    a class (`_of_type`). Found in `fn`'s source; none when it has no source."""
     try:
         lines, first = inspect.getsourcelines(fn)
         tree = ast.parse(textwrap.dedent("".join(lines)))
     except (OSError, TypeError, SyntaxError, IndentationError):
-        return set()
+        return set(), {}
 
     def names(node: ast.expr, *targets: Any) -> bool:
         """Whether `node` (a decorator, a callee) names one of `targets`, or calls one."""
@@ -394,18 +577,35 @@ def _task_codes(fn: FunctionType) -> set[tuple[str, int]]:
             value = _attribute(value, part) if value is not _UNKNOWN else _UNKNOWN
         return any(value is t for t in targets)
 
+    def typed(arguments: ast.arguments) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for argument in (*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs):
+            if argument.annotation is None:
+                continue
+            try:
+                value = eval(ast.unparse(argument.annotation), _namespace(fn.__globals__))
+            except Exception:
+                continue
+            if (known := _of_type(value)) is not _UNKNOWN:
+                out[argument.arg] = known
+        return out
+
     skipped: set[tuple[str, int]] = set()
+    parameters: dict[tuple[str, int], dict[str, Any]] = {}
+    outer = tree.body[0] if tree.body else None
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.decorator_list:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node is not outer:
+            at = (node.name, (node.decorator_list[0] if node.decorator_list else node).lineno + first - 1)
             if any(names(d, python_task) for d in node.decorator_list):
-                skipped.add((node.name, node.decorator_list[0].lineno + first - 1))
+                skipped.add(at)
+            parameters[at] = typed(node.args)
         elif isinstance(node, ast.Call) and names(node.func, agent_task, python_task):
             skipped.update(
                 ("<lambda>", k.value.lineno + first - 1)
                 for k in node.keywords
                 if k.arg == "outside_state" and isinstance(k.value, ast.Lambda)
             )
-    return skipped
+    return skipped, parameters
 
 
 def _allowed(filename: str, line: int, what: str) -> tuple[str, str]:
