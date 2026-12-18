@@ -34,7 +34,7 @@ structure ScenarioBox where
   graceS : Int
   slackS : Int
   finishingKinds : List String
-  flowCall : Option String
+  name : Option String
   deriving FromJson
 
 structure ScenarioTask where
@@ -108,7 +108,7 @@ def startAt : Int := 1000
 
 def toBox (b : ScenarioBox) : TimeBox :=
   { deadlineAt := b.deadlineAt, deadlineS := b.deadlineS, graceS := b.graceS, slackS := b.slackS,
-    finishingKinds := b.finishingKinds, flowCall := b.flowCall }
+    finishingKinds := b.finishingKinds, name := b.name }
 
 def toTask (t : ScenarioTask) : Task :=
   { kind := t.kind, unit := t.key, after := t.after, claims := t.claims,
@@ -244,7 +244,7 @@ def eventJson : QueueEvent → Json
   | .throttle task slots => Json.arr #["throttle", task.id, ToJson.toJson slots]
   | .deferred task cause =>
     Json.arr #["deferred", task.id, optJson (cause.map (·.cause)), optJson (cause.bind (·.needS)),
-      optJson (cause.bind (·.leftS)), optJson (cause.bind (·.flowCall))]
+      optJson (cause.bind (·.leftS)), optJson (cause.bind (·.timeBox))]
   | .result result attempt => Json.arr #["result", result.task.id, result.stop, ToJson.toJson attempt]
   | .ended result attempt =>
     Json.arr #["end", result.task.id, ToJson.toJson attempt, result.stop, ToJson.toJson result.ok]

@@ -2,18 +2,20 @@ import Contraagent.Pipeline.Pipeline.Arrivals
 import Contraagent.Dispatch.Flow.Deadlines
 
 /-!
-# A deadline's time is on disk before the deadline exists, and a resume keeps it
+# A time box's deadline is on disk before the box exists, and a resume keeps it as `deadline_from` says
 
-Flow code makes a deadline in a flow call (`PipelineState.deadline`, `contraagent.deadline`). When
-the rows of the deadlines that a resume read hold the time of that flow call's deadline of that
-number, the deadline takes that time, and the run writes nothing (`deadline_recorded`): a deadline
-made again in a resume passes when it passed in the invocation that made it first, at once when that
-time is past. Else its time is the clock's reading and the seconds, and the run appends its row to
-the deadlines log, every byte of it, in the call that makes the deadline, before flow code gets it
-(`Reachable.deadline_written`; the log's last line is ended in every state a run reaches,
-`ArrivalsKept.deadlinesEnded`); when that append fails (a full disk), the run makes no deadline,
-nothing changes, and flow code's call raises (`deadline_fails`). A resume reads those rows once, as
-it reads the arrivals log (`resume_deadlines`).
+Flow code enters a time box in a flow call (`PipelineState.deadline`, `async with
+contraagent.time_box(seconds)`). When the rows of the deadlines that a resume read hold the deadline of
+that flow call's box of that number, the box takes that deadline, and the run writes nothing
+(`deadline_recorded`): a box entered again in a resume passes when it passed in the invocation that
+entered it first, at once when that time is past. Else its deadline is the clock's reading and the
+seconds, and the run appends its row to the deadlines log, every byte of it, in the call that enters
+the box, before flow code gets it (`Reachable.deadline_written`; the log's last line is ended in every
+state a run reaches, `ArrivalsKept.deadlinesEnded`); when that append fails (a full disk), the run
+makes no box, nothing changes, and flow code's block raises (`deadline_fails`). Either way the deadline
+is no later than the deadline of the box the code is in (`capped`). A resume reads those rows once, as
+it reads the arrivals log, and only when `deadline_from` is `run` or `chain`; a run that resumes from
+another takes that run's rows only when it is `chain` (`resume_deadlines`).
 
 A deadline is given to the flow code only by the clock step, at a reading at or past its time, or by
 the records of the `Arrivals` that name it at their place with its mark, without the clock
@@ -35,15 +37,16 @@ namespace Contraagent
 
 namespace PipelineState
 
-/-- When the rows read as the invocation began hold the time of the next deadline of the flow call,
-the deadline takes that time, and the run writes no row of it: the driver records none. -/
+/-- When the rows read as the invocation began hold the deadline of the next box of the flow call, the
+box takes that deadline, no later than the box it is in, and the run writes no row of it: the driver
+records none. -/
 theorem deadline_recorded (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) {call : FlowCallPath}
-    {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration) {time : Time}
+    {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration) (within : Option Time) {time : Time}
     (recorded : deadlineOf s.deadlineRecords call.id found.deadlines = some time) :
-    s.deadline cfg env call (some seconds) = s.drive cfg env (s.driver.deadline call time false).1
-      ∧ (s.driver.deadline call time false).1.deadlineRows = s.driver.deadlineRows
-      ∧ (s.driver.deadline call time false).1.deadlines
-          = s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := time }] := by
+    s.deadline cfg env call (some seconds) within = s.drive cfg env (s.driver.deadline call (capped within time) false).1
+      ∧ (s.driver.deadline call (capped within time) false).1.deadlineRows = s.driver.deadlineRows
+      ∧ (s.driver.deadline call (capped within time) false).1.deadlines
+          = s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := capped within time }] := by
   refine ⟨?_, ?_, ?_⟩
   · unfold PipelineState.deadline
     rw [is]
@@ -58,31 +61,31 @@ theorem deadline_recorded (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipeli
 /-- When no row read holds its time and the append of its row fails, the run makes no deadline:
 nothing changes, and flow code's call raises. -/
 theorem deadline_fails (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) {call : FlowCallPath}
-    {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration)
+    {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration) (within : Option Time)
     (unrecorded : deadlineOf s.deadlineRecords call.id found.deadlines = none) (fails : env.deadlineFails = true) :
-    s.deadline cfg env call (some seconds) = s := by
+    s.deadline cfg env call (some seconds) within = s := by
   unfold PipelineState.deadline
   rw [is]
   dsimp only
   rw [unrecorded]
   simp [fails]
 
-/-- When no row read holds its time and the append of its row does not fail, the deadline passes the
-seconds after the clock's reading, and the run appends its row to the rows of the deadlines, every
-byte of it, in the call that makes it: the driver records the row, and the run's record of the call
-(`withDriver`) holds it after the rows before. -/
+/-- When no row read holds its deadline and the append of its row does not fail, the box's deadline is
+the seconds after the clock's reading, no later than the box it is in, and the run appends its row to
+the rows of the deadlines, every byte of it, in the call that enters it: the driver records the row,
+and the run's record of the call (`withDriver`) holds it after the rows before. -/
 theorem Reachable.deadline_written {cfg : PipelineConfig} {began : PipelineState} {ids : List Task} {s : PipelineState}
     (h : Reachable cfg began ids s) (env : PipelineEnv) {call : FlowCallPath}
-    {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration)
+    {found : FlowCall} (is : s.driver.callOf call = some found) (seconds : Duration) (within : Option Time)
     (unrecorded : deadlineOf s.deadlineRecords call.id found.deadlines = none) (written : env.deadlineFails = false) :
-    s.deadline cfg env call (some seconds) = s.drive cfg env (s.driver.deadline call (env.now + seconds) true).1
-      ∧ (s.withDriver cfg env (s.driver.deadline call (env.now + seconds) true).1).deadlines.rows cfg.deadlineFormat
+    s.deadline cfg env call (some seconds) within = s.drive cfg env (s.driver.deadline call (capped within (env.now + seconds)) true).1
+      ∧ (s.withDriver cfg env (s.driver.deadline call (capped within (env.now + seconds)) true).1).deadlines.rows cfg.deadlineFormat
           = s.deadlines.rows cfg.deadlineFormat
-            ++ [{ call := call.id, number := found.deadlines, time := env.now + seconds }]
-      ∧ (s.driver.deadline call (env.now + seconds) true).1.deadlines
-          = s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := env.now + seconds }] := by
-  have driverIs : (s.driver.deadline call (env.now + seconds) true).1.deadlineRows
-      = { call := call.id, number := found.deadlines, time := env.now + seconds } :: s.driver.deadlineRows := by
+            ++ [{ call := call.id, number := found.deadlines, time := capped within (env.now + seconds) }]
+      ∧ (s.driver.deadline call (capped within (env.now + seconds)) true).1.deadlines
+          = s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := capped within (env.now + seconds) }] := by
+  have driverIs : (s.driver.deadline call (capped within (env.now + seconds)) true).1.deadlineRows
+      = { call := call.id, number := found.deadlines, time := capped within (env.now + seconds) } :: s.driver.deadlineRows := by
     unfold FlowDriverState.deadline
     rw [is]
     rfl
@@ -94,22 +97,23 @@ theorem Reachable.deadline_written {cfg : PipelineConfig} {began : PipelineState
     simp [written]
   · show (s.deadlines.changeRows cfg.deadlineFormat fun rows => rows ++ _).rows cfg.deadlineFormat = _
     rw [driverIs]
-    have one : ({ call := call.id, number := found.deadlines, time := env.now + seconds } :: s.driver.deadlineRows).take
-        (({ call := call.id, number := found.deadlines, time := env.now + seconds } :: s.driver.deadlineRows).length
-          - s.driver.deadlineRows.length) = [{ call := call.id, number := found.deadlines, time := env.now + seconds }] := by
+    have one : ({ call := call.id, number := found.deadlines, time := capped within (env.now + seconds) } :: s.driver.deadlineRows).take
+        (({ call := call.id, number := found.deadlines, time := capped within (env.now + seconds) } :: s.driver.deadlineRows).length
+          - s.driver.deadlineRows.length) = [{ call := call.id, number := found.deadlines, time := capped within (env.now + seconds) }] := by
       simp
     rw [one, List.reverse_singleton]
     exact Log.changeRows_rows cfg.deadlineFormat s.deadlines h.arrivalsKept.deadlinesEnded _ (List.prefix_append _ _)
   · unfold FlowDriverState.deadline
     rw [is]
 
-/-- The run's deadline (`contraagent.deadline()`, no seconds): in a run with a deadline, flow code's
-call makes the next deadline of the flow call, which passes at the run's deadline in the invocation,
-whatever the rows of the deadlines read as the invocation began hold, and the run writes no row of
-it: a resume makes it again at the run's deadline of its own invocation. -/
+/-- The run's box (`contraagent.time_box()` at the top level, no seconds): in a run with a deadline,
+flow code's call makes the next box of the flow call, whose deadline is the run's deadline in the
+invocation, whatever the rows of the deadlines read as the invocation began hold, and the run writes
+no row of it: a resume makes it again at the run's deadline of its own invocation. -/
 theorem runDeadline_made (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) {call : FlowCallPath}
-    {found : FlowCall} (is : s.driver.callOf call = some found) {time : Time} (has : cfg.runDeadline = some time) :
-    s.deadline cfg env call none = s.drive cfg env (s.driver.deadline call time false).1
+    {found : FlowCall} (is : s.driver.callOf call = some found) (within : Option Time) {time : Time}
+    (has : cfg.runDeadline = some time) :
+    s.deadline cfg env call none within = s.drive cfg env (s.driver.deadline call time false).1
       ∧ (s.driver.deadline call time false).1.deadlineRows = s.driver.deadlineRows
       ∧ (s.driver.deadline call time false).1.deadlines
           = s.driver.deadlines ++ [{ call := call, number := found.deadlines, time := time }] := by
@@ -124,22 +128,38 @@ theorem runDeadline_made (cfg : PipelineConfig) (env : PipelineEnv) (s : Pipelin
   · unfold FlowDriverState.deadline
     rw [is]
 
-/-- In a run with no deadline, flow code's call for the run's deadline makes none: nothing changes,
-and the call raises. -/
+/-- In a run with no deadline, flow code's call for the run's box makes none: nothing changes, and
+the box it gets has no deadline. -/
 theorem runDeadline_none (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (call : FlowCallPath)
-    (none_ : cfg.runDeadline = none) : s.deadline cfg env call none = s := by
+    (within : Option Time) (none_ : cfg.runDeadline = none) : s.deadline cfg env call none within = s := by
   unfold PipelineState.deadline
   split
   · rfl
   · dsimp only
     rw [none_]
 
-/-- A resume reads the rows of the deadlines once, after it ended a last line cut short, and gives
-each deadline its flow code makes again the time they hold. -/
-theorem resume_deadlines (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult) {taken : Bool} :
-    (s.resume cfg env appending taken).deadlines = s.deadlines.endLine
-      ∧ (s.resume cfg env appending taken).deadlineRecords = s.deadlines.endLine.rows cfg.deadlineFormat :=
-  ⟨rfl, rfl⟩
+/-- A resume reads the rows of the deadlines once, after it ended a last line cut short, and gives each
+box its flow code enters again the deadline they hold, as `deadline_from` chooses: on each invocation
+(`invocation`) it reads none, and every box counts anew; on the run's first invocation (`run`) it reads
+the run's own rows, and a run that resumes from another begins with an empty log, taking none of that
+run's; on the chain's (`chain`) it reads them, the earlier run's too. -/
+theorem resume_deadlines (cfg : PipelineConfig) (env : PipelineEnv) (s : PipelineState) (appending : Option TaskResult)
+    {taken : Bool} :
+    (cfg.deadlineFrom = .invocation → (s.resume cfg env appending taken).deadlineRecords = [])
+      ∧ (cfg.deadlineFrom = .run → (s.resume cfg env appending taken).deadlineRecords
+          = if taken then [] else s.deadlines.endLine.rows cfg.deadlineFormat)
+      ∧ (cfg.deadlineFrom = .chain → (s.resume cfg env appending taken).deadlines = s.deadlines.endLine
+          ∧ (s.resume cfg env appending taken).deadlineRecords = s.deadlines.endLine.rows cfg.deadlineFormat) := by
+  refine ⟨fun is => ?_, fun is => ?_, fun is => ?_⟩
+  · show s.deadlinesRead cfg taken = []
+    simp [deadlinesRead, is]
+  · show s.deadlinesRead cfg taken = _
+    cases taken <;> simp [deadlinesRead, deadlinesKept, is] <;> rfl
+  · refine ⟨?_, ?_⟩
+    · show s.deadlinesKept cfg taken = _
+      simp [deadlinesKept, is]
+    · show s.deadlinesRead cfg taken = _
+      simp [deadlinesRead, deadlinesKept, is]
 
 /-- The clock step at the reading `env.now` gives the flow code each deadline whose time passed by then
 and that was not given, and no other deadline. -/

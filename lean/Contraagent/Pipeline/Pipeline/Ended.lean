@@ -450,10 +450,10 @@ theorem Reachable.ended_closed {cfg : PipelineConfig} {began : PipelineState} {i
     intro apart
     have next := Reachable.awaitOutcome env call i note reached held holds
     exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
-  | @deadline _ _ s env call seconds reached ih =>
+  | @deadline _ _ s env call seconds inside reached ih =>
     intro apart
-    have next := Reachable.deadline env call seconds reached
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at next ⊢
+    have next := Reachable.deadline env call seconds inside reached
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at next ⊢
     · exact ih apart
     · exact (ih apart).drive reached.logsEnded env _ _ next.components.queue.queued_first (next.queued_once apart)
   | clock env reached ih =>

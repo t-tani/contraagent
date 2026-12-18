@@ -435,8 +435,8 @@ theorem Reachable.unfinished_began {cfg : PipelineConfig} {began : PipelineState
   | @closeAsked _ _ s env ready now lost _ ih => rw [(closeAsked_step cfg s env ready now lost).shape]; exact ih
   | readNotices _ _ ih => exact ih
   | cancelTask env key reason _ _ ih => exact (extends_cancelTask cfg env _ key reason).unfinished.trans ih
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact (extends_drive cfg _ _ _ _).unfinished.trans ih
   | _ => rename_i ih; exact (extends_drive cfg _ _ _ _).unfinished.trans ih
@@ -515,8 +515,8 @@ theorem Reachable.files {cfg : PipelineConfig} {began : PipelineState} {ids : Li
   | awaitOutcome _ _ _ _ reached _ _ ih => exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
   | cancelTask env key reason reached _ ih =>
     exact keeps.cancelTask env reached.unfinished_began (ih keeps start) key reason
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih keeps start
     · exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
   | _ => rename_i reached ih; exact keeps.drive _ reached.unfinished_began (ih keeps start) _ _
@@ -906,8 +906,8 @@ theorem Reachable.markersOnce {cfg : PipelineConfig} {began : PipelineState} {id
   | cancelTask env key reason reached _ ih =>
     exact (markersOnce_keeps cfg _).cancelTask (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) env
       reached.unfinished_began ih key reason
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact (markersOnce_keeps cfg _).drive (Q := fun _ _ inflight _ _ => (inflight.map (·.1)).Nodup) _
         reached.unfinished_began ih _ _
@@ -1244,8 +1244,8 @@ theorem Reachable.markers_below {cfg : PipelineConfig} {began : PipelineState} {
     exact (markersBelow_keeps cfg _).cancelTask
       (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) env
       reached.unfinished_began ih key reason
-  | @deadline _ _ s env call seconds reached ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside reached ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact (markersBelow_keeps cfg _).drive
         (Q := fun _ journal inflight _ _ => ∀ m ∈ inflight, m.2 ≤ (journalRows cfg.format journal).length) _

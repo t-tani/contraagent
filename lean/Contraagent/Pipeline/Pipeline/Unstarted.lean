@@ -722,9 +722,9 @@ theorem Reachable.unstarted {cfg : PipelineConfig} {began : PipelineState} {ids 
   | resume _ _ _ _ _ _ =>
     intro _ key _
     exact ⟨fun _ mem => absurd mem List.not_mem_nil, fun _ _ _ _ mem => (by simp [PipelineState.resume] at mem)⟩
-  | @deadline _ _ s env call seconds _ ih =>
+  | @deadline _ _ s env call seconds inside _ ih =>
     intro apart
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih apart
     · exact (ih apart).quiet (startsNone_drive cfg _ _ _ _)
         (driven (by rw [(FlowDriverState.deadline_only s.driver call time fresh).1]))

@@ -9,12 +9,12 @@ of a run of a chain of runs whose first run first started at `t`: the first run,
 of the chain, or a run that resumes from one. `RunStarts.Own t s` says that `s` are the starts of a
 run that first started at `t`, through any number of its resumes, whatever run it resumes from.
 
-Counted from the chain start (`chainStart`), every run of a chain counts its deadline from the first
-start of the chain's first run, through every resume and every run that resumes from another
-(`Chained.chainStart`). Counted from the first start (`firstStart`), each run counts from its own first
+Fixed on the chain's first invocation (`chain`), every run of a chain counts its deadline from the
+first start of the chain's first run, through every resume and every run that resumes from another
+(`Chained.chain`). Fixed on the run's first invocation (`run`), each run counts from its own first
 start, through every resume of it, and a run that resumes from another has a deadline of its own
-(`Own.firstStart`). Counted from the start (`start`), each invocation counts from its own start
-(`countsFrom_start`).
+(`Own.run`). Fixed on each invocation (`invocation`), each invocation counts from its own start
+(`countsFrom_invocation`).
 -/
 
 namespace Contraagent
@@ -34,41 +34,41 @@ inductive Own : Time → RunStarts → Prop
   | resume {t : Time} {s : RunStarts} (earlier : Option RunStarts) (now : Time) :
       Own t s → Own t (opened (some s) earlier now)
 
-/-- Every run of a chain of runs counts its deadline, counted from the chain start, from the first
-start of the chain's first run. -/
-theorem Chained.chainStart {t : Time} {s : RunStarts} (h : Chained t s) : s.countsFrom .chainStart = t := by
+/-- Every run of a chain of runs counts its deadline, fixed on the chain's first invocation, from the
+first start of the chain's first run. -/
+theorem Chained.chain {t : Time} {s : RunStarts} (h : Chained t s) : s.countsFrom .chain = t := by
   induction h with
   | first => rfl
   | resume _ _ _ ih => exact ih
   | resumeFrom _ _ ih => exact ih
 
-/-- A run counts its deadline, counted from the first start, from its own first start, through every
+/-- A run counts its deadline, fixed on its first invocation, from its own first start, through every
 resume of it, whatever run it resumes from. -/
-theorem Own.firstStart {t : Time} {s : RunStarts} (h : Own t s) : s.countsFrom .firstStart = t := by
+theorem Own.run {t : Time} {s : RunStarts} (h : Own t s) : s.countsFrom .run = t := by
   induction h with
   | began earlier => cases earlier <;> rfl
   | resume _ _ _ ih => exact ih
 
-/-- Every run start counts the deadline, counted from the start, from its own start. -/
-theorem countsFrom_start (previous earlier : Option RunStarts) (now : Time) :
-    (opened previous earlier now).countsFrom .start = now := by
+/-- Every run start counts the deadline, fixed on each invocation, from its own start. -/
+theorem countsFrom_invocation (previous earlier : Option RunStarts) (now : Time) :
+    (opened previous earlier now).countsFrom .invocation = now := by
   cases previous <;> cases earlier <;> rfl
 
-/-- A run that resumes from another first starts as it begins, so its deadline counted from the
-first start is a deadline of its own, while counted from the chain start it is the earlier run's. -/
+/-- A run that resumes from another first starts as it begins, so its deadline fixed on the run's
+first invocation is a deadline of its own, while fixed on the chain's it is the earlier run's. -/
 theorem opened_resumeFrom (e : RunStarts) (now : Time) :
-    (opened none (some e) now).countsFrom .firstStart = now
-      ∧ (opened none (some e) now).countsFrom .chainStart = e.countsFrom .chainStart :=
+    (opened none (some e) now).countsFrom .run = now
+      ∧ (opened none (some e) now).countsFrom .chain = e.countsFrom .chain :=
   ⟨rfl, rfl⟩
 
 end RunStarts
 
-/-- info: 'Contraagent.RunStarts.Chained.chainStart' does not depend on any axioms -/
+/-- info: 'Contraagent.RunStarts.Chained.chain' does not depend on any axioms -/
 #guard_msgs in
-#print axioms RunStarts.Chained.chainStart
+#print axioms RunStarts.Chained.chain
 
-/-- info: 'Contraagent.RunStarts.Own.firstStart' does not depend on any axioms -/
+/-- info: 'Contraagent.RunStarts.Own.run' does not depend on any axioms -/
 #guard_msgs in
-#print axioms RunStarts.Own.firstStart
+#print axioms RunStarts.Own.run
 
 end Contraagent

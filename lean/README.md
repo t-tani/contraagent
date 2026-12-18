@@ -608,11 +608,11 @@ the causes the stops were given, with their services' names, are the recorded st
 same order (`Reachable.told_recorded`).
 
 `Contraagent/Execution/Run/Starts.lean` proves where the run's deadline counts from, as
-`deadline_from` chooses, over the starts each run start writes (`RunStarts.opened`): from the chain
-start, every run of a chain of runs counts from the first start of the chain's first run
-(`Chained.chainStart`); from the first start, each run counts from its own, through every resume of
-it, whatever run it resumes from (`Own.firstStart`); from the start, each invocation counts from its
-own (`countsFrom_start`).
+`deadline_from` chooses, over the starts each run start writes (`RunStarts.opened`): fixed on the
+chain's first invocation (`chain`), every run of a chain of runs counts from the first start of the
+chain's first run (`Chained.chain`); fixed on the run's (`run`), each run counts from its own, through
+every resume of it, whatever run it resumes from (`Own.run`); fixed on each invocation
+(`invocation`), each invocation counts from its own (`countsFrom_invocation`).
 
 `Contraagent/Execution/Run/Skip.lean` proves, of a resume, that a task is skipped
 exactly when its key's last row is ok and not `partial`, holds the fingerprint the task
@@ -1625,13 +1625,15 @@ gave the flow code the outcome of each notice whose outcome it knows, in the ste
 it, its read of the notices log, which tells the driver (`Reachable.outcomes_given`,
 `FlowDriver._decided`): the outcome arrives as the run knows it, in the order of every item given,
 and its row reaches the arrivals log before the flow code reads it, as every row does
-(`Reachable.arrivalsKept`). So does a question, given as the poll finds it, and a deadline, given by
-the clock step or by the record (`Contraagent/Pipeline/Pipeline/Deadlines.lean`): as flow code makes a
-deadline whose time no row read as the invocation began holds, the run appends its row, every byte of
-it, to the deadlines log (`deadlines.jsonl`), in the step that makes it (`Reachable.deadline_written`;
-the log's last line is ended in every state, `ArrivalsKept.deadlinesEnded`), and makes none when the append fails
-(`deadline_fails`); a deadline made again in a resume takes the recorded time and writes nothing
-(`deadline_recorded`, `resume_deadlines`). The clock step at a reading gives only the deadlines whose
+(`Reachable.arrivalsKept`). So does a question, given as the poll finds it, and a time box's deadline,
+given by the clock step or by the record (`Contraagent/Pipeline/Pipeline/Deadlines.lean`): as flow code
+enters a box whose deadline no row read as the invocation began holds, the run appends its row, every
+byte of it, to the deadlines log (`deadlines.jsonl`), in the step that enters it
+(`Reachable.deadline_written`; the log's last line is ended in every state,
+`ArrivalsKept.deadlinesEnded`), and makes none when the append fails (`deadline_fails`); a box entered
+again in a resume takes the recorded deadline and writes nothing (`deadline_recorded`), and a resume
+reads the rows only when `deadline_from` is `run` or `chain` (`resume_deadlines`). Every box's
+deadline is no later than the deadline of the box it is in (`capped`). The clock step at a reading gives only the deadlines whose
 time passed (`clock_gives`) and wakes the `Arrivals` that wait for them (`clock_wakes`), and the give
 from the records reads no clock and gives only what a record names (`dueRecorded_gives`). In every
 state a run reaches, each deadline given in the invocation was given once, by a reading of the clock
@@ -1758,14 +1760,13 @@ runs, each of which resumes from the one before or is a resume of it. Another La
 these promises (`import Contraagent`), as
 [Compatibility](../src/contraagent/docs/compatibility.md#the-lean-specification) says.
 
-- The run's deadline reaches flow code as an item of an `Arrivals` (`run_deadline_item`): flow
-  code's call for it makes a deadline of its flow call at the run's deadline of the invocation,
-  whose time the run writes nowhere, given once, at or past its time or at its recorded place; in a
-  run with no deadline the call makes none. The run's deadline keeps no task of a finishing kind
-  from launching until a grace window after the later of the deadline and the start of the
-  invocation, and lets no task launch from then on (`finishing_launch_after_deadline`). It counts
-  from the start of each invocation, the run's own first start, or the first start of its chain of
-  runs, as `deadline_from` chooses (`deadline_counts_from`).
+- The run's deadline keeps no task of a finishing kind from launching until a grace window after the
+  later of the deadline and the start of the invocation, and lets no task launch from then on
+  (`finishing_launch_after_deadline`). It counts from the start of each invocation, the run's own
+  first start, or the first start of its chain of runs, as `deadline_from` chooses; a resume reads
+  the deadlines the time boxes of flow code got before only when `deadline_from` is `run` or `chain`,
+  and a box entered again takes the one it got, no later than the box it is in
+  (`deadline_counts_from`).
 - A run that resumes from another takes over its records, each as a resume of it reads it: the rows
   its journal reads, with each key's last row, its place and the keys whose attempts the end cut,
   whose markers it keeps; the notices logs, the emitted rows logs, the spend log, so that the run
@@ -1961,7 +1962,9 @@ These promises are stated in those words, each from the promise of `Promises.lea
   point, and every later invocation begins with it in force (`cancel_kept`). One that holds and is not
   kept, as a cancel that its flow call made after it had received a result that a resume redoes, is in
   force no more as the next invocation begins (`cancel_lifted`).
-- The deadline flow code makes with no seconds passes at the run's deadline (`run_deadline_step`).
+- A time box flow code enters has a deadline no later than the deadline of the box it is in, so a
+  nested box takes the earliest deadline, and the run's box, as flow code takes it at the top level,
+  has the run's deadline (`box_deadline_step`).
 - The `start` and each `resume` step name the run's starts. The run's deadline counts from the chain
   start the first `start` names, from the first start of the current run that its `start`, or the
   `resume` of a run that resumes from another, names, or from the current invocation's own start, as

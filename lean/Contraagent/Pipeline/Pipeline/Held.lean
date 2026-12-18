@@ -535,10 +535,10 @@ theorem Reachable.flowsHeld {cfg : PipelineConfig} {began : PipelineState} {ids 
     intro apart
     exact (ih apart).drive reached.components.queue reached.logsEnded env _ _
       ((Reachable.awaitOutcome env call i note reached held holds).queued_once apart)
-  | @deadline _ _ s env call seconds reached ih =>
+  | @deadline _ _ s env call seconds inside reached ih =>
     intro apart
-    have next := Reachable.deadline env call seconds reached
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at next ⊢
+    have next := Reachable.deadline env call seconds inside reached
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] at next ⊢
     · exact ih apart
     · exact (ih apart).drive reached.components.queue reached.logsEnded env _ _ (next.queued_once apart)
   | clock env reached ih =>

@@ -189,8 +189,8 @@ theorem Reachable.cancelsOk {cfg : PipelineConfig} {began : PipelineState} {ids 
   | readNotices _ _ ih => exact ih.same rfl
   | cancelTask env key reason _ _ ih => exact ih.cancelTask env key reason
   | resume env appending _ _ _ ih => exact ih.resume env appending
-  | @deadline _ _ s env call seconds _ ih =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | @deadline _ _ s env call seconds inside _ ih =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih
     · exact ih.drive _ _ _
   | _ => rename_i ih; exact ih.drive _ _ _
@@ -461,9 +461,9 @@ theorem Reachable.reasons {cfg : PipelineConfig} {began : PipelineState} {ids : 
     intro apart
     exact (ih apart).drive reached.cancelsOk env
       (sameRows_sub (FlowDriverState.OutcomesOnly.frame (FlowDriverState.awaitOutcome_only _ _ _ _ _)).toSameRows) _
-  | @deadline _ _ s env call seconds reached ih =>
+  | @deadline _ _ s env call seconds inside reached ih =>
     intro apart
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact ih apart
     · exact (ih apart).drive reached.cancelsOk env
         (sameRows_sub (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ _ _ _)).toSameRows) _

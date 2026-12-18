@@ -58,8 +58,8 @@ stopped (`cancel_stopped`), a cancel in force as an invocation began is final, a
 task starts (`cancel_final`), a kept cancel holds at every later point and is in force as every later
 invocation begins (`cancel_kept`), one that is not kept, as a cancel that its flow call made after it
 had received a result that a resume redoes, is in force as the next invocation begins no more
-(`cancel_lifted`), the run's deadline is the time of
-the deadline flow code makes with no seconds (`run_deadline_step`), it counts from the start that
+(`cancel_lifted`), a time box's deadline is no later than the deadline of the box it is in, and the
+run's box has the run's deadline (`box_deadline_step`), the run's deadline counts from the start that
 `deadline_from` chooses, as the `start` and the `resume` steps name them (`deadline_counts_from`),
 every `started` step comes after
 the `call` of its task (`called_before_started`), a key of a task call's options names one task: a
@@ -108,8 +108,9 @@ and of a Python task's checkpoints (`RunStep` of `contraagent.testing`, by its `
   recorded it, now or before (`recorded`), and whether the cancel in force is kept (`kept`): it holds
   in every later invocation. A cancel that the flow call made after it had received a result that a
   resume redoes holds in its invocation only, and is not kept; so is one that does not hold.
-- `deadline`: a deadline flow code makes in the flow call `flowCall`, `seconds` from the clock's
-  reading, or the run's deadline (`none`), and its time, none when none was made.
+- `deadline`: a time box flow code enters in the flow call `flowCall`, of `seconds` from the clock's
+  reading, in a box whose deadline is `within` (none in no box with one), or the run's box (`none`
+  seconds), and the box's deadline, none when no box was made.
 - `started`: an attempt of the task of `key` starts, numbered as the queue numbers it (`attempt`):
   the run wrote its in-flight marker.
 - `checkpoint`: a Python task's function, in the attempt `attempt` of the task of `key` with the
@@ -130,7 +131,7 @@ inductive RunStep where
       (error : Option GraphRefusal)
   | notify (key : Key) (text : String) (noticeId : Option String) (question : Option Nat)
   | cancel (key : Key) (reason : String) (recorded : Bool) (kept : Bool)
-  | deadline (flowCall : FlowCallId) (seconds : Option Duration) (time : Option Time)
+  | deadline (flowCall : FlowCallId) (seconds : Option Duration) (within : Option Time) (time : Option Time)
   | started (key : Key) (attempt : Nat)
   | checkpoint (key : Key) (attempt : Nat) (name : String) (fingerprint : String) (answer : CheckpointAnswer)
       (fromRecord : Bool) (emitted : Option Nat)
@@ -341,12 +342,12 @@ def endSteps : Option Bool → List RunStep
   | some cut => [.«end» cut]
   | none => []
 
-/-- The time of the deadline flow code makes in the flow call `call` (`PipelineState.deadline`): the
-recorded one, or `seconds` after the clock's reading; with no seconds, the run's deadline in the
-invocation (`PipelineConfig.runDeadline`); none outside a flow call, in a run with no deadline, and
-when its row's append fails. -/
+/-- The deadline of the time box flow code enters in the flow call `call` (`PipelineState.deadline`):
+the recorded one, or `seconds` after the clock's reading, no later than `within`; with no seconds, the
+run's deadline in the invocation (`PipelineConfig.runDeadline`); none outside a flow call, in a run
+with no deadline, and when its row's append fails. -/
 def PipelineState.deadlineMade (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
-    (seconds : Option Duration) : Option Time :=
+    (seconds : Option Duration) (within : Option Time) : Option Time :=
   match s.driver.callOf call with
   | none => none
   | some found =>
@@ -354,8 +355,8 @@ def PipelineState.deadlineMade (s : PipelineState) (cfg : PipelineConfig) (env :
     | none => cfg.runDeadline
     | some seconds =>
       match deadlineOf s.deadlineRecords call.id found.deadlines with
-      | some time => some time
-      | none => if env.deadlineFails then none else some (env.now + seconds)
+      | some time => some (capped within time)
+      | none => if env.deadlineFails then none else some (capped within (env.now + seconds))
 
 theorem RunStep.ofQueue.begins {step : RunStep} (h : step.ofQueue) : step.begins = false := by
   rcases h with ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
@@ -469,9 +470,9 @@ def taskCallSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv)
     ({ s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } : PipelineState).driveSteps
       cfg env (s.driver.add call node.key env.task.cancelUnawaited) [env.task]
 
-/-- The run steps the run makes as flow code makes a deadline (`deadline`). -/
+/-- The run steps the run makes as flow code enters a time box (`deadline`). -/
 def deadlineSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
-    (seconds : Option Duration) : List RunStep :=
+    (seconds : Option Duration) (within : Option Time) : List RunStep :=
   match s.driver.callOf call with
   | none => []
   | some found =>
@@ -482,8 +483,8 @@ def deadlineSteps (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv)
       | none => []
     | some seconds =>
       match deadlineOf s.deadlineRecords call.id found.deadlines with
-      | some time => s.driveSteps cfg env (s.driver.deadline call time false).1
-      | none => if env.deadlineFails then [] else s.driveSteps cfg env (s.driver.deadline call (env.now + seconds) true).1
+      | some time => s.driveSteps cfg env (s.driver.deadline call (capped within time) false).1
+      | none => if env.deadlineFails then [] else s.driveSteps cfg env (s.driver.deadline call (capped within (env.now + seconds)) true).1
 
 /-! ### What the run steps of the queue are -/
 
@@ -570,7 +571,7 @@ theorem taskCallSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : 
   · exact driveSteps_ofQueue _ _ _ _ _ step mem
 
 theorem deadlineSteps_ofQueue (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
-    (seconds : Option Duration) : ∀ step ∈ s.deadlineSteps cfg env call seconds, step.ofQueue := by
+    (seconds : Option Duration) (within : Option Time) : ∀ step ∈ s.deadlineSteps cfg env call seconds within, step.ofQueue := by
   intro step mem
   unfold deadlineSteps at mem
   repeat (first | (split at mem) | exact driveSteps_ofQueue _ _ _ _ _ step mem | exact absurd mem (by simp))
@@ -680,8 +681,8 @@ theorem taskCallSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : 
     exact driveSteps_started _ _ _ _ _ mem
 
 theorem deadlineSteps_started (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
-    (seconds : Option Duration) {k : Key} {attempt : Nat} (mem : RunStep.started k attempt ∈ s.deadlineSteps cfg env call seconds) :
-    StartLogged (s.deadline cfg env call seconds).queue.log k attempt := by
+    (seconds : Option Duration) (within : Option Time) {k : Key} {attempt : Nat} (mem : RunStep.started k attempt ∈ s.deadlineSteps cfg env call seconds within) :
+    StartLogged (s.deadline cfg env call seconds within).queue.log k attempt := by
   unfold deadlineSteps at mem
   unfold PipelineState.deadline
   cases h : s.driver.callOf call with
@@ -809,8 +810,8 @@ inductive ObservedStep (cfg : PipelineConfig) :
       ObservedStep cfg done began ids s steps done began ids s.stop steps
   | cancelTask {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (key : Key) (reason : String) :
       key ∈ s.graph.nodes.map (·.key) → ObservedStep cfg done began ids s steps done began ids (s.cancelTask cfg env key reason (env.cancelCause key)).1 (steps ++ (s.cancelTaskSteps cfg env key reason (env.cancelCause key)) ++ [.cancel key reason ((s.cancelTask cfg env key reason (env.cancelCause key)).2 == .recorded) ((s.cancelTask cfg env key reason (env.cancelCause key)).1.cancelKept cfg key)])
-  | deadline {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (seconds : Option Duration) :
-      ObservedStep cfg done began ids s steps done began ids (s.deadline cfg env call seconds) (steps ++ [.deadline call.id seconds (s.deadlineMade cfg env call seconds)] ++ (s.deadlineSteps cfg env call seconds))
+  | deadline {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) (call : FlowCallPath) (seconds : Option Duration) (within : Option Time) :
+      ObservedStep cfg done began ids s steps done began ids (s.deadline cfg env call seconds within) (steps ++ [.deadline call.id seconds within (s.deadlineMade cfg env call seconds within)] ++ (s.deadlineSteps cfg env call seconds within))
   | clock {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
       ObservedStep cfg done began ids s steps done began ids (s.drive cfg env (s.driver.tick env.now)) (steps ++ (s.driveSteps cfg env (s.driver.tick env.now)))
   | dueRecorded {done : List (PipelineState × List Task × PipelineState)} {began : PipelineState} {ids : List Task} {s : PipelineState} {steps : List RunStep} (env : PipelineEnv) :
@@ -913,7 +914,7 @@ theorem ObservedStep.reachable (step : ObservedStep cfg done began ids s steps d
   | readNotices key  => exact .readNotices key h 
   | stop   => exact .stop  h 
   | cancelTask env key reason p1 => exact .cancelTask env key reason h p1
-  | deadline env call seconds  => exact .deadline env call seconds h 
+  | deadline env call seconds inside  => exact .deadline env call seconds inside h 
   | clock env  => exact .clock env h 
   | dueRecorded env  => exact .dueRecorded env h 
   | resume env appending ended p1 p2 => exact .resume env appending h p1 p2
@@ -1067,9 +1068,9 @@ theorem Reachable.observed (h : Reachable cfg began ids s) : ∃ done steps, Obs
   | cancelTask env key reason _ p1 ih =>
     obtain ⟨_, _, now, o⟩ := ih
     exact ⟨_, _, now, o.step (.cancelTask env key reason p1)⟩
-  | deadline env call seconds _  ih =>
+  | deadline env call seconds inside _  ih =>
     obtain ⟨_, _, now, o⟩ := ih
-    exact ⟨_, _, now, o.step (.deadline env call seconds )⟩
+    exact ⟨_, _, now, o.step (.deadline env call seconds inside )⟩
   | clock env _  ih =>
     obtain ⟨_, _, now, o⟩ := ih
     exact ⟨_, _, now, o.step (.clock env )⟩
@@ -1193,21 +1194,28 @@ theorem givenSteps_result {d : FlowDriverState} {key : Key} {result : FlowResult
           cases next
           exact .inr (.inl (List.mem_map_of_mem mem))
 
+/-- What the deadline of a time box is, by the `deadline` step that made it: the run's box (no seconds)
+has the run's deadline (`PipelineConfig.runDeadline`); a box flow code enters with seconds has a
+deadline no later than the deadline of the box it is in (`within`). -/
+def BoxDeadline (cfg : PipelineConfig) : Option Duration → Option Time → Time → Prop
+  | none, _, time => cfg.runDeadline = some time
+  | some _, within, time => ∀ bound, within = some bound → time ≤ bound
+
 /-- What a step from `s` appends, the queue's log then `log`: no start of an invocation, a start of an
 attempt only of one the log tells of, a result given only of one the driver of `s` holds, and a
-deadline with no seconds only at the run's deadline. -/
+time box only with the deadline `BoxDeadline` says. -/
 def Appended (cfg : PipelineConfig) (s : PipelineState) (log : List QueueEvent) (step : RunStep) : Prop :=
   step.begins = false ∧ (∀ key attempt, step = .started key attempt → StartLogged log key attempt)
     ∧ (∀ key r, step = .give key none none (some r) → r ∈ s.driver.resultsOf key)
-    ∧ ∀ call time, step = .deadline call none (some time) → cfg.runDeadline = some time
+    ∧ ∀ call seconds within time, step = .deadline call seconds within (some time) → BoxDeadline cfg seconds within time
 
 theorem own_only {cfg : PipelineConfig} {s : PipelineState} {own : List RunStep} {log : List QueueEvent}
     (plain : ∀ step ∈ own, step.own)
     (given : ∀ key r, RunStep.give key none none (some r) ∈ own → r ∈ s.driver.resultsOf key)
-    (made : ∀ call time, RunStep.deadline call none (some time) ∈ own → cfg.runDeadline = some time) :
+    (made : ∀ call seconds within time, RunStep.deadline call seconds within (some time) ∈ own → BoxDeadline cfg seconds within time) :
     ∀ step ∈ own, Appended cfg s log step :=
   fun step mem => ⟨(plain step mem).1, fun key attempt is => absurd is ((plain step mem).2 key attempt),
-    fun key r is => given key r (is ▸ mem), fun call time is => made call time (is ▸ mem)⟩
+    fun key r is => given key r (is ▸ mem), fun call seconds within time is => made call seconds within time (is ▸ mem)⟩
 
 theorem appendedQ {cfg : PipelineConfig} {s : PipelineState} {queued : List RunStep} {log : List QueueEvent}
     (fromQueue : ∀ step ∈ queued, step.ofQueue)
@@ -1215,14 +1223,14 @@ theorem appendedQ {cfg : PipelineConfig} {s : PipelineState} {queued : List RunS
     ∀ step ∈ queued, Appended cfg s log step := by
   intro step mem
   refine ⟨(fromQueue step mem).begins, fun key attempt is => started key attempt (is ▸ mem), fun key r is => ?_,
-    fun call time is => ?_⟩
+    fun call seconds within time is => ?_⟩
   · rcases fromQueue step mem with ⟨_, _, no⟩ | ⟨_, _, _, _, no⟩ | ⟨_, _, no⟩ <;> rw [is] at no <;> cases no
   · rcases fromQueue step mem with ⟨_, _, no⟩ | ⟨_, _, _, _, no⟩ | ⟨_, _, no⟩ <;> rw [is] at no <;> cases no
 
 theorem appended {cfg : PipelineConfig} {s : PipelineState} {own queued : List RunStep} {log : List QueueEvent}
     (plain : ∀ step ∈ own, step.own)
     (given : ∀ key r, RunStep.give key none none (some r) ∈ own → r ∈ s.driver.resultsOf key)
-    (made : ∀ call time, RunStep.deadline call none (some time) ∈ own → cfg.runDeadline = some time)
+    (made : ∀ call seconds within time, RunStep.deadline call seconds within (some time) ∈ own → BoxDeadline cfg seconds within time)
     (fromQueue : ∀ step ∈ queued, step.ofQueue)
     (started : ∀ key attempt, RunStep.started key attempt ∈ queued → StartLogged log key attempt) :
     ∀ step ∈ own ++ queued, Appended cfg s log step :=
@@ -1231,19 +1239,34 @@ theorem appended {cfg : PipelineConfig} {s : PipelineState} {own queued : List R
 theorem appendedFirst {cfg : PipelineConfig} {s : PipelineState} {own queued : List RunStep} {log : List QueueEvent}
     (plain : ∀ step ∈ own, step.own)
     (given : ∀ key r, RunStep.give key none none (some r) ∈ own → r ∈ s.driver.resultsOf key)
-    (made : ∀ call time, RunStep.deadline call none (some time) ∈ own → cfg.runDeadline = some time)
+    (made : ∀ call seconds within time, RunStep.deadline call seconds within (some time) ∈ own → BoxDeadline cfg seconds within time)
     (fromQueue : ∀ step ∈ queued, step.ofQueue)
     (started : ∀ key attempt, RunStep.started key attempt ∈ queued → StartLogged log key attempt) :
     ∀ step ∈ queued ++ own, Appended cfg s log step :=
   fun step mem => (List.mem_append.1 mem).elim (appendedQ fromQueue started step) (own_only plain given made step)
 
-/-- The deadline flow code makes with no seconds is made at the run's deadline, or not at all. -/
-theorem deadlineMade_none (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
-    {time : Time} (made : s.deadlineMade cfg env call none = some time) : cfg.runDeadline = some time := by
+theorem capped_le (within : Option Time) (time : Time) : ∀ bound, within = some bound → capped within time ≤ bound := by
+  intro bound is
+  subst is
+  exact Int.min_le_right _ _
+
+/-- The run's box is made at the run's deadline, or not at all; a box entered with seconds is made no
+later than the box it is in. -/
+theorem deadlineMade_box (s : PipelineState) (cfg : PipelineConfig) (env : PipelineEnv) (call : FlowCallPath)
+    {seconds : Option Duration} {within : Option Time} {time : Time}
+    (made : s.deadlineMade cfg env call seconds within = some time) : BoxDeadline cfg seconds within time := by
   unfold deadlineMade at made
   split at made
   · cases made
-  · exact made
+  · cases seconds with
+    | none => exact made
+    | some seconds =>
+      dsimp only at made
+      split at made
+      · cases made; exact capped_le _ _
+      · split at made
+        · cases made
+        · cases made; exact capped_le _ _
 
 /-- A step within an invocation: the queue's log grows, and the run steps it appends begin no
 invocation, each start of an attempt among them is one the queue's log tells of, and each result
@@ -1275,10 +1298,10 @@ theorem ObservedStep.within_steps (step : ObservedStep cfg done began ids s step
   | clock => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | dueRecorded => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
   | attach => exact ⟨drive_log cfg _ _ _ _, _, rfl, appendedQ (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | give => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (givenSteps_plain _) (fun _ _ m => givenSteps_result m) (fun _ _ m => by unfold FlowDriverState.givenSteps at m; repeat (first | (split at m) | simp at m)) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | nextArrival => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (arrivalSteps_plain _ _) (fun _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (fun _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
-  | called env call decl unit asked after params node made _ => exact ⟨by rw [taskCall_called made]; exact drive_log cfg env { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ _ m⟩
-  | refused env call decl unit asked after params why refused => exact ⟨by rw [taskCall_refused refused]; exact List.suffix_refl _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ _ m⟩
+  | give => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (givenSteps_plain _) (fun _ _ m => givenSteps_result m) (fun _ _ _ _ m => by unfold FlowDriverState.givenSteps at m; repeat (first | (split at m) | simp at m)) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | nextArrival => exact ⟨drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (arrivalSteps_plain _ _) (fun _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (fun _ _ _ _ m => by unfold arrivalSteps at m; split at m <;> simp at m) (driveSteps_ofQueue _ _ _ _ _) fun _ _ m => driveSteps_started _ _ _ _ _ m⟩
+  | called env call decl unit asked after params node made _ => exact ⟨by rw [taskCall_called made]; exact drive_log cfg env { s with graph := (s.graphCall call decl unit asked after params).1, made := env.task :: s.made } _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ _ m⟩
+  | refused env call decl unit asked after params why refused => exact ⟨by rw [taskCall_refused refused]; exact List.suffix_refl _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ _ _ m => by simp at m) (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _) fun _ _ m => taskCallSteps_started _ _ _ _ _ _ _ _ _ m⟩
   | pass => exact ⟨by rw [withQueue_log]; exact pass_suffix _ _ _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
   | done => exact ⟨by rw [withQueue_log]; exact done_suffix _ _ _ _ _ _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
   | giveUp => exact ⟨by rw [withQueue_log]; exact giveUp_suffix _ _, _, rfl, appendedQ (queueSteps_ofQueue _ _ _ _) fun _ _ m => queueSteps_started _ _ _ _ m⟩
@@ -1294,13 +1317,13 @@ theorem ObservedStep.within_steps (step : ObservedStep cfg done began ids s step
   | stop => exact ⟨List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
   | poll key _ _ => exact ⟨by unfold PipelineState.poll; split <;> (try split) <;> exact List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
   | closeAsked env ready now lost => exact ⟨by rw [(closeAsked_step cfg s env ready now lost).shape]; exact List.suffix_refl _, [], (List.append_nil _).symm, fun _ no => by cases no⟩
-  | notify key id text => exact ⟨by rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
-  | answer key number text => exact ⟨by rw [(answer_step cfg s key number text).shape]; exact List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
+  | notify key id text => exact ⟨by rcases notify_cases cfg s key id text with is | is <;> rw [is] <;> exact List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ _ _ m => by simp at m⟩
+  | answer key number text => exact ⟨by rw [(answer_step cfg s key number text).shape]; exact List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ _ _ m => by simp at m⟩
   | pollAsk key written _ _ => exact ⟨by rw [(pollAsk_step cfg s key written).shape]; exact List.suffix_refl _, _, rfl, appendedQ (questionsGiven_ofQueue _ _) fun _ _ m => by obtain ⟨_, _, no⟩ := questionsGiven_give _ _ _ m; cases no⟩
-  | cancelTask env key reason _ => exact ⟨cancelTask_suffix cfg env s key reason, _, List.append_assoc _ _ _, appendedFirst (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp at m) (cancelTaskSteps_ofQueue _ _ _ _ _ _) fun _ _ m => cancelTaskSteps_started _ _ _ _ _ _ m⟩
-  | deadline env call seconds => exact ⟨by rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact List.suffix_refl _ | exact drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ m => by simp only [List.mem_singleton, RunStep.deadline.injEq] at m; obtain ⟨_, rfl, made⟩ := m; exact deadlineMade_none s cfg env call made.symm) (deadlineSteps_ofQueue _ _ _ _ _) fun _ _ m => deadlineSteps_started _ _ _ _ _ m⟩
-  | found => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
-  | checkpoint => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ m => by simp at m⟩
+  | cancelTask env key reason _ => exact ⟨cancelTask_suffix cfg env s key reason, _, List.append_assoc _ _ _, appendedFirst (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ _ _ m => by simp at m) (cancelTaskSteps_ofQueue _ _ _ _ _ _) fun _ _ m => cancelTaskSteps_started _ _ _ _ _ _ m⟩
+  | deadline env call seconds inside => exact ⟨by rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact List.suffix_refl _ | exact drive_log cfg _ _ _ _, _, List.append_assoc _ _ _, appended (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) (fun _ _ _ _ m => by simp only [List.mem_singleton, RunStep.deadline.injEq] at m; obtain ⟨_, rfl, rfl, made⟩ := m; exact deadlineMade_box s cfg env call made.symm) (deadlineSteps_ofQueue _ _ _ _ _ _) fun _ _ m => deadlineSteps_started _ _ _ _ _ _ m⟩
+  | found => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ _ _ m => by simp at m⟩
+  | checkpoint => exact ⟨List.suffix_refl _, _, rfl, own_only (single_plain rfl fun _ _ no => by cases no) (fun _ _ m => by simp at m) fun _ _ _ _ m => by simp at m⟩
   | resume => exact absurd same (by simp)
 
 /-- A resume leaves no run step of the current invocation: its own begins it. -/
@@ -1395,8 +1418,8 @@ theorem ObservedStep.cancels_grow (step : ObservedStep cfg done began ids s step
     exact grown_same (List.prefix_refl _) (by rw [(closeAsked_step cfg s env ready now lost).shape])
   | readNotices => exact grown_same (List.prefix_refl _) rfl
   | cancelTask env key reason _ => exact cancelTask_grows env h.cancelsOk key reason
-  | deadline env call seconds =>
-    rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
+  | deadline env call seconds inside =>
+    rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]
     · exact List.prefix_refl _
     · exact drive_grows _ h.cancelsOk _ _
   | found => exact List.prefix_refl _
@@ -1441,7 +1464,7 @@ theorem ObservedStep.cancels_made (step : ObservedStep cfg done began ids s step
       · first
         | exact absurd rfl (RunStep.not_cancel_of_ofQueue (driveSteps_ofQueue _ _ _ _ _ _ queued) k r recorded kept)
         | exact absurd rfl (RunStep.not_cancel_of_ofQueue (taskCallSteps_ofQueue _ _ _ _ _ _ _ _ _ _ queued) k r recorded kept)
-        | exact absurd rfl (RunStep.not_cancel_of_ofQueue (deadlineSteps_ofQueue _ _ _ _ _ _ queued) k r recorded kept)
+        | exact absurd rfl (RunStep.not_cancel_of_ofQueue (deadlineSteps_ofQueue _ _ _ _ _ _ _ queued) k r recorded kept)
 
 theorem ObservedStep.began_same (step : ObservedStep cfg done began ids s steps done' began' ids' s' steps')
     (same : done' = done) : began' = began := by
@@ -1546,26 +1569,26 @@ theorem Observed.lifted_redone (h : Observed cfg done began ids s steps) :
     · rw [step.current_resumed same] at mem
       cases mem
 
-/-- Every deadline flow code made with no seconds that made one, at any point of the run, was made at
-the run's deadline (`PipelineConfig.runDeadline`). -/
-theorem Observed.run_deadline (h : Observed cfg done began ids s steps) :
-    ∀ call time, RunStep.deadline call none (some time) ∈ steps → cfg.runDeadline = some time := by
+/-- Every time box flow code made, at any point of the run, has the deadline `BoxDeadline` says: the
+run's box the run's deadline, and a box entered with seconds one no later than the box it is in. -/
+theorem Observed.box_deadline (h : Observed cfg done began ids s steps) :
+    ∀ call seconds within time, RunStep.deadline call seconds within (some time) ∈ steps → BoxDeadline cfg seconds within time := by
   obtain ⟨_, h⟩ := h
   induction h with
-  | refl => intro _ _ mem; simp at mem
+  | refl => intro _ _ _ _ mem; simp at mem
   | @step done began ids s steps done' began' ids' s' steps' _ step ih =>
-    intro call time mem
+    intro call seconds within time mem
     by_cases same : done' = done
     · obtain ⟨_, more, is, fresh⟩ := step.within_steps same
       rw [is] at mem
       rcases List.mem_append.1 mem with old | new
-      · exact ih call time old
-      · exact (fresh _ new).2.2.2 call time rfl
+      · exact ih call seconds within time old
+      · exact (fresh _ new).2.2.2 call seconds within time rfl
     · cases step with
       | resume =>
         simp only [List.mem_append] at mem
         rcases mem with (old | ended) | resumed
-        · exact ih call time old
+        · exact ih call seconds within time old
         · unfold endSteps at ended; split at ended <;> simp at ended
         · simp at resumed
       | _ => exact absurd rfl same
@@ -1600,8 +1623,8 @@ theorem ObservedStep.graph_kept (step : ObservedStep cfg done began ids s steps 
   | answer key number text => exact .inl (by rw [(answer_step cfg s key number text).shape])
   | closeAsked env ready now lost => exact .inl (by rw [(closeAsked_step cfg s env ready now lost).shape])
   | cancelTask env key reason _ => exact .inl (by rw [cancelTask_graph])
-  | deadline env call seconds =>
-    exact .inl (by rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq]; rw [drive_graph])
+  | deadline env call seconds inside =>
+    exact .inl (by rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq]; rw [drive_graph])
   | resume => exact absurd same (by simp)
   | attach => exact .inl (by unfold PipelineState.attach; rw [drive_graph])
   | take => exact .inl rfl
@@ -1803,7 +1826,7 @@ theorem ObservedStep.keeps_result (step : ObservedStep cfg done began ids s step
   | answer key number text => rw [(answer_step cfg s key number text).shape]; exact held
   | closeAsked env ready now lost => rw [(closeAsked_step cfg s env ready now lost).shape]; exact held
   | cancelTask env key reason _ => exact cancelTask_keeps_result cfg env s key reason held
-  | deadline env call seconds => rcases deadline_cases cfg env s call seconds with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact held | exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ call time fresh)).toSameRows held)
+  | deadline env call seconds inside => rcases deadline_cases cfg env s call seconds inside with eq | ⟨time, fresh, eq⟩ <;> rw [eq] <;> first | exact held | exact drive_keeps_result env _ _ _ (keeps_of_same (FlowDriverState.DeadlineOnly.frame (FlowDriverState.deadline_only _ call time fresh)).toSameRows held)
   | resume => exact absurd same (by simp)
 
 /-- Along the steps of one invocation, the driver keeps every result it keeps or gave. -/
@@ -1912,7 +1935,7 @@ theorem ObservedStep.answered (step : ObservedStep cfg done began ids s steps do
   | answer => exact h.single fun _ => True.intro
   | pollAsk => exact h.queued (questionsGiven_ofQueue _ _)
   | cancelTask => exact (h.queued (cancelTaskSteps_ofQueue _ _ _ _ _ _)).single fun _ => True.intro
-  | deadline => exact (h.single fun _ => by exact True.intro).queued (deadlineSteps_ofQueue _ _ _ _ _)
+  | deadline => exact (h.single fun _ => by exact True.intro).queued (deadlineSteps_ofQueue _ _ _ _ _ _)
   | resume => exact (h.plain (endSteps_answered _)).single fun _ => True.intro
   | take => exact h
   | ask => exact h
@@ -2164,12 +2187,19 @@ theorem cancel_lifted {run earlier : ObservedRun cfg} (next : run.follows earlie
   rw [began, none_] at atStart
   cases atStart
 
-/-- The run's deadline, as flow code makes it (`contraagent.deadline()`, no seconds), passes at the
-run's deadline in the invocation (`PipelineConfig.runDeadline`, `Promises.run_deadline_item`): every
-`deadline` step with no seconds that made a deadline made one at that time. -/
-theorem run_deadline_step (run : ObservedRun cfg) {call : FlowCallId} {time : Time}
-    (made : RunStep.deadline call none (some time) ∈ run.steps) : cfg.runDeadline = some time :=
-  PipelineState.Observed.run_deadline run.observed call time made
+/-- The deadline of a time box, by the `deadline` step that made it. A box flow code enters with
+seconds (`async with contraagent.time_box(seconds)`) has a deadline no later than the deadline of the
+box the code is in (`within`), so a nested box takes the earliest deadline; the run's box, as flow code
+takes it at the top level (`contraagent.time_box()`, no seconds), has the run's deadline in the
+invocation (`PipelineConfig.runDeadline`). Whether its deadline is the one a box got on an earlier
+invocation is `deadline_from`'s choice (`Promises.deadline_counts_from`). -/
+theorem box_deadline_step (run : ObservedRun cfg) {call : FlowCallId} {seconds : Option Duration}
+    {within : Option Time} {time : Time} (made : RunStep.deadline call seconds within (some time) ∈ run.steps) :
+    (seconds = none → cfg.runDeadline = some time) ∧ (seconds.isSome → ∀ bound, within = some bound → time ≤ bound) := by
+  have box := PipelineState.Observed.box_deadline run.observed call seconds within time made
+  cases seconds with
+  | none => exact ⟨fun _ => box, fun no => (by cases no)⟩
+  | some _ => exact ⟨fun no => (by cases no), fun _ => box⟩
 
 /-- The order of a task's run steps that `contraagent.testing` promises, as far as the description
 decides it: every `started` step of the task of `key` in the current invocation comes after a `call`
@@ -2253,20 +2283,21 @@ theorem checkpoint_raised (run : ObservedRun cfg) {pre post : List RunStep} {key
   simp [RunStep.checkpointRows]
 
 /-- Where the run's deadline counts from, as `deadline_from` chooses (`Promises.deadline_counts_from`), in
-the words of the run steps: the current invocation's `start` or `resume` names the run's starts. Counted
-from the chain start, it is the start the run's first step names, the `start` of the first run of the
-chain, through every resume and every run that resumes from another; counted from the first start, it is
-the start the last `start` or `resume` of a run that resumes from another names, the first start of the
-current run, through every resume of it; counted from the start, it is the current invocation's own. -/
+the words of the run steps: the current invocation's `start` or `resume` names the run's starts. Fixed on
+the chain's first invocation (`chain`), it is the start the run's first step names, the `start` of the
+first run of the chain, through every resume and every run that resumes from another; fixed on the run's
+(`run`), it is the start the last `start` or `resume` of a run that resumes from another names, the first
+start of the current run, through every resume of it; fixed on each invocation (`invocation`), it is the
+current invocation's own. -/
 theorem deadline_counts_from (run : ObservedRun cfg) :
     ∃ starts, run.starts = some starts
-      ∧ (∃ first, run.steps.head? = some (.start first) ∧ starts.countsFrom .chainStart = first.started)
-      ∧ (∃ t, RunStep.runStart run.steps = some t ∧ starts.countsFrom .firstStart = t)
-      ∧ starts.countsFrom .start = starts.started := by
+      ∧ (∃ first, run.steps.head? = some (.start first) ∧ starts.countsFrom .chain = first.started)
+      ∧ (∃ t, RunStep.runStart run.steps = some t ∧ starts.countsFrom .run = t)
+      ∧ starts.countsFrom .invocation = starts.started := by
   obtain ⟨now, h⟩ := run.observed
   obtain ⟨st, t, last, first, chained, own⟩ := PipelineState.ObservedFrom.starts h
   obtain ⟨rest, is⟩ := PipelineState.ObservedFrom.prefix h
-  exact ⟨st, last, ⟨_, by rw [← is]; rfl, chained.chainStart⟩, ⟨t, first, own.firstStart⟩, rfl⟩
+  exact ⟨st, last, ⟨_, by rw [← is]; rfl, chained.chain⟩, ⟨t, first, own.run⟩, rfl⟩
 
 end ObservedRun
 
@@ -2290,9 +2321,9 @@ end ObservedRun
 #guard_msgs in
 #print axioms ObservedRun.cancel_lifted
 
-/-- info: 'Contraagent.ObservedRun.run_deadline_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Contraagent.ObservedRun.box_deadline_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms ObservedRun.run_deadline_step
+#print axioms ObservedRun.box_deadline_step
 
 /-- info: 'Contraagent.ObservedRun.called_before_started' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
