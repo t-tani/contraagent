@@ -131,6 +131,15 @@ def test_no_launch_ends_with_a_stop_of_a_task_that_was_not_launched():
     assert not not_launched & {stop.value for stop in Stop}
 
 
+def test_what_a_resume_does_with_a_task_is_what_task_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["onResume"] == list(get_args(task_module.OnResume)), (
+        "the values of `on_resume` in lean/Contraagent/Dispatch/Task.lean (`OnResume.name`) and `OnResume` of "
+        "dispatch/task.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
+        "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
 def test_where_the_run_s_deadline_counts_from_is_what_config_py_names():
     vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
     assert vocabulary["deadlineFrom"] == list(DEADLINE_FROM), (

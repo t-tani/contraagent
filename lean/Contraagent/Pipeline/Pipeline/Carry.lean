@@ -6,8 +6,8 @@ import Contraagent.Execution.Run.Carry
 # A task goes on from the rows of its cut life
 
 As a task first starts in an invocation, the run begins a life of its emitted rows; it carries the
-current life of the key's log into it when the task's kind carries, the task does not rerun on
-resume, and that life began with the fingerprint the task starts with (`carries`, `beginLife`).
+current life of the key's log into it when the task's `on_resume` is `keep` and that life began with
+the fingerprint the task starts with (`carries`, `beginLife`, `handle_keep_carries`).
 
 A carry happens only then (`handle_carries`), and only of a life that an earlier invocation began:
 a life the current invocation began that the carry could see is one a failed begin wrote, which
@@ -17,8 +17,8 @@ handed do not count.
 
 The carried rows are the first rows of the life the run began, with their numbers, attempts and
 sessions, in order; the poll gives the driver the rows of that life from 0, so the carried ones
-first, each once, and the first session of the task is told them (`handle_carry_rows`). A kind that
-does not carry gets none of them: its task starts over, in a life with no row
+first, each once, and the first session of the task is told them (`handle_carry_rows`). A task whose
+`on_resume` is `startOver` or `runAgain` gets none of them: it starts over, in a life with no row
 (`handle_starts_over`).
 
 In every state an invocation reaches, each carried row is the row of that number of the life it
@@ -88,9 +88,9 @@ theorem Reachable.emittedReach {cfg : PipelineConfig} {began : PipelineState} {i
 
 theorem beginLife_emittedOf {cfg : PipelineConfig} {s : PipelineState} (ended : s.LogsEnded) (task : Task) (key : Key) :
     (s.beginLife cfg task).emittedOf cfg key
-      = if key = task.key then beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
+      = if key = task.key then beginRows (cfg.maxEmitted task.key) task
           (s.emittedOf cfg task.key) else s.emittedOf cfg key :=
-  emittedOf_change ended cfg task.key key _ (beginRows_prefix _ _ task)
+  emittedOf_change ended cfg task.key key _ (beginRows_prefix _ task)
 
 theorem beginLife_polled (cfg : PipelineConfig) (s : PipelineState) (task : Task) (key : Key) :
     (s.beginLife cfg task).polled.lookup key = if key = task.key then some 0 else s.polled.lookup key :=
@@ -134,14 +134,13 @@ theorem cons_ne_self {α : Type} (entries : List α) (entry : α) : entries ≠ 
 
 /-- A carry happens only when its conditions hold. When the start of a task adds an entry to what the
 run carried: the key's life of emitted rows had not begun in the invocation and the begin did not
-fail; the task's kind carries (`carryEmitted`: by default, not with `carry_emitted=False`, `changes`
-or `rerun_on_resume`); the task does not rerun on resume; and the current life of the key's log
-began with the fingerprint the task starts with, the life the entry names as the one carried from. -/
+fail; the task's `on_resume` is `keep`; and the current life of the key's log began with the
+fingerprint the task starts with, the life the entry names as the one carried from. -/
 theorem handle_carries {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {task : Task}
     {attempt running slots : Nat} {entry : Key × Nat × Nat}
     (carried : (handle cfg env s (.start task attempt running slots)).carried = entry :: s.carried) :
     s.unbegun cfg task.key = true ∧ env.beginFails task.key = false
-      ∧ cfg.carryEmitted task.key = true ∧ task.rerunOnResume = false
+      ∧ task.onResume = .keep
       ∧ Emitted.beganWith (s.emittedOf cfg task.key) = some task.fingerprint
       ∧ entry.1 = task.key ∧ Emitted.currentLife (s.emittedOf cfg task.key) = some entry.2.1 := by
   rcases handle_start_cases cfg env s task attempt running slots with ⟨same, _⟩ | ⟨is, _, _, un, fails⟩
@@ -151,11 +150,11 @@ theorem handle_carries {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineS
     dsimp only at carried
     split at carried
     · rename_i holds
-      obtain ⟨kind, rerun, began⟩ := carries_holds holds
+      obtain ⟨keep, began⟩ := carries_holds holds
       obtain ⟨life, current⟩ := Emitted.beganWith_life began
       obtain ⟨first, _⟩ := List.cons.inj carried
       subst first
-      exact ⟨un, fails, kind, rerun, began, rfl, by rw [current]; rfl⟩
+      exact ⟨un, fails, keep, began, rfl, by rw [current]; rfl⟩
     · exact absurd carried (cons_ne_self _ _)
 
 /-- The rows a carry copies are rows of the log as the invocation began. Of a key whose life has not
@@ -230,10 +229,10 @@ theorem handle_carry_rows {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipeli
       ∧ entry.2.2 = ((Emitted.rowsOf entry.2.1 (s.emittedOf cfg task.key)).take
           (Emitted.carryCount (cfg.maxEmitted task.key) (Emitted.rowsOf entry.2.1 (s.emittedOf cfg task.key)).length)).length
       ∧ (handle cfg env s (.start task attempt running slots)).carriedOf task.key = entry.2.2 := by
-  obtain ⟨un, fails, _, _, began, keyIs, current⟩ := handle_carries carried
+  obtain ⟨un, fails, _, began, keyIs, current⟩ := handle_carries carried
   rcases handle_start_cases cfg env s task attempt running slots with ⟨same, _⟩ | ⟨isC, isP, isE, _, _⟩
   · exact absurd (same.symm.trans carried) (cons_ne_self _ _)
-  have holds : carries (cfg.carryEmitted task.key) task (s.emittedOf cfg task.key) = true := by
+  have holds : carries task (s.emittedOf cfg task.key) = true := by
     have := carried
     rw [isC] at this
     unfold beginLife at this
@@ -242,16 +241,16 @@ theorem handle_carry_rows {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipeli
     · assumption
     · exact absurd this (cons_ne_self _ _)
   have emitted : (handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key
-      = beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
+      = beginRows (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
     have : (handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key
         = (s.beginLife cfg task).emittedOf cfg task.key := by
       unfold emittedOf emittedLog; rw [isE]
     rw [this, beginLife_emittedOf ended]; simp
   have told : Emitted.told (s.emittedOf cfg task.key) = Emitted.rowsOf entry.2.1 (s.emittedOf cfg task.key) :=
     Emitted.told_current _ _ current
-  have rows := beginRows_rows (reach task.key) (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
+  have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task
   rw [ite_eq_left holds, told] at rows
-  have shape := beginRows_shape (reach task.key) (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
+  have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task
   have entryIs : entry = (task.key, (Emitted.currentLife (s.emittedOf cfg task.key)).getD 0,
       lifeRows ((s.beginLife cfg task).emittedOf cfg task.key)) := by
     have := carried
@@ -282,15 +281,14 @@ theorem handle_carry_rows {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipeli
     subst keyIs
     simp
 
-/-- A kind that does not carry gets none of the rows of the cut life: when `carries` does not hold,
-as for a kind declared `carry_emitted=False`, one with `changes` or `rerun_on_resume`, or a task
-whose fingerprint differs from the one the current life began with, the start that begins a life
+/-- A task that does not carry gets none of the rows of the cut life: when `carries` does not hold,
+as for a task whose `on_resume` is `startOver` or `runAgain`, or one whose fingerprint differs from the one the current life began with, the start that begins a life
 carries nothing, and the task starts over: the life it begins holds no row, and its first session is
 told none. -/
 theorem handle_starts_over {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {task : Task}
     {attempt running slots : Nat} (ended : s.LogsEnded) (reach : EmittedReach cfg s)
     (unbegun : s.unbegun cfg task.key = true) (begins : env.beginFails task.key = false)
-    (uncarried : carries (cfg.carryEmitted task.key) task (s.emittedOf cfg task.key) = false) :
+    (uncarried : carries task (s.emittedOf cfg task.key) = false) :
     (handle cfg env s (.start task attempt running slots)).carried = s.carried
       ∧ (handle cfg env s (.start task attempt running slots)).polled.lookup task.key = some 0
       ∧ Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key))
@@ -300,30 +298,39 @@ theorem handle_starts_over {cfg : PipelineConfig} {env : PipelineEnv} {s : Pipel
   · rw [unbegun] at un; cases un
   · rw [begins] at fails; cases fails
   have emitted : (handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key
-      = beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
+      = beginRows (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
     have : (handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key
         = (s.beginLife cfg task).emittedOf cfg task.key := by
       unfold emittedOf emittedLog; rw [isE]
     rw [this, beginLife_emittedOf ended]; simp
-  have rows := beginRows_rows (reach task.key) (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
+  have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task
   rw [ite_eq_right (by simp [uncarried])] at rows
-  have shape := beginRows_shape (reach task.key) (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
+  have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task
   refine ⟨?_, ?_, ?_, ?_⟩
   · rw [isC]; unfold beginLife; dsimp only; rw [ite_eq_right (by simp [uncarried])]
   · rw [isP, beginLife_polled]; simp
   · rw [emitted]; exact rows
   · rw [emitted, Emitted.told_current _ _ shape.1]; exact rows
 
-/-- A kind that does not carry (`carryEmitted` false) never carries: its task starts over. -/
-theorem handle_kind_starts_over {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {task : Task}
-    {attempt running slots : Nat} (ended : s.LogsEnded) (reach : EmittedReach cfg s)
-    (unbegun : s.unbegun cfg task.key = true) (begins : env.beginFails task.key = false)
-    (kind : cfg.carryEmitted task.key = false) :
-    (handle cfg env s (.start task attempt running slots)).carried = s.carried
-      ∧ Emitted.told ((handle cfg env s (.start task attempt running slots)).emittedOf cfg task.key) = [] := by
-  have := handle_starts_over (attempt := attempt) (running := running) (slots := slots) ended reach unbegun begins
-    (by simp [carries, kind])
-  exact ⟨this.1, this.2.2.2⟩
+/-- A task whose `on_resume` is `keep` goes on from the rows of its cut life. When the start of the
+task begins its life of emitted rows in the invocation (its key unbegun, the begin not failing) and
+the current life of the key's log began with the fingerprint the task starts with, the run carries
+that life: it notes the key with that life as the one carried from. -/
+theorem handle_keep_carries {cfg : PipelineConfig} {env : PipelineEnv} {s : PipelineState} {task : Task}
+    {attempt running slots : Nat} (unbegun : s.unbegun cfg task.key = true) (begins : env.beginFails task.key = false)
+    (keep : task.onResume = .keep) (began : Emitted.beganWith (s.emittedOf cfg task.key) = some task.fingerprint) :
+    ∃ life count, Emitted.currentLife (s.emittedOf cfg task.key) = some life
+      ∧ (handle cfg env s (.start task attempt running slots)).carried = (task.key, life, count) :: s.carried := by
+  obtain ⟨life, current⟩ := Emitted.beganWith_life began
+  rcases handle_start_cases cfg env s task attempt running slots with ⟨_, _, _, un | fails⟩ | ⟨isC, _, _, _, _⟩
+  · rw [unbegun] at un; cases un
+  · rw [begins] at fails; cases fails
+  refine ⟨life, lifeRows ((s.beginLife cfg task).emittedOf cfg task.key), current, ?_⟩
+  rw [isC]
+  unfold beginLife
+  dsimp only
+  rw [ite_eq_left (carries_of_keep keep began), current]
+  rfl
 
 /-- The poll gives the driver the rows of a life in order, each once: of a key whose poll gave the
 driver `n` rows of a life that holds more, the next poll gives the driver one row, the row numbered `n`,
@@ -370,8 +377,8 @@ theorem EmittedReach.handle {cfg : PipelineConfig} {s : PipelineState} (h : Emit
     rcases handle_start_cases cfg env s task attempt running slots with ⟨_, _, same | began, _⟩ | ⟨_, _, isE, _, _⟩
     · exact h.same same
     · exact (h.withEmitted ended task.key _ (Emitted.begin_prefix _) (.begin _ (h task.key))).same began.1
-    · exact (h.withEmitted ended task.key _ (beginRows_prefix _ _ task)
-        (beginRows_reachable (h task.key) _ _ task rfl)).same isE
+    · exact (h.withEmitted ended task.key _ (beginRows_prefix _ task)
+        (beginRows_reachable (h task.key) _ task rfl)).same isE
   | ended result attempt => exact (h.finishLife ended result.task.key).same rfl
   | deferred task cause => exact (h.finishLife ended task.key).same rfl
   | asked task number => rw [handle_asked]; exact h.same rfl
@@ -526,8 +533,8 @@ what it carries. -/
 theorem CarriedOk.beginLife {cfg : PipelineConfig} {s : PipelineState} (h : CarriedOk cfg s) (ended : s.LogsEnded)
     (reach : EmittedReach cfg s) (task : Task) (unpolled : (s.polled.lookup task.key).isSome = false) :
     CarriedOk cfg (s.beginLife cfg task) := by
-  have shape := beginRows_shape (reach task.key) (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
-  have rows := beginRows_rows (reach task.key) (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
+  have shape := beginRows_shape (reach task.key) (cfg.maxEmitted task.key) task
+  have rows := beginRows_rows (reach task.key) (cfg.maxEmitted task.key) task
   intro other source count found
   have polledIs : ((s.beginLife cfg task).polled.lookup other).isSome
       = if other = task.key then true else (s.polled.lookup other).isSome := by
@@ -540,13 +547,13 @@ theorem CarriedOk.beginLife {cfg : PipelineConfig} {s : PipelineState} (h : Carr
     · rename_i holds
       rw [List.lookup_cons_self] at found
       cases found
-      have begunLog : ((s.withEmitted cfg task.key (beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key)
+      have begunLog : ((s.withEmitted cfg task.key (beginRows (cfg.maxEmitted task.key)
           task)).withPolled task.key 0).emittedOf cfg task.key
-          = beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
+          = beginRows (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key) := by
         show (s.withEmitted cfg task.key _).emittedOf cfg task.key = _
-        rw [emittedOf_change ended cfg task.key task.key _ (beginRows_prefix _ _ task)]; simp
+        rw [emittedOf_change ended cfg task.key task.key _ (beginRows_prefix _ task)]; simp
       rw [begunLog]
-      obtain ⟨_, _, began⟩ := carries_holds holds
+      obtain ⟨_, began⟩ := carries_holds holds
       obtain ⟨source, current⟩ := Emitted.beganWith_life began
       obtain ⟨fp, mem⟩ := (Emitted.lifeAfter_some _ none source current).resolve_left (by simp)
       have below := (reach task.key).below _ mem
@@ -559,9 +566,9 @@ theorem CarriedOk.beginLife {cfg : PipelineConfig} {s : PipelineState} (h : Carr
         by_cases le : k ≤ R.length
         · rw [Nat.min_eq_left le]
         · rw [Nat.min_eq_right (by omega), List.take_length, List.take_of_length_le (by omega)]
-      have counted : lifeRows (beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task
+      have counted : lifeRows (beginRows (cfg.maxEmitted task.key) task
           (s.emittedOf cfg task.key))
-          = (Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key)) (beginRows (cfg.carryEmitted task.key)
+          = (Emitted.rowsOf (Emitted.lives (s.emittedOf cfg task.key)) (beginRows
             (cfg.maxEmitted task.key) task (s.emittedOf cfg task.key))).length := by
         unfold lifeRows; rw [shape.1]
       rw [polledIs, beginLife_emittedOf ended, counted]
@@ -1014,7 +1021,7 @@ theorem Reachable.handle_starts_over {cfg : PipelineConfig} {began : PipelineSta
     {task : Task} {attempt running slots : Nat}
     (unbegun : (events.foldl (handle cfg env) { s with queue := q }).unbegun cfg task.key = true)
     (begins : env.beginFails task.key = false)
-    (uncarried : carries (cfg.carryEmitted task.key) task
+    (uncarried : carries task
       ((events.foldl (handle cfg env) { s with queue := q }).emittedOf cfg task.key) = false) :
     (handle cfg env (events.foldl (handle cfg env) { s with queue := q }) (.start task attempt running slots)).carried
         = (events.foldl (handle cfg env) { s with queue := q }).carried

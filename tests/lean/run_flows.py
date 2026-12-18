@@ -15,7 +15,7 @@ deferred once the run spent it; and it is resumed, with the same cap or a larger
 end as an interrupt ends them, while a task the flow cancelled still runs (`pycut`): the resume
 records that attempt as the cancel; or while a task that emitted rows still runs, cut in the
 middle of its life (`pykill`, `pyfresh`): the resume runs it again, and it goes on from the rows
-it carried, or, of a kind declared `carry_emitted=False`, starts over. `run` runs a scenario; the caller holds the recorder that
+it carried, or, of a kind declared `on_resume="start_over"`, starts over. `run` runs a scenario; the caller holds the recorder that
 notes it.
 """
 
@@ -111,7 +111,7 @@ def pykill(unit: str, count: int = 1) -> int:
     return _killed(count)
 
 
-@python_task(emits=Row, carry_emitted=False)
+@python_task(emits=Row, on_resume="start_over")
 def pyfresh(unit: str, count: int = 1) -> int:
     """`_killed`, of a kind that does not carry: a resume starts it over."""
     return _killed(count)

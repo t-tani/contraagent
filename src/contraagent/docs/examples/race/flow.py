@@ -37,7 +37,7 @@ def tree_of(way: str) -> Path:
     return repo.parent / f"{repo.name}.race" / way
 
 
-@python_task(claims=("git",), rerun_on_resume=True)
+@python_task(claims=("git",), on_resume="run_again")
 def worktree(unit: str) -> None:
     """Make the worktree of the way `unit` (`tree_of`), at the commit checked out, when it is not
     there."""

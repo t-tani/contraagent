@@ -798,7 +798,7 @@ class CancelsLogRow(RecordModel):
     cause: CancelCause = Field(
         description="`flow`: flow code chose the cancel (every `Pending.cancel`, and an `unawaited` cancel that no result a "
         "resume redoes led to); `redone`: a result that a resume redoes led to it, a deferred, failed or partial result, the result "
-        "of a task declared `rerun_on_resume`, or the cancel of another task of this cause, having reached a "
+        'of a task declared `on_resume="run_again"`, or the cancel of another task of this cause, having reached a '
         "flow call that created the task or waited for it, as when a task that a time box deferred, or that failed, made an "
         "`asyncio.TaskGroup` close the flow call that created it"
     )

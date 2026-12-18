@@ -113,6 +113,7 @@ from contraagent._internal.dispatch.task import (
     PYTHON_KEY_PREFIX,
     STOP_DUPLICATE_KEY,
     STOP_INVALID_OUTPUT,
+    OnResume,
     Origin,
     Partial,
     Task,
@@ -486,6 +487,14 @@ def _unnumbered(name: str) -> str:
     """An output file's name without the `~n` of the n-th task under one key."""
     stem, suffix = _stem_and_suffix(name)
     return _NUMBERED.sub("", stem) + suffix
+
+
+def on_resume_of(spec: Any) -> OnResume:
+    """What a resume does with a task of the declaration `spec` (`Task.on_resume`): its
+    `on_resume`, but `start_over` for an agent task with `changes` that declares `keep`, as the
+    rows its cut attempt emitted may rest on files that attempt left."""
+    declared: OnResume = getattr(spec, "on_resume", "keep")
+    return "start_over" if declared == "keep" and getattr(spec, "changes", ()) else declared
 
 
 def _writes_output(spec: Any) -> bool:
@@ -889,22 +898,17 @@ class Graph:
         its attempt belongs to (journal `emitted_life`)."""
         return self.emits_model(task.key) is not None or self.asks_model(task.key) is not None
 
-    def carry_of(self, task: Task, kind_config: Callable[[Task], Any]) -> tuple[bool, int | None]:
-        """Whether the kind of `task` carries the current life of its emitted rows into the life
-        the task begins as it first starts in an invocation (`Execution/Run.lean`'s `carries`, of
-        which the run checks the fingerprint), and the most rows that life may hold
-        (`max_emitted`; None: no cap). A kind that emits rows carries them by default; not one
-        declared `carry_emitted=False` (`[tasks.<kind>] carry_emitted = false` of an agent task, as
-        `kind_config` resolves it), nor one with `changes` or `rerun_on_resume`. A key of no task
-        of the graph carries nothing."""
+    def max_emitted_of(self, task: Task, kind_config: Callable[[Task], Any]) -> int | None:
+        """The most rows a life of the emitted rows of `task` may hold (`max_emitted`, as
+        `kind_config` resolves it for an agent task; None: no cap), which a carry copies under as
+        the task begins its life. None for a key of no task of the graph, and for a kind that
+        emits no rows."""
         node = self._by_key.get(task.key)
         if node is None or getattr(node.spec, "emits", None) is None:
-            return False, None
-        spec = node.spec
-        if spec.executor == "python":
-            return spec.carry_emitted and not spec.rerun_on_resume, self.python_max_emitted(spec.kind)
-        config = kind_config(task)
-        return bool(config.carry_emitted) and not spec.changes and not spec.rerun_on_resume, config.max_emitted
+            return None
+        if node.spec.executor == "python":
+            return self.python_max_emitted(node.spec.kind)
+        return kind_config(task).max_emitted
 
     def python_max_emitted(self, kind: str) -> int | None:
         """The most rows a task of the Python kind `kind` may emit in one life: its task table's
@@ -1181,7 +1185,7 @@ class Graph:
             credential=self._credential_of(node),
             cancel_unawaited=node.cancel_unawaited,
             cwd=node.cwd,
-            rerun_on_resume=getattr(node.spec, "rerun_on_resume", False),
+            on_resume=on_resume_of(node.spec),
             base_kind=getattr(node.spec, "base_kind", ""),
             payload=node,
         )

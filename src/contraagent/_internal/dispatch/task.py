@@ -33,7 +33,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from contraagent._internal.dispatch.records import Changes, DeferralCause, Executor, Frame, Hop, Played, Raised, SkippedHop
 
@@ -61,6 +61,13 @@ def fingerprint_of(kind: str, unit: str, key: str, parts: Mapping[str, str]) -> 
 
 #: The characters of an `fnmatch` pattern, which a kind name does not hold.
 GLOB_CHARACTERS = frozenset("*?[")
+
+#: What a resume does with a task (`agent_task(on_resume=)`, `@python_task(on_resume=)`;
+#: `Dispatch/Task.lean`'s `OnResume`). `keep`: a resume skips the task when an earlier attempt
+#: finished it, and the task the run's end cut goes on from the rows it emitted. `start_over`: a
+#: resume skips it as for `keep`, and the task the run's end cut starts over, with none of the rows
+#: of its cut life. `run_again`: a resume runs it again even when an earlier attempt finished it.
+OnResume = Literal["keep", "start_over", "run_again"]
 
 
 def kind_matches(kind, patterns: frozenset[str]) -> bool:
@@ -134,8 +141,11 @@ class Task:
     name at once than its capacity (WorkQueue's `claim_capacity`; 1 by default).
     `time_boxes`: the time boxes of the flow calls that created it, outermost
     first (`TimeBox`); the queue holds it to each of them, beside its own deadline.
-    `rerun_on_resume`: a resume runs it again even when an earlier attempt of the run
-    finished it (a final step that reports or publishes the state of the work).
+    `on_resume`: what a resume does with it (`OnResume`): `keep`, the default, skips it when an
+    earlier attempt of the run finished it, and goes on from the rows it emitted when the run's
+    end cut it; `start_over` starts it over then; `run_again` runs it again even when an earlier
+    attempt finished it. A kind with `changes` that declares `keep` is given `start_over`, as the
+    rows its cut attempt emitted may rest on files that attempt left.
     `estimate_s`: expected wall time, used to order the ready set.
     `tail_s`: expected wall time of the work that follows this task but is
     not queued yet (a flow creates it from this task's result); the queue's
@@ -188,7 +198,7 @@ class Task:
     fn: Callable[[], object] | None = None
     claims: tuple[str, ...] = ()
     time_boxes: tuple[TimeBox, ...] = ()
-    rerun_on_resume: bool = False
+    on_resume: OnResume = "keep"
     estimate_s: float | None = None
     tail_s: float | None = None
     priority: float = 0.0

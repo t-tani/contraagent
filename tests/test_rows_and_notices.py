@@ -306,20 +306,19 @@ def test_a_task_that_failed_goes_on_from_its_rows_on_a_resume(tmp_path):
     assert emitted.began_with(log) == again.results["survey-alpha"].task.fingerprint
 
 
-survey_anew = agent_task("survey-anew", instructions="Survey.", output=Report, emits=Finding, carry_emitted=False, table=BUDGET)
+survey_anew = agent_task("survey-anew", instructions="Survey.", output=Report, emits=Finding, on_resume="start_over", table=BUDGET)
 survey_changes = agent_task("survey-changes", instructions="Survey.", output=Report, emits=Finding, changes=["notes/*"], table=BUDGET)
 
 
 @pytest.mark.parametrize(
     ("kind", "config"),
     [
-        ("survey-anew", None),  # declared carry_emitted=False
-        ("survey", {"tasks": {"survey": {**BUDGET, "carry_emitted": False}}}),  # its task table says so
+        ("survey-anew", None),  # declared on_resume="start_over"
         ("survey-changes", None),  # a kind that changes files never carries
     ],
 )
 def test_a_kind_that_does_not_carry_starts_its_task_over_and_gives_none_of_the_cut_life_s_rows(tmp_path, kind, config):
-    declared = {"survey": survey, "survey-anew": survey_anew, "survey-changes": survey_changes}[kind]
+    declared = {"survey-anew": survey_anew, "survey-changes": survey_changes}[kind]
 
     async def flow():
         s = declared("alpha")
@@ -886,35 +885,23 @@ def test_the_declarations_refuse_rows_they_cannot_emit_or_read(tmp_path):
     assert "emits no rows" in report.value
 
 
-def test_the_declarations_refuse_a_carry_of_rows_a_resume_would_not_carry(tmp_path):
-    with pytest.raises(TypeError, match="carry_emitted carries the rows a task emits: give emits="):
-        agent_task("v", instructions="V.", output=Verdict, carry_emitted=False, table=BUDGET)
-    with pytest.raises(TypeError, match="carry_emitted=True with changes="):
-        agent_task("s", instructions="S.", output=Report, emits=Finding, changes=["notes/*"], carry_emitted=True, table=BUDGET)
-    with pytest.raises(TypeError, match="carry_emitted=True with rerun_on_resume=True"):
-        agent_task("s", instructions="S.", output=Report, emits=Finding, rerun_on_resume=True, carry_emitted=True, table=BUDGET)
-    with pytest.raises(TypeError, match="carry_emitted must be True or False"):
-        agent_task("s", instructions="S.", output=Report, emits=Finding, carry_emitted="no", table=BUDGET)  # ty: ignore[invalid-argument-type]
-    with pytest.raises(TypeError, match="carry_emitted must be True or False"):
-        python_task(emits=Finding, carry_emitted="no")(lambda: None)  # ty: ignore[invalid-argument-type]
-    with pytest.raises(TypeError, match="carry_emitted=True with rerun_on_resume=True"):
-        python_task(emits=Finding, rerun_on_resume=True, carry_emitted=True)(lambda: None)
-    assert (
-        agent_task("s", instructions="S.", output=Report, emits=Finding, carry_emitted=False, table=BUDGET).config["carry_emitted"] is False
-    )
-    assert python_task(emits=Finding, carry_emitted=False)(lambda: None).carry_emitted is False
-    assert python_task(emits=Finding)(lambda: None).carry_emitted is True
-    # A task table that turns it on for a kind that changes files is refused by the check, and one
-    # of a kind that emits nothing is said to be ignored.
-    config = PipelineConfig({"tasks": {"survey-changes": {**BUDGET, "carry_emitted": True}, "verify": {**BUDGET, "carry_emitted": False}}})
-    agent = StubAgent({})
-    report = Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).check(
-        lambda: (survey_changes("a"), verify("a"))
-    )
-    assert any("[tasks.survey-changes] carry_emitted = true" in e and "changes=" in e for e in report.errors), report.errors
-    assert any("[tasks.verify] carry_emitted carries the rows a task emits" in w for w in report.warnings), report.warnings
-    with pytest.raises(ConfigError, match=r"carry_emitted = 'no' is not a boolean"):
-        PipelineConfig({"tasks": {"survey": {"carry_emitted": "no"}}}).task_tables()
+def test_on_resume_is_one_of_three_and_start_over_takes_rows():
+    with pytest.raises(TypeError, match='on_resume="start_over" drops the rows a cut task emitted, and the kind emits none'):
+        agent_task("v", instructions="V.", output=Verdict, on_resume="start_over", table=BUDGET)
+    with pytest.raises(TypeError, match='on_resume="start_over" drops the rows'):
+        python_task(on_resume="start_over")(lambda: None)
+    with pytest.raises(TypeError, match='on_resume must be "keep", "start_over" or "run_again", not False'):
+        agent_task("s", instructions="S.", output=Report, emits=Finding, on_resume=False, table=BUDGET)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError, match='on_resume must be "keep", "start_over" or "run_again", not \'again\''):
+        python_task(emits=Finding, on_resume="again")(lambda: None)  # ty: ignore[invalid-argument-type]
+    assert agent_task("s", instructions="S.", output=Report, emits=Finding, table=BUDGET).on_resume == "keep"
+    assert python_task(emits=Finding, on_resume="start_over")(lambda: None).on_resume == "start_over"
+    assert python_task(on_resume="run_again")(lambda: None).on_resume == "run_again"
+
+
+def test_a_task_table_refuses_carry_emitted_with_the_declaration_s_place():
+    with pytest.raises(ConfigError, match=r"'carry_emitted' \(moved to the declaration, agent_task\(on_resume=\"start_over\"\)\)"):
+        PipelineConfig({"tasks": {"survey": {**BUDGET, "carry_emitted": False}}}).task_tables()
 
 
 # --- the lives of a task's logs -----------------------------------------------------------------

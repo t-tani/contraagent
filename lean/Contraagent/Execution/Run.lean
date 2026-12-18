@@ -26,13 +26,12 @@ and handed to no session (`Reachable.skipped_sends_unhanded` of
 `Pipeline/Pipeline/Asks.lean`), and the flow reads the same results and rows as before.
 
 As a task starts in an invocation and the run begins a life of its emitted rows, the run carries the
-log's current life into the new one when its kind carries, the task does not rerun on resume, and
-that life began with the fingerprint the task starts with (`carries`, `beginRows`): the rows the life
-holds are copied first into the new life (`Emitted.carry`), so a session of the task is told them
-and the flow driver is given them again, and the task goes on from them as a new attempt goes on in
-one invocation. How the life ended, and what it was handed, do not count. A kind declared
-`carry_emitted=False`, or one with `changes` or `rerun_on_resume`, carries nothing: its task starts
-over.
+log's current life into the new one when the task's `on_resume` is `keep` and that life began with
+the fingerprint the task starts with (`carries`, `beginRows`): the rows the life holds are copied
+first into the new life (`Emitted.carry`), so a session of the task is told them and the flow
+driver is given them again, and the task goes on from them as a new attempt goes on in one
+invocation. How the life ended, and what it was handed, do not count. A task whose `on_resume` is
+`startOver` or `runAgain` carries nothing: it starts over.
 
 A task that emits rows writes, as it ends, the `ended` row of its life in its emitted rows
 log, before its result reaches the flow driver, and its journal row names that life. A
@@ -131,8 +130,8 @@ inductive RerunReason where
   | emittedCut
   /-- The file it fills in is not as the earlier attempts left it. -/
   | refill
-  /-- Its kind is declared `rerun_on_resume`. -/
-  | rerunOnResume
+  /-- Its kind is declared `on_resume="run_again"`. -/
+  | runAgain
   /-- Its last result was `partial`. -/
   | lastPartial
   /-- Its outside state changed, and nothing else of its fingerprint. -/
@@ -171,9 +170,9 @@ def changedParts (row : JournalRow) (task : Task) : List String :=
     partBefore
 
 /-- Whether a key's last row shows the task finished (`finished_before`): ok and not
-`partial`, with the fingerprint `fingerprint`; never for a task that reruns on resume. -/
+`partial`, with the fingerprint `fingerprint`; never for a task whose `on_resume` is `runAgain`. -/
 def finishedBefore (row : JournalRow) (task : Task) (fingerprint : String) : Bool :=
-  ! task.rerunOnResume && row.stop != Stop.«partial» && row.ok && row.fingerprint == fingerprint
+  task.onResume != .runAgain && row.stop != Stop.«partial» && row.ok && row.fingerprint == fingerprint
 
 /-- The digests a file may hold when it is as `row`'s attempt left it, or as a task after
 it that fills the same file in left it: those reached from what the attempt left, each
@@ -201,7 +200,7 @@ def asLeft (rows : List JournalRow) (row : JournalRow) (now : String) : Bool :=
 keys the resume has skipped so far. -/
 def rerunReason (row : JournalRow) (task : Task) (skipped : List Key) : RerunReason :=
   let changed := changedParts row task
-  if task.rerunOnResume then .rerunOnResume
+  if task.onResume == .runAgain then .runAgain
   else if row.stop == Stop.«partial» then .lastPartial
   else if task.outside != "" && row.outside != "" && task.outside != row.outside
       && (changed == [] || changed == ["outside"]) then .outsideChanged
@@ -274,7 +273,7 @@ def resumeSkip (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (tas
         if cut then .unfinished
         else if unread then .unread
         else if emittedCut then .emittedCut
-        else if same.isNone && ! task.rerunOnResume && row.stop != Stop.«partial» then .refill
+        else if same.isNone && task.onResume != .runAgain && row.stop != Stop.«partial» then .refill
         else rerunReason row ((same.map (·.1)).getD task) s.skipped
       ({ s with reruns := (task.key, why) :: s.reruns.filter (·.1 != task.key) }, false)
 
@@ -307,20 +306,19 @@ def recordAttempt (result : TaskResult) (attemptId : String) (outputOfAfter outp
 /-! ## The life of emitted rows a task begins -/
 
 /-- Whether a task that starts, its life of emitted rows to begin, carries the current life of its
-emitted rows log into the new one (`carries`, as `Run._begin_life` decides): its kind carries
-(`carry`: a kind does by default; not one declared `carry_emitted=False`, nor one with `changes` or
-`rerun_on_resume`), the task does not rerun on resume, and the current life of the log began with
-the fingerprint the task starts with (`Emitted.beganWith`). How that life ended, cut, deferred,
+emitted rows log into the new one (`carries`, as `Run._begin_life` decides): its `on_resume` is
+`keep`, and the current life of the log began with the fingerprint the task starts with
+(`Emitted.beganWith`). How that life ended, cut, deferred,
 failed or cancelled, and the notices and answers it was handed do not count: they are part of its
 record, and a flow that runs again sends its notices again, to the new life. -/
-def carries (carry : Bool) (task : Task) (log : List EmittedRow) : Bool :=
-  carry && !task.rerunOnResume && Emitted.beganWith log == some task.fingerprint
+def carries (task : Task) (log : List EmittedRow) : Bool :=
+  task.onResume == .keep && Emitted.beganWith log == some task.fingerprint
 
 /-- The rows the run appends to the emitted rows log of `task` as it begins a life at the task's
 start (`Run._begin_life`): a carry under the cap `maxEmitted` (`max_emitted`) when it carries
 (`carries`), a begin otherwise; both with the fingerprint the task starts with. -/
-def beginRows (carry : Bool) (maxEmitted : Option Nat) (task : Task) (log : List EmittedRow) : List EmittedRow :=
-  if carries carry task log then (Emitted.carry maxEmitted task.fingerprint log).1
+def beginRows (maxEmitted : Option Nat) (task : Task) (log : List EmittedRow) : List EmittedRow :=
+  if carries task log then (Emitted.carry maxEmitted task.fingerprint log).1
   else (Emitted.begin task.fingerprint log).1
 
 /-- The counts a resume reads of the run's emitted rows logs (`ResumeEnv.emittedCount`): of

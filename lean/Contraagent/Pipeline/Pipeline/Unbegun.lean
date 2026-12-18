@@ -229,7 +229,7 @@ theorem UnrunAll.handle {cfg : PipelineConfig} {began s : PipelineState} (h : Un
       · exact h.place ended task.key
     · refine UnrunAll.place ?_ ?_ task.key
       · split
-        · exact (h.begin ended task.key _ (beginRows_prefix _ _ task)).same rfl rfl rfl
+        · exact (h.begin ended task.key _ (beginRows_prefix _ task)).same rfl rfl rfl
         · exact h.same rfl rfl rfl
       · split
         · exact ((ended.withEmitted cfg _ _).same rfl rfl).same rfl rfl

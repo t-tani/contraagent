@@ -53,7 +53,7 @@ when it holds a task for it, the driver adds the task's key (`FlowDriver.add`), 
 is given the task `task_of` makes of the graph's node. Of that task, the graph's description
 decides the kind, the unit, the key, the tasks it waits for (`GraphNode.task`), and the id
 `uuid4` makes for it; the rest, its fingerprint and the parts of it, its outside state,
-whether its fingerprint is complete only as it starts, whether it reruns on resume, whether
+whether its fingerprint is complete only as it starts, what a resume does with it (`onResume`), whether
 it is `cancelUnawaited`, its claims, its priority and its time boxes, is what the outside answers
 (`PipelineEnv.task`). A call the graph refuses changes nothing else: the code raises at the
 call.
@@ -64,8 +64,7 @@ the run handles the events the call added, the oldest first (`handle`). A task t
 reopens its notices, which begins a new life when the earlier one ended. The first start of a
 task in an invocation begins a new life of its emitted rows, when its kind emits rows, and the
 run notes the key in `polled`. The life begins as a carry of the current life of the key's log when
-the kind carries (`PipelineConfig.carryEmitted`), the task does not rerun on resume and that life
-began with the fingerprint the task starts with (`carries`, `beginLife`): the rows of that life are
+the task's `on_resume` is `keep` (`Task.onResume`) and that life began with the fingerprint the task starts with (`carries`, `beginLife`): the rows of that life are
 copied first into the new one, which the poll gives the driver from 0, so the task goes on from them,
 and the run notes the life it carried from and how many rows (`carried`), which marks a carried row
 for an `Arrivals` by the life it was first emitted in (`markOf`) and tells the driver how many rows it carried of
@@ -305,9 +304,7 @@ namespace Contraagent
 `emits key`: whether the kind of the task of `key` declares emitted rows (`emits=`) or questions
 (`asks=`): whether the task has an emitted rows log, whose lives the run begins.
 `maxEmitted key`: the most rows a life of that task may hold (`max_emitted`); `maxAsks key`, the
-most questions (`max_asks`). `carryEmitted key`: whether that kind carries the current life of its
-emitted rows into the life its task begins (`Execution/Run.lean`'s `carries`): by default; not a kind
-declared `carry_emitted=False`, nor one with `changes` or `rerun_on_resume`. `maxNotices key`,
+most questions (`max_asks`). `maxNotices key`,
 `maxLength key`: the caps of the notices flow code sends that task, its kind's (`notice_caps`).
 `maxRunSpend`: the run spend cap (`max_run_spend_usd`), `none` for none.
 `runDeadline`: the run's deadline in the invocation, by the clock of the deadlines flow code makes
@@ -328,7 +325,6 @@ structure PipelineConfig where
   emits : Key → Bool
   maxEmitted : Key → Option Nat
   maxAsks : Key → Option Nat := fun _ => none
-  carryEmitted : Key → Bool
   maxNotices : Key → Option Nat
   maxLength : Key → Option Nat
   maxRunSpend : Option Cost
@@ -372,7 +368,7 @@ tasks, or the close of their lives, cannot be written (`cutCancels`); the resume
 error, and no invocation begins (`CutWrites`).
 `unawaitedCause key`: the cause of the cancel the driver makes in the step of the task of `key`, which
 no flow call waits for any more (`FlowDriver._redone_led`): `redone` when a result that a resume redoes
-(a deferred, failed or partial result, the result of a task declared `rerun_on_resume`, or a cancel of
+(a deferred, failed or partial result, the result of a task declared `on_resume="run_again"`, or a cancel of
 cause `redone`) had reached a flow call that created the task or waited for it, else `flow`. The description of the driver leaves out what reached a flow call
 (`Dispatch/Flow.lean`), so the cause is the outside's answer. -/
 structure PipelineEnv where
@@ -656,9 +652,9 @@ of the life from 0, the carried ones first; of a carry, it notes the life it car
 many rows it carried (`carried`). -/
 def beginLife (s : PipelineState) (cfg : PipelineConfig) (task : Task) : PipelineState :=
   let begun := (s.withEmitted cfg task.key
-    (beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task)).withPolled task.key 0
+    (beginRows (cfg.maxEmitted task.key) task)).withPolled task.key 0
   { begun with
-    carried := if carries (cfg.carryEmitted task.key) task (s.emittedOf cfg task.key) then
+    carried := if carries task (s.emittedOf cfg task.key) then
         (task.key, (Emitted.currentLife (s.emittedOf cfg task.key)).getD 0, lifeRows (begun.emittedOf cfg task.key))
           :: s.carried
       else s.carried }

@@ -89,28 +89,26 @@ DEFAULTS_KEYS = (
     *NOTICE_KEYS,
 )
 
-#: The keys of a task table beside `TASK_TABLE_KEYS` and `TASK_ATTEMPT_KEYS` (and `_comment`).
+#: The keys of a task table beside `TASK_TABLE_KEYS` (and `_comment`).
 TASK_ROUTING_KEYS = (*ROUTING_KEYS, "worker", "confinement", "disallowed_tools", "safety_stop_failover")
 
-#: The keys of a task table that say what becomes of the rows a task emitted in a life the
-#: run's end cut: booleans.
-TASK_ATTEMPT_KEYS = ("carry_emitted",)
-
-#: Every key of a task table (`[tasks.<kind>]`, but `_comment`); each but `carry_emitted`, an
-#: `agent_task` argument, is a key of `TaskTable` (`agent_task(table=)`), the kind's default.
-TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS, *NOTICE_KEYS)
+#: Every key of a task table (`[tasks.<kind>]`, but `_comment`); each is a key of `TaskTable`
+#: (`agent_task(table=)`), the kind's default.
+TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *NOTICE_KEYS)
 
 #: The keys of the task table of a Python task's kind (`@python_task`): the caps of its rows
 #: and of the notices flow code sends it. A Python task runs no coding agent, so the other
 #: keys bound nothing of it.
 PYTHON_TASK_KEYS = ("max_emitted", *NOTICE_KEYS)
 
-#: The keys that 0.14.0 read and this release does not, by table (`tasks`, `workers`): where
-#: each went. A file that gives one is refused with that, not with a guess at a near key.
+#: The keys that this release does not read and a config file may still give, as 0.14.0 or a
+#: build before this release read them, by table (`tasks`, `workers`): where each went. A file
+#: that gives one is refused with that, not with a guess at a near key.
 RENAMED_KEYS: dict[str, dict[str, str]] = {
     "tasks": {
         "partial_on": "moved to the declaration, agent_task(partial_on=)",
         "keep_failed_changes": "moved to the declaration, agent_task(keep_failed_changes=)",
+        "carry_emitted": 'moved to the declaration, agent_task(on_resume="start_over")',
     },
     "workers": {"grace_s": "renamed to timeout_grace_s"},
 }
@@ -245,7 +243,8 @@ class WorkerSpec:
 
 def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, ...] = (), renamed: Mapping[str, str] | None = None) -> str:
     """`elsewhere`: keys of another table, named when an unknown key is close to one of them.
-    `renamed`: the keys of this table that 0.14.0 read (`RENAMED_KEYS`), each named with where it went."""
+    `renamed`: the keys of this table that this release no longer reads (`RENAMED_KEYS`), each named
+    with where it went."""
     named = sorted(k for k in allowed if k != "_comment")
 
     def hint(k: str) -> str:
@@ -661,14 +660,6 @@ class PipelineConfig:
         table = {k: entry[k] for k in routing if entry.get(k) not in (None, "")}
         if entry.get("model_failover") is not None:
             table["model_failover"] = _as_bool(self.source, f"[tasks.{kind}]", entry["model_failover"])
-        for key in TASK_ATTEMPT_KEYS:
-            val = entry.get(key)
-            if val is None:
-                continue
-            if isinstance(val, bool):
-                table[key] = val
-            else:
-                _problem(errors, f"{self.source}: [tasks.{kind}].{key} = {val!r} is not a boolean; write true or false")
         for key in NOTICE_KEYS:
             val = entry.get(key)
             if val is None:

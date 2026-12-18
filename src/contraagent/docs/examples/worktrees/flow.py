@@ -30,7 +30,7 @@ def tree_of(unit: str) -> Path:
     return repo.parent / f"{repo.name}.worktrees" / unit
 
 
-@python_task(claims=("git",), rerun_on_resume=True)
+@python_task(claims=("git",), on_resume="run_again")
 def worktree(unit: str) -> None:
     """Make the unit's worktree (`tree_of`), on branch work/<unit>, when it is not there."""
     tree, repo = tree_of(unit), Path.cwd()
@@ -40,7 +40,7 @@ def worktree(unit: str) -> None:
         git("worktree", "add", *args, cwd=repo).check_returncode()
 
 
-@python_task(claims=("git",), rerun_on_resume=True)
+@python_task(claims=("git",), on_resume="run_again")
 def land(unit: str) -> bool:
     """Commit the unit's work, merge the checked-out branch into it, and move that branch
     forward to it. False, with the merge left in the worktree, while files conflict."""
@@ -56,7 +56,7 @@ def land(unit: str) -> bool:
     return True
 
 
-@python_task(claims=("git",), rerun_on_resume=True)
+@python_task(claims=("git",), on_resume="run_again")
 def remove_worktree(unit: str) -> None:
     tree, repo = tree_of(unit), Path.cwd()
     if tree.is_dir():

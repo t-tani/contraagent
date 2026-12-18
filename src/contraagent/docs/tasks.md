@@ -52,10 +52,10 @@ them all):
 | `preserve`, `output_of` | filling in another task's file, and the parts to keep | [Contracts](contracts.md) |
 | `plugin`, `role`, `instructions`, `skills_from`, `implementations` | its implementation | [Plugins](plugins.md) |
 | `output_name` | where its output file is | "Flows that depend on results", below |
-| `rerun_on_resume` | a step that a resume runs again | "The flow", below |
+| `on_resume` | what a resume does with its tasks: skip a finished one and let a cut one go on from its rows (`"keep"`, the default), start a cut one over (`"start_over"`), or run it again (`"run_again"`) | "The flow" and "A task that starts again goes on from its rows", below |
 | `claims` | one task at a time on a name, and the service a name stands for | "Claims" and "Services", below |
 | `changes`, `keep_failed_changes` | the files it changes beside its output, and whether the files of a failed attempt stay | "Files a task changes", below |
-| `emits`, `carry_emitted` | the rows it emits while it runs, and whether a task a resume runs again goes on from them | "Rows a task emits while it runs", below |
+| `emits` | the rows it emits while it runs | "Rows a task emits while it runs", below |
 | `requires` | what its data may be sent under | [Routing](routing.md#credentials) |
 | `table` | its kind's defaults for where it runs, its budgets and caps (`TaskTable`, the keys of `[tasks.<kind>]`), which the config outranks key by key; one task's credential, which its call options give (`.options(credential=)`), outranks the config | [Routing](routing.md), [Routing, Budgets](routing.md#budgets) |
 
@@ -114,7 +114,7 @@ starts and stops.
 
 `retries` and `retry_on` say how a task runs, not what it produces, so they are
 not part of its definition's digest: changing them does not run a finished task
-again on a resume (as with `claims` and `rerun_on_resume`).
+again on a resume (as with `claims` and `on_resume`).
 
 ### Partial results
 
@@ -501,9 +501,9 @@ finishes, and its result comes after them.
 A final step that reports or publishes the state of the work (a site, statistics,
 a commit) often takes nothing from the tasks before it: it reads the working tree.
 Its fingerprint does not change when they run again, so a resume would skip it.
-`rerun_on_resume=True` on its declaration (`agent_task`, `@python_task`) makes a
+`on_resume="run_again"` on its declaration (`agent_task`, `@python_task`) makes a
 resume run it again whatever an earlier attempt did. A task that takes the output
-of a task that ran again needs no flag: its fingerprint already changes.
+of a task that ran again needs no such declaration: its fingerprint already changes.
 
 A task can also read state that is not in its params or its inputs: a state file
 the pipeline keeps, files another process wrote, a file its instructions tell the
@@ -533,7 +533,7 @@ backlog file, and the function returns the file's digest:
   changed, as for any output it is given. A task that only waits for it (`after=`)
   does not run again with it, unless it declares outside state of its own.
 - A file the task itself writes is no outside state: its digest changes with every
-  run, so the task would run again on every resume. `rerun_on_resume` and
+  run, so the task would run again on every resume. `on_resume="run_again"` and
   `outside_state` do not go together.
 - A recording keeps the digest of the outside state, not the state: a replay calls
   the function in its own working directory, and plays a recording made with another
@@ -1122,7 +1122,7 @@ later invocation.
 
 A cancel that a result a resume redoes led to is of cause `redone`, and holds in its invocation
 only. A resume redoes a result when it runs the task again: a deferred result, a failed one, a
-partial one, the result of a task declared `rerun_on_resume`, and a cancel of cause `redone`. A
+partial one, the result of a task declared `on_resume="run_again"`, and a cancel of cause `redone`. A
 task that a time box or the run's deadline defers gives `TaskDeferred` to the flow code that awaits
 it, and a task that fails gives `TaskFailed`. When that flow code lets the exception pass in an
 `asyncio.TaskGroup`, the group closes its other flow calls, and the run cancels the
@@ -1660,8 +1660,8 @@ flow does, with Python tasks.
   that worktree, since its `cwd` is the task's. A project with tests runs them there
   too, in the same validator. The loop ends at `max_passes` (`TooManyPasses`).
 - The git tasks claim `git`, so one runs at a time. They are declared
-  `rerun_on_resume`, and each one does nothing when its work is already done, so a
-  resume runs them again safely.
+  `on_resume="run_again"`, and each one does nothing when its work is already done, so
+  a resume runs them again safely.
 - A unit that fails leaves its worktree for a person to look at, and
   `return_exceptions=True` lets the other units go on.
 - A stub run and a replay play Python tasks unless they execute them: run the git
@@ -1853,24 +1853,25 @@ the flow summarizes each page as it comes:
 
 ### A task that starts again goes on from its rows
 
-A task that a resume runs again goes on from the rows of its last life, as a fresh attempt
-does in one invocation, however that life ended: cut by the end of the run, failed,
-cancelled or deferred. As the task first starts in the invocation, when its fingerprint is
-the one that life began with, its new life begins with a copy of each of that life's rows, in
-their order, with their numbers, up to `max_emitted` (a carry). Its session is told them, and
-`contraagent.emitted()` gives them, so the task emits only the rows after them, and the
-fetcher above fetches only the pages after those. The flow is given the copies again from the
-first row, so a task created from each of them with the same params is skipped, and an
+A task that a resume runs again goes on from the rows of its last life (`on_resume="keep"`, the
+default), as a fresh attempt does in one invocation, however that life ended: cut by the end of
+the run, failed, cancelled or deferred. As the task first starts in the invocation, when its
+fingerprint is the one that life began with, its new life begins with a copy of each of that
+life's rows, in their order, with their numbers, up to `max_emitted` (a carry). Its session is
+told them, and `contraagent.emitted()` gives them, so the task emits only the rows after them,
+and the fetcher above fetches only the pages after those. The flow is given the copies again
+from the first row, so a task created from each of them with the same params is skipped, and an
 `Arrivals` takes each at the place its record names. In `emitted/<key>.jsonl` a copy names the
 life it came from (`from`), and the monitor marks it as carried. Questions are not carried: a
 session that still needs an answer asks again.
 
-A kind with `changes` or `rerun_on_resume` does not carry, and neither does one declared
-`carry_emitted=False` (`@python_task(carry_emitted=False)`, or for an agent task
-`agent_task(carry_emitted=False)` or `[tasks.<kind>] carry_emitted = false`). Its task starts over in a life with no rows, and the flow gets none
-of the rows of the life before it. Declare it for a kind whose later rows correct or rank the
-earlier ones, so that a row emitted before the cut holds only while the task does not go on.
-A task whose fingerprint changed starts over too: its rows came of other work.
+A kind declared `on_resume="start_over"` (`agent_task`, `@python_task`) does not carry. Its task
+starts over in a life with no rows, and the flow gets none of the rows of the life before it.
+Declare it for a kind whose later rows correct or rank the earlier ones, so that a row emitted
+before the cut holds only while the task does not go on. A kind with `changes` starts over in the
+same way, as its rows may rest on files the cut attempt left, and so does a kind declared
+`on_resume="run_again"`. A task whose fingerprint changed starts over too: its rows came of other
+work.
 
 ## Choosing by arrival order
 

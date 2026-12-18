@@ -45,6 +45,7 @@ def vocabulary : Lean.Json :=
       ("cancelReasons", Lean.toJson [Contraagent.unawaitedReason]),
       ("cancelCauses", Lean.toJson (Contraagent.CancelCause.all.map Contraagent.CancelCause.name)),
       ("deadlineFrom", Lean.toJson (Contraagent.DeadlineFrom.all.map Contraagent.DeadlineFrom.name)),
+      ("onResume", Lean.toJson (Contraagent.OnResume.all.map Contraagent.OnResume.name)),
       ("runSteps", Lean.toJson Contraagent.RunStep.names)]
 
 /-- Play each line of the standard input, a scenario, and print what the specification

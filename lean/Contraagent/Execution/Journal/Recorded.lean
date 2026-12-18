@@ -12,7 +12,7 @@ cut may have left with a line that is no row.
   (`journalRows_recorded`). A line that a cut write left is the first bytes of a row, and
   parses as none.
 - So a resume skips a task only on a row the run recorded for the task's key, ok and not
-  `partial`, for a task that does not rerun on resume and whose output reads
+  `partial`, for a task whose `on_resume` is not `runAgain` and whose output reads
   (`resume_skips_recorded`): never on what a crash left in the file.
 - A row that was appended whole is read after any appends that follow, cut or not, and
   whatever a cut write left before it (`recorded_read`): the task is judged by that row or
@@ -101,12 +101,12 @@ theorem journalRows_recorded (format : RowFormat JournalRow) {log : Log} {record
   Log.Reachable.rows_given format reached
 
 /-- A resume skips a task only on a row the run recorded for the task's key: ok, not
-`partial`, for a task that does not rerun on resume and whose output reads. -/
+`partial`, for a task whose `on_resume` is not `runAgain` and whose output reads. -/
 theorem resume_skips_recorded (format : RowFormat JournalRow) (env : ResumeEnv) {log : Log} {recorded : List JournalRow}
     (reached : Log.Reachable log (recorded.map format.render)) (s : ResumeState) (task : Task)
     (skipped : (resumeSkip env (lastRows (journalRows format log)) s task).2 = true) :
     ∃ row ∈ recorded, row.key = task.key ∧ row.ok = true ∧ row.stop ≠ Stop.«partial»
-      ∧ task.rerunOnResume = false ∧ env.reads task = true := by
+      ∧ task.onResume ≠ .runAgain ∧ env.reads task = true := by
   obtain ⟨row, _, _, found, _, ok, whole, _, runsOnce, reads, _, _⟩ := resumeSkip_sound env _ s task skipped
   have key : row.key = task.key := by simpa using List.find?_some found
   have isLast := List.mem_of_find?_eq_some found

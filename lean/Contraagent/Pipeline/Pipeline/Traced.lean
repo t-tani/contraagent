@@ -67,8 +67,8 @@ theorem TracedLogs.handle {cfg : PipelineConfig} {s : PipelineState} (h : Traced
     rcases handle_start_cases cfg env s task attempt running slots with ⟨_, _, same | began, _⟩ | ⟨_, _, isE, _, _⟩
     · exact h.same same
     · exact (h.withEmitted ended task.key _ (Emitted.begin_prefix _) ((h task.key).begin _)).same began.1
-    · exact (h.withEmitted ended task.key _ (beginRows_prefix _ _ task)
-        (beginRows_traced (reach task.key) (h task.key) _ _ task)).same isE
+    · exact (h.withEmitted ended task.key _ (beginRows_prefix _ task)
+        (beginRows_traced (reach task.key) (h task.key) _ task)).same isE
   | ended result attempt => exact (h.finishLife ended result.task.key).same rfl
   | deferred task cause => exact (h.finishLife ended task.key).same rfl
   | asked task number => rw [handle_asked]; exact h.same rfl

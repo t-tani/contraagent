@@ -1414,7 +1414,7 @@ class Pipeline:
         refused (`RunExists`, before anything is written) unless `resume=True`, which runs the flow again from the
         start and skips every task whose key's last journal row is ok with the same
         fingerprint, reading its output from the run directory (a task declared
-        `rerun_on_resume` runs again, and so does a task whose last result was `partial`,
+        `on_resume="run_again"` runs again, and so does a task whose last result was `partial`,
         with the tasks that wait for it, and a task whose output no longer reads under its
         output schema).
 
@@ -1749,7 +1749,7 @@ class Pipeline:
                     )
                     graph.new_kind = lambda spec: self._route(spec, runner, workers)
                     adapter.kind_config = runner.config  # a call file's max_emitted is its kind's, as routed
-                    run._carry_of = lambda task: graph.carry_of(task, runner.config)
+                    run._max_emitted_of = lambda task: graph.max_emitted_of(task, runner.config)
                     graph.confinement_of = lambda kind: runner.configs[kind].confinement if kind in runner.configs else None
                     graph.check_credential = lambda kind, credential, cwd: call_credential_problems(
                         runner.configs[kind],

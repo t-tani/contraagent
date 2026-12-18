@@ -2,6 +2,7 @@
 -- import Contraagent
 Contraagent.PipelineConfig : Type
 Contraagent.PipelineEnv : Type
+Contraagent.OnResume : Type
 Contraagent.PipelineState : Type
 Contraagent.PipelineState.initial : Contraagent.PipelineConfig → Contraagent.PipelineState
 Contraagent.PipelineState.Reachable : Contraagent.PipelineConfig →
@@ -553,6 +554,62 @@ Contraagent.PipelineState.Promises.notice_failed_decided : ∀ (cfg : Contraagen
     ∀ (key : Contraagent.Key) (life : Nat),
       List.map (fun x => x.fst) (Contraagent.Emitted.rowsOf life (s.emittedOf cfg key)) =
         List.range (Contraagent.Emitted.rowsOf life (s.emittedOf cfg key)).length
+@Contraagent.PipelineState.Promises.keep_goes_on : ∀ {cfg : Contraagent.PipelineConfig}
+  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids s →
+    ∀ {env : Contraagent.PipelineEnv} {task : Contraagent.Task} {attempt running slots : Nat},
+      s.unbegun cfg task.key = true →
+        env.beginFails task.key = false →
+          task.onResume = Contraagent.OnResume.keep →
+            Contraagent.Emitted.beganWith (s.emittedOf cfg task.key) = some task.fingerprint →
+              ∃ source count,
+                Contraagent.Emitted.currentLife (s.emittedOf cfg task.key) = some source ∧
+                  (Contraagent.PipelineState.handle cfg env s
+                          (Contraagent.QueueEvent.start task attempt running slots)).carried =
+                      (task.key, source, count) :: s.carried ∧
+                    List.lookup task.key
+                          (Contraagent.PipelineState.handle cfg env s
+                              (Contraagent.QueueEvent.start task attempt running slots)).polled =
+                        some 0 ∧
+                      Contraagent.Emitted.rowsOf (Contraagent.Emitted.lives (s.emittedOf cfg task.key))
+                            ((Contraagent.PipelineState.handle cfg env s
+                                  (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
+                              cfg task.key) =
+                          List.take
+                            (Contraagent.Emitted.carryCount (cfg.maxEmitted task.key)
+                              (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)).length)
+                            (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)) ∧
+                        Contraagent.Emitted.told
+                            ((Contraagent.PipelineState.handle cfg env s
+                                  (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
+                              cfg task.key) =
+                          List.take
+                            (Contraagent.Emitted.carryCount (cfg.maxEmitted task.key)
+                              (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key)).length)
+                            (Contraagent.Emitted.rowsOf source (s.emittedOf cfg task.key))
+@Contraagent.PipelineState.Promises.not_keep_starts_over : ∀ {cfg : Contraagent.PipelineConfig}
+  {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
+  Contraagent.PipelineState.Reachable cfg began ids s →
+    ∀ {env : Contraagent.PipelineEnv} {task : Contraagent.Task} {attempt running slots : Nat},
+      s.unbegun cfg task.key = true →
+        env.beginFails task.key = false →
+          task.onResume ≠ Contraagent.OnResume.keep →
+            (Contraagent.PipelineState.handle cfg env s
+                    (Contraagent.QueueEvent.start task attempt running slots)).carried =
+                s.carried ∧
+              Contraagent.Emitted.rowsOf (Contraagent.Emitted.lives (s.emittedOf cfg task.key))
+                    ((Contraagent.PipelineState.handle cfg env s
+                          (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
+                      cfg task.key) =
+                  [] ∧
+                Contraagent.Emitted.told
+                    ((Contraagent.PipelineState.handle cfg env s
+                          (Contraagent.QueueEvent.start task attempt running slots)).emittedOf
+                      cfg task.key) =
+                  []
+Contraagent.PipelineState.Promises.run_again_not_skipped : ∀ (env : Contraagent.ResumeEnv)
+  (rows : List Contraagent.JournalRow) (s : Contraagent.ResumeState) (task : Contraagent.Task),
+  task.onResume = Contraagent.OnResume.runAgain → (Contraagent.resumeSkip env rows s task).snd = false
 @Contraagent.PipelineState.Promises.rows_carried : ∀ {cfg : Contraagent.PipelineConfig}
   {began : Contraagent.PipelineState} {ids : List Contraagent.Task} {s : Contraagent.PipelineState},
   Contraagent.PipelineState.Reachable cfg began ids s →

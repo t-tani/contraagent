@@ -30,7 +30,9 @@ Do these steps in this order for a pipeline that runs in production.
    `grace_s` to `timeout_grace_s`, and install 0.15 on each worker's host.
 4. Move the routing and budgets of each `agent_task(...)` into its
    [task table](#the-declaration-and-the-task-table), and `partial_on` and
-   `keep_failed_changes` of each `[tasks.<kind>]` into the declaration.
+   `keep_failed_changes` of each `[tasks.<kind>]` into the declaration, and give
+   [`on_resume="run_again"`](#what-a-resume-does-with-a-task) in place of
+   `rerun_on_resume=True`.
 5. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
    of [the monitor's API](#the-monitor).
 6. [Render again](#plugins-render-them-again) each plugin with hooks.
@@ -240,6 +242,20 @@ checker finds an argument that moved, and Python refuses it as the module is imp
 A config file of 0.14 that gives a key of 0.15's under its old name or in its old place is
 refused with the new one: `'grace_s' (renamed to timeout_grace_s)`, `'partial_on' (moved to
 the declaration, agent_task(partial_on=))`.
+
+## What a resume does with a task
+
+One argument of the declaration, `on_resume`, says what a resume does with the tasks of a
+kind: `"keep"`, the default, as 0.14 did; `"start_over"`, which starts a task that the run's
+end cut over instead of going on from the rows it emitted; or `"run_again"`, as
+`rerun_on_resume=True` did. A type checker finds the old argument, and Python refuses it as
+the module is imported.
+
+| 0.14 | 0.15 |
+|---|---|
+| `agent_task(..., rerun_on_resume=True)`, `@python_task(rerun_on_resume=True)` | `on_resume="run_again"` |
+| `AgentTask.rerun_on_resume`, `PythonTask.rerun_on_resume`, `Task.rerun_on_resume`, a boolean | `on_resume`: `"keep"`, `"start_over"` or `"run_again"` |
+| journal `rerun`: `its kind is declared rerun_on_resume` | `its kind is declared on_resume=run_again` |
 
 ## Renamed names
 

@@ -139,7 +139,7 @@ def task_json(task: Task) -> dict[str, Any]:
         "after": list(task.after),
         "claims": list(task.claims),
         "timeBoxes": [_box(b) for b in task.time_boxes],
-        "rerunOnResume": bool(task.rerun_on_resume),
+        "onResume": task.on_resume,
         "estimateS": us(task.estimate_s),
         "tailS": us(task.tail_s),
         "priority": round(task.priority * 1000),
@@ -2004,18 +2004,15 @@ def install_driver(rec: Recorder) -> None:
 def end_invocation(trace: RunTrace) -> None:
     """What the run holds as an invocation ends, and the configuration it ran with."""
     graph, queue, run = trace.graph, trace.queue, trace.run
-    emits, carry = [], []
+    emits: list[str] = []
     if graph is not None:
         for node in graph.nodes:
             trace.holding.know(node.key)
             task = graph.task_of(node)
             if graph.emits(task):
                 emits.append(node.key)
-                if run._carry_of is not None:  # the kind's word on carrying, and the cap a carry copies under
-                    carries, cap = run._carry_of(task)
-                    if carries:
-                        carry.append(node.key)
-                    trace.max_emitted.setdefault(node.key, cap)
+                if run._max_emitted_of is not None:  # the cap a carry copies under
+                    trace.max_emitted.setdefault(node.key, run._max_emitted_of(task))
     state = trace.holding.now(full=True)
     trace.ended = state
     if trace.driver is not None:
@@ -2040,7 +2037,6 @@ def end_invocation(trace: RunTrace) -> None:
             "emits": emits,
             "maxEmitted": [[k, v] for k, v in trace.max_emitted.items()],
             "maxAsks": [[k, v] for k, v in trace.max_asks.items()],
-            "carryEmitted": carry,
             "maxNotices": [[k, c[0]] for k, c in trace.caps.items()],
             "maxLength": [[k, c[1]] for k, c in trace.caps.items()],
             "maxRunSpend": usd(spend.cap),

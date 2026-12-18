@@ -207,8 +207,8 @@ def test_an_agent_task_whose_function_raises_is_refused_and_journaled(tmp_path):
 def test_the_declaration_is_checked():
     with pytest.raises(TypeError, match="outside_state must be a function"):
         python_task(outside_state="state.json")(lambda unit: None)  # pyright: ignore[reportArgumentType]
-    with pytest.raises(TypeError, match="rerun_on_resume runs every task of it again"):
-        python_task(outside_state=lambda unit, params: 1, rerun_on_resume=True)(lambda unit: None)
+    with pytest.raises(TypeError, match='on_resume="run_again" runs every task of it again'):
+        python_task(outside_state=lambda unit, params: 1, on_resume="run_again")(lambda unit: None)
 
 
 def test_the_function_is_part_of_the_definition():

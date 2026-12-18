@@ -216,16 +216,16 @@ def test_resume_skips_finished_work_and_still_reads_its_output(tmp_path, plugin_
     assert handles["s"].output.points == ["a", "b"] and handles["r"].output.approved
 
 
-def test_a_task_that_reruns_on_resume_runs_again_and_the_others_are_skipped(tmp_path, plugin_dir):
+def test_a_task_declared_to_run_again_runs_again_and_the_others_are_skipped(tmp_path, plugin_dir):
     summarize, _ = declare(plugin_dir)
     published: list[str] = []
 
-    @python_task(rerun_on_resume=True)
+    @python_task(on_resume="run_again")
     def publish(unit: str) -> None:
         published.append(unit)
 
     publish_agent = agent_task(
-        "publish_agent", instructions="Publish.", output=str, rerun_on_resume=True, table={"max_turns": 3, "timeout_s": 60}
+        "publish_agent", instructions="Publish.", output=str, on_resume="run_again", table={"max_turns": 3, "timeout_s": 60}
     )
 
     def flow():
@@ -240,7 +240,7 @@ def test_a_task_that_reruns_on_resume_runs_again_and_the_others_are_skipped(tmp_
     assert published == ["u", "u"] and [launch.key for launch in agent.launches] == ["publish_agent-u"]
     stops = {r.task.key: r.stop for r in rep.results.values()}
     assert stops == {"summarize-u": "skipped", "python:publish-u": "completed", "publish_agent-u": "completed"}
-    assert agent_task("x", instructions="x", rerun_on_resume=True).differences(agent_task("x", instructions="x")) == ["rerun_on_resume"]
+    assert agent_task("x", instructions="x", on_resume="run_again").differences(agent_task("x", instructions="x")) == ["on_resume"]
 
 
 def test_the_stop_hook_checks_the_call_inside_the_session(tmp_path, plugin_dir):

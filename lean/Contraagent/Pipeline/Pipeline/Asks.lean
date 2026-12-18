@@ -253,7 +253,7 @@ theorem AnswerFrame.handle {cfg : PipelineConfig} {s : PipelineState} (ended : s
             simp only [Bool.and_eq_true, unbegun, Option.isNone_iff_eq_none] at first
             exact first.2
           have begun := AnswerFrame.withEmitted (cfg := cfg) ended task.key
-            (beginRows (cfg.carryEmitted task.key) (cfg.maxEmitted task.key) task) (beginRows_prefix _ _ task)
+            (beginRows (cfg.maxEmitted task.key) task) (beginRows_prefix _ task)
             fun life is => by simp [lifeOf, unpolled] at is
           refine ⟨begun.notices, fun key life is => ?_, begun.ended.same rfl rfl⟩
           by_cases same : key = task.key

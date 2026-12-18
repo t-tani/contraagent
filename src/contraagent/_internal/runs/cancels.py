@@ -14,7 +14,7 @@ disk, before it tells the queue. The row names the cause of the cancel (`CAUSES`
 * `redone` (`REDONE`): a result that a resume redoes led to it: the flow driver cancelled the
   task as `unawaited` once such a result had reached a flow call that created the task or waited
   for it (`FlowDriver.received`). A resume redoes a deferred, failed or partial result, the
-  result of a task declared `rerun_on_resume`, and a cancel of this cause, for it runs the task
+  result of a task declared `on_resume="run_again"`, and a cancel of this cause, for it runs the task
   again: so the time box, the deadline, the failure or the cancel that led to this one may not
   come again. Such a cancel holds in the invocation that made it only: a later invocation does
   not read it as a cancel, and a resume runs the task again unless it skips it as any other.

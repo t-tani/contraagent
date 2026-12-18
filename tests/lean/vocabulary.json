@@ -23,6 +23,7 @@
   "give",
   "arrival",
   "end"],
+ "onResume": ["keep", "start_over", "run_again"],
  "noticeRefusals": ["ended", "full", "long", "reused"],
  "noticeOutcomes": ["handed", "untaken", "ended", "full", "long", "reused"],
  "launchStops":
