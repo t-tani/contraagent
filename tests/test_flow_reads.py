@@ -43,7 +43,7 @@ class Out(BaseModel):
     text: str
 
 
-note = agent_task("note", instructions="Note.", output=Out, max_turns=3, timeout_s=60)
+note = agent_task("note", instructions="Note.", output=Out, table={"max_turns": 3, "timeout_s": 60})
 """
 
 
@@ -148,7 +148,7 @@ def test_a_plain_flow_and_the_functions_flow_code_reaches_are_checked_and_a_task
         def digest(unit, params):
             return Path("state.json").read_text()
 
-        tracked = agent_task("tracked", instructions="T.", output=Out, max_turns=3, timeout_s=60, outside_state=digest)
+        tracked = agent_task("tracked", instructions="T.", output=Out, outside_state=digest, table={"max_turns": 3, "timeout_s": 60})
 
         @python_task
         def count(unit: str) -> int:
@@ -169,7 +169,7 @@ def test_a_plain_flow_and_the_functions_flow_code_reaches_are_checked_and_a_task
                 return Path(unit).read_text()
 
             inner("b")
-            agent_task("later", instructions="L.", output=Out, max_turns=3, timeout_s=60, outside_state=lambda u, p: os.stat(u))
+            agent_task("later", instructions="L.", output=Out, outside_state=lambda u, p: os.stat(u))
         """,
     )
     try:

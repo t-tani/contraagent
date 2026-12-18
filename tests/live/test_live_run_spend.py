@@ -211,11 +211,11 @@ def kinds(ws: Path, agent: str, **over: str):
     route = {**ROUTES[agent], **over}
     note = agent_task(
         f"note_{agent}", plugin=ws / "plugins" / "note", output=Note,
-        max_turns=8, timeout_s=300, max_budget_usd=NOTE_BUDGET, retries=0, **route,
+        table={"max_turns": 8, "timeout_s": 300, "max_budget_usd": NOTE_BUDGET, "retries": 0, **route},
     )  # fmt: skip
     count = agent_task(
         f"count_{agent}", plugin=ws / "plugins" / "count", output=Ran,
-        max_turns=COMMANDS + 8, timeout_s=600, max_spend_usd=COUNT_SPEND, retries=0, **route,
+        table={"max_turns": COMMANDS + 8, "timeout_s": 600, "max_spend_usd": COUNT_SPEND, "retries": 0, **route},
     )  # fmt: skip
     return note, count
 
@@ -496,7 +496,9 @@ def test_a_metered_route_that_reports_a_cost_of_0_is_refused_under_a_spend_cap(w
     route = ROUTES[agent]
     assert why.startswith(f"{agent} reports a cost of 0 for each call of {route['model']} as credential "), why
     note, count = kinds(ws, agent)
-    free = agent_task(f"free_{agent}", plugin=ws / "plugins" / "note", output=Note, max_turns=8, timeout_s=300, retries=0, **route)
+    free = agent_task(
+        f"free_{agent}", plugin=ws / "plugins" / "note", output=Note, table={"max_turns": 8, "timeout_s": 300, "retries": 0, **route}
+    )
     uncapped = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print)
     checked = uncapped.check(lambda: free("a"))  # no cost cap
     assert checked.ok, checked.errors
@@ -529,7 +531,12 @@ def test_a_route_on_a_flat_rate_login_runs_under_every_money_cap_and_costs_0(ws,
     if metered(ws, agent):
         pytest.skip(f"{agent} runs {ROUTES[agent]['model']} on a metered credential here")
     note, count = kinds(ws, agent)
-    free = agent_task(f"free_{agent}", plugin=ws / "plugins" / "note", output=Note, max_turns=8, timeout_s=300, retries=0, **ROUTES[agent])
+    free = agent_task(
+        f"free_{agent}",
+        plugin=ws / "plugins" / "note",
+        output=Note,
+        table={"max_turns": 8, "timeout_s": 300, "retries": 0, **ROUTES[agent]},
+    )
     pipeline = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print, max_run_spend_usd=CAP)
     for task in (note, count, free):
         checked = pipeline.check(lambda task=task: task("a"))

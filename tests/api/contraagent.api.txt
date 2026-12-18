@@ -124,6 +124,7 @@ class CheckReport
         topics: list[str] = list(),
         built: bool = True,
         routes: dict[str, str] = dict(),
+        defaults: list[str] = list(),
         later_kinds: list[str] = list(),
         workers: list[str] = list(),
         confined_workers: list[str] = list(),
@@ -131,6 +132,7 @@ class CheckReport
     def add(self, topic: str, errors: list[str]) -> None
     built: bool = True
     confined_workers: list[str] = field(default_factory=list)
+    defaults: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     kinds: dict[str, int] = field(default_factory=dict)
     later_kinds: list[str] = field(default_factory=list)
@@ -484,10 +486,7 @@ class PythonTask[**P, Out]
         output_name: str = DEFAULT_OUTPUT_NAME,
         outside_state: OutsideState | None = None,
         emits: type[BaseModel] | None = None,
-        max_emitted: int | None = None,
         carry_emitted: bool = True,
-        max_notices: int | None = None,
-        max_notice_length: int | None = None,
     ) -> None
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Pending[Out]
     def arguments(
@@ -514,9 +513,6 @@ class PythonTask[**P, Out]
         roots: Mapping[str, Path] | None = None,
     ) -> Any
     kind: str
-    max_emitted: int | None = None
-    max_notice_length: int | None = None
-    max_notices: int | None = None
     def options(
         self,
         *,
@@ -825,37 +821,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal['timeout', 'stalled']] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, OutT]
 @overload
 def agent_task(
@@ -883,37 +852,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal['timeout', 'stalled']] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, str]
 @overload
 def agent_task(
@@ -941,37 +883,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal['timeout', 'stalled']] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> Implementations[ParamsT, OutT]
 @overload
 def agent_task(
@@ -999,37 +914,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal['timeout', 'stalled']] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> Implementations[ParamsT, str]
 def agent_task(
     kind: str,
@@ -1056,37 +944,10 @@ def agent_task(
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path] | None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    confinement: Confinement | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal['response', 'tool']] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    max_emitted: int | None = None,
-    max_asks: int | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal['timeout', 'stalled']] | None = None,
-    keep_failed_changes: bool | None = None,
+    partial_on: Sequence[Literal['timeout', 'stalled']] = (),
+    keep_failed_changes: bool = False,
     carry_emitted: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    table: TaskTable | None = None,
 ) -> AgentTask[Any, Any] | Implementations[Any, Any]
 
 def arrivals(*sources: Any) -> Arrivals
@@ -1131,10 +992,7 @@ def python_task(
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
     emits: type[BaseModel] | None = None,
-    max_emitted: int | None = None,
     carry_emitted: bool | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]
 def python_task(
     fn: Callable[..., Any] | None = None,
@@ -1149,10 +1007,7 @@ def python_task(
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
     emits: Any = None,
-    max_emitted: int | None = None,
     carry_emitted: bool | None = None,
-    max_notices: int | None = None,
-    max_notice_length: int | None = None,
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]
 
 def remember(name: str, fn: Callable[[], T]) -> T
@@ -1225,8 +1080,8 @@ class KindConfig
         model: str = '',
         effort: str | None = None,
         model_failover: bool = False,
-        max_turns: int = 50,
-        timeout_s: float = 600,
+        max_turns: int = DEFAULT_MAX_TURNS,
+        timeout_s: float = DEFAULT_TIMEOUT_S,
         max_budget_usd: float | None = None,
         stall_s: float | None = None,
         max_concurrent: int | None = None,
@@ -1276,7 +1131,7 @@ class KindConfig
     max_denials: int | None = None
     max_emitted: int | None = None
     max_spend_usd: float | None = None
-    max_turns: int = 50
+    max_turns: int = DEFAULT_MAX_TURNS
     max_turns_growth: float = 1.0
     model: str = ''
     model_failover: bool = False
@@ -1288,7 +1143,7 @@ class KindConfig
     safety_stop_failover: tuple[str, ...] = ()
     settings: str = ''
     stall_s: float | None = None
-    timeout_s: float = 600
+    timeout_s: float = DEFAULT_TIMEOUT_S
     def with_(self, **changes: Any) -> KindConfig
     worker: str = ''
 
@@ -1375,6 +1230,36 @@ class Subscription(Credential)
     profile: str | None = None
     provider: str = 'anthropic'
     type: Literal['subscription'] = 'subscription'
+
+class TaskTable(TypedDict)
+    agent: str
+    confinement: Confinement
+    context_budget: int
+    context_warn_pct: int
+    credential: str
+    disallowed_tools: Sequence[str]
+    effort: str
+    fallbacks: Sequence[Mapping[str, Any]]
+    max_asks: int
+    max_budget_usd: float
+    max_concurrent: int
+    max_continuations: int
+    max_corrections: int
+    max_denials: int
+    max_emitted: int
+    max_notice_length: int
+    max_notices: int
+    max_spend_usd: float
+    max_turns: int
+    max_turns_growth: float
+    model: str
+    model_failover: bool
+    retries: int
+    retry_backoff_base: float
+    safety_stop_failover: Sequence[Literal['response', 'tool']]
+    stall_s: float
+    timeout_s: float
+    worker: str
 
 class Vertex(Credential)
     credentials_file: Path | None = None
@@ -2702,7 +2587,6 @@ class RoutingPlan
         bases: Mapping[str, str] | None = None,
         requirements: Mapping[str, Iterable[str]] | None = None,
         light: Iterable[str] = (),
-        budgets_required: bool = True,
         all_kinds: bool = True,
     ) -> RoutingPlan
     def call_problems(self, kind: str, credential: str) -> list[str]

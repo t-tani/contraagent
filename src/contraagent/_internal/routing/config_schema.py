@@ -84,7 +84,7 @@ NetworkName = Annotated[str, Field(pattern=r"^(\*|(\*\.)?[a-z0-9_-]+(\.[a-z0-9_-
 class ConfinementTable(_Table):
     """`[tasks.<kind>.confinement]`: what the kind's coding agent may read, write and connect to;
     a worker confines each of its launches to it. Each key replaces the declaration's
-    (`agent_task(confinement=)`)."""
+    (`agent_task(table=)`)."""
 
     read: list[str] | None = Field(
         None,
@@ -194,17 +194,9 @@ class DefaultsTable(_Routing):
 class _TaskRouting(_Routing):
     confinement: ConfinementTable | None = None
     disallowed_tools: list[str] | None = Field(None, description='tools its launches may not use: "WebFetch", "Bash(git push:*)"')
-    partial_on: list[Literal["timeout", "stalled"]] | None = Field(
-        None,
-        min_length=1,
-        description="the stops after which a launch's output that passes every check is a partial result",
-    )
     safety_stop_failover: list[Literal["response", "tool"]] | None = Field(
         None,
         description="the parts of a launch whose safety stop moves a launch that ended well to the next hop of the chain",
-    )
-    keep_failed_changes: StrictBool | None = Field(
-        None, description="leave the files a failed attempt created under the kind's `changes` patterns in place"
     )
     carry_emitted: StrictBool | None = Field(
         None,
@@ -214,10 +206,11 @@ class _TaskRouting(_Routing):
 
 
 class TaskTable(_TaskRouting):
-    """`[tasks.<kind>]`, a task table: one kind's routing, budgets and failover chain."""
+    """`[tasks.<kind>]`, a task table: one kind's routing, budgets and failover chain. Of a
+    Python task's kind, only `max_emitted`, `max_notices` and `max_notice_length` are read."""
 
-    max_turns: StrictInt | None = None
-    timeout_s: Timeout | None = None
+    max_turns: StrictInt | None = Field(None, description="turns per launch, a turn being one response of the model (50)")
+    timeout_s: Timeout | None = Field(None, description="seconds per launch (600)")
     max_budget_usd: StrictInt | StrictFloat | None = None
     max_spend_usd: SpendCap | None = Field(
         None, description="the most a task's launches may cost together, every round of every hop of every attempt, in USD"

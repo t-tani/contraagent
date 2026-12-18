@@ -15,7 +15,12 @@ class Count(BaseModel):
 
 
 def count(max_corrections: int | None = None):
-    return agent_task("count", instructions="Count.", output=Count, max_corrections=max_corrections, max_turns=5, timeout_s=60, retries=0)
+    return agent_task(
+        "count",
+        instructions="Count.",
+        output=Count,
+        table={"max_corrections": max_corrections, "max_turns": 5, "timeout_s": 60, "retries": 0},
+    )
 
 
 def run(tmp_path, task, config: dict | None = None):

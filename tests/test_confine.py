@@ -42,8 +42,9 @@ def _worker(tmp_path: Path) -> list[str]:
     return ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, "-m", "contraagent", "worker"]
 
 
-def _fix(**more: object):
-    return agent_task("fix", instructions="Fix.", output=Summary, max_turns=3, timeout_s=60, **more)  # ty: ignore[no-matching-overload]
+def _fix(changes: tuple[str, ...] | list[str] = (), **table: object):
+    """The kind `fix`, with `changes` and the keys of its task table (`table`)."""
+    return agent_task("fix", instructions="Fix.", output=Summary, changes=changes, table={"max_turns": 3, "timeout_s": 60, **table})  # ty: ignore[invalid-argument-type]
 
 
 # --- the declaration and the config ------------------------------------------------------------
@@ -209,7 +210,7 @@ def test_check_and_the_run_s_start_refuse_a_host_path_under_the_working_director
 
 def test_check_refuses_a_worker_that_runs_confined_and_unconfined_kinds(tmp_path: Path):
     fix = _fix()
-    lint = agent_task("lint", instructions="Lint.", output=Summary, max_turns=3, timeout_s=60)
+    lint = agent_task("lint", instructions="Lint.", output=Summary, table={"max_turns": 3, "timeout_s": 60})
     config = PipelineConfig(
         {
             "workers": {"box": {"command": ["true"]}},

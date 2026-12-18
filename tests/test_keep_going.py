@@ -18,8 +18,8 @@ from contraagent import Pipeline, TaskFailed, agent_task
 from contraagent.testing import StubAgent, fails
 from test_flow_loop import run
 
-step = agent_task("step", instructions="s", output=str, max_turns=5, timeout_s=60)
-slow = agent_task("slow", instructions="w", output=str, max_turns=5, timeout_s=60)
+step = agent_task("step", instructions="s", output=str, table={"max_turns": 5, "timeout_s": 60})
+slow = agent_task("slow", instructions="w", output=str, table={"max_turns": 5, "timeout_s": 60})
 
 
 def line_of(function, marker: str) -> int:
@@ -231,8 +231,8 @@ class Review(BaseModel):
     found: Found
 
 
-find = agent_task("find", instructions="f", output=Found, max_turns=5, timeout_s=60)
-review = agent_task("review", instructions="r", params=Review, output=str, max_turns=5, timeout_s=60)
+find = agent_task("find", instructions="f", output=Found, table={"max_turns": 5, "timeout_s": 60})
+review = agent_task("review", instructions="r", params=Review, output=str, table={"max_turns": 5, "timeout_s": 60})
 
 
 def check_text(text: str) -> None:

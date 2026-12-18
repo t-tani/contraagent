@@ -158,9 +158,9 @@ JSON Schema of the params.
 ::code{file="examples/tutorial/tasks.py" from="class TriageParams(" to="class PlanParams("}
 
 `agent_task` declares the interface: the kind's name, the params model, the plugin
-and role that implement it, the output model, the validators, and a default budget.
-Every kind needs `max_turns` and `timeout_s`, here or in the config, so that no
-agent runs without a limit.
+and role that implement it, the output model and the validators. Its budget is not
+here: every launch of a kind runs under 50 turns and 600 seconds unless the config
+says otherwise (step 8), so no agent runs without a limit.
 
 ::code{file="examples/tutorial/tasks.py" from="triage = agent_task(" to="plan_fix = agent_task("}
 
@@ -227,7 +227,7 @@ three triages at once: they depend on nothing, so they run at the same time.
 
 `contraagent check` finds what is wrong before anything launches: a flow that
 raises, params that do not fit, an output model the agent cannot import, a
-plugin that does not lint, a kind with no budget.
+plugin that does not lint. It also names each kind that runs on the default budget.
 
 ```
 uv run contraagent check tasks.py:triage_all --kwargs '{"reports": ["login-timeout", "csv-export", "dark-mode"]}'
@@ -235,7 +235,8 @@ uv run contraagent check tasks.py:triage_all --kwargs '{"reports": ["login-timeo
 
 ```
 ✓ 3 tasks, 1 kind: triage 3; later kinds: write_table
-  triage: claude/(the agent default model) effort=medium max_turns=10 timeout_s=300; billing: metered (as claude tells)
+  triage: claude/(the agent default model) effort=medium max_turns=50 timeout_s=600; billing: metered (as claude tells)
+  default: kind triage runs on the default max_turns = 50, timeout_s = 600: set it in [tasks.triage], or agent_task('triage', table={"max_turns": ..., "timeout_s": ...})
 ```
 
 `write_table` is a later kind: the flow creates it only once the triages are done,
@@ -256,10 +257,10 @@ uv run contraagent run tasks.py:triage_all --stub --kwargs '{"reports": ["login-
 
 ```
 4 tasks created:
-  triage · login-timeout | completed | triage_all (line 72)
-  triage · csv-export | completed | triage_all (line 72)
-  triage · dark-mode | completed | triage_all (line 72)
-  write_table | completed | triage_all (line 73)
+  triage · login-timeout | completed | triage_all (line 70)
+  triage · csv-export | completed | triage_all (line 70)
+  triage · dark-mode | completed | triage_all (line 70)
+  write_table | completed | triage_all (line 71)
 ✓ 4/4 tasks done in 1.3s; run in runs/triage_all-stub
 ```
 
@@ -305,8 +306,8 @@ The config says where each kind runs. Write `pipeline.toml`:
 
 ::code{file="examples/tutorial/pipeline.toml" to="[tasks.plan_fix]"}
 
-A `[tasks.<kind>]` table changes one kind: its model, its budget, its failover
-chain (step 9 adds one). Check again with the config, then run:
+A `[tasks.<kind>]` table changes one kind: its model, its budget (`plan_fix` gets 900
+seconds a launch), its failover chain (step 9 adds one). Check again with the config, then run:
 
 ```
 uv run contraagent check tasks.py:triage_all --config pipeline.toml --kwargs '{"reports": ["login-timeout", "csv-export", "dark-mode"]}'

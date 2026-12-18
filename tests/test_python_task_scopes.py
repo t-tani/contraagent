@@ -173,7 +173,7 @@ def test_a_scope_for_one_executor_leaves_the_other_and_agent_tasks_keep_theirs(t
     class NoteParams(BaseModel):
         n: dict
 
-    note = agent_task("note", instructions="Write a note.", params=NoteParams, output=Note, max_turns=5, timeout_s=60)
+    note = agent_task("note", instructions="Write a note.", params=NoteParams, output=Note, table={"max_turns": 5, "timeout_s": 60})
 
     @python_task
     def count(unit: str) -> Count:
@@ -199,7 +199,7 @@ def test_a_scope_for_one_executor_leaves_the_other_and_agent_tasks_keep_theirs(t
 
 def test_a_scope_that_raises_on_enter_fails_a_python_task_as_it_fails_an_agent_task(tmp_path):
     calls: list[int] = []
-    note = agent_task("note", instructions="Write a note.", output=Note, max_turns=5, timeout_s=60)
+    note = agent_task("note", instructions="Write a note.", output=Note, table={"max_turns": 5, "timeout_s": 60})
 
     @python_task
     def count(unit: str) -> Count:

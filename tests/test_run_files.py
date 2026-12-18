@@ -445,7 +445,7 @@ def test_a_run_under_umask_077_leaves_each_of_its_files_to_its_own_user(tmp_path
     def chosen(unit: str, units: list[str]) -> list[str]:
         return random.Random(int(seed.read_text())).sample(units, 1)
 
-    note = agent_task("note", instructions="Note.", output=_Noted, max_turns=3, timeout_s=60)
+    note = agent_task("note", instructions="Note.", output=_Noted, table={"max_turns": 3, "timeout_s": 60})
 
     async def flow():
         for unit in await chosen("sample", ["a", "b"]):

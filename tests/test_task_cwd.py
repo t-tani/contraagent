@@ -31,8 +31,10 @@ in_marked_dir = CommandValidator(
     name="marked",
 )
 
-edit = agent_task("edit", instructions="e", output=Note, changes=["src/**"], validators=[in_marked_dir], max_turns=1, timeout_s=10)
-read = agent_task("read", params=Given, instructions="r", output=Note, max_turns=1, timeout_s=10)
+edit = agent_task(
+    "edit", instructions="e", output=Note, changes=["src/**"], validators=[in_marked_dir], table={"max_turns": 1, "timeout_s": 10}
+)
+read = agent_task("read", params=Given, instructions="r", output=Note, table={"max_turns": 1, "timeout_s": 10})
 
 
 def edits(launch):

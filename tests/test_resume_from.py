@@ -50,8 +50,8 @@ def pipeline(tmp_path, agent, **kw) -> Pipeline:
 
 def passing_on(instructions: str = "Write."):
     """`check` is given the output of `write` the flow received."""
-    write = agent_task("write", instructions=instructions, output=Doc, max_turns=3, timeout_s=30)
-    check = agent_task("check", instructions="Check.", params=Given, output=Doc, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions=instructions, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    check = agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
     async def flow():
         await check("u", Given(doc=await write("u")))
@@ -155,8 +155,8 @@ def test_the_new_run_resumes_and_is_resumed_from_as_any_run(tmp_path):
 def in_finishing_order():
     """A flow whose params depend on the order its tasks finish in: `y` is called with the
     higher priority, so with one slot it finishes first."""
-    write = agent_task("write", instructions="Write.", output=Doc, max_turns=3, timeout_s=30)
-    report = agent_task("report", instructions="Write.", params=Order, output=Doc, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    report = agent_task("report", instructions="Write.", params=Order, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
     async def flow():
         order: list[str] = []
@@ -255,9 +255,9 @@ def chained(reach: bool):
     """A flow that leaves a record in every log a run takes over: a deadline, a cancel of flow
     code, the rows a task emitted, the order of an `Arrivals`; and, when it reaches them, a
     `write` and the `check` given its output, which the run that resumes from the first does not."""
-    write = agent_task("write", instructions="Write.", output=Doc, max_turns=3, timeout_s=30)
-    check = agent_task("check", instructions="Check.", params=Given, output=Doc, max_turns=3, timeout_s=30)
-    survey = agent_task("survey", instructions="Survey.", output=Doc, emits=Finding, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    check = agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    survey = agent_task("survey", instructions="Survey.", output=Doc, emits=Finding, table={"max_turns": 3, "timeout_s": 30})
 
     async def flow():
         contraagent.deadline(3600)

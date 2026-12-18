@@ -73,7 +73,14 @@ def _declarations(kinds: list[dict[str, Any]]) -> list[Any]:
             output = Out if k["outputName"] is not None else None
             name = None if other is not None else k["outputName"]
             made.append(
-                agent_task(k["kind"], instructions="Do it.", output=output, output_name=name, output_of=other, max_turns=1, timeout_s=1)
+                agent_task(
+                    k["kind"],
+                    instructions="Do it.",
+                    output=output,
+                    output_name=name,
+                    output_of=other,
+                    table={"max_turns": 1, "timeout_s": 1},
+                )
             )
     return made
 

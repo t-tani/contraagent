@@ -31,8 +31,8 @@ class Verdict(BaseModel):
     real: bool
 
 
-survey = agent_task("survey", instructions="Survey ${unit}.", output=Coverage, emits=Finding, max_turns=5, timeout_s=60)
-verify = agent_task("verify", instructions="Verify the finding ${unit}.", output=Verdict, max_turns=5, timeout_s=60)
+survey = agent_task("survey", instructions="Survey ${unit}.", output=Coverage, emits=Finding, table={"max_turns": 5, "timeout_s": 60})
+verify = agent_task("verify", instructions="Verify the finding ${unit}.", output=Verdict, table={"max_turns": 5, "timeout_s": 60})
 
 
 @python_task
@@ -191,7 +191,9 @@ class Said(BaseModel):
     text: str
 
 
-ask_owner = agent_task("ask_owner", instructions="Ask about ${unit}.", output=Coverage, asks=Query, answers=Said, max_turns=5, timeout_s=60)
+ask_owner = agent_task(
+    "ask_owner", instructions="Ask about ${unit}.", output=Coverage, asks=Query, answers=Said, table={"max_turns": 5, "timeout_s": 60}
+)
 
 
 def test_a_question_given_and_its_answer_are_steps_with_their_values(tmp_path):

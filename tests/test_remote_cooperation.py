@@ -108,9 +108,14 @@ def _why(report: Any) -> str:
     return "; ".join(f"{r.get('key')}: {r.get('stop')} {str(r.get('reason', ''))[:400]}" for r in rows)
 
 
-def _task(kind: str, **declared: Any) -> Any:
+def _task(kind: str, table: dict[str, Any] | None = None, **declared: Any) -> Any:
     return agent_task(
-        kind, instructions="Do it.", output=Summary, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0, **declared
+        kind,
+        instructions="Do it.",
+        output=Summary,
+        changes=["src/**"],
+        table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0, **(table or {})},
+        **declared,
     )
 
 
@@ -198,7 +203,7 @@ def test_a_question_asked_on_a_worker_is_answered_and_the_agent_goes_on(tmp_path
 
 @pytest.mark.parametrize("place", PLACES)
 def test_a_launch_on_a_worker_reserves_from_the_run_spend_cap_and_is_charged(tmp_path: Path, cache: Path, place: str):
-    spender = _task("spender", max_budget_usd=0.5)
+    spender = _task("spender", table={"max_budget_usd": 0.5})
 
     async def flow():
         await spender("a")

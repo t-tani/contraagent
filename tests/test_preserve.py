@@ -81,7 +81,7 @@ def test_a_pointer_is_judged_by_its_syntax_and_by_the_schema():
 
 def test_a_declaration_that_cannot_preserve_is_refused():
     def declare(**options):
-        return agent_task("fill", instructions="x", max_turns=1, timeout_s=1, **{"output": Doc, **options})
+        return agent_task("fill", instructions="x", table={"max_turns": 1, "timeout_s": 1}, **{"output": Doc, **options})
 
     assert declare(preserve=["/source", "/items/*/id"]).preserve == ("/source", "/items/*/id")
     with pytest.raises(TypeError, match="has no field 'sorce'"):
@@ -97,8 +97,8 @@ def test_a_declaration_that_cannot_preserve_is_refused():
 
 
 def test_preserve_is_part_of_the_definition():
-    plain = agent_task("fill", instructions="x", output=Doc, max_turns=1, timeout_s=1)
-    keeping = agent_task("fill", instructions="x", output=Doc, preserve=["/source"], max_turns=1, timeout_s=1)
+    plain = agent_task("fill", instructions="x", output=Doc, table={"max_turns": 1, "timeout_s": 1})
+    keeping = agent_task("fill", instructions="x", output=Doc, preserve=["/source"], table={"max_turns": 1, "timeout_s": 1})
     assert plain.digest() != keeping.digest()
     assert plain.differences(keeping) == ["preserve"]
 
@@ -198,11 +198,13 @@ def test_output_of_is_refused_where_it_cannot_name_a_file_of_the_same_format():
         return None
 
     def declare(**options):
-        return agent_task("grow", instructions="x", max_turns=1, timeout_s=1, **{"output": Notes, "output_of": start, **options})
+        return agent_task(
+            "grow", instructions="x", table={"max_turns": 1, "timeout_s": 1}, **{"output": Notes, "output_of": start, **options}
+        )
 
     assert declare().output_of is start
-    assert declare().digest() != agent_task("grow", instructions="x", output=Notes, max_turns=1, timeout_s=1).digest()
-    text = agent_task("draft", instructions="x", output=str, max_turns=1, timeout_s=1)
+    assert declare().digest() != agent_task("grow", instructions="x", output=Notes, table={"max_turns": 1, "timeout_s": 1}).digest()
+    text = agent_task("draft", instructions="x", output=str, table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(TypeError, match="drop output_name"):
         declare(output_name="{unit}.json")
     with pytest.raises(TypeError, match="needs output="):
@@ -216,8 +218,8 @@ def test_output_of_is_refused_where_it_cannot_name_a_file_of_the_same_format():
 
 
 def test_output_of_writes_the_file_of_the_latest_task_of_that_kind_for_the_unit_and_waits_for_it(tmp_path):
-    start = agent_task("start", instructions="x", output=Notes, max_turns=1, timeout_s=1)
-    grow = agent_task("grow", instructions="x", output=Notes, output_of=start, preserve=["/text"], max_turns=1, timeout_s=1)
+    start = agent_task("start", instructions="x", output=Notes, table={"max_turns": 1, "timeout_s": 1})
+    grow = agent_task("grow", instructions="x", output=Notes, output_of=start, preserve=["/text"], table={"max_turns": 1, "timeout_s": 1})
 
     def flow():
         start("a")

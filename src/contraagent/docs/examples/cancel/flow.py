@@ -36,8 +36,7 @@ probe = agent_task(
     params=ProbeParams,
     instructions="Read the change ${unit} and look for params.concern.",
     output=Finding,
-    max_turns=10,
-    timeout_s=600,
+    table={"max_turns": 10, "timeout_s": 600},
 )
 
 #: One probe per concern, by the name of its key.

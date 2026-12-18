@@ -180,8 +180,7 @@ def test_an_agent_task_takes_it_too(tmp_path):
         "note",
         instructions="Write a note.",
         output=Note,
-        max_turns=3,
-        timeout_s=60,
+        table={"max_turns": 3, "timeout_s": 60},
         outside_state=lambda unit, params: digest_of(guide),
     )
     stub = StubAgent(default={"text": "ok"})
@@ -198,7 +197,7 @@ def test_an_agent_task_whose_function_raises_is_refused_and_journaled(tmp_path):
     def broken(unit, params):
         raise ValueError("no state")
 
-    note = agent_task("note", instructions="Write a note.", output=Note, max_turns=3, timeout_s=60, outside_state=broken)
+    note = agent_task("note", instructions="Write a note.", output=Note, table={"max_turns": 3, "timeout_s": 60}, outside_state=broken)
     report = pipeline(tmp_path, stub=StubAgent(default={"text": "ok"})).run(lambda: note("a"))
     assert report.results["note-a"].stop == "invalid_input"
     [row] = rows(report)

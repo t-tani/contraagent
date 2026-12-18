@@ -114,8 +114,10 @@ def test_the_first_claim_starts_a_service_that_tasks_share_and_the_run_s_end_sto
 
 def test_an_agent_task_finds_the_address_in_its_environment(tmp_path):
     server = Server()
-    lookup = agent_task("lookup", instructions="Ask the index.", output=Written, claims=["db:{unit}"], max_turns=3, timeout_s=60)
-    plain = agent_task("plain", instructions="Write.", output=Written, max_turns=3, timeout_s=60)
+    lookup = agent_task(
+        "lookup", instructions="Ask the index.", output=Written, claims=["db:{unit}"], table={"max_turns": 3, "timeout_s": 60}
+    )
+    plain = agent_task("plain", instructions="Write.", output=Written, table={"max_turns": 3, "timeout_s": 60})
     agent = StubAgent({"lookup": written, "plain": written})
 
     def flow():
@@ -136,7 +138,7 @@ def test_an_agent_task_finds_the_address_in_its_environment(tmp_path):
 
 def test_a_start_that_raises_fails_the_tasks_that_claim_the_name_and_the_run_goes_on(tmp_path):
     server = Server(fail_start=OSError("port 9000 in use"))
-    lookup = agent_task("lookup", instructions="Ask.", output=Written, claims=["index"], max_turns=3, timeout_s=60)
+    lookup = agent_task("lookup", instructions="Ask.", output=Written, claims=["index"], table={"max_turns": 3, "timeout_s": 60})
 
     @python_task(claims=["index"])
     def look(unit: str) -> Found:
@@ -561,7 +563,7 @@ def test_the_example_shares_one_index_server_among_the_tasks_that_claim_it(tmp_p
 
 def test_a_stub_run_starts_a_service_only_for_a_task_whose_function_runs(tmp_path):
     server = Server()
-    lookup = agent_task("lookup", instructions="Ask the index.", output=Written, claims=["index"], max_turns=3, timeout_s=60)
+    lookup = agent_task("lookup", instructions="Ask the index.", output=Written, claims=["index"], table={"max_turns": 3, "timeout_s": 60})
 
     @python_task(claims=["index"])
     def look(unit: str) -> Found:
@@ -590,7 +592,7 @@ def test_a_stub_run_starts_a_service_only_for_a_task_whose_function_runs(tmp_pat
 
 
 def test_a_replay_starts_a_service_only_for_a_task_that_really_runs(tmp_path):
-    lookup = agent_task("lookup", instructions="Ask the index.", output=Written, claims=["index"], max_turns=3, timeout_s=60)
+    lookup = agent_task("lookup", instructions="Ask the index.", output=Written, claims=["index"], table={"max_turns": 3, "timeout_s": 60})
 
     @python_task(claims=["index"])
     def look(unit: str) -> Found:

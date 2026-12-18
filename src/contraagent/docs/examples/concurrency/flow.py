@@ -49,8 +49,7 @@ summarize = agent_task(
     "summarize",
     instructions="Summarize the document of this unit in one paragraph.",
     output=Summary,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 

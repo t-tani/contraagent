@@ -32,14 +32,15 @@ class SummarizeParams(BaseModel):
     notes: list[Note] = Field(description="the notes written in this cycle")
 
 
-write = agent_task("write", params=WriteParams, instructions="Write a short note on ${subject}.", output=Note, max_turns=10, timeout_s=600)
+write = agent_task(
+    "write", params=WriteParams, instructions="Write a short note on ${subject}.", output=Note, table={"max_turns": 10, "timeout_s": 600}
+)
 summarize = agent_task(
     "summarize",
     params=SummarizeParams,
     instructions="Summarize the notes in one paragraph.",
     output=Digest,
-    max_turns=5,
-    timeout_s=300,
+    table={"max_turns": 5, "timeout_s": 300},
 )
 
 

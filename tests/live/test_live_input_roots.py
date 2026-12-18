@@ -47,7 +47,7 @@ def test_an_agent_reads_a_file_of_an_input_root_outside_its_working_directory(tm
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(["git", "init", "-q"], cwd=repo, check=True)  # opencode matches its paths from the repository
-    find = agent_task(f"read_{agent}", params=Note, instructions="Read the note.", output=Found, max_turns=8, timeout_s=300)
+    find = agent_task(f"read_{agent}", params=Note, instructions="Read the note.", output=Found, table={"max_turns": 8, "timeout_s": 300})
     config = PipelineConfig({"tasks": {find.kind: {"agent": agent, "model": ROUTES[agent], "effort": "low", "retries": 0}}})
     report = Pipeline(
         config,

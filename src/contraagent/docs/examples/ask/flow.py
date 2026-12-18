@@ -51,9 +51,7 @@ review = agent_task(
     output=Review,
     asks=RunTests,
     answers=Outcome,
-    max_asks=5,
-    max_turns=100,
-    timeout_s=1800,
+    table={"max_asks": 5, "max_turns": 100, "timeout_s": 1800},
 )
 
 #: The command that runs tests, in the directory the pipeline's process runs in.

@@ -106,7 +106,6 @@ from contraagent._internal.routing.config import (
     DEADLINE_FROM,
     DEADLINE_FROM_RANGE,
     DEADLINE_S_RANGE,
-    NOTICE_KEYS,
     ConfigError,
     PerTask,
     PipelineConfig,
@@ -898,8 +897,7 @@ class _Wiring:
         if spec is not None and spec.executor == "agent":
             count, length = notice_caps(self._config, spec.kind, spec.config, spec.base_kind)
         else:
-            declared = {key: getattr(spec, key, None) for key in NOTICE_KEYS}  # `@python_task(max_notices=, ...)`
-            count, length = notice_caps(self._config, task.kind, declared, python=True)
+            count, length = notice_caps(self._config, task.kind)
         return {"max_notices": count, "max_length": length}
 
     def started(self, task: Task) -> None:
@@ -1366,8 +1364,6 @@ class Pipeline:
           waits for another task's output): it raises nothing and returns servers;
         * `outside_state`, called for each task created whose params are known, as a run
           calls it when the task starts: it raises nothing and returns a JSON value;
-        * a kind that keeps a failed attempt's files (`keep_failed_changes`) declares
-          `changes` patterns;
         * routing: the config against those kinds (budgets, efforts, failover chains,
           credentials and the traits tasks require; the credential each task created
           names in its call options, `.options(credential=)`; under a run spend cap, each kind's
@@ -1378,7 +1374,9 @@ class Pipeline:
           table declares or as the coding agent tells from this host (shown on the kind's
           line), and a warning for a credential that a coding agent takes for a flat-rate login
           from what it found, `ambient` or a key, with no table that declares it: each of its
-          launches records a cost of 0.
+          launches records a cost of 0;
+        * defaults: each kind whose task table gives no `max_turns` or `timeout_s`, so that it
+          runs on the default (`CheckReport.defaults`), with how to give it its own.
 
         While the flow builds, `contraagent.pipeline_table` reads this pipeline's config
         as a run does; `contraagent.log` and `save` write into a temporary directory the
@@ -1561,6 +1559,7 @@ class Pipeline:
             graph.tail = run.estimator().tail
             graph.stub, graph.run_id = self.stub, run.run_id
             graph.credential_override = self.overrides.credential
+            graph.task_tables = self.config.task_tables([])  # a malformed table: the routing plan says
             adapter = SpecAdapter(run.run_id, run_dir, self.cwd, mcp_servers=self.mcp_servers, input_roots=self.input_roots)
             recorder = None
             into = self.record or (self.replay.directory if self.replay is not None and self.replay.record_missing else None)

@@ -39,29 +39,18 @@ class ReviseParams(BaseModel):
     verdict: Verdict = Field(description="the review that did not approve it")
 
 
-summarize = agent_task(
-    "summarize", params=SummarizeParams, instructions="Summarize the document at params.path.", output=Summary, max_turns=10, timeout_s=300
-)
+summarize = agent_task("summarize", params=SummarizeParams, instructions="Summarize the document at params.path.", output=Summary)
 # A verdict needs no tool: the reviewer's final message is its output (no turn spent on a Write).
-# A verdict is short: one correction round is enough to fix its form (default: 3).
+# A verdict is short: three turns, and one correction round to fix its form (default: 3).
 review = agent_task(
     "review",
     params=ReviewParams,
     instructions="Review params.summary.",
     output=Verdict,
     output_from="message",
-    max_corrections=1,
-    max_turns=3,
-    timeout_s=300,
+    table={"max_turns": 3, "max_corrections": 1},
 )
-revise = agent_task(
-    "revise",
-    params=ReviseParams,
-    instructions="Revise params.summary as params.verdict.note says.",
-    output=Summary,
-    max_turns=10,
-    timeout_s=300,
-)
+revise = agent_task("revise", params=ReviseParams, instructions="Revise params.summary as params.verdict.note says.", output=Summary)
 
 
 @python_task

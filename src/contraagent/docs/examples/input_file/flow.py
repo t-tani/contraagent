@@ -35,8 +35,7 @@ draft = agent_task(
     params=DraftParams,
     output=str,
     instructions="Write a detailed report on params.topic, in Markdown.",
-    max_turns=20,
-    timeout_s=900,
+    table={"max_turns": 20, "timeout_s": 900},
 )
 review = agent_task(
     "review",
@@ -44,8 +43,7 @@ review = agent_task(
     output=Verdict,
     output_from="message",
     instructions="Read the report at params.report.path and judge whether params.audience can follow it.",
-    max_turns=10,
-    timeout_s=600,
+    table={"max_turns": 10, "timeout_s": 600},
 )
 
 

@@ -30,8 +30,7 @@ review = agent_task(
     "review",
     instructions="Review the change ${unit} and say whether it may be merged.",
     output=Verdict,
-    max_turns=20,
-    timeout_s=1800,
+    table={"max_turns": 20, "timeout_s": 1800},
 )
 
 
@@ -48,8 +47,7 @@ summary = agent_task(
     instructions="Summarize in one paragraph the verdicts of the reviews, and name the changes with none.",
     params=Verdicts,
     output=Summary,
-    max_turns=10,
-    timeout_s=600,
+    table={"max_turns": 10, "timeout_s": 600},
 )
 
 

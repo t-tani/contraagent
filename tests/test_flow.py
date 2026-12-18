@@ -57,9 +57,11 @@ def plugin_dir(tmp_path):
     return tmp_path / "plugins" / "summarize"
 
 
-def declare(plugin_dir, **kw):
-    summarize = agent_task("summarize", plugin=plugin_dir, params=Doc, output=Summary, max_turns=5, timeout_s=60, **kw)
-    review = agent_task("review", plugin=plugin_dir, params=Reviewed, output=Verdict, max_turns=5, timeout_s=60)
+def declare(plugin_dir, table=None, **kw):
+    summarize = agent_task(
+        "summarize", plugin=plugin_dir, params=Doc, output=Summary, table={"max_turns": 5, "timeout_s": 60, **(table or {})}, **kw
+    )
+    review = agent_task("review", plugin=plugin_dir, params=Reviewed, output=Verdict, table={"max_turns": 5, "timeout_s": 60})
     return summarize, review
 
 
@@ -113,7 +115,12 @@ def test_validators_send_the_errors_back_into_the_session(tmp_path, plugin_dir):
         name="no-todo",
     )
     summarize = agent_task(
-        "summarize", plugin=plugin_dir, params=Doc, output=Summary, validators=[has_two_points, no_todo], max_turns=5, timeout_s=60
+        "summarize",
+        plugin=plugin_dir,
+        params=Doc,
+        output=Summary,
+        validators=[has_two_points, no_todo],
+        table={"max_turns": 5, "timeout_s": 60},
     )
 
     agent = StubAgent(
@@ -143,7 +150,7 @@ def test_a_text_output_with_a_linter(tmp_path, plugin_dir):
     lint = CommandValidator(
         [sys.executable, "-c", "import sys; sys.exit('no heading' if not open(sys.argv[1]).read().startswith('#') else 0)"], name="heading"
     )
-    write_doc = agent_task("write_doc", plugin=plugin_dir, output=str, validators=[lint], max_turns=5, timeout_s=60)
+    write_doc = agent_task("write_doc", plugin=plugin_dir, output=str, validators=[lint], table={"max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"write_doc": ["plain", "# ドキュメント\n本文"]})
     holder = {}
     rep = pipeline(tmp_path, agent).run(lambda: holder.setdefault("d", write_doc("u")), run_id="t")
@@ -152,7 +159,7 @@ def test_a_text_output_with_a_linter(tmp_path, plugin_dir):
 
 
 def test_a_failed_upstream_stops_the_flow_call_before_its_consumers_are_created(tmp_path, plugin_dir):
-    summarize, review = declare(plugin_dir, retries=0)
+    summarize, review = declare(plugin_dir, table={"retries": 0})
     # The upstream fails outright: the rounds that lead to invalid_output are the contracts' tests.
     agent = StubAgent({"summarize": fails(Stop.INVALID_OUTPUT), "review": good_answer})
 
@@ -178,7 +185,7 @@ def _one_point(path, s: Summary):
 
 def test_an_output_its_validators_rejected_raises_where_it_is_awaited(tmp_path, plugin_dir):
     # The file the rounds left behind meets its schema; only a validator rejected it.
-    summarize, review = declare(plugin_dir, retries=0, validators=[_one_point])
+    summarize, review = declare(plugin_dir, table={"retries": 0}, validators=[_one_point])
     agent = StubAgent({"summarize": {"unit": "u", "summary": "s", "points": ["a"]}, "review": good_answer})
     raised = []
 
@@ -217,7 +224,9 @@ def test_a_task_that_reruns_on_resume_runs_again_and_the_others_are_skipped(tmp_
     def publish(unit: str) -> None:
         published.append(unit)
 
-    publish_agent = agent_task("publish_agent", instructions="Publish.", output=str, rerun_on_resume=True, max_turns=3, timeout_s=60)
+    publish_agent = agent_task(
+        "publish_agent", instructions="Publish.", output=str, rerun_on_resume=True, table={"max_turns": 3, "timeout_s": 60}
+    )
 
     def flow():
         summarize("u", Doc(path="x"))
@@ -262,13 +271,13 @@ def test_declarations_fail_early(tmp_path, plugin_dir):
     with pytest.raises(TypeError, match="max_turnz"):
         agent_task("x", plugin=plugin_dir, max_turnz=3)
     with pytest.raises(ConfigError, match=r"agent_task: \[x\]\.max_turns = '3' is not a number"):
-        agent_task("x", plugin=plugin_dir, max_turns="3")
+        agent_task("x", plugin=plugin_dir, table={"max_turns": "3"})
     with pytest.raises(RuntimeError, match="inside a flow"):
         summarize("u", Doc(path="x"))
 
 
 def test_declared_budgets_are_defaults_and_the_config_outranks_them(tmp_path, plugin_dir):
-    summarize, _ = declare(plugin_dir, model="from-code")
+    summarize, _ = declare(plugin_dir, table={"model": "from-code"})
     cfg = tmp_path / "p.toml"
     cfg.write_text("[tasks.summarize]\nmax_turns = 9\n")
     agent = stub()
@@ -294,7 +303,12 @@ def test_a_validator_may_take_the_tasks_params_and_call_file(tmp_path, plugin_di
         name="reads-call",
     )
     summarize = agent_task(
-        "summarize", plugin=plugin_dir, params=Doc, output=Summary, validators=[cites_its_input, reads_call], max_turns=5, timeout_s=60
+        "summarize",
+        plugin=plugin_dir,
+        params=Doc,
+        output=Summary,
+        validators=[cites_its_input, reads_call],
+        table={"max_turns": 5, "timeout_s": 60},
     )
     agent = StubAgent({"summarize": [{"unit": "u", "summary": "s", "points": []}, {"unit": "in/u.md", "summary": "s", "points": []}]})
     handle = {}
@@ -421,7 +435,7 @@ def test_a_stop_hook_sends_a_command_check_back_within_the_turn(tmp_path, plugin
     lint = CommandValidator(
         [sys.executable, "-c", "import sys; sys.exit('no heading' if not open(sys.argv[1]).read().startswith('#') else 0)"], name="heading"
     )
-    write_doc = agent_task("write_doc", plugin=plugin_dir, output=str, validators=[lint], max_turns=5, timeout_s=60)
+    write_doc = agent_task("write_doc", plugin=plugin_dir, output=str, validators=[lint], table={"max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"write_doc": ["plain", "# Doc\n"]})
     rep = pipeline(tmp_path, agent, overrides=Overrides(agent=coding_agent)).run(lambda: write_doc("u"))
     assert rep.ok and rep.results["write_doc-u"].launch_result.rounds == 1  # fixed before the turn ended
@@ -450,7 +464,7 @@ def test_stop_hook_objections_and_resumes_share_max_corrections(tmp_path, plugin
     """A correction is any send-back of the checks' errors: a stop hook's objection within a
     round or a resume. `max_corrections` bounds their total, even for a hook that always objects."""
     _always_objecting(plugin_dir)
-    summarize, _ = declare(plugin_dir, max_corrections=max_corrections, retries=0)
+    summarize, _ = declare(plugin_dir, table={"max_corrections": max_corrections, "retries": 0})
     agent = StubAgent({"summarize": writes_nothing()})
     rep = pipeline(tmp_path, agent, overrides=Overrides(agent=coding_agent)).run(lambda: summarize("u", Doc(path="x")))
     result = rep.results["summarize-u"].launch_result
@@ -467,7 +481,7 @@ def test_stop_hook_objections_and_resumes_share_max_corrections(tmp_path, plugin
 def test_each_round_is_told_the_corrections_it_has_left(tmp_path, plugin_dir, coding_agent):
     """The built-in stop hook objects once per round (`stop_hook_active`), each objection and
     each resume spends one of `max_corrections`, and the resumed rounds get what is left."""
-    summarize, _ = declare(plugin_dir, max_corrections=3, retries=0)
+    summarize, _ = declare(plugin_dir, table={"max_corrections": 3, "retries": 0})
     agent = StubAgent({"summarize": writes_nothing()})
     rep = pipeline(tmp_path, agent, overrides=Overrides(agent=coding_agent)).run(lambda: summarize("u", Doc(path="x")))
     result = rep.results["summarize-u"].launch_result

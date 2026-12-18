@@ -59,9 +59,7 @@ build = agent_task(
     claims=["cache"],
     asks=RestartCache,
     answers=CacheRestarted,
-    max_asks=3,
-    max_turns=100,
-    timeout_s=1800,
+    table={"max_asks": 3, "max_turns": 100, "timeout_s": 1800},
 )
 
 

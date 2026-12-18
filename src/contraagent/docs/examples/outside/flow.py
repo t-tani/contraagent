@@ -57,8 +57,7 @@ summarize = agent_task(
     instructions="Summarize the open items of topic params.counts.topic in state/backlog.json in one paragraph.",
     output=Summary,
     outside_state=backlog_digest,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 

@@ -27,8 +27,8 @@ class ReviewParams(BaseModel):
     data: InputFile = Field(description="the data to review")
 
 
-review = agent_task("review", params=ReviewParams, output=Verdict, instructions="Review the data.", max_turns=3, timeout_s=30)
-note = agent_task("note", output=str, instructions="Write a note.", max_turns=3, timeout_s=30)
+review = agent_task("review", params=ReviewParams, output=Verdict, instructions="Review the data.", table={"max_turns": 3, "timeout_s": 30})
+note = agent_task("note", output=str, instructions="Write a note.", table={"max_turns": 3, "timeout_s": 30})
 
 
 def sha256(text: str) -> str:
@@ -302,7 +302,7 @@ class Given(BaseModel):
     data: InputFile = Field(description="the data")
 
 
-review = agent_task("review", params=Given, output=Verdict, instructions="Review.", max_turns=1, timeout_s=10)
+review = agent_task("review", params=Given, output=Verdict, instructions="Review.", table={"max_turns": 1, "timeout_s": 10})
 
 
 def flow():

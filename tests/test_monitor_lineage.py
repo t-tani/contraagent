@@ -187,8 +187,10 @@ def test_a_run_s_input_files_show_their_writer_and_their_check(tmp_path):
     class ReviewParams(BaseModel):
         note: InputFile = Field(description="the note to review")
 
-    note = agent_task("note", output=str, instructions="Write a note.", max_turns=3, timeout_s=30)
-    review = agent_task("review", params=ReviewParams, output=Verdict, instructions="Review the note.", max_turns=3, timeout_s=30)
+    note = agent_task("note", output=str, instructions="Write a note.", table={"max_turns": 3, "timeout_s": 30})
+    review = agent_task(
+        "review", params=ReviewParams, output=Verdict, instructions="Review the note.", table={"max_turns": 3, "timeout_s": 30}
+    )
     spec = tmp_path / "in" / "spec.md"
     spec.parent.mkdir()
     spec.write_text("the spec", encoding="utf-8")

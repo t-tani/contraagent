@@ -94,7 +94,7 @@ def run_all():
     for unit in UNITS:
         (ws / "in" / f"{unit}.md").write_text(DOC)
     (ws / "pipeline.toml").write_text(CONFIG)
-    summarize = agent_task("summarize", plugin=plugin, params=Doc, output=Summary, max_turns=16, timeout_s=300)
+    summarize = agent_task("summarize", plugin=plugin, params=Doc, output=Summary, table={"max_turns": 16, "timeout_s": 300})
     handles = {}
 
     def live():

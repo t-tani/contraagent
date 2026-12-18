@@ -27,8 +27,7 @@ review = agent_task(
     params=ReviewParams,
     instructions="Read the release notes in ${path} and say how much they can break for a user.",
     output=Review,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 

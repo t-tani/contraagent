@@ -180,7 +180,7 @@
     },
     "ConfinementTable": {
       "additionalProperties": false,
-      "description": "`[tasks.<kind>.confinement]`: what the kind's coding agent may read, write and connect to;\na worker confines each of its launches to it. Each key replaces the declaration's\n(`agent_task(confinement=)`).",
+      "description": "`[tasks.<kind>.confinement]`: what the kind's coding agent may read, write and connect to;\na worker confines each of its launches to it. Each key replaces the declaration's\n(`agent_task(table=)`).",
       "properties": {
         "_comment": {
           "description": "a comment; never read",
@@ -707,7 +707,7 @@
     },
     "TaskTable": {
       "additionalProperties": false,
-      "description": "`[tasks.<kind>]`, a task table: one kind's routing, budgets and failover chain.",
+      "description": "`[tasks.<kind>]`, a task table: one kind's routing, budgets and failover chain. Of a\nPython task's kind, only `max_emitted`, `max_notices` and `max_notice_length` are read.",
       "properties": {
         "_comment": {
           "description": "a comment; never read",
@@ -759,19 +759,6 @@
           "description": "tools its launches may not use: \"WebFetch\", \"Bash(git push:*)\"",
           "title": "Disallowed Tools"
         },
-        "partial_on": {
-          "items": {
-            "enum": [
-              "timeout",
-              "stalled"
-            ],
-            "type": "string"
-          },
-          "minItems": 1,
-          "type": "array",
-          "description": "the stops after which a launch's output that passes every check is a partial result",
-          "title": "Partial On"
-        },
         "safety_stop_failover": {
           "items": {
             "enum": [
@@ -784,11 +771,6 @@
           "description": "the parts of a launch whose safety stop moves a launch that ended well to the next hop of the chain",
           "title": "Safety Stop Failover"
         },
-        "keep_failed_changes": {
-          "type": "boolean",
-          "description": "leave the files a failed attempt created under the kind's `changes` patterns in place",
-          "title": "Keep Failed Changes"
-        },
         "carry_emitted": {
           "type": "boolean",
           "description": "go on from the rows a task emitted in a life the run's end cut, as it starts again with the same fingerprint (default true; never for a kind with `changes` or `rerun_on_resume`)",
@@ -796,6 +778,7 @@
         },
         "max_turns": {
           "type": "integer",
+          "description": "turns per launch, a turn being one response of the model (50)",
           "title": "Max Turns"
         },
         "timeout_s": {
@@ -809,6 +792,7 @@
               "type": "number"
             }
           ],
+          "description": "seconds per launch (600)",
           "title": "Timeout S"
         },
         "max_budget_usd": {

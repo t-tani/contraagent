@@ -90,8 +90,6 @@ triage = agent_task(
     role="triager",
     output=Triage,
     validators=[short_summary],
-    max_turns=10,
-    timeout_s=300,
 )
 
 

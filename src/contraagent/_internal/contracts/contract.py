@@ -748,7 +748,7 @@ def run_checked(
     they are. It is not resumed either way.
     `max_continuations`: how many times a round that stopped on its turn cap (`max_turns`)
     is resumed with `CONTINUATION_PROMPT` and the whole budget again, a continuation round
-    (`agent_task(max_continuations=)`), before it is checked; a launch with no contract
+    (`[tasks.<kind>] max_continuations`), before it is checked; a launch with no contract
     is resumed so too. A session that cannot be resumed ends on `max_turns`.
     `spend`: the task's spend cap (`Spend`), which admits the launch as it is called. Each
     round reserves its share of the run spend cap first (`Spend.reserve`, which may wait while

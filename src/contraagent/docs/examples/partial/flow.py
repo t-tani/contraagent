@@ -60,8 +60,7 @@ summarize = agent_task(
     params=SummarizeParams,
     instructions="Summarize the files in params.sources.paths in one paragraph; with no files, say so.",
     output=Summary,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 

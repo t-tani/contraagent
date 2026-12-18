@@ -276,7 +276,9 @@ def _launch(tmp_path: Path, outside_tmp: Path, agent: str, version: str, credent
             "tasks": {"fix": {"agent": agent, "worker": "box", "credential": "key", "confinement": {"write": ["src"]}}},
         }
     )
-    fix = agent_task("fix", instructions="Fix.", output=Seen, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Seen, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
     got: list[Seen] = []
 
     async def flow():

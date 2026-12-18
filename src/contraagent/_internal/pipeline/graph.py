@@ -320,8 +320,7 @@ class Pending[Out]:
         cancelled while queued, deferred) refuses it `ended`. A notice is under its kind's caps:
         the task's current life holds `max_notices` notices already (of flow code and of a person
         together), or the text is longer than `max_notice_length` characters (`[defaults]`,
-        `[tasks.<kind>]`, `agent_task(max_notices=, max_notice_length=)`,
-        `@python_task(max_notices=, max_notice_length=)`; 100 and 4000 when none gives them). The
+        the kind's task table; 100 and 4000 when none gives them). The
         task's notices log records each notice, and a refused one with why and its first
         `max_notice_length` characters. A refusal raises nothing.
 
@@ -535,6 +534,9 @@ class Graph:
         self.confinement_of: Callable[[str], Confinement | None] | None = None
         #: The run-wide override's credential (`Overrides.credential`): it outranks a task call's.
         self.credential_override = ""
+        #: The config file's task tables by kind (`[tasks.<kind>]`), of which a Python task's
+        #: kind reads `max_emitted`, the cap of its rows (`python_max_emitted`).
+        self.task_tables: Mapping[str, Mapping[str, Any]] = {}
         self.tail: Callable[[Task], float | None] | None = None
         self.stub: Any = None
         self.run_id = ""
@@ -900,9 +902,15 @@ class Graph:
             return False, None
         spec = node.spec
         if spec.executor == "python":
-            return spec.carry_emitted and not spec.rerun_on_resume, spec.max_emitted
+            return spec.carry_emitted and not spec.rerun_on_resume, self.python_max_emitted(spec.kind)
         config = kind_config(task)
         return bool(config.carry_emitted) and not spec.changes and not spec.rerun_on_resume, config.max_emitted
+
+    def python_max_emitted(self, kind: str) -> int | None:
+        """The most rows a task of the Python kind `kind` may emit in one life: its task table's
+        `max_emitted` (`task_tables`); None: no cap."""
+        cap = self.task_tables.get(kind, {}).get("max_emitted")
+        return cap if isinstance(cap, int) else None
 
     def spec_of(self, key: str) -> Any:
         """The declaration of the task of `key` (an `AgentTask` or a `PythonTask`); None for a
@@ -1217,7 +1225,7 @@ class Graph:
                 retry_on=node.spec.retry_on,
                 params=copy.deepcopy(node.params),
                 emits=node.spec.emits,
-                max_emitted=node.spec.max_emitted,
+                max_emitted=self.python_max_emitted(node.spec.kind),
             ),
         )
 

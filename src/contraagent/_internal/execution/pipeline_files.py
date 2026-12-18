@@ -153,7 +153,7 @@ class EmitRefused(ContraagentError):
     """`contraagent.emit` was refused by the task's emitted rows log, and wrote nothing.
     `reason`: `not_begun` (no life of the task's rows began: the run takes none from it now),
     `ended` (the run ended the task's current life of them: the task ended or was deferred), or
-    `full` (the life holds the most rows the kind allows, `@python_task(max_emitted=)`)."""
+    `full` (the life holds the most rows the kind allows, its task table's `max_emitted`)."""
 
     def __init__(self, key: str, reason: Refusal, max_emitted: int | None) -> None:
         self.key: str = key

@@ -24,8 +24,7 @@ summarize = agent_task(
     role="summarizer",
     skills_from=["plugins/house-style"],
     output=Summary,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 write_note = agent_task(
     "write_note",
@@ -34,8 +33,7 @@ write_note = agent_task(
     role="writer",
     skills_from=["plugins/house-style"],
     output=str,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 

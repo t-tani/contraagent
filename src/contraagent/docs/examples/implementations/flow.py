@@ -33,8 +33,7 @@ review = agent_task(
     params=ReviewParams,
     role="reviewer",
     output=Review,
-    max_turns=20,
-    timeout_s=600,
+    table={"max_turns": 20, "timeout_s": 600},
 )
 
 

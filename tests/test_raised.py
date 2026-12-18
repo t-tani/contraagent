@@ -90,8 +90,8 @@ def test_the_plan_records_a_kind_s_own_cap_and_only_that(tmp_path):
     def crunch(unit: str) -> Note:
         return Note(text=unit)
 
-    summarize = agent_task("summarize", instructions="Summarize.", output=Note, max_turns=3, timeout_s=60)
-    review = agent_task("review", instructions="Review.", output=Note, max_turns=3, timeout_s=60)
+    summarize = agent_task("summarize", instructions="Summarize.", output=Note, table={"max_turns": 3, "timeout_s": 60})
+    review = agent_task("review", instructions="Review.", output=Note, table={"max_turns": 3, "timeout_s": 60})
     config = PipelineConfig({"tasks": {"summarize": {"max_concurrent": 2}}})
     agent = StubAgent({"summarize": lambda launch: {"text": launch.unit}, "review": lambda launch: {"text": launch.unit}})
     report = Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(

@@ -74,8 +74,7 @@ summarize = agent_task(
     params=SummarizeParams,
     instructions="Summarize the issues in params.page in one sentence.",
     output=Summary,
-    max_turns=5,
-    timeout_s=300,
+    table={"max_turns": 5, "timeout_s": 300},
 )
 
 

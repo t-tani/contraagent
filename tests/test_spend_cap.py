@@ -23,7 +23,7 @@ class Count(BaseModel):
 
 
 def count(**options):
-    return agent_task("count", instructions="Count.", output=Count, **{**BUDGET, **options})
+    return agent_task("count", instructions="Count.", output=Count, table={**BUDGET, **options})
 
 
 def run(tmp_path, task, reply, config: dict | None = None):
@@ -209,7 +209,7 @@ def test_check_shows_how_each_credential_is_billed_and_warns_of_a_flat_rate_gues
         "tasks": {"count": {"fallbacks": [{"agent": "opencode", "model": "openai/gpt-5.6-luna", "credential": "key"}]}},
     }
     many = {**mixed, "tasks": {"count": mixed["tasks"]["count"], "other": {"fallbacks": [{"agent": "opencode", "model": "m2"}]}}}
-    other = agent_task("other", instructions="Count.", output=Count, **BUDGET)
+    other = agent_task("other", instructions="Count.", output=Count, table=BUDGET)
     several = Pipeline(PipelineConfig(many), backends={"opencode": backend}, cwd=tmp_path).check(lambda: [count()("a"), other("b")])
     # One credential that two kinds and three routes take for a login: one warning.
     assert len([w for w in several.warnings if "for a flat-rate login" in w]) == 1, several.warnings

@@ -258,7 +258,9 @@ def _run(tmp_path: Path, cache: Path, refreshed: dict) -> tuple[Path, dict]:
     pipeline = Pipeline(
         config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, env=env, progress=lambda line: None
     )
-    fix = agent_task("fix", instructions="Fix.", output=Attempted, changes=["src/**"], max_turns=3, timeout_s=60, max_corrections=0)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
 
     async def flow():
         await fix("a")

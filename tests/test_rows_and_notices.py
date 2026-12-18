@@ -57,8 +57,8 @@ class Decision(BaseModel):
     note: str = ""
 
 
-survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, **BUDGET)
-verify = agent_task("verify", instructions="Verify.", output=Verdict, **BUDGET)
+survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, table=BUDGET)
+verify = agent_task("verify", instructions="Verify.", output=Verdict, table=BUDGET)
 
 
 def emit_now(launch: StubLaunch, rows: list[Finding]) -> list[str]:
@@ -149,7 +149,7 @@ def test_the_rows_of_a_task_that_waits_for_its_retry_reach_the_flow_only_once_it
     """The queue retries a task that failed on `api_error`: while the task waits for its retry it
     does not run, and its rows wait with it."""
     monkeypatch.setattr(queue_module, "POLL_S", 30.0)  # a pass of the queue comes only as a task ends or starts
-    once = agent_task("once", instructions="Survey once.", output=Report, emits=Finding, retries=0, **BUDGET)
+    once = agent_task("once", instructions="Survey once.", output=Report, emits=Finding, table={**BUDGET, "retries": 0})
     lines: list[str] = []
 
     def started() -> int:
@@ -306,8 +306,8 @@ def test_a_task_that_failed_goes_on_from_its_rows_on_a_resume(tmp_path):
     assert emitted.began_with(log) == again.results["survey-alpha"].task.fingerprint
 
 
-survey_anew = agent_task("survey-anew", instructions="Survey.", output=Report, emits=Finding, carry_emitted=False, **BUDGET)
-survey_changes = agent_task("survey-changes", instructions="Survey.", output=Report, emits=Finding, changes=["notes/*"], **BUDGET)
+survey_anew = agent_task("survey-anew", instructions="Survey.", output=Report, emits=Finding, carry_emitted=False, table=BUDGET)
+survey_changes = agent_task("survey-changes", instructions="Survey.", output=Report, emits=Finding, changes=["notes/*"], table=BUDGET)
 
 
 @pytest.mark.parametrize(
@@ -353,7 +353,7 @@ def test_a_task_whose_fingerprint_changed_starts_over(tmp_path):
 
     assert not pipeline(tmp_path, agent).run(flow_of(survey), run_id="r").ok
     cut[0] = False
-    other = agent_task("survey", instructions="Survey again.", output=Report, emits=Finding, **BUDGET)
+    other = agent_task("survey", instructions="Survey again.", output=Report, emits=Finding, table=BUDGET)
     again = pipeline(tmp_path, agent).run(flow_of(other), run_id="r", resume=True)
     assert again.ok and again.value == (["a", "b", "c"], 3)
     log = emitted.path_of(again.run_dir, "survey-alpha")
@@ -537,7 +537,7 @@ def test_a_notice_reaches_the_task_and_a_resume_skips_it_whoever_sent_it(tmp_pat
 
 def test_the_caps_refuse_notices_of_flow_code_and_rows_past_them(tmp_path):
     config = {"defaults": {"max_notices": 1}, "tasks": {"survey": {"max_notice_length": 10}}}
-    tally = agent_task("tally", instructions="Tally.", output=Report, emits=Finding, max_emitted=2, **BUDGET)
+    tally = agent_task("tally", instructions="Tally.", output=Report, emits=Finding, table={**BUDGET, "max_emitted": 2})
 
     def surveys(launch):
         emit_now(launch, [Finding(id="a")])
@@ -573,10 +573,10 @@ CUT = [("long", "a notice l", 24), ("full", "again", None)]  # the first ten cha
         ({"max_notices": 3}, {"max_notices": 1}, []),
     ],
 )
-def test_a_python_task_s_own_notice_caps_come_before_the_defaults(tmp_path, caps, config, refused):
+def test_a_python_task_s_table_caps_its_notices_before_the_defaults(tmp_path, caps, config, refused):
     run_dir = tmp_path / "runs" / "r"
 
-    @python_task(kind="inbox", emits=Decision, **caps)
+    @python_task(kind="inbox", emits=Decision)
     def inbox() -> int:
         contraagent.emit(Decision(approve=True))
         log = notices.path_of(run_dir, "python:inbox")
@@ -590,16 +590,10 @@ def test_a_python_task_s_own_notice_caps_come_before_the_defaults(tmp_path, caps
                 task.notify(text)
         return await task
 
-    report = pipeline(tmp_path, StubAgent(), {"defaults": config}).run(flow, run_id="r")
+    report = pipeline(tmp_path, StubAgent(), {"defaults": config, "tasks": {"inbox": caps}}).run(flow, run_id="r")
     assert report.ok, report.failed
     held = notices.read(notices.path_of(run_dir, "python:inbox"))
     assert [(r.reason, r.text, r.length) for r in held.refused] == refused
-
-
-def test_a_python_task_s_notice_caps_are_whole_numbers_of_one_or_more():
-    for caps in ({"max_notices": 0}, {"max_notice_length": True}, {"max_notices": "3"}):
-        with pytest.raises(TypeError, match="must be a whole number of 1 or more"):
-            python_task(kind="inbox", **caps)(lambda: None)
 
 
 def test_the_notice_caps_take_whole_numbers_of_one_or_more(tmp_path):
@@ -725,8 +719,8 @@ def test_one_ctrl_c_ends_a_run_whose_python_task_reads_notices_it_was_never_sent
     assert notices.read(notices.path_of(tmp_path / "runs" / "r", "python:inbox")).closed
 
 
-def test_a_python_task_s_emit_is_checked_and_capped(tmp_path):
-    @python_task(emits=Decision, max_emitted=1)
+def test_a_python_task_s_emit_is_checked_and_capped_by_its_task_table(tmp_path):
+    @python_task(emits=Decision)
     def decide() -> list[str]:
         answers = [str(contraagent.emit({"approve": True}))]
         try:
@@ -743,7 +737,7 @@ def test_a_python_task_s_emit_is_checked_and_capped(tmp_path):
         d = decide()
         return [row async for row in d.emitted()], await d
 
-    report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
+    report = pipeline(tmp_path, StubAgent(), {"tasks": {"decide": {"max_emitted": 1}}}).run(flow, run_id="r")
     assert report.ok, report.failed
     assert report.value == ([Decision(approve=True)], ["0", "full", "invalid"])
 
@@ -881,11 +875,6 @@ def test_the_declarations_refuse_rows_they_cannot_emit_or_read(tmp_path):
 
     with pytest.raises(TypeError, match="pydantic model with fields"):
         python_task(emits=Listed)(lambda: None)
-    with pytest.raises(TypeError, match="max_emitted caps"):
-
-        @python_task(max_emitted=3)
-        def capped() -> None:
-            pass
 
     async def flow():
         try:
@@ -899,18 +888,20 @@ def test_the_declarations_refuse_rows_they_cannot_emit_or_read(tmp_path):
 
 def test_the_declarations_refuse_a_carry_of_rows_a_resume_would_not_carry(tmp_path):
     with pytest.raises(TypeError, match="carry_emitted carries the rows a task emits: give emits="):
-        agent_task("v", instructions="V.", output=Verdict, carry_emitted=False, **BUDGET)
+        agent_task("v", instructions="V.", output=Verdict, carry_emitted=False, table=BUDGET)
     with pytest.raises(TypeError, match="carry_emitted=True with changes="):
-        agent_task("s", instructions="S.", output=Report, emits=Finding, changes=["notes/*"], carry_emitted=True, **BUDGET)
+        agent_task("s", instructions="S.", output=Report, emits=Finding, changes=["notes/*"], carry_emitted=True, table=BUDGET)
     with pytest.raises(TypeError, match="carry_emitted=True with rerun_on_resume=True"):
-        agent_task("s", instructions="S.", output=Report, emits=Finding, rerun_on_resume=True, carry_emitted=True, **BUDGET)
-    with pytest.raises(ConfigError, match="carry_emitted = 'no' is not a boolean"):
-        agent_task("s", instructions="S.", output=Report, emits=Finding, carry_emitted="no", **BUDGET)  # ty: ignore[invalid-argument-type]
+        agent_task("s", instructions="S.", output=Report, emits=Finding, rerun_on_resume=True, carry_emitted=True, table=BUDGET)
+    with pytest.raises(TypeError, match="carry_emitted must be True or False"):
+        agent_task("s", instructions="S.", output=Report, emits=Finding, carry_emitted="no", table=BUDGET)  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="carry_emitted must be True or False"):
         python_task(emits=Finding, carry_emitted="no")(lambda: None)  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="carry_emitted=True with rerun_on_resume=True"):
         python_task(emits=Finding, rerun_on_resume=True, carry_emitted=True)(lambda: None)
-    assert agent_task("s", instructions="S.", output=Report, emits=Finding, carry_emitted=False, **BUDGET).config["carry_emitted"] is False
+    assert (
+        agent_task("s", instructions="S.", output=Report, emits=Finding, carry_emitted=False, table=BUDGET).config["carry_emitted"] is False
+    )
     assert python_task(emits=Finding, carry_emitted=False)(lambda: None).carry_emitted is False
     assert python_task(emits=Finding)(lambda: None).carry_emitted is True
     # A task table that turns it on for a kind that changes files is refused by the check, and one

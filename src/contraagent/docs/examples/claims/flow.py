@@ -37,16 +37,14 @@ style = agent_task(
     instructions="Rewrite the file topics/${unit}.md in short sentences.",
     output=Written,
     claims=["topic:{unit}"],
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 terms = agent_task(
     "terms",
     instructions="Rewrite the file topics/${unit}.md with the glossary's terms.",
     output=Written,
     claims=["topic:{unit}"],
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 merge = agent_task(
     "merge",
@@ -54,16 +52,14 @@ merge = agent_task(
     instructions="Merge the topics named in params.topics into the first of them.",
     output=Written,
     claims=["topic:{params.topics}"],
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 triage = agent_task(
     "triage",
     params=SubjectParams,
     instructions="Read the file topics/${unit}.md. Is it relevant to params.subject?",
     output=Verdict,
-    max_turns=5,
-    timeout_s=300,
+    table={"max_turns": 5, "timeout_s": 300},
 )
 
 lookup = agent_task(
@@ -72,8 +68,7 @@ lookup = agent_task(
     instructions="Start the local index server, find the passages on params.subject, and stop it.",
     output=Written,
     claims=["index"],
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 #: `Pipeline(claim_capacity=CLAIM_CAPACITY)`: one lookup needs 1.5 GB and one core.

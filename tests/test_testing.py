@@ -28,7 +28,9 @@ def run(tmp_path, agent, flow, config=None):
 
 
 def test_replies_by_key_kind_list_and_callable(tmp_path, plugin_dir):
-    review = agent_task("review", plugin=plugin_dir, output=Verdict, max_turns=5, timeout_s=60, retries=1, retry_backoff_base=0)
+    review = agent_task(
+        "review", plugin=plugin_dir, output=Verdict, table={"max_turns": 5, "timeout_s": 60, "retries": 1, "retry_backoff_base": 0}
+    )
     handles = {}
 
     def flow():
@@ -49,7 +51,7 @@ def test_replies_by_key_kind_list_and_callable(tmp_path, plugin_dir):
 
 
 def test_an_output_left_off_contract_is_sent_back_then_refused(tmp_path, plugin_dir):
-    review = agent_task("review", plugin=plugin_dir, output=Verdict, max_turns=5, timeout_s=60, retries=0)
+    review = agent_task("review", plugin=plugin_dir, output=Verdict, table={"max_turns": 5, "timeout_s": 60, "retries": 0})
     agent = StubAgent({"review": [writes_nothing(), "not json", {"approved": "maybe"}]})
     report = run(tmp_path, agent, lambda: review("a"), config={"defaults": {"agent": "pi"}})  # no stop hook: runner rounds
     assert report.results["review-a"].stop == "invalid_output"
@@ -57,7 +59,7 @@ def test_an_output_left_off_contract_is_sent_back_then_refused(tmp_path, plugin_
 
 
 def test_an_unscripted_task_says_what_is_scripted(tmp_path, plugin_dir):
-    review = agent_task("review", plugin=plugin_dir, output=str, max_turns=5, timeout_s=60, retries=0)
+    review = agent_task("review", plugin=plugin_dir, output=str, table={"max_turns": 5, "timeout_s": 60, "retries": 0})
     report = run(tmp_path, StubAgent({"summarize": "x"}), lambda: review("a"))
     assert report.results["review-a"].reason == "stub: no reply scripted for review-a (kind review); scripted: summarize"
 
@@ -66,7 +68,7 @@ def test_a_json_list_output_and_the_transcript(tmp_path, plugin_dir):
     from pydantic import RootModel
 
     Points = RootModel[list[str]]
-    review = agent_task("review", plugin=plugin_dir, output=Points, max_turns=5, timeout_s=60)
+    review = agent_task("review", plugin=plugin_dir, output=Points, table={"max_turns": 5, "timeout_s": 60})
     report = run(tmp_path, StubAgent({"review": writes(["a", "b"])}), lambda: review("a"))
     assert report.ok
     stream = [json.loads(line) for line in (report.run_dir / "streams" / "review-a.stream.jsonl").read_text().splitlines()]
@@ -76,7 +78,7 @@ def test_a_json_list_output_and_the_transcript(tmp_path, plugin_dir):
 def test_the_transcript_is_readable_in_each_agents_stream_format(tmp_path, plugin_dir):
     from contraagent.monitor import Monitor
 
-    review = agent_task("review", plugin=plugin_dir, output=Verdict, max_turns=5, timeout_s=60)
+    review = agent_task("review", plugin=plugin_dir, output=Verdict, table={"max_turns": 5, "timeout_s": 60})
     for agent in ("claude", "omp"):
         report = run(
             tmp_path / agent, StubAgent({"review": {"approved": True}}), lambda: review("a"), config={"defaults": {"agent": agent}}
@@ -88,7 +90,7 @@ def test_the_transcript_is_readable_in_each_agents_stream_format(tmp_path, plugi
 
 
 def test_a_reply_list_starts_over_in_each_run(tmp_path, plugin_dir):
-    review = agent_task("review", plugin=plugin_dir, output=Verdict, max_turns=5, timeout_s=60, retries=0)
+    review = agent_task("review", plugin=plugin_dir, output=Verdict, table={"max_turns": 5, "timeout_s": 60, "retries": 0})
     agent = StubAgent({"review": [{"approved": "maybe"}, {"approved": True}]})
     pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path)
     for run_id in ("one", "two"):
@@ -97,7 +99,7 @@ def test_a_reply_list_starts_over_in_each_run(tmp_path, plugin_dir):
 
 
 def test_each_coding_agent_name_answers_as_itself(tmp_path, plugin_dir):
-    review = agent_task("review", plugin=plugin_dir, output=Verdict, max_turns=5, timeout_s=60)
+    review = agent_task("review", plugin=plugin_dir, output=Verdict, table={"max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"review": {"approved": True}})
     report = run(tmp_path, agent, lambda: review("a"), config={"defaults": {"agent": "omp"}})
     row = json.loads((report.run_dir / "journal.jsonl").read_text().splitlines()[0])
@@ -114,7 +116,7 @@ def test_a_stop_hook_past_the_launchs_timeout_ends_it_as_a_timeout(tmp_path, plu
     # In the Stop hook (CLAUDE_PLUGIN_ROOT set) the check waits on the pipe; the runner's own check after the launch does not.
     waits = "import os, sys; os.environ.get('CLAUDE_PLUGIN_ROOT') and open(sys.argv[1])"
     blocks = CommandValidator([sys.executable, "-c", waits, str(fifo)], name="blocks")
-    review = agent_task("review", plugin=plugin_dir, output=str, validators=[blocks], max_turns=5, timeout_s=1, retries=0)
+    review = agent_task("review", plugin=plugin_dir, output=str, validators=[blocks], table={"max_turns": 5, "timeout_s": 1, "retries": 0})
     agent = StubAgent({"review": "text"})
     report = run(tmp_path, agent, lambda: review("a"))
     assert report.results["review-a"].stop == "timeout"

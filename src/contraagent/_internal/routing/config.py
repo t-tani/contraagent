@@ -25,14 +25,16 @@ import difflib
 import math
 import re
 import tomllib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from contraagent._internal.backends.credentials import AMBIENT, CredentialError, parse_credentials
 from contraagent._internal.backends.launch import (
     SPEND_RANGE,
     TIMEOUT_RANGE,
+    Confinement,
     field_problem,
     hidden_problem,
     hide_problems,
@@ -44,7 +46,6 @@ from contraagent._internal.routing.kind_config import (
     MAX_CONTINUATIONS_LIMIT,
     MAX_CORRECTIONS_LIMIT,
     MAX_TURNS_GROWTH_LIMIT,
-    PARTIAL_STOPS,
     SAFETY_STOP_FAILOVER,
     TASK_TABLE_KEYS,
 )
@@ -89,15 +90,113 @@ DEFAULTS_KEYS = (
 )
 
 #: The keys of a task table beside `TASK_TABLE_KEYS` and `TASK_ATTEMPT_KEYS` (and `_comment`).
-TASK_ROUTING_KEYS = (*ROUTING_KEYS, "worker", "confinement", "disallowed_tools", "partial_on", "safety_stop_failover")
+TASK_ROUTING_KEYS = (*ROUTING_KEYS, "worker", "confinement", "disallowed_tools", "safety_stop_failover")
 
-#: The keys of a task table that say what becomes of an attempt's work, and of the rows a task
-#: emitted in a life the run's end cut: booleans.
-TASK_ATTEMPT_KEYS = ("keep_failed_changes", "carry_emitted")
+#: The keys of a task table that say what becomes of the rows a task emitted in a life the
+#: run's end cut: booleans.
+TASK_ATTEMPT_KEYS = ("carry_emitted",)
 
-#: Every key of a task table (`[tasks.<kind>]`, but `_comment`); each is an `agent_task`
-#: argument too, the kind's default.
+#: Every key of a task table (`[tasks.<kind>]`, but `_comment`); each but `carry_emitted`, an
+#: `agent_task` argument, is a key of `TaskTable` (`agent_task(table=)`), the kind's default.
 TASK_KEYS = (*TASK_ROUTING_KEYS, *TASK_TABLE_KEYS, *TASK_ATTEMPT_KEYS, *NOTICE_KEYS)
+
+#: The keys of the task table of a Python task's kind (`@python_task`): the caps of its rows
+#: and of the notices flow code sends it. A Python task runs no coding agent, so the other
+#: keys bound nothing of it.
+PYTHON_TASK_KEYS = ("max_emitted", *NOTICE_KEYS)
+
+#: The keys that 0.14.0 read and this release does not, by table (`tasks`, `workers`): where
+#: each went. A file that gives one is refused with that, not with a guess at a near key.
+RENAMED_KEYS: dict[str, dict[str, str]] = {
+    "tasks": {
+        "partial_on": "moved to the declaration, agent_task(partial_on=)",
+        "keep_failed_changes": "moved to the declaration, agent_task(keep_failed_changes=)",
+    },
+    "workers": {"grace_s": "renamed to timeout_grace_s"},
+}
+
+
+class TaskTable(TypedDict, total=False):
+    """A task table (`[tasks.<kind>]`) as code gives it: the kind's defaults from its
+    declaration (`agent_task(table=)`). Each key is the key of the config file's table of the
+    same name and takes the same values; the config file's `[tasks.<kind>]` outranks it key by
+    key. A key left out is the config file's, else `[defaults]`'s, else the built-in default
+    that `contraagent check` names (`max_turns` 50, `timeout_s` 600).
+
+    `agent`: the coding agent the kind runs on, a registered `Backend` name (`"claude"`, `"omp"`).
+    `model`: the model, in its coding agent's own name; empty, the agent's default.
+    `effort`: the reasoning effort, one of the agent's own levels (`Backend.effort_levels`).
+    `credential`: the `[credentials.<name>]` it launches with; `"ambient"`, the host's own setup.
+    `model_failover`: hand the same-agent models of its failover chain to the coding agent's own
+    flag, so it may change model inside one launch.
+    `fallbacks`: its failover chain, hop by hop, each a table as `[[tasks.<kind>.fallbacks]]`
+    writes one (`{"agent": "omp", "model": "..."}`); it replaces `[[defaults.fallbacks]]`.
+    `worker`: the `[workers.<name>]` its launches run on, on another host or in a container
+    (contraagent docs workers, Run a kind on a worker); none: this host.
+    `confinement`: what its coding agent may read, write and connect to (`Confinement`); a worker
+    confines each of its launches to it, and `contraagent check` refuses a kind with one that
+    would run on this host (contraagent docs workers, Confine a kind).
+    `disallowed_tools`: tools its launches may not use, in Claude Code's names and patterns
+    (`["WebFetch", "Bash(git push:*)"]`).
+    `safety_stop_failover`: the parts of a launch (`"response"`, `"tool"`) whose safety stop
+    (`SafetyStop`) moves a launch that ended well to the next hop of its failover chain,
+    which starts it again; the last hop's result stands. A launch that failed fails over anyway.
+    `max_turns`: turns per launch, a turn being one response of the model (default 50).
+    `timeout_s`: seconds per launch, above 0 (default 600). `max_budget_usd`: cost per launch,
+    as the coding agent reports it. `max_spend_usd`: cost per task, every round of every hop of
+    every attempt together: once its launches spent it, none launches again, and the task ends
+    on its last launch's result.
+    `stall_s`: stop a launch whose transcript is silent this many seconds. `context_budget`: stop
+    a launch once one call's input passes this many tokens. `context_warn_pct`: warn once a
+    launch's peak context passes this percent of `context_budget` (1 to 99); the launch goes on.
+    `max_denials`: stop a launch after this many permission denials.
+    `max_concurrent`: tasks of this kind running at once (`Pipeline(max_concurrent=)` caps the run).
+    `retries`: fresh-session attempts after the first, each after one that made no progress
+    (default 2); `retry_backoff_base`: the seconds before the first of them, doubled per attempt.
+    `max_corrections`: 0 to 20 (default 3): how many times in all an output that fails its checks
+    goes back to the same session with the errors, before the task ends `invalid_output`.
+    `max_continuations`: 0 to 10 (default 0): how many times a round of a launch that stopped on
+    its `max_turns` goes on in the same session, with the whole budget again.
+    `max_turns_growth`: 1 to 10 (default 1): what each fresh attempt multiplies `max_turns` by
+    (the n-th has `max_turns * max_turns_growth ** n`, rounded up). At 1 a task whose attempt
+    ended on `max_turns` gets no fresh attempt, as the same budget would stop it again.
+    `max_emitted`: the most rows a task of a kind with `emits` may emit, its hops and attempts in
+    one invocation of the run together; past it the `emit` tool refuses a row (none: no cap).
+    `max_asks`: the most questions a task of a kind with `asks` may ask, counted as
+    `max_emitted` counts rows (none: no cap). `max_notices`: the most notices one life of a task
+    may hold, a person's and flow code's together, past which flow code's are refused
+    (`Pending.notify`); `max_notice_length`: the most characters of one notice of flow code.
+    Without them, `[defaults]`'s, else 100 and 4000.
+    """
+
+    agent: str
+    model: str
+    effort: str
+    credential: str
+    model_failover: bool
+    fallbacks: Sequence[Mapping[str, Any]]
+    worker: str
+    confinement: Confinement
+    disallowed_tools: Sequence[str]
+    safety_stop_failover: Sequence[Literal["response", "tool"]]
+    max_turns: int
+    timeout_s: float
+    max_budget_usd: float
+    max_spend_usd: float
+    max_emitted: int
+    max_asks: int
+    stall_s: float
+    context_budget: int
+    context_warn_pct: int
+    max_denials: int
+    max_concurrent: int
+    retries: int
+    retry_backoff_base: float
+    max_corrections: int
+    max_continuations: int
+    max_turns_growth: float
+    max_notices: int
+    max_notice_length: int
 
 
 #: The keys of a worker's table (`[workers.<name>]`).
@@ -144,15 +243,18 @@ class WorkerSpec:
     network: tuple[str, ...] = ()
 
 
-def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, ...] = ()) -> str:
-    """`elsewhere`: keys of another table, named when an unknown key is close to one of them."""
+def _unknown_keys(where: str, unknown: set[str], allowed, elsewhere: tuple[str, ...] = (), renamed: Mapping[str, str] | None = None) -> str:
+    """`elsewhere`: keys of another table, named when an unknown key is close to one of them.
+    `renamed`: the keys of this table that 0.14.0 read (`RENAMED_KEYS`), each named with where it went."""
     named = sorted(k for k in allowed if k != "_comment")
 
     def hint(k: str) -> str:
+        if renamed and k in renamed:
+            return f" ({renamed[k]})"
         if guess := did_you_mean(k, named):
             return guess
         close = difflib.get_close_matches(k, elsewhere, n=1, cutoff=0.6)
-        return f" ({close[0]} is a [tasks.<kind>] key, or an agent_task argument)" if close else ""
+        return f" ({close[0]} is a [tasks.<kind>] key)" if close else ""
 
     keys = ", ".join(f"{k!r}{hint(k)}" for k in sorted(unknown))
     return f"{where} has unknown keys {keys}; expected {', '.join(named)}"
@@ -553,7 +655,9 @@ class PipelineConfig:
             return {}
         unknown = set(entry) - allowed
         if unknown:
-            _problem(errors, f"{self.source}: {_unknown_keys(f'[tasks.{kind}]', unknown, allowed - {'_comment'})}")
+            _problem(
+                errors, f"{self.source}: {_unknown_keys(f'[tasks.{kind}]', unknown, allowed - {'_comment'}, renamed=RENAMED_KEYS['tasks'])}"
+            )
         table = {k: entry[k] for k in routing if entry.get(k) not in (None, "")}
         if entry.get("model_failover") is not None:
             table["model_failover"] = _as_bool(self.source, f"[tasks.{kind}]", entry["model_failover"])
@@ -613,17 +717,6 @@ class PipelineConfig:
                 )
             else:
                 table["disallowed_tools"] = [d.strip() for d in denied]
-        partial = entry.get("partial_on")
-        if partial is not None:
-            bad = [p for p in partial if p not in PARTIAL_STOPS] if isinstance(partial, list) else [partial]
-            if bad or not partial:
-                _problem(
-                    errors,
-                    f"{self.source}: [tasks.{kind}].partial_on must be a list of {' and '.join(repr(p) for p in PARTIAL_STOPS)}, "
-                    f"not {', '.join(repr(b) for b in bad) or '[]'}",
-                )
-            else:
-                table["partial_on"] = list(dict.fromkeys(partial))
         failover = entry.get("safety_stop_failover")
         if failover is not None:
             bad = [p for p in failover if p not in SAFETY_STOP_FAILOVER] if isinstance(failover, list) else [failover]
@@ -686,7 +779,7 @@ class PipelineConfig:
                 raise ConfigError(f"{where} must be a table with a command")
             unknown = set(entry) - set(WORKER_KEYS) - {"_comment"}
             if unknown:
-                raise ConfigError(f"{where}: {_unknown_keys(f'[workers.{name}]', unknown, WORKER_KEYS)}")
+                raise ConfigError(f"{where}: {_unknown_keys(f'[workers.{name}]', unknown, WORKER_KEYS, renamed=RENAMED_KEYS['workers'])}")
             command = entry.get("command")
             if not isinstance(command, list) or not command or not all(isinstance(c, str) and c for c in command):
                 example = '["ssh", "host", "contraagent", "worker"]'

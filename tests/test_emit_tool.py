@@ -270,9 +270,11 @@ def test_the_server_runs_over_stdio_and_its_standard_output_holds_messages_alone
 
 
 def test_the_declaration_takes_a_model_of_a_row_and_refuses_what_cannot_emit():
-    survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, max_emitted=5, max_turns=5, timeout_s=60)
+    survey = agent_task(
+        "survey", instructions="Survey.", output=Report, emits=Finding, table={"max_emitted": 5, "max_turns": 5, "timeout_s": 60}
+    )
     assert survey.emits is Finding and survey.config["max_emitted"] == 5
-    plain = agent_task("survey", instructions="Survey.", output=Report, max_turns=5, timeout_s=60)
+    plain = agent_task("survey", instructions="Survey.", output=Report, table={"max_turns": 5, "timeout_s": 60})
     assert "emits" in survey.differences(plain) and survey.digest() != plain.digest()
     with pytest.raises(TypeError, match=r"tools=\(\) \(a light launch\) has no MCP server"):
         agent_task("judge", instructions="J.", output=Report, output_from="message", tools=(), emits=Finding)
@@ -281,9 +283,9 @@ def test_the_declaration_takes_a_model_of_a_row_and_refuses_what_cannot_emit():
     with pytest.raises(TypeError, match="emits must be a pydantic model"):
         agent_task("survey", instructions="S.", emits=dict)  # ty: ignore[invalid-argument-type]
     with pytest.raises(TypeError, match="max_emitted caps the rows a task emits"):
-        agent_task("survey", instructions="S.", max_emitted=3)
+        agent_task("survey", instructions="S.", table={"max_emitted": 3})
     with pytest.raises(ConfigError, match="max_emitted = 0 is not a whole number of 1 or more"):
-        agent_task("survey", instructions="S.", emits=Finding, max_emitted=0)
+        agent_task("survey", instructions="S.", emits=Finding, table={"max_emitted": 0})
 
 
 def test_a_role_that_names_its_tools_names_the_emit_tool(tmp_path):
@@ -323,7 +325,9 @@ def test_the_role_check_reads_a_block_list_and_the_names_that_allow_the_emit_too
 
 
 def test_the_config_s_max_emitted_outranks_the_declaration_s_and_reaches_the_call_file(tmp_path):
-    survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, max_emitted=5, max_turns=5, timeout_s=60)
+    survey = agent_task(
+        "survey", instructions="Survey.", output=Report, emits=Finding, table={"max_emitted": 5, "max_turns": 5, "timeout_s": 60}
+    )
     agent = StubAgent({"survey": {"count": 0}})
     config = PipelineConfig({"tasks": {"survey": {"max_emitted": 2}}})
     assert Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(lambda: survey("alpha")).ok
@@ -343,15 +347,17 @@ def test_check_says_when_a_kind_cannot_emit_its_rows(tmp_path):
 
         return Local
 
-    survey = agent_task("survey", instructions="Survey.", output=Report, emits=local_model(), max_turns=5, timeout_s=60)
+    survey = agent_task("survey", instructions="Survey.", output=Report, emits=local_model(), table={"max_turns": 5, "timeout_s": 60})
     light = dataclasses.replace(
-        agent_task("judge", instructions="J.", output=Report, output_from="message", max_turns=1, timeout_s=60), tools=(), emits=Finding
+        agent_task("judge", instructions="J.", output=Report, output_from="message", table={"max_turns": 1, "timeout_s": 60}),
+        tools=(),
+        emits=Finding,
     )
     report = Pipeline(None, backends=StubAgent({}).backends(), cwd=tmp_path).check(lambda: [survey("a"), light("a")])
     unimportable = "where contraagent's MCP server cannot import it"
     assert any(e.startswith("survey: emits ") and unimportable in e for e in report.errors), report.errors
     assert any(e.startswith("judge: emits rows, and tools=() (a light launch) has no MCP server") for e in report.errors), report.errors
-    note = agent_task("note", instructions="N.", output=Report, max_turns=5, timeout_s=60)
+    note = agent_task("note", instructions="N.", output=Report, table={"max_turns": 5, "timeout_s": 60})
     config = PipelineConfig({"tasks": {"note": {"max_emitted": 3}}})
     warned = Pipeline(config, backends=StubAgent({}).backends(), cwd=tmp_path).check(lambda: note("a"))
     assert any("[tasks.note] max_emitted caps the rows a task emits, and kind note declares none" in w for w in warned.warnings)
@@ -383,8 +389,8 @@ def _run(tmp_path: Path, agent: StubAgent, flow, **tasks) -> Pipeline:
 
 def test_a_launch_of_a_kind_that_emits_gets_the_server_and_its_tool_allowed(tmp_path):
     plugin = _plugin(tmp_path)
-    survey = agent_task("survey", plugin=plugin, output=Report, emits=Finding, max_turns=5, timeout_s=60)
-    note = agent_task("note", plugin=plugin, output=Report, max_turns=5, timeout_s=60)
+    survey = agent_task("survey", plugin=plugin, output=Report, emits=Finding, table={"max_turns": 5, "timeout_s": 60})
+    note = agent_task("note", plugin=plugin, output=Report, table={"max_turns": 5, "timeout_s": 60})
     seen: dict[str, dict] = {}
 
     def reply(launch):
@@ -413,7 +419,7 @@ def test_a_launch_of_a_kind_that_emits_gets_the_server_and_its_tool_allowed(tmp_
 
 def test_each_coding_agent_takes_the_server_and_allows_its_tool(tmp_path):
     plugin = _plugin(tmp_path)
-    survey = agent_task("survey", plugin=plugin, role=None, output=Report, emits=Finding, max_turns=5, timeout_s=60)
+    survey = agent_task("survey", plugin=plugin, role=None, output=Report, emits=Finding, table={"max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"survey": {"count": 0}})
     _run(tmp_path, agent, lambda: survey("alpha"))
     [played] = agent.launches
@@ -466,7 +472,9 @@ def test_the_prompt_says_how_and_when_to_emit_and_the_cap(tmp_path):
 
 
 def test_a_new_session_is_told_the_rows_its_task_emitted_in_the_current_life(tmp_path):
-    survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, retries=1, max_turns=5, timeout_s=60)
+    survey = agent_task(
+        "survey", instructions="Survey.", output=Report, emits=Finding, table={"retries": 1, "max_turns": 5, "timeout_s": 60}
+    )
 
     agent = StubAgent({"survey": [fails(emits=[Finding(id="a", where="x"), Finding(id="b", where="y")]), writes(Report(count=2))]})
     _run(tmp_path, agent, lambda: survey("alpha"))
@@ -484,7 +492,9 @@ def test_a_new_session_is_told_the_rows_its_task_emitted_in_the_current_life(tmp
 
 
 def test_the_stub_emits_its_scripted_rows_through_the_emit_tool(tmp_path):
-    survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, max_emitted=2, max_turns=5, timeout_s=60)
+    survey = agent_task(
+        "survey", instructions="Survey.", output=Report, emits=Finding, table={"max_emitted": 2, "max_turns": 5, "timeout_s": 60}
+    )
 
     rows = [Finding(id="a", where="x"), {"id": "b"}, {"id": "c", "where": "z"}, {"id": "d", "where": "w"}]
     agent = StubAgent({"survey": writes(Report(count=2), emits=rows)})
@@ -504,7 +514,9 @@ def test_the_stub_emits_its_scripted_rows_through_the_emit_tool(tmp_path):
 
 
 def test_the_example_reply_emits_the_example_of_a_row_unless_the_task_emitted_one(tmp_path):
-    survey = agent_task("survey", instructions="Survey.", output=Report, emits=Finding, retries=1, max_turns=5, timeout_s=60)
+    survey = agent_task(
+        "survey", instructions="Survey.", output=Report, emits=Finding, table={"retries": 1, "max_turns": 5, "timeout_s": 60}
+    )
 
     agent = StubAgent({"survey-alpha": writes_example(), "survey-beta": [fails(emits=[Finding(id="b", where="y")]), writes_example()]})
     _run(tmp_path, agent, lambda: [survey("alpha"), survey("beta")])
@@ -514,7 +526,7 @@ def test_the_example_reply_emits_the_example_of_a_row_unless_the_task_emitted_on
 
 
 def test_a_stub_reply_that_emits_on_a_kind_without_emits_fails_and_says_so(tmp_path):
-    note = agent_task("note", instructions="Note.", output=Report, retries=0, max_turns=5, timeout_s=60)
+    note = agent_task("note", instructions="Note.", output=Report, table={"retries": 0, "max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"note": writes_nothing(emits=[{"id": "a"}])})
     pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path)
     report = pipeline.run(lambda: note("alpha"))

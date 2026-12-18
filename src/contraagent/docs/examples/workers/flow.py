@@ -37,15 +37,13 @@ review = agent_task(
     "review",
     instructions="Read the unit's source under src/ and write what a reader should know. Change no file.",
     output=Notes,
-    max_turns=30,
-    timeout_s=1200,
+    table={"max_turns": 30, "timeout_s": 1200},
 )
 exercise = agent_task(
     "exercise",
     instructions="Run the unit's tests with its test command, and report which tests failed.",
     output=Outcome,
-    max_turns=30,
-    timeout_s=1800,
+    table={"max_turns": 30, "timeout_s": 1800},
 )
 
 

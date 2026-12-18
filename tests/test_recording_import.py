@@ -18,11 +18,18 @@ class Note(BaseModel):
     title: str
 
 
-write = agent_task("write", instructions="Write a note on the unit.", output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
-summarize = agent_task(
-    "summarize", instructions="Summarize the unit.", output=Note, output_from="message", unwrap=True, max_turns=5, timeout_s=60
+write = agent_task(
+    "write", instructions="Write a note on the unit.", output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60}
 )
-tidy = agent_task("tidy", instructions="Tidy every topic.", output=Note, changes=["topics/**"], max_turns=5, timeout_s=60)
+summarize = agent_task(
+    "summarize",
+    instructions="Summarize the unit.",
+    output=Note,
+    output_from="message",
+    unwrap=True,
+    table={"max_turns": 5, "timeout_s": 60},
+)
+tidy = agent_task("tidy", instructions="Tidy every topic.", output=Note, changes=["topics/**"], table={"max_turns": 5, "timeout_s": 60})
 ran: list[str] = []
 
 
@@ -124,7 +131,9 @@ def test_a_run_imported_replays_with_nothing_launched_or_called(tmp_path):
 def test_a_changed_definition_does_not_play_the_imported_recording(tmp_path):
     live = stub_run(tmp_path, flow_=lambda units: write(units[0]))
     assert import_recording(live.run_dir, tmp_path / "rec").ok
-    longer = agent_task("write", instructions="Write a longer note.", output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
+    longer = agent_task(
+        "write", instructions="Write a longer note.", output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60}
+    )
     played = replay(tmp_path, flow_=lambda units: longer(units[0]))
     result = played.results["write-alpha"]
     assert not result.ok and result.stop == "error"
@@ -174,7 +183,7 @@ def test_what_did_not_finish_or_cannot_be_imported_is_reported(tmp_path):
 
 
 def test_a_partial_is_imported_as_partial(tmp_path):
-    long = agent_task("long", instructions="x", output=Note, partial_on=["timeout"], max_turns=5, timeout_s=60)
+    long = agent_task("long", instructions="x", output=Note, partial_on=["timeout"], table={"max_turns": 5, "timeout_s": 60})
     agent = stub(long=writes({"title": "half"}, stop=Stop.TIMEOUT))
     live = stub_run(tmp_path, flow_=lambda units: [look_up(topic="alpha"), long("alpha")], agent=agent)
     assert {k: r.stop for k, r in live.results.items()} == {"python:look_up": "partial", "long-alpha": "partial"}
@@ -220,7 +229,9 @@ def test_an_import_by_key_plays_for_a_changed_definition_and_says_so(tmp_path):
     assert import_recording(live.run_dir, tmp_path / "rec", by_key=True).ok
     entry = json.loads((tmp_path / "rec" / "write" / "write-alpha.json").read_text())
     assert entry["imported"]["by_key"] is True
-    longer = agent_task("write", instructions="Write a longer note.", output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
+    longer = agent_task(
+        "write", instructions="Write a longer note.", output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60}
+    )
     played = replay(tmp_path, flow_=lambda units: longer(units[0]))
     result = played.results["write-alpha"]
     assert result.ok and "the recording has another fingerprint" in result.reason
@@ -232,7 +243,7 @@ class Finding(BaseModel):
     id: str
 
 
-survey = agent_task("survey", instructions="Survey the unit.", output=Note, emits=Finding, max_turns=5, timeout_s=60)
+survey = agent_task("survey", instructions="Survey the unit.", output=Note, emits=Finding, table={"max_turns": 5, "timeout_s": 60})
 
 
 async def surveyed():

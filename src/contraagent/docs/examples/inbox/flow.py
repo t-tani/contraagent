@@ -40,8 +40,7 @@ draft = agent_task(
     "draft",
     instructions="Write the release note of the changes in ${unit}.",
     output=Note,
-    max_turns=20,
-    timeout_s=600,
+    table={"max_turns": 20, "timeout_s": 600},
 )
 
 
