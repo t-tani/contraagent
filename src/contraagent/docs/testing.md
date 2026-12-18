@@ -447,7 +447,7 @@ its flow does with each result, checks a run against it by replaying the run's s
 on the model and comparing what each wrote. `contraagent.testing.RunSteps` notes those
 steps while a run runs. Each `RunStep` is one thing flow code observed, with what the
 run answered: the start of a run or a resume, a task call and its params, a notice or
-an answer to a question, a cancel and whether it holds, a deadline and its time, a row,
+an answer to a question, a cancel and whether it holds, a time box and its deadline, a row,
 a question or a result the run gave flow code, with its value or its output, an item of
 an `Arrivals`, and the end of an invocation, cut or not. Beside them, each attempt of a
 task is a step as it starts (`started`) and as it finishes (`finished`, with its stop),
