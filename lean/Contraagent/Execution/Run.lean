@@ -25,30 +25,31 @@ refused and recorded, or given the ticket of the notice of their id that the rec
 and handed to no session (`Reachable.skipped_sends_unhanded` of
 `Pipeline/Pipeline/Asks.lean`), and the flow reads the same results and rows as before.
 
-As a task starts in an invocation and the run begins a life of its emitted rows, the run carries the
-log's current life into the new one when the task's `on_resume` is `keep` and that life began with
-the fingerprint the task starts with (`carries`, `beginRows`): the rows the life holds are copied
-first into the new life (`Emitted.carry`), so a session of the task is told them and the flow
-driver is given them again, and the task goes on from them as a new attempt goes on in one
-invocation. How the life ended, and what it was handed, do not count. A task whose `on_resume` is
-`startOver` or `runAgain` carries nothing: it starts over.
+A task's life is the task in one invocation of the run: its rows, questions and notices belong to
+it. Its notices log numbers it (`Notices.life`), and as the task first starts in the invocation, a
+task whose kind emits rows or asks questions begins the life of that number in its emitted rows log
+(`beginRows`, `Emitted.begin`). The run carries the log's current life into the new one when the
+task's `on_resume` is `keep` and that life began with the fingerprint the task starts with
+(`carries`): the rows the life holds are copied first into the new life (`Emitted.carry`), so a
+session of the task is told them and the flow driver is given them again, and the task goes on from
+them as a new attempt goes on in one invocation. How the life ended, and what it was handed, do not
+count. A task whose `on_resume` is `startOver` or `runAgain` carries nothing: it starts over.
 
 A task that emits rows writes, as it ends, the `ended` row of its life in its emitted rows
 log, before its result reaches the flow driver, and its journal row names that life. A
 resume that skips the task gives the flow driver the number of rows of that life, as its
 `ended` row holds it (`Emitted.countOf`), so the flow code gets the rows that were
-recorded, and the number of questions it asked (`Emitted.asksCountOf`), so the flow code gets
-the questions that were recorded. A life with no `ended` row (a write was cut, or the disk was
-full) gives no count, so a task whose row names such a life is not skipped.
+recorded, and where each of its questions came among them (`Emitted.asksAfterOf`), so the flow
+code gets the questions that were recorded, in the order the task sent them. A life with no `ended`
+row (a write was cut, the disk was full, or the life never began) gives no count, so a task whose
+row names such a life is not skipped.
 
 As the run records an attempt's journal row, it reads the task's notices log as it is at that
 moment: whether flow code sent the current life of the task a notice (`Notices.notified`), a
-fact the row records for the monitor, which no resume reads. The
-life of emitted rows the row names is the one the run began for the task in the current
-invocation (`Run._lives`, `Journal.life_of`), never one it reads off the log: the log's current
-life may be one that an earlier invocation began, and the row names none when no life began in
-the invocation. A task whose kind emits rows and whose life could not begin does not start
-(`Run._begin_life`, `NotStarted`): its row is a `launch_failed` that names no life.
+fact the row records for the monitor, which no resume reads, and the life (`Notices.life`), which
+the row names. A task whose kind emits rows and whose life could not begin does not start
+(`Run._begin_life`, `NotStarted`): its row is a `launch_failed`, whose life its emitted rows log
+does not hold.
 
 A resume may start a task whose in-flight marker an earlier invocation left with a launch on a
 worker whose connection that invocation lost before the worker released it. The marker holds until
@@ -79,15 +80,15 @@ row records and no resume reads. `outputOfAfter`: for a
 task that fills in another task's file, the digest of the file as the attempt left it;
 `outputOfFile`: that file. Both are empty for any other task. `notified`: whether flow code
 sent at least one notice, an answer included, to the life of the task that the attempt belongs
-to; the notices a person sent do not count. The monitor shows it. `emittedLife`: the life of the task's emitted rows that the
-attempt belongs to, one that began in the invocation that recorded the row; `none` for a task
-that emits no rows, for one no life of which began in that invocation, and for a row of an
-earlier release. `attemptId`: the row's own id (`attempt_id`, a `uuid4` made as the row is made; a
-row taken over from another run keeps the id of the row it copies), which names the attempt.
-`noticesLife`: the life of the task's notices log that the attempt belongs to, which holds the
-notices of flow code its sessions could take; `none` for a row of an earlier release. No resume
-reads it: the run reads it of a task a resume skipped, whose notices of flow code take effect in
-that life (`PipelineState.noticeLife`). -/
+to; the notices a person sent do not count. The monitor shows it. `attemptId`: the row's own id
+(`attempt_id`, a `uuid4` made as the row is made; a row taken over from another run keeps the id of
+the row it copies), which names the attempt. `life`: the task's life the attempt belongs to, the
+current life of its notices log as the run records the row; `none` for a row of an earlier
+release. For a task whose kind emits rows or asks questions, it is also the life of its emitted
+rows log that began in the invocation, whose end a resume reads (`emittedKnown`); when that life
+could not begin, the log has no life of that number, which a resume reads as rows with no end. The
+run reads it of a task a resume skipped, whose notices of flow code take effect in that life
+(`PipelineState.noticeLife`). -/
 structure JournalRow where
   key : Key
   ok : Bool
@@ -98,27 +99,28 @@ structure JournalRow where
   outputOfAfter : String := ""
   outputOfFile : String := ""
   notified : Bool := false
-  emittedLife : Option Nat := none
   attemptId : String := ""
-  noticesLife : Option Nat := none
+  life : Option Nat := none
   deriving Repr
 
 /-- What a resume asks outside the journal's last rows. `fingerprintOf kind unit key parts`:
 the fingerprint of a task with these parts (`fingerprint_of`). `reads`: whether the task's
 output still reads under its output schema. `unfinished`: whether an attempt of the key
 began after its last row and did not finish, because the run ended
-(`journal.unfinished_keys`). `emittedCount key life`: what the emitted rows log of the key
-gives of `life` (`Emitted.countOf`): the number of rows of the life when it is complete,
-`none` when it has no `ended` row. It is read only for a row that names a life; the
-default is a run with no emitted rows log, in which no life is complete. `asksCount key life`:
-what the log gives of the questions of `life` (`Emitted.asksCountOf`), read as `emittedCount`
-is. -/
+(`journal.unfinished_keys`). `emits key`: whether the kind of the task of `key` emits rows or
+asks questions (`emits`); the default is a run with none. `emittedCount key life`: what the
+emitted rows log of the key gives of `life` (`Emitted.countOf`): the number of rows of the life
+when it is complete, `none` when it has no `ended` row. The default is a run with no emitted rows
+log, in which no life is complete. `asksAfter key life`: what the log gives of the questions of
+`life` (`Emitted.asksAfterOf`): where each came among the rows of the life, read as
+`emittedCount` is. -/
 structure ResumeEnv where
   fingerprintOf : Kind → String → Key → List (String × String) → String
   reads : Task → Bool
   unfinished : Key → Bool := fun _ => false
+  emits : Key → Bool := fun _ => false
   emittedCount : Key → Nat → Option Nat := fun _ _ => none
-  asksCount : Key → Nat → Option Nat := fun _ _ => none
+  asksAfter : Key → Nat → Option (List Nat) := fun _ _ => none
 
 /-- Why a resume runs a task again whose last journal row is ok (journal `rerun`). -/
 inductive RerunReason where
@@ -239,10 +241,10 @@ def judged (env : ResumeEnv) (rows : List JournalRow) (row : JournalRow) (task :
       else none
 
 /-- Whether a resume knows how many rows `row`'s attempt emitted, for the task of the key
-`key`: always for a row that names no life, and for one that names a life, when that life
-is complete. -/
+`key` (`_emitted_known`): always for a task whose kind emits no rows and asks no questions
+(`emits`), and for a row that names no life; else when the life the row names is complete. -/
 def emittedKnown (env : ResumeEnv) (key : Key) (row : JournalRow) : Bool :=
-  match row.emittedLife with
+  !env.emits key || match row.life with
   | none => true
   | some life => (env.emittedCount key life).isSome
 
@@ -284,11 +286,9 @@ def resumeSkip (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (tas
 as the outside makes it (`uuid4`). `outputOfAfter`,
 `outputOfFile`: the digest of the file the task fills in as the attempt left it, and that
 file (`Journal.filled_after`, `Journal.filled_file`); empty for a task that fills in none.
-`life`: the life of the task's emitted rows that the run began in the current invocation, as
-the run holds it (`Journal.life_of`, `Run._lives`); `none` when none began, as for a task whose
-kind emits no rows. `notices`: the task's notices log as the row is written. The row says
-whether flow code sent the task's current life a notice, for the monitor, and names `life`. -/
-def recordAttempt (result : TaskResult) (attemptId : String) (outputOfAfter outputOfFile : String) (life : Option Nat)
+`notices`: the task's notices log as the row is written. The row says whether flow code sent the
+task's current life a notice, for the monitor, and names that life (`Notices.life`). -/
+def recordAttempt (result : TaskResult) (attemptId : String) (outputOfAfter outputOfFile : String)
     (notices : List NoticeRow) : JournalRow where
   key := result.task.key
   ok := result.ok
@@ -299,9 +299,8 @@ def recordAttempt (result : TaskResult) (attemptId : String) (outputOfAfter outp
   outputOfAfter := outputOfAfter
   outputOfFile := outputOfFile
   notified := Notices.notified notices
-  emittedLife := life
   attemptId := attemptId
-  noticesLife := some (Notices.life notices)
+  life := some (Notices.life notices)
 
 /-! ## The life of emitted rows a task begins -/
 
@@ -314,12 +313,13 @@ record, and a flow that runs again sends its notices again, to the new life. -/
 def carries (task : Task) (log : List EmittedRow) : Bool :=
   task.onResume == .keep && Emitted.beganWith log == some task.fingerprint
 
-/-- The rows the run appends to the emitted rows log of `task` as it begins a life at the task's
-start (`Run._begin_life`): a carry under the cap `maxEmitted` (`max_emitted`) when it carries
-(`carries`), a begin otherwise; both with the fingerprint the task starts with. -/
-def beginRows (maxEmitted : Option Nat) (task : Task) (log : List EmittedRow) : List EmittedRow :=
-  if carries task log then (Emitted.carry maxEmitted task.fingerprint log).1
-  else (Emitted.begin task.fingerprint log).1
+/-- The rows the run appends to the emitted rows log of `task` as it begins the life `life` at the
+task's start, the life the task's notices log holds then (`Run._begin_life`): a carry under the cap
+`maxEmitted` (`max_emitted`) when it carries (`carries`), a begin otherwise; both with the
+fingerprint the task starts with. -/
+def beginRows (maxEmitted : Option Nat) (task : Task) (life : Nat) (log : List EmittedRow) : List EmittedRow :=
+  if carries task log then Emitted.carry maxEmitted task.fingerprint life log
+  else Emitted.begin task.fingerprint life log
 
 /-- The counts a resume reads of the run's emitted rows logs (`ResumeEnv.emittedCount`): of
 the life `life` of the key `key`, what the key's log gives (`Emitted.countOf`). `logOf key`:
@@ -327,23 +327,24 @@ the emitted rows log of the key as the resume reads it; empty for a key that has
 def emittedCounts (logOf : Key → List EmittedRow) (key : Key) (life : Nat) : Option Nat :=
   Emitted.countOf life (logOf key)
 
-/-- The counts of questions a resume reads of the run's emitted rows logs
-(`ResumeEnv.asksCount`): of the life `life` of the key `key`, what the key's log gives
-(`Emitted.asksCountOf`). -/
-def asksCounts (logOf : Key → List EmittedRow) (key : Key) (life : Nat) : Option Nat :=
-  Emitted.asksCountOf life (logOf key)
+/-- Where the questions came among the rows, as a resume reads the run's emitted rows logs
+(`ResumeEnv.asksAfter`, `asks_after`): of the life `life` of the key `key`, what the key's log
+gives (`Emitted.asksAfterOf`). -/
+def asksAfter (logOf : Key → List EmittedRow) (key : Key) (life : Nat) : Option (List Nat) :=
+  Emitted.asksAfterOf life (logOf key)
 
 /-- The result a resume gives the flow driver for a task it skips (`resume_skip`), given each
 key's last row (`rows`): of the task's key, `skipped`, with the count of the rows of the life
-that the key's last row names (`ResumeEnv.emittedCount`), and the count of its questions
-(`ResumeEnv.asksCount`). The counts are 0 for a task whose row names no life, as for a task
-whose kind emits no rows and asks no questions. -/
+that the key's last row names (`ResumeEnv.emittedCount`, `skipped_emitted`), and where each of its
+questions came among them (`ResumeEnv.asksAfter`, `skipped_asks`). A task whose row names no
+life, or a life its log does not hold complete, as of a kind that emits no rows and asks no
+questions, has none. -/
 def skippedResult (env : ResumeEnv) (rows : List JournalRow) (task : Task) : FlowResult :=
   { key := task.key, stop := Stop.skipped,
     emitted := ((rows.find? (·.key == task.key)).bind fun row =>
-      row.emittedLife.bind (env.emittedCount task.key)).getD 0
-    asked := ((rows.find? (·.key == task.key)).bind fun row =>
-      row.emittedLife.bind (env.asksCount task.key)).getD 0 }
+      row.life.bind (env.emittedCount task.key)).getD 0
+    asks := ((rows.find? (·.key == task.key)).bind fun row =>
+      row.life.bind (env.asksAfter task.key)).getD [] }
 
 /-- How the deadlines of a run are fixed (`[run] deadline_from`, `DEADLINE_FROM`): the run's deadline,
 and the deadline of every time box of its flow code. `invocation`: on each invocation, the run's

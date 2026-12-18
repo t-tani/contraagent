@@ -34,8 +34,7 @@ open Lean (FromJson ToJson Json)
 open Contraagent
 
 /-- `notified`: whether flow code sent the attempt's life notices; absent is `false`.
-`emittedLife`: the life of the task's emitted rows that the attempt belongs to; absent is
-`none`. -/
+`life`: the task's life that the attempt belongs to; absent is `none`. -/
 structure ScenarioRow where
   key : String
   ok : Bool
@@ -46,7 +45,7 @@ structure ScenarioRow where
   outputOfAfter : String
   outputOfFile : String
   notified : Option Bool := none
-  emittedLife : Option Nat := none
+  life : Option Nat := none
   deriving FromJson
 
 /-- `spliced`: the fingerprint of the task with the row's digest of the file it fills in,
@@ -65,21 +64,25 @@ structure ScenarioTask where
   givenFrom : List String
   createdFrom : List String
   spliced : Option String
+  life : Option Nat := none
   deriving FromJson
 
 /-- `markers`: the in-flight markers the run left, each with its task's key and how many
 rows the journal held when the task started. `damaged`: the keys of the markers that do not
-read, each named by its file only, as `readMarker` reads them. `emitted`: for some keys, the changes that made the key's
-emitted rows log, in order: `begin`, `begin:<fingerprint>`, `carry:<fingerprint>` (with no cap),
-`emit` or `finish`; a key it does not name has no log, and absent is no log at all.
-`carries`: whether to answer, of each task the resume does not skip, whether it carries; absent
-asks nothing of carries. -/
+read, each named by its file only, as `readMarker` reads them. `emits`: the keys whose kind emits
+rows or asks questions; absent is none. `emitted`: for some keys, the changes that made the key's
+emitted rows log, in order: `begin:<life>:<fingerprint>`, `carry:<life>:<fingerprint>` (with no
+cap), `emit` or `finish`; a key it does not name has no log, and absent is no log at all.
+`carries`: whether to answer, of each task the resume does not skip, whether it carries as it
+begins the life its scenario names (`ScenarioTask.life`, 0 when absent); absent asks nothing of
+carries. -/
 structure Scenario where
   rows : List ScenarioRow
   tasks : List ScenarioTask
   unread : List String
   markers : List (String × Nat)
   damaged : List String
+  emits : Option (List String) := none
   emitted : Option (List (String × List String)) := none
   carries : Option Bool := none
   deriving FromJson
@@ -87,7 +90,7 @@ structure Scenario where
 def toRow (r : ScenarioRow) : JournalRow :=
   { key := r.key, ok := r.ok, stop := r.stop, fingerprint := r.fingerprint,
     fingerprintParts := r.fingerprintParts, outside := r.outside, outputOfAfter := r.outputOfAfter,
-    outputOfFile := r.outputOfFile, notified := r.notified.getD false, emittedLife := r.emittedLife }
+    outputOfFile := r.outputOfFile, notified := r.notified.getD false, life := r.life }
 
 def toTask (t : ScenarioTask) : Task :=
   { kind := t.kind, unit := t.unit, id := t.key, key := t.key, fingerprint := t.fingerprint,
@@ -122,17 +125,26 @@ def reasonText : RerunReason → String
       ++ ", ".intercalate (parts.map partName)
   | .changed parts => "its fingerprint changed: " ++ ", ".intercalate (parts.map partName)
 
+/-- The life and the fingerprint a change `<life>:<fingerprint>` names. -/
+def lifeAndFingerprint (rest : String) : Nat × String :=
+  match rest.splitOn ":" with
+  | life :: fingerprint => (life.toNat?.getD 0, ":".intercalate fingerprint)
+  | [] => (0, "")
+
 /-- The emitted rows log that `changes` make, one after another. -/
 def emittedLog (changes : List String) : List EmittedRow :=
   changes.foldl
     (fun log change =>
       match change with
-      | "begin" => (Emitted.begin "" log).1
       | "emit" => (Emitted.emit none 0 "" log).1
       | "finish" => Emitted.finish log
       | other =>
-        if other.startsWith "begin:" then (Emitted.begin (other.drop 6).toString log).1
-        else if other.startsWith "carry:" then (Emitted.carry none (other.drop 6).toString log).1
+        if other.startsWith "begin:" then
+          let (life, fingerprint) := lifeAndFingerprint (other.drop 6).toString
+          Emitted.begin fingerprint life log
+        else if other.startsWith "carry:" then
+          let (life, fingerprint) := lifeAndFingerprint (other.drop 6).toString
+          Emitted.carry none fingerprint life log
         else Emitted.finish log)
     []
 
@@ -147,6 +159,7 @@ def runScenario (text : String) : Json :=
         reads := fun task => ! sc.unread.contains task.key,
         unfinished := (unfinishedKeys (sc.rows.map toRow)
           (sc.markers ++ sc.damaged.filterMap fun key => readMarker (sc.rows.map toRow) (key, 0) false)).contains,
+        emits := (sc.emits.getD []).contains,
         emittedCount := fun key life =>
           Emitted.countOf life (emittedLog (((sc.emitted.getD []).lookup key).getD [])) }
     let rows := lastRows (sc.rows.map toRow)
@@ -164,8 +177,9 @@ def runScenario (text : String) : Json :=
           else
             let task := toTask t
             let log := logOf task.key
+            let life := t.life.getD 0
             Json.arr #[Json.bool (carries task log), Lean.toJson
-              (Emitted.rowsOf (Emitted.lives log) (beginRows none task log)).length]).toArray)]
+              (Emitted.rowsOf life (beginRows none task life log)).length]).toArray)]
     Json.mkObj ([("skips", Json.arr skips), ("reruns", Json.arr reruns.toArray)] ++ carried)
 
 end Conformance.Run

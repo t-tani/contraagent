@@ -8,22 +8,22 @@ and not `partial`, the task's `on_resume` is not `runAgain`, no attempt of it wa
 end, its output reads, the count of the rows it emitted is known, and the row holds the
 fingerprint the task is judged by (`resumeSkip_sound`, `resumeSkip_finished`). Whatever notices
 or answers the recorded life was handed, of a person or of flow code, the skip is the same: the
-row's `notified` is not read (`resumeSkip_ignores_notified`). A task whose row names a life of its
-emitted rows that has no end runs again, for that reason when it would be skipped otherwise;
+row's `notified` is not read (`resumeSkip_ignores_notified`). A task whose kind emits rows or asks
+questions and whose row names a life that its emitted rows log holds with no end runs again, for that reason when it would be skipped otherwise;
 and the history of a file that tasks fill in is that file's own.
 -/
 
 namespace Contraagent
 
-/-- The count of the rows a row's attempt emitted is known when the row names no life, or
-names one whose count the key's log gives. -/
+/-- The count of the rows a row's attempt emitted is known when the task's kind emits no rows and
+asks no questions, when the row names no life, or when it names one whose count the key's log
+gives. -/
 theorem emittedKnown_iff (env : ResumeEnv) (key : Key) (row : JournalRow) :
     emittedKnown env key row = true
-      ↔ row.emittedLife = none ∨ ∃ life n, row.emittedLife = some life ∧ env.emittedCount key life = some n := by
+      ↔ env.emits key = false ∨ row.life = none
+        ∨ ∃ life n, row.life = some life ∧ env.emittedCount key life = some n := by
   unfold emittedKnown
-  cases row.emittedLife with
-  | none => simp
-  | some life => simp [Option.isSome_iff_exists]
+  cases env.emits key <;> cases row.life <;> simp [Option.isSome_iff_exists]
 
 /-- A resume skips a task only on its key's last row: ok, not `partial`, with the
 fingerprint the task is judged by (`judged`), for a task whose `on_resume` is not `runAgain`,
@@ -35,8 +35,8 @@ theorem resumeSkip_sound (env : ResumeEnv) (rows : List JournalRow) (s : ResumeS
       rows.find? (·.key == task.key) = some row ∧ judged env rows row task = some (as, fingerprint)
         ∧ row.ok = true ∧ row.stop ≠ Stop.«partial» ∧ row.fingerprint = fingerprint
         ∧ task.onResume ≠ .runAgain ∧ env.reads task = true ∧ env.unfinished task.key = false
-        ∧ (row.emittedLife = none
-          ∨ ∃ life n, row.emittedLife = some life ∧ env.emittedCount task.key life = some n) := by
+        ∧ (env.emits task.key = false ∨ row.life = none
+          ∨ ∃ life n, row.life = some life ∧ env.emittedCount task.key life = some n) := by
   unfold resumeSkip at skipped
   split at skipped
   · simp at skipped
@@ -79,7 +79,8 @@ theorem resumeSkip_counted (env : ResumeEnv) (rows : List JournalRow) (s : Resum
   have finished : finishedBefore row task fingerprint = true := by
     simp [finishedBefore, rerun, whole, ok, recorded]
   have known' : emittedKnown { env with emittedCount := more } task.key row = true := by
-    rcases known with none_ | ⟨life, n, names, counted⟩
+    rcases known with off | none_ | ⟨life, n, names, counted⟩
+    · simp [emittedKnown, off]
     · simp [emittedKnown, none_]
     · simp [emittedKnown, names, keeps life n counted]
   simp [resumeSkip, found, same', finished, uncut, reads, known']
@@ -109,7 +110,8 @@ theorem resumeSkip_finished (env : ResumeEnv) (rows : List JournalRow) (s : Resu
     (row : JournalRow) (as : Task) (fingerprint : String) (found : rows.find? (·.key == task.key) = some row)
     (same : judged env rows row task = some (as, fingerprint)) (finished : finishedBefore row task fingerprint = true)
     (whole : env.unfinished task.key = false) (reads : env.reads task = true)
-    (known : row.emittedLife = none ∨ ∃ life n, row.emittedLife = some life ∧ env.emittedCount task.key life = some n) :
+    (known : env.emits task.key = false ∨ row.life = none
+      ∨ ∃ life n, row.life = some life ∧ env.emittedCount task.key life = some n) :
     resumeSkip env rows s task = ({ s with skipped := task.key :: s.skipped }, true) := by
   have counted : emittedKnown env task.key row = true := (emittedKnown_iff env task.key row).mpr known
   simp [resumeSkip, found, same, finished, whole, reads, counted]
@@ -165,11 +167,12 @@ theorem resumeSkip_ignores_notified (env : ResumeEnv) (rows : List JournalRow) (
     simp only [Option.map_some, sameJudged]
     rfl
 
-/-- A task whose key's last row names a life of its emitted rows that has no `ended` row,
-so that the count of its rows is not known, is never skipped: it runs again. -/
+/-- A task whose kind emits rows or asks questions, and whose key's last row names a life that has
+no `ended` row in its emitted rows log, so that the count of its rows is not known, is never
+skipped: it runs again. -/
 theorem emittedCut_reruns (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (task : Task)
-    (row : JournalRow) (found : rows.find? (·.key == task.key) = some row) (life : Nat)
-    (names : row.emittedLife = some life) (unknown : env.emittedCount task.key life = none) :
+    (row : JournalRow) (found : rows.find? (·.key == task.key) = some row) (emits : env.emits task.key = true)
+    (life : Nat) (names : row.life = some life) (unknown : env.emittedCount task.key life = none) :
     (resumeSkip env rows s task).2 = false := by
   cases skips : (resumeSkip env rows s task).2 with
   | false => rfl
@@ -177,7 +180,9 @@ theorem emittedCut_reruns (env : ResumeEnv) (rows : List JournalRow) (s : Resume
     obtain ⟨last, _, _, found', _, _, _, _, _, _, _, known⟩ := resumeSkip_sound env rows s task skips
     rw [found] at found'
     cases found'
-    rcases known with none_ | ⟨named, n, is, counted⟩
+    rcases known with off | none_ | ⟨named, n, is, counted⟩
+    · rw [emits] at off
+      cases off
     · rw [names] at none_
       cases none_
     · rw [names] at is
@@ -186,19 +191,19 @@ theorem emittedCut_reruns (env : ResumeEnv) (rows : List JournalRow) (s : Resume
       cases counted
 
 /-- A task that a resume would skip but for the rows it emitted (its row shows it finished,
-no attempt of it was cut and its output reads), whose row names a life that has no `ended`
-row, runs again for that reason. -/
+no attempt of it was cut and its output reads), whose kind emits rows or asks questions and whose
+row names a life that has no `ended` row, runs again for that reason. -/
 theorem resumeSkip_emittedCut (env : ResumeEnv) (rows : List JournalRow) (s : ResumeState) (task : Task)
     (row : JournalRow) (as : Task) (fingerprint : String) (found : rows.find? (·.key == task.key) = some row)
     (same : judged env rows row task = some (as, fingerprint)) (finished : finishedBefore row task fingerprint = true)
-    (whole : env.unfinished task.key = false) (reads : env.reads task = true)
-    (life : Nat) (names : row.emittedLife = some life) (unknown : env.emittedCount task.key life = none) :
+    (whole : env.unfinished task.key = false) (reads : env.reads task = true) (emits : env.emits task.key = true)
+    (life : Nat) (names : row.life = some life) (unknown : env.emittedCount task.key life = none) :
     resumeSkip env rows s task
       = ({ s with reruns := (task.key, .emittedCut) :: s.reruns.filter (·.1 != task.key) }, false) := by
   have ok : row.ok = true := by
     simp [finishedBefore] at finished
     exact finished.1.2
-  have cut : emittedKnown env task.key row = false := by simp [emittedKnown, names, unknown]
+  have cut : emittedKnown env task.key row = false := by simp [emittedKnown, emits, names, unknown]
   simp [resumeSkip, found, same, finished, whole, reads, cut, ok]
 
 /-- The history of a file is its own: the rows of tasks that fill in another file add

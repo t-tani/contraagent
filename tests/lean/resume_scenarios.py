@@ -4,13 +4,14 @@
 
 A scenario is the rows of a journal, the in-flight markers the run left, those of them
 that do not read (the keys they are named for), the tasks a resume is asked about, in
-order, the keys whose output no longer reads, and the emitted rows logs of some keys, each as
-the changes that made it (`begin`, `begin:<fingerprint>`, `carry:<fingerprint>`, `emit`,
-`finish`), and at times whether to ask what a task carries (`carries`); each task says what a
-resume does with it (`onResume`);
-`lean/Conformance/Run.lean` has its fields. A row may say that flow code sent its task notices (`notified`), which no resume
-reads, and name a life of its task's emitted rows (`emittedLife`); a row without them is one of
-an earlier release.
+order, the keys whose output no longer reads, the keys whose kind emits rows or asks questions
+(`emits`), and the emitted rows logs of some keys, each as the changes that made it
+(`begin:<life>:<fingerprint>`, `carry:<life>:<fingerprint>`, `emit`, `finish`), and at times
+whether to ask what a task carries (`carries`); each task says what a resume does with it
+(`onResume`) and the life it begins as it starts (`life`);
+`lean/Conformance/Run.lean` has its fields. A row may say that flow code sent its task notices
+(`notified`), which no resume reads, and name the task's life (`life`); a row without them is one
+of an earlier release.
 `play` plays one on `resume_skip` and returns whether each task is skipped and why each task
 that an earlier attempt finished runs again, and, with `carries`, of each task it does not
 skip, whether the life the task begins as it starts carries the current life of its log
@@ -45,7 +46,7 @@ SEED, COUNT = 20261214, 100
 
 def _written(row: dict[str, Any]) -> dict[str, Any]:
     """A row of the scenario as the journal holds it: a row of an earlier release has no
-    `notified` and no `emitted_life`."""
+    `notified` and no `life`."""
     written = {
         "key": row["key"],
         "ok": row["ok"],
@@ -58,20 +59,20 @@ def _written(row: dict[str, Any]) -> dict[str, Any]:
     }
     if "notified" in row:
         written["notified"] = row["notified"]
-    if "emittedLife" in row:
-        written["emitted_life"] = row["emittedLife"]
+    if "life" in row:
+        written["life"] = row["life"]
     return written
 
 
 def _emitted_log(log: Path, changes: list[str]) -> None:
     """The emitted rows log that `changes` make, one after another (`runs.emitted`)."""
     for change in changes:
-        if change == "begin":
-            emitted.begin(log)
-        elif change.startswith("begin:"):
-            emitted.begin(log, change.removeprefix("begin:"))
+        if change.startswith("begin:"):
+            life, fingerprint = change.removeprefix("begin:").split(":", 1)
+            emitted.begin(log, fingerprint, int(life))
         elif change.startswith("carry:"):
-            emitted.carry(log, change.removeprefix("carry:"), max_emitted=None)
+            life, fingerprint = change.removeprefix("carry:").split(":", 1)
+            emitted.carry(log, fingerprint, int(life), max_emitted=None)
         elif change == "emit":
             emitted.emit(log, {}, max_emitted=None, attempt=0, session="")
         else:
@@ -98,10 +99,15 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         unfinished = unfinished_keys(Path(folder), journal.rows())
         for key, changes in scenario.get("emitted", []):
             _emitted_log(emitted.path_of(folder, key), changes)
-        unread = set(scenario["unread"])
+        unread, emits = set(scenario["unread"]), set(scenario.get("emits", []))
         reruns: dict[str, str] = {}
         skip = resume_skip(
-            last, reruns, reads=lambda task: task.key not in unread, unfinished=unfinished, emitted_count=emitted_counts(Path(folder))
+            last,
+            reruns,
+            reads=lambda task: task.key not in unread,
+            unfinished=unfinished,
+            emitted_count=emitted_counts(Path(folder)),
+            emits=lambda task: task.key in emits,
         )
         tasks = [
             Task(
@@ -120,14 +126,17 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
         skips = [skip(task) for task in tasks]
         out: dict[str, Any] = {"skips": skips, "reruns": [list(item) for item in sorted(reruns.items())]}
         if scenario.get("carries"):
-            out["carries"] = [None if skipped else _begins(Path(folder), task) for task, skipped in zip(tasks, skips, strict=True)]
+            out["carries"] = [
+                None if skipped else _begins(Path(folder), task, t.get("life", 0))
+                for task, t, skipped in zip(tasks, scenario["tasks"], skips, strict=True)
+            ]
     return out
 
 
-def _begins(folder: Path, task: Task) -> list[Any]:
-    """What the run does as `task` starts and begins a life of its emitted rows (`Run._begin_life`),
-    on a copy of its key's log: whether it carries the log's current life (`carries`), and how many
-    rows the life it begins holds."""
+def _begins(folder: Path, task: Task, life: int) -> list[Any]:
+    """What the run does as `task` starts and begins the life `life` of its emitted rows
+    (`Run._begin_life`), on a copy of its key's log: whether it carries the log's current life
+    (`carries`), and how many rows the life it begins holds."""
     source = emitted.path_of(folder, task.key)
     copy = folder / "begins" / source.name
     copy.parent.mkdir(exist_ok=True)
@@ -136,28 +145,36 @@ def _begins(folder: Path, task: Task) -> list[Any]:
         shutil.copyfile(source, copy)
     log = emitted.EmittedLog(copy)
     carried = carries(task, log.began_with())
-    life = log.carry(task.fingerprint, max_emitted=None).life if carried else log.begin(task.fingerprint)
+    if carried:
+        log.carry(task.fingerprint, life, max_emitted=None)
+    else:
+        log.begin(task.fingerprint, life)
     return [carried, len(log.rows_of(life))]
 
 
-def emitted_changes(rng: random.Random, fingerprints: list[str]) -> list[str]:
-    """The changes that make a key's emitted rows log: one to three lives, each begun, with no
-    fingerprint or one of `fingerprints`, or as a carry of the life before it, with a few rows,
-    and ended, or cut by a later life that begins; at times an emit or an end before any life
-    began or after the current one ended, which change nothing."""
+def emitted_changes(rng: random.Random, fingerprints: list[str]) -> tuple[list[str], int]:
+    """The changes that make a key's emitted rows log, and its current life (-1 for none): one to
+    three lives, numbered upwards with gaps at times (a life the task was queued in and did not
+    start), each begun, with no fingerprint or one of `fingerprints`, or as a carry of the life
+    before it, with a few rows, and ended, or cut by a later life that begins; at times a begin of
+    the current life again, which changes nothing, and an emit or an end before any life began or
+    after the current one ended, which change nothing too."""
     changes: list[str] = []
+    current = -1
     if rng.random() < 0.15:
         changes.append(rng.choice(["emit", "finish"]))
     for _ in range(rng.randint(1, 3)):
-        changes.append(rng.choice(["begin", "begin:", "carry:"]) if rng.random() < 0.85 else "begin")
-        if changes[-1] != "begin":
-            changes[-1] += rng.choice([fingerprints[0], *fingerprints])  # most often the task's own
+        life = current + rng.choice([1, 1, 1, 2]) if current < 0 or rng.random() < 0.9 else current
+        current = max(current, life)
+        how = rng.choice(["begin:", "carry:"]) if rng.random() < 0.85 else "begin:"
+        fingerprint = rng.choice([fingerprints[0], *fingerprints]) if rng.random() < 0.85 else ""  # most often the task's own
+        changes.append(f"{how}{life}:{fingerprint}")
         changes += ["emit"] * rng.randint(0, 3)
         if rng.random() < 0.65:
             changes.append("finish")
             if rng.random() < 0.15:
                 changes.append(rng.choice(["emit", "finish"]))
-    return changes
+    return changes, current
 
 
 def scenario(rng: random.Random) -> dict[str, Any]:
@@ -173,6 +190,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
     tasks: list[dict[str, Any]] = []
     keys: list[str] = []
     logs: dict[str, list[str]] = {}
+    emitting: list[str] = []
     for i in range(rng.randint(1, 7)):
         key = f"k{i}"
         kind, unit = rng.choice(["write", "fill"]), rng.choice(["a", "b"])
@@ -203,10 +221,13 @@ def scenario(rng: random.Random) -> dict[str, Any]:
             parts["output_of"] = after if after and rng.random() < 0.55 else rng.choice(digests)  # as it is now
         spliced = None
         emits = rng.random() < 0.45
+        current = -1
         if emits and rng.random() < 0.85:
             now, before = fingerprint_of(kind, unit, key, parts), fingerprint_of(earlier_kind, unit, key, earlier)
-            logs[key] = emitted_changes(rng, [now, before, "fx"])
-        lives = sum(change == "begin" for change in logs.get(key, []))
+            logs[key], current = emitted_changes(rng, [now, before, "fx"])
+        if emits:
+            emitting.append(key)
+        lives = current + 1
         if rng.random() < 0.88:
             named = rng.random() < 0.9
             rows.append(
@@ -220,7 +241,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                     "outputOfAfter": after,
                     "outputOfFile": file,
                     **({"notified": rng.random() < 0.2} if rng.random() < 0.85 else {}),
-                    **({"emittedLife": max(lives - 1, 0) if rng.random() < 0.6 else rng.randint(0, lives + 1)} if emits else {}),
+                    **({"life": max(lives - 1, 0) if rng.random() < 0.6 else rng.randint(0, lives + 1)} if rng.random() < 0.9 else {}),
                 }
             )
             if "output_of" in parts and named and "output_of" in earlier:
@@ -239,6 +260,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 "givenFrom": [k for k in keys if flowed and rng.random() < 0.3],
                 "createdFrom": [k for k in keys if flowed and rng.random() < 0.3],
                 "spliced": spliced,
+                "life": max(current, 0) + rng.choice([0, 1, 1, 1, 2]),
             }
         )
         keys.append(key)
@@ -264,6 +286,7 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "unread": [k for k in keys if rng.random() < 0.1],
         "markers": markers,
         "damaged": damaged,
+        "emits": emitting,
         "emitted": [[key, changes] for key, changes in logs.items()],
     }
     if rng.random() < 0.6:
