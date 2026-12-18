@@ -2,10 +2,11 @@
 the number of open issues stays the same, the passes run out, or the time box ends.
 
 `improve` writes each unit's first draft, then refines it in a time box. `refine` is a
-`for` loop over a range: when the range ends, the loop ends normally. It stops early
-when the critique's count of open issues is the same `flat` passes in a row, and when
-the time box defers a task (`TaskDeferred`). It returns the last draft in every case,
-and keeps why it stopped in the pipeline document `refine-<unit>`.
+`for` loop over a range, written in the box: when the range ends, the loop ends normally. It
+stops early when the critique's count of open issues is the same `flat` passes in a row, and
+when the time box defers a task: the box catches that deferral and ends the block, and
+`box.expired` says so after it. It returns the last draft in every case, and keeps why it
+stopped in the pipeline document `refine-<unit>`.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import asyncio
 from pydantic import BaseModel, Field
 
 import contraagent
-from contraagent import TaskDeferred, agent_task
+from contraagent import agent_task
 
 
 class Draft(BaseModel):
@@ -67,16 +68,15 @@ async def refine(unit: str, draft: Draft, seconds: float, passes: int = 8, flat:
     defers a task."""
     seen: list[int] = []  # the open issues of each critique, in order
     why = "ceiling"
-    try:
-        async with contraagent.time_box(seconds):
-            for _ in range(passes):  # the range is the bound: the loop ends normally
-                found = await critique(unit, CritiqueParams(draft=draft))
-                seen.append(found.open_issues)
-                if len(seen) > flat and len(set(seen[-flat - 1 :])) == 1:
-                    why = "flat"
-                    break
-                draft = await revise(unit, ReviseParams(draft=draft, critique=found))
-    except TaskDeferred:  # past the time box's deadline
+    async with contraagent.time_box(seconds) as box:
+        for _ in range(passes):  # the range is the bound: the loop ends normally
+            found = await critique(unit, CritiqueParams(draft=draft))
+            seen.append(found.open_issues)
+            if len(seen) > flat and len(set(seen[-flat - 1 :])) == 1:
+                why = "flat"
+                break
+            draft = await revise(unit, ReviseParams(draft=draft, critique=found))
+    if box.expired:  # a task the box deferred ended the block
         why = "time box"
     contraagent.save(f"refine-{unit}", {"open_issues": seen, "why": why})
     return draft

@@ -332,7 +332,8 @@ Contraagent.PipelineState.Promises.confined_apart_worker
 Contraagent.PipelineState.Promises.unconfined_refused
 Contraagent.PipelineState.Promises.answer_one_question
 Contraagent.PipelineState.Promises.no_wait_left
-Contraagent.PipelineState.Promises.finishing_launch_after_deadline
+Contraagent.PipelineState.Promises.shield_launch
+Contraagent.PipelineState.Promises.box_catches_own
 Contraagent.PipelineState.Promises.deadline_counts_from
 Contraagent.RunStep
 Contraagent.ObservedRun

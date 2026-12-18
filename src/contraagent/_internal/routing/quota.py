@@ -37,9 +37,6 @@ longer counts, the credential does not rest, and the next launch brings a readin
 the rule to judge again. The rest records the reading (`Rest.reading`) and its end
 (`Rest.until`).
 
-`finishing_kinds` (the queue's) still launch on a resting credential for
-`grace_s` after it began resting, as they do past a deadline.
-
 A launch refused for its credential (`auth_failed`: a 401 or 403, an expired or revoked key,
 a model the key may not use) is refused the same way on every later launch. So the
 credential **rests** on that launch's coding agent and model for the rest of the run
@@ -59,15 +56,13 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import ClassVar, Protocol
 
 from pydantic import ConfigDict
 
 from contraagent._internal.backends.credentials import Credential, Pool
-from contraagent._internal.dispatch.queue import GRACE_S
 from contraagent._internal.dispatch.records import WINDOWS, QuotaReading, RecordModel, Rest, window_spec
 from contraagent._internal.runs.times import parse_iso
 
@@ -160,32 +155,24 @@ class CredentialRests:
     agent and model a launch as them was refused on (`refuse`). Safe from worker threads.
 
     `credentials`: the run's, by name (`RoutingPlan.credentials`). `rule`: a domain's
-    own `quota_rule`. `finishing_kinds`, `grace_s`: the queue's. `on_change(event, rest)`:
-    told `start` when a credential begins resting, `end` (with the rest that ended) when
-    it is found not resting again. `now` (wall clock, for resets) and `clock`
-    (monotonic, for the grace window) are for tests."""
+    own `quota_rule`. `on_change(event, rest)`: told `start` when a credential begins
+    resting, `end` (with the rest that ended) when it is found not resting again. `now` (the
+    wall clock, for resets) is for tests."""
 
     def __init__(
         self,
         credentials: Mapping[str, Credential],
         rule: QuotaRule | None = None,
         *,
-        finishing_kinds: Iterable[str] = (),
-        grace_s: float = GRACE_S,
         on_change: Callable[[str, Rest], None] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.credentials: dict[str, Credential] = dict(credentials)
         self.rule = rule
-        self.finishing_kinds: frozenset[str] = frozenset(finishing_kinds)
-        self.grace_s = grace_s
         self.on_change = on_change
         self._now = now
-        self._clock = clock
         self._lock = threading.Lock()
         self._latest: dict[tuple[str, str], QuotaReading] = {}  # by credential and account
-        self._since: dict[tuple[str, str], float] = {}  # by credential and account: when it was first found resting
         self._resting: dict[tuple[str, str], Rest] = {}  # by credential and account: the rest it began with
         self._ruled: dict[tuple[str, str], tuple[Rest, datetime]] = {}  # rests the rule gave an end, and that end
         self._refused: dict[tuple[str, str, str], Rest] = {}  # by credential, coding agent and model
@@ -230,51 +217,46 @@ class CredentialRests:
             found = [r for (n, a), r in self._latest.items() if n == name and (not account or a in (account, ""))]
         return max(found, key=lambda r: parse_iso(r.observed_at) or datetime.min.replace(tzinfo=UTC)) if found else None
 
-    def rests(self, name: str, kind: str = "", account: AccountOf | None = None, agent: str = "", model: str = "") -> list[Rest]:
-        """Why credential `name` rests for a task of `kind` on coding agent `agent` and model
-        `model` now: one `Rest`, or for a pool one per member when every member rests; empty
-        when it does not rest. `account(name)` is the account a launch as that credential
-        bills now (`Backend.account`); without it, the newest reading of any account counts."""
+    def rests(self, name: str, account: AccountOf | None = None, agent: str = "", model: str = "") -> list[Rest]:
+        """Why credential `name` rests on coding agent `agent` and model `model` now: one
+        `Rest`, or for a pool one per member when every member rests; empty when it does not
+        rest. `account(name)` is the account a launch as that credential bills now
+        (`Backend.account`); without it, the newest reading of any account counts."""
         cred = self.credentials.get(name)
         if isinstance(cred, Pool):
-            why = [self._member_rest(m, cred, kind, account, agent, model) for m in cred.members]
+            why = [self._member_rest(m, cred, account, agent, model) for m in cred.members]
             return [w for w in why if w is not None] if why and all(why) else []
-        one = self._member_rest(name, None, kind, account, agent, model)
+        one = self._member_rest(name, None, account, agent, model)
         return [one] if one is not None else []
 
-    def reason(self, name: str, kind: str = "", account: AccountOf | None = None, agent: str = "", model: str = "") -> str:
+    def reason(self, name: str, account: AccountOf | None = None, agent: str = "", model: str = "") -> str:
         """`rests` in one line; '' when it does not rest."""
-        return "; ".join(r.text() for r in self.rests(name, kind, account, agent, model))
+        return "; ".join(r.text() for r in self.rests(name, account, agent, model))
 
-    def resting_members(self, pool: str, kind: str = "", account: AccountOf | None = None, agent: str = "", model: str = "") -> set[str]:
-        """The members of pool `pool` that rest for a task of `kind` on `agent` and `model` now."""
+    def resting_members(self, pool: str, account: AccountOf | None = None, agent: str = "", model: str = "") -> set[str]:
+        """The members of pool `pool` that rest on `agent` and `model` now."""
         cred = self.credentials.get(pool)
         if not isinstance(cred, Pool):
             return set()
-        return {m for m in cred.members if self._member_rest(m, cred, kind, account, agent, model) is not None}
+        return {m for m in cred.members if self._member_rest(m, cred, account, agent, model) is not None}
 
-    def _member_rest(self, name: str, pool: Pool | None, kind: str, account: AccountOf | None, agent: str, model: str) -> Rest | None:
+    def _member_rest(self, name: str, pool: Pool | None, account: AccountOf | None, agent: str, model: str) -> Rest | None:
         with self._lock:
             refused = self._refused.get((name, agent, model))
             read = any(n == name for n, _ in self._latest)
-        if refused is not None:  # no grace window: a refused credential is refused again
+        if refused is not None:  # a refused credential is refused again
             return refused
         acct = account(name) if account is not None and read else ""  # asked only of a credential with readings
         key = (name, acct)
         with self._lock:
             judging = self._judging.setdefault(key, threading.RLock())
         with judging:
-            rest, since = self._judge(name, pool, key)
-        if rest is None:
-            return None
-        if kind in self.finishing_kinds and self._clock() - since < self.grace_s:
-            return None
-        return rest
+            return self._judge(name, pool, key)
 
-    def _judge(self, name: str, pool: Pool | None, key: tuple[str, str]) -> tuple[Rest | None, float]:
-        """Whether credential `name` rests for account `key[1]` now, recorded and told
-        (`on_change`) when that begins or ends; with the time it was first found resting.
-        The caller holds the account's judging lock."""
+    def _judge(self, name: str, pool: Pool | None, key: tuple[str, str]) -> Rest | None:
+        """Why credential `name` rests for account `key[1]` now, None when it does not, recorded
+        and told (`on_change`) when that begins or ends. The caller holds the account's judging
+        lock."""
         reading = self.latest(name, key[1])
         rest = None
         with self._lock:
@@ -302,23 +284,19 @@ class CredentialRests:
                             with self._lock:
                                 self._ruled[key] = (rest, given)
         event: tuple[str, Rest] | None = None
-        since = 0.0
         with self._lock:
             if rest is None:
-                self._since.pop(key, None)
                 ended = self._resting.pop(key, None)
                 event = ("end", ended) if ended is not None else None
-            else:
-                since = self._since.setdefault(key, self._clock())
-                if key not in self._resting:
-                    self._resting[key] = rest
-                    event = ("start", rest)
+            elif key not in self._resting:
+                self._resting[key] = rest
+                event = ("start", rest)
         if event is not None and self.on_change is not None:
             try:
                 self.on_change(*event)
             except Exception:  # a record that cannot be written must not stop a launch
                 _logger.warning("[rest] %s: on_change raised; the rest holds", event[1].credential, exc_info=True)
-        return rest, since
+        return rest
 
     def _capped(self, name: str, reading: QuotaReading, pool: Pool | None) -> Rest | None:
         cred = self.credentials.get(name)

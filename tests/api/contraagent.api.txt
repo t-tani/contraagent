@@ -183,7 +183,7 @@ class DeferralCause(RecordModel)
     model_config: ConfigDict = ConfigDict(frozen=True)
     need_s: float | None = Field(default=None, description='`cannot_finish`: the work it needed, in seconds')
     rests: tuple[SkippedHop, ...] = Field(default=(), description='`rest`: each hop passed over and why its credential rests')
-    time_box: str | None = Field(default=None, description="`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`); null for the run's")
+    time_box: str | None = Field(default=None, description="`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`), which catches the deferral; null for the run's")
     def to_dict(self) -> dict[str, Any]
 
 class EarlierRunError(ContraagentError)
@@ -667,9 +667,9 @@ class TimeBox
     deadline: datetime | None
     deadline_at: float
     deadline_s: float | None
-    finishing_kinds: frozenset[str]
-    grace_s: float
+    expired: bool
     name: str | None
+    shield: bool
     slack_s: float
 
 class TokenUsage(RecordModel)
@@ -902,13 +902,7 @@ def service_address(name: str) -> str | None
 
 def service_stop_cause() -> ServiceStopCause | None
 
-def time_box(
-    seconds: float | None = None,
-    *,
-    grace_s: float = GRACE_S,
-    finishing_kinds: Iterable[str] = (),
-    slack_s: float | None = None,
-) -> TimeBox
+def time_box(seconds: float | None = None, *, shield: bool = False) -> TimeBox
 
 ## contraagent.config
 
@@ -2168,31 +2162,18 @@ class CredentialRests
         credentials: Mapping[str, Credential],
         rule: QuotaRule | None = None,
         *,
-        finishing_kinds: Iterable[str] = (),
-        grace_s: float = GRACE_S,
         on_change: Callable[[str, Rest], None] | None = None,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
-        clock: Callable[[], float] = time.monotonic,
     ) -> None
     credentials: dict[str, Credential]
-    finishing_kinds: frozenset[str]
-    grace_s
     def latest(self, name: str, account: str | None = None) -> QuotaReading | None
     def observe(self, reading: QuotaReading) -> None
     on_change
-    def reason(
-        self,
-        name: str,
-        kind: str = '',
-        account: AccountOf | None = None,
-        agent: str = '',
-        model: str = '',
-    ) -> str
+    def reason(self, name: str, account: AccountOf | None = None, agent: str = '', model: str = '') -> str
     def refuse(self, name: str, agent: str, model: str) -> Rest | None
     def resting_members(
         self,
         pool: str,
-        kind: str = '',
         account: AccountOf | None = None,
         agent: str = '',
         model: str = '',
@@ -2200,7 +2181,6 @@ class CredentialRests
     def rests(
         self,
         name: str,
-        kind: str = '',
         account: AccountOf | None = None,
         agent: str = '',
         model: str = '',
@@ -2588,9 +2568,6 @@ class Run
         self,
         credentials: Mapping[str, Credential],
         rule: QuotaRule | None = None,
-        *,
-        finishing_kinds: Iterable[str] = (),
-        grace_s: float = GRACE_S,
     ) -> CredentialRests
     def cursor(
         self,
@@ -2631,7 +2608,6 @@ class Run
         grace_s: float = GRACE_S,
         retry_on: frozenset[str] = RETRY_ON,
         throttle_on: frozenset[str] = THROTTLE_ON,
-        finishing_kinds: Iterable[str] = (),
         claim_capacity: Mapping[str, int | PerTask] | None = None,
         estimate: Callable[[Task], float | None] | None = None,
         overdue_s: float = OVERDUE_S,
@@ -2721,7 +2697,6 @@ class WorkQueue
         grace_s: float = GRACE_S,
         retry_on: frozenset[str] = frozenset(),
         throttle_on: frozenset[str] = frozenset(),
-        finishing_kinds: tuple[str, ...] = (),
         claim_capacity: Mapping[str, int | ClaimCapacity] | None = None,
         estimate: Callable[[Task], float | None] | None = None,
         overdue_s: float = OVERDUE_S,
@@ -2738,7 +2713,6 @@ class WorkQueue
     deadline_at: float | None
     deferred: list[Task]
     def extend(self, tasks: Iterable[Task]) -> None
-    finishing_kinds: tuple[str, ...]
     follow_up: FollowUp
     grace_s
     hard_stop_at: float | None
@@ -4005,11 +3979,10 @@ class TaskNotices(Closed)
 class TimeBoxRecord(RecordModel)
     deadline: str = Field(description='when it passes, fixed as the flow call entered it (UTC ISO 8601)')
     deadline_s: float = Field(description='the seconds it was made with')
-    finishing_kinds: tuple[str, ...] = Field(default=(), description='the kinds that still launch past the deadline')
-    grace_s: float = Field(description='seconds past the deadline its `finishing_kinds` still launch')
+    expired: bool = Field(default=False, description="it caught the deferral of a task it deferred, which ended its block; the box's row is written again then")
     model_config: ConfigDict = ConfigDict(frozen=True)
     number: int = Field(ge=0, description='its number among the time boxes of its flow call, from 0')
-    slack_s: float = Field(description='seconds before the deadline from which its tasks are ordered for it')
+    shield: bool = Field(default=False, description="a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes outside it, up to its own and the end of the run's grace window")
 
 class ToolCallEchoEvent(TranscriptEvent)
     call: str

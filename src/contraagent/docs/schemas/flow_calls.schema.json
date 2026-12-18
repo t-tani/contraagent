@@ -84,32 +84,23 @@
           "title": "Deadline S",
           "type": "number"
         },
-        "grace_s": {
-          "description": "seconds past the deadline its `finishing_kinds` still launch",
-          "title": "Grace S",
-          "type": "number"
+        "shield": {
+          "default": false,
+          "description": "a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes outside it, up to its own and the end of the run's grace window",
+          "title": "Shield",
+          "type": "boolean"
         },
-        "slack_s": {
-          "description": "seconds before the deadline from which its tasks are ordered for it",
-          "title": "Slack S",
-          "type": "number"
-        },
-        "finishing_kinds": {
-          "default": [],
-          "description": "the kinds that still launch past the deadline",
-          "items": {
-            "type": "string"
-          },
-          "title": "Finishing Kinds",
-          "type": "array"
+        "expired": {
+          "default": false,
+          "description": "it caught the deferral of a task it deferred, which ended its block; the box's row is written again then",
+          "title": "Expired",
+          "type": "boolean"
         }
       },
       "required": [
         "number",
         "deadline",
-        "deadline_s",
-        "grace_s",
-        "slack_s"
+        "deadline_s"
       ],
       "title": "TimeBoxRecord",
       "type": "object"

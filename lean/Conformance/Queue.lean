@@ -31,9 +31,8 @@ open Contraagent
 structure ScenarioBox where
   deadlineAt : Int
   deadlineS : Int
-  graceS : Int
   slackS : Int
-  finishingKinds : List String
+  shield : Bool
   name : Option String
   deriving FromJson
 
@@ -81,7 +80,6 @@ structure Scenario where
   deadlineS : Option Int
   graceS : Int
   slackS : Int
-  finishingKinds : List String
   retryOn : List String
   throttleOn : List String
   throttleS : Int
@@ -107,8 +105,8 @@ structure Scenario where
 def startAt : Int := 1000
 
 def toBox (b : ScenarioBox) : TimeBox :=
-  { deadlineAt := b.deadlineAt, deadlineS := b.deadlineS, graceS := b.graceS, slackS := b.slackS,
-    finishingKinds := b.finishingKinds, name := b.name }
+  { deadlineAt := b.deadlineAt, deadlineS := b.deadlineS, slackS := b.slackS, shield := b.shield,
+    name := b.name }
 
 def toTask (t : ScenarioTask) : Task :=
   { kind := t.kind, unit := t.key, after := t.after, claims := t.claims,
@@ -117,9 +115,8 @@ def toTask (t : ScenarioTask) : Task :=
 
 def Scenario.config (sc : Scenario) : QueueConfig :=
   { maxConcurrent := max 1 sc.maxConcurrent,
-    timeBox := sc.deadlineS.map fun d =>
-      { deadlineAt := startAt + d, deadlineS := d, graceS := sc.graceS, slackS := sc.slackS,
-        finishingKinds := sc.finishingKinds },
+    timeBox := sc.deadlineS.map fun d => runBox startAt d sc.slackS,
+    hardStopAt := sc.deadlineS.map fun d => hardStop startAt startAt d sc.graceS,
     retryOn := sc.retryOn, throttleOn := sc.throttleOn, throttleS := sc.throttleS,
     overdueS := sc.overdueS }
 

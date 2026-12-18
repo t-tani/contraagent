@@ -384,8 +384,8 @@ def _run_arguments(run: argparse.ArgumentParser) -> None:
         type=float,
         default=None,
         metavar="SECONDS",
-        help="the run's deadline, in seconds from the start it counts from: past it only the finishing kinds launch, for "
-        "the grace window, and every other task is deferred (default: [run] deadline_s, else none)",
+        help="the run's deadline, in seconds from the start it counts from: past it only the tasks of a shield box launch, "
+        "for the grace window, and every other task is deferred (default: [run] deadline_s, else none)",
     )
     run.add_argument(
         "--deadline-from",

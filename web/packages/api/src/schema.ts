@@ -929,7 +929,7 @@ export type components = {
         /**
          * DeferralCause
          * @description Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,
-         *     `grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),
+         *     `grace_window` (a task of a shield box past the run's grace window), `cannot_finish` (`need_s`, `left_s`),
          *     `dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim
          *     capacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for
          *     each other, or for it), `dependency_deferred` (written by releases before 0.7: a task
@@ -953,7 +953,7 @@ export type components = {
             left_s?: number | null;
             /**
              * Time Box
-             * @description `deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`); null for the run's
+             * @description `deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`), which catches the deferral; null for the run's
              */
             time_box?: string | null;
             /**
@@ -3875,21 +3875,17 @@ export type components = {
              */
             deadline_s: number;
             /**
-             * Grace S
-             * @description seconds past the deadline its `finishing_kinds` still launch
+             * Shield
+             * @description a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes outside it, up to its own and the end of the run's grace window
+             * @default false
              */
-            grace_s: number;
+            shield?: boolean;
             /**
-             * Slack S
-             * @description seconds before the deadline from which its tasks are ordered for it
+             * Expired
+             * @description it caught the deferral of a task it deferred, which ended its block; the box's row is written again then
+             * @default false
              */
-            slack_s: number;
-            /**
-             * Finishing Kinds
-             * @description the kinds that still launch past the deadline
-             * @default []
-             */
-            finishing_kinds?: string[];
+            expired?: boolean;
         };
         /**
          * TokenUsage

@@ -9,8 +9,10 @@ again. The review is created before the box, so the box's deadline does not stop
 
 `reviews_until_the_deadline` reads several reviews and the run's box (`contraagent.time_box()`
 at the top level, the run table's `deadline_s`) through one `Arrivals`. When the run's time is up
-first, it cancels the reviews still running and writes a summary of the verdicts that came: the
-summary's kind is one of the run's `finishing_kinds`, so it launches past the deadline.
+first, it cancels the reviews still running and writes a summary of the verdicts that came. The
+summary is in a shield box, so it launches past the run's deadline, within the run table's
+`grace_s`; when it cannot launch by the end of that box, the box catches its deferral, and
+the flow returns None.
 """
 
 from __future__ import annotations
@@ -51,20 +53,22 @@ summary = agent_task(
 )
 
 
-async def reviews_until_the_deadline(changes: list[str]) -> Summary:
-    pending = [review.options(cancel_unawaited=True)(change) for change in changes]
-    end = contraagent.time_box()  # the run's box: [run] deadline_s
+async def reviews_until_the_deadline(changes: list[str]) -> Summary | None:
+    reviews = [review.options(cancel_unawaited=True)(change) for change in changes]
+    run = contraagent.time_box()  # the box this code is in: the run's own, [run] deadline_s
     verdicts: dict[str, Verdict] = {}
-    async with contraagent.arrivals(*pending, end) as arrived:
+    async with contraagent.arrivals(*reviews, run) as arrived:
         async for source, _ in arrived:
-            if source is end:  # the run's time is up: wrap up with what came
-                for left in pending:
+            if source is run:  # the run's time is up: wrap up with what came
+                for left in reviews:
                     left.cancel("the run's deadline")
                 break
             verdicts[source.unit] = await source
             if len(verdicts) == len(changes):
                 break
-    return await summary("all", Verdicts(verdicts=verdicts))
+    async with contraagent.time_box(10 * 60, shield=True):  # may launch past the run's deadline
+        return await summary("all", Verdicts(verdicts=verdicts))
+    return None  # the grace window ended before the summary launched: the box caught it
 
 
 async def review_in_time(change: str, seconds: float = 600) -> Verdict | None:

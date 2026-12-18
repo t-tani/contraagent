@@ -18,6 +18,11 @@ from contraagent.engine import FlowDriver
 class Board:
     """In the place of the `WorkQueue`: records the tasks the flows queue."""
 
+    #: The run's own time box and the end of its grace window, which the driver caps the boxes of
+    #: flow code by: none, as in a run with no deadline.
+    time_box = None
+    hard_stop_at = None
+
     def __init__(self) -> None:
         self.tasks: list[Task] = []
         self.between_passes: Any = None

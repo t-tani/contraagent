@@ -483,7 +483,7 @@ class RestEvent(Rest):
 
 class DeferralCause(RecordModel):
     """Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,
-    `grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),
+    `grace_window` (a task of a shield box past the run's grace window), `cannot_finish` (`need_s`, `left_s`),
     `dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim
     capacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for
     each other, or for it), `dependency_deferred` (written by releases before 0.7: a task
@@ -500,7 +500,7 @@ class DeferralCause(RecordModel):
     time_box: str | None = Field(
         default=None,
         description="`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` "
-        "(`TimeBox.name`); null for the run's",
+        "(`TimeBox.name`), which catches the deferral; null for the run's",
     )
     rests: tuple[SkippedHop, ...] = Field(default=(), description="`rest`: each hop passed over and why its credential rests")
     dependency: str | None = Field(
@@ -524,9 +524,15 @@ class TimeBoxRecord(RecordModel):
     number: int = Field(ge=0, description="its number among the time boxes of its flow call, from 0")
     deadline: str = Field(description="when it passes, fixed as the flow call entered it (UTC ISO 8601)")
     deadline_s: float = Field(description="the seconds it was made with")
-    grace_s: float = Field(description="seconds past the deadline its `finishing_kinds` still launch")
-    slack_s: float = Field(description="seconds before the deadline from which its tasks are ordered for it")
-    finishing_kinds: tuple[str, ...] = Field(default=(), description="the kinds that still launch past the deadline")
+    shield: bool = Field(
+        default=False,
+        description="a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes "
+        "outside it, up to its own and the end of the run's grace window",
+    )
+    expired: bool = Field(
+        default=False,
+        description="it caught the deferral of a task it deferred, which ended its block; the box's row is written again then",
+    )
 
 
 # --- service -----------------------------------------------------------------

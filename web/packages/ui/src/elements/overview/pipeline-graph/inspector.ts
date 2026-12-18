@@ -98,7 +98,7 @@ function flowCallCard(h: PipelineHost, s: Of<'mark'>, flow: string) {
     ${actions(h, s, msg(str`Inside ${shortName(flow)}`))}`;
 }
 
-/** A row per time box a flow call entered, in order: its deadline as an absolute time, then its length. */
+/** A row per time box a flow call entered, in order: its deadline as an absolute time, its length, and its marks. */
 function boxRows(boxes: readonly TimeBoxRecord[]) {
   return boxes.map(
     (b) => html`${row(timeBoxLabel(b, boxes.length), html`<span title=${timeBoxTip()}>${factLine(timeBoxLine(b))}</span>`)}`,

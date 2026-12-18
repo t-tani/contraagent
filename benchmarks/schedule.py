@@ -34,7 +34,7 @@ a review loop per unit, and `docs_one_review`, one review per unit; up to 0.6.2
 which start a Python process each and would hold a slot for minutes at this scale),
 the analysis example as it is (nested flows, the `heavy` claim), and synthetic flows:
 chains of different lengths on two slots, fan-out and join, a claim every second unit
-needs, three pipelines sharing the slots, and deadlines with finishing kinds (a
+needs, three pipelines sharing the slots, and deadlines with clean-up in shield boxes (a
 `time_box`, and the demo's flows under a run deadline).
 
 Each run reports, in minutes of agent work: its makespan (from the first agent launch
@@ -66,6 +66,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import math
 import os
@@ -280,19 +281,29 @@ def report(summaries: list[Summary]) -> str:
     return "\n".join(f"{s.unit}: {len(s.points)} points" for s in summaries)
 
 
-async def one_review(unit: str) -> Summary:
+async def one_review(unit: str, grace_s: float | None = None) -> Summary:
     summary = await summarize(unit, SummarizeParams(prepared=await prepare(unit)))
     figures = await score(unit, summary=summary)
-    await asyncio.gather(review(unit, ReviewParams(summary=summary, score=figures)), write_note(unit, NoteParams(summary=summary)))
+    reviewed = review(unit, ReviewParams(summary=summary, score=figures))
+    async with clean_up(grace_s):
+        note = write_note(unit, NoteParams(summary=summary))
+    await asyncio.gather(reviewed, note)
     return summary
 
 
-async def docs_one_review(units: list[str]):
-    done = await asyncio.gather(*[one_review(u) for u in units], return_exceptions=True)
-    return await report(summaries=[s for s in done if isinstance(s, Summary)])
+async def docs_one_review(units: list[str], grace_s: float | None = None):
+    done = await asyncio.gather(*[one_review(u, grace_s) for u in units], return_exceptions=True)
+    async with clean_up(grace_s):
+        return await report(summaries=[s for s in done if isinstance(s, Summary)])
 
 
-async def review_loop(unit: str):
+def clean_up(grace_s: float | None) -> contextlib.AbstractAsyncContextManager[Any]:
+    """Where the clean-up of a flow runs: a shield box of `grace_s` under a run deadline, so it
+    launches past it; else no box."""
+    return time_box(grace_s, shield=True) if grace_s is not None else contextlib.nullcontext()
+
+
+async def review_loop(unit: str, grace_s: float | None = None):
     summary = await summarize(unit, SummarizeParams(prepared=await prepare(unit)))
     while True:
         figures = await score(unit, summary=summary)
@@ -300,13 +311,15 @@ async def review_loop(unit: str):
         if verdict.approved:
             break
         summary = await revise(unit, ReviseParams(summary=summary, verdict=verdict))
-    await write_note(unit, NoteParams(summary=summary))
+    async with clean_up(grace_s):
+        await write_note(unit, NoteParams(summary=summary))
     return summary
 
 
-async def docs(units: list[str]):
-    done = await asyncio.gather(*[review_loop(u) for u in units], return_exceptions=True)
-    return await report(summaries=[s for s in done if isinstance(s, Summary)])
+async def docs(units: list[str], grace_s: float | None = None):
+    done = await asyncio.gather(*[review_loop(u, grace_s) for u in units], return_exceptions=True)
+    async with clean_up(grace_s):
+        return await report(summaries=[s for s in done if isinstance(s, Summary)])
 
 
 def demo_script(seed: int) -> dict[str, Any]:
@@ -447,33 +460,35 @@ async def competing():
     await asyncio.gather(chains(1), fan_in(1), contention(2))
 
 
-async def short_topic(unit: str):
+async def short_topic(unit: str, grace_s: float | None = None):
     try:
         for i in range(2):
             await draft(f"{unit}-{i}")
     except TaskDeferred:
         pass
-    await finish(unit)
+    async with clean_up(grace_s):
+        await finish(unit)
 
 
-async def long_topic(unit: str):
+async def long_topic(unit: str, grace_s: float | None = None):
     try:
         for i in range(4):
             await deep(f"{unit}-{i}")
     except TaskDeferred:
         pass
-    await finish(unit)
+    async with clean_up(grace_s):
+        await finish(unit)
 
 
-async def topics(n: int):
-    await asyncio.gather(*[f(f"{f.__name__.split('_')[0]}{i}") for i in range(n) for f in (short_topic, long_topic)])
+async def topics(n: int, grace_s: float | None = None):
+    await asyncio.gather(*[f(f"{f.__name__.split('_')[0]}{i}", grace_s) for i in range(n) for f in (short_topic, long_topic)])
 
 
 async def boxed(n: int, deadline_s: float, grace_s: float):
     """Topics in a time box: past its deadline the drafts are deferred and each topic's
-    `finish` still launches, for the grace window."""
-    async with time_box(deadline_s, grace_s=grace_s, finishing_kinds=["finish"]):
-        await topics(n)
+    `finish`, in a shield box of `grace_s`, still launches."""
+    async with time_box(deadline_s):
+        await topics(n, grace_s)
 
 
 # --- the scenarios --------------------------------------------------------------------
@@ -498,7 +513,6 @@ class Scenario:
     slots: int
     script: Callable[[int], dict[str, Any]] = _no_script
     deadline_min: float | None = None
-    finishing_kinds: tuple[str, ...] = ()
     boxed_min: float | None = None
 
     @property
@@ -537,12 +551,11 @@ SCENARIOS: list[Scenario] = [
     ),
     Scenario(
         "demo-deadline",
-        "`demo` under a run deadline of 15 minutes (60% of its median work over the slots), `write_note` and `report` finishing kinds",
+        "`demo` under a run deadline of 15 minutes (60% of its median work over the slots), `write_note` and `report` in shield boxes",
         lambda: (docs, {"units": DEMO_UNITS}),
         3,
         demo_script,
         deadline_min=15.0,
-        finishing_kinds=("write_note", "report"),
     ),
     Scenario(
         "demo-one-review-deadline",
@@ -551,7 +564,6 @@ SCENARIOS: list[Scenario] = [
         3,
         demo_script,
         deadline_min=15.0,
-        finishing_kinds=("write_note", "report"),
     ),
     Scenario(
         "analysis",
@@ -567,7 +579,7 @@ SCENARIOS: list[Scenario] = [
     Scenario(
         "time-box",
         "8 topics (2 drafts, or 4 deep tasks, then `finish`) in a time box of 27 minutes (60% of the median work over the slots), "
-        "`finish` a finishing kind; 3 slots",
+        "each `finish` in a shield box; 3 slots",
         lambda: (boxed, {"n": 4}),
         3,
         boxed_min=27.0,
@@ -618,6 +630,8 @@ def run_seed(scenario_name: str, seed: int, scale: float) -> dict[str, Any]:
             flow, kwargs = scenario.flow()
             if scenario.boxed_min is not None:
                 kwargs = {**kwargs, "deadline_s": scenario.boxed_min * scale, "grace_s": GRACE_MIN * scale}
+            elif scenario.deadline_min is not None:  # the clean-up in shield boxes, which the run's grace window bounds
+                kwargs = {**kwargs, "grace_s": GRACE_MIN * scale}
             pipeline = Pipeline(
                 {
                     "run": {
@@ -625,7 +639,6 @@ def run_seed(scenario_name: str, seed: int, scale: float) -> dict[str, Any]:
                         "keep_transcripts": False,
                         "deadline_s": scenario.deadline_min * scale if scenario.deadline_min is not None else None,
                         "grace_s": GRACE_MIN * scale,
-                        "finishing_kinds": scenario.finishing_kinds,
                         "overdue_s": OVERDUE_MIN * scale,
                     }
                 },

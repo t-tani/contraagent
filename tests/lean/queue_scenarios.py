@@ -73,9 +73,8 @@ def _task(spec: dict[str, Any]) -> Task:
                 deadline=None,
                 deadline_s=b["deadlineS"],
                 deadline_at=b["deadlineAt"],
-                grace_s=b["graceS"],
                 slack_s=b["slackS"],
-                finishing_kinds=frozenset(b["finishingKinds"]),
+                shield=b["shield"],
                 name=b["name"],
             )
             for b in spec["timeBoxes"]
@@ -223,7 +222,6 @@ def _play(sc: dict[str, Any], clock: Clock) -> list[list[Any]]:
         deadline_s=sc["deadlineS"],
         grace_s=sc["graceS"],
         slack_s=sc["slackS"],
-        finishing_kinds=tuple(sc["finishingKinds"]),
         retry_on=frozenset(sc["retryOn"]),
         throttle_on=frozenset(sc["throttleOn"]),
         throttle_s=sc["throttleS"],
@@ -274,11 +272,15 @@ def scenario(rng: random.Random) -> dict[str, Any]:
                 {
                     "deadlineAt": START_AT + length,
                     "deadlineS": length,
-                    "graceS": rng.choice([0, 5]),
                     "slackS": rng.choice([0, 2, 30]),
-                    "finishingKinds": rng.choice([[], ["report"]]),
+                    "shield": False,
                     "name": "0.1#0",
                 }
+            )
+        if rng.random() < 0.08:  # a shield box: inside that box, or alone
+            length = rng.choice([4, 60])
+            boxes.append(
+                {"deadlineAt": START_AT + length, "deadlineS": length, "slackS": rng.choice([0, 2]), "shield": True, "name": "0.1#1"}
             )
         specs.append(
             {
@@ -336,7 +338,6 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "deadlineS": deadline,
         "graceS": rng.choice([0, 5, 50]),
         "slackS": rng.choice([0, 3, 200]),
-        "finishingKinds": ["report"],
         "retryOn": rng.choice([[], ["error"], ["error", "rate_limited"]]),
         "throttleOn": ["rate_limited"],
         "throttleS": rng.choice([5, 300]),
@@ -383,7 +384,6 @@ def _scene(tasks: list[dict[str, Any]], outcomes: dict[str, list[dict[str, Any]]
         "deadlineS": None,
         "graceS": 0,
         "slackS": 0,
-        "finishingKinds": ["report"],
         "retryOn": [],
         "throttleOn": ["rate_limited"],
         "throttleS": 5,
@@ -413,11 +413,14 @@ def scenes() -> list[dict[str, Any]]:
     attempt ended; a cancel of a task that waits ends its attempt; a run that stopped `asked`
     after a cancel ends `cancelled`; the queue gives up a task that nothing can launch while
     another waits, and never the one that waits, nor one that only what the waiting task holds
-    keeps back; a time box that closes while a task waits does not stop its attempt; and the
+    keeps back; a time box that closes while a task waits does not stop its attempt; the
     starvation guard holding a task back for one that only a waiting task keeps back leaves the
-    queue waiting for answers."""
+    queue waiting for answers; and a task of a shield box launches past the deadlines outside it
+    within the run's grace window, and not past it."""
     asked = [_outcome("asked", question=0)]
-    box = {"deadlineAt": START_AT + 2, "deadlineS": 2, "graceS": 0, "slackS": 0, "finishingKinds": [], "name": "0.1#0"}
+    box = {"deadlineAt": START_AT + 2, "deadlineS": 2, "slackS": 0, "shield": False, "name": "0.1#0"}
+    outer = {"deadlineAt": START_AT + 1, "deadlineS": 1, "slackS": 0, "shield": False, "name": "0.1#0"}
+    shield = {"deadlineAt": START_AT + 60, "deadlineS": 60, "slackS": 0, "shield": True, "name": "0.1#1"}
     return [
         _scene([{"claims": ["x"]}, {"claims": ["x"]}], {"t0": asked}),
         _scene([{}, {}], {"t0": asked}, conflicts=[["k0", "k1"]]),
@@ -436,6 +439,20 @@ def scenes() -> list[dict[str, Any]]:
         ),
         # The queue gives up `t2`, which nothing can launch, and keeps `t1`, which only `t0` keeps back.
         _scene([{"claims": ["x"]}, {"claims": ["x"]}, {"claims": ["y"]}], {"t0": asked}, claimCapacity=[["y", 0]]),
+        # A task of a shield box inside another box launches past that box's deadline and the run's,
+        # within the run's grace window, and a task of the other box alone does not; past the
+        # window, neither does.
+        *(
+            _scene(
+                [{}, {"timeBoxes": [outer, shield]}, {"timeBoxes": [outer]}],
+                {},
+                maxConcurrent=1,
+                deadlineS=2,
+                graceS=5,
+                durations=[["t0", first]],
+            )
+            for first in (3, 8)
+        ),
     ]
 
 

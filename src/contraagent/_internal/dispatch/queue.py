@@ -50,15 +50,18 @@ other work takes the slot it would have had (below). The order:
   tasks keeps busy, or a task that conflicts with a stream of others, starts
   once what holds it back ends.
 
-A deadline is a **time box** (`TimeBox`): the run's own (`deadline_s`, with
-`grace_s`, `slack_s` and `finishing_kinds`; counted from `started_at`, a reading of
-`time.time()`, or from when the queue is made without one; its grace window ends `grace_s`
-after the later of its deadline and when the queue is made), over every task, and the boxes of
-flow code (`Task.time_boxes`), each over the tasks created in its block. A task
-is held to every box it is in. From a box's `deadline - slack_s` on, the
+A deadline is a **time box** (`TimeBox`): the run's own (`deadline_s` and `slack_s`; counted
+from `started_at`, a reading of `time.time()`, or from when the queue is made without one), over
+every task, and the boxes of flow code (`Task.time_boxes`), each over the tasks created in its
+block. A task is held to every box it is in, outermost first: past the deadline of one of them it
+is deferred, in the name of the outermost whose deadline passed (`deadline`). A task of a shield
+box (`TimeBox.shield`) is held only to the innermost shield box it is in and the boxes inside it,
+and to the run's **grace window**, which ends `grace_s` after the later of the run's deadline and
+when the queue is made (`hard_stop_at`): past its end it is deferred (`grace_window`). So a task
+of a shield box does a flow's clean-up past the deadlines of the boxes outside it, and no task
+launches past the grace window. From a box's `deadline - slack_s` on, the
 objective for its tasks is the work finished by the deadline, not the makespan:
-they come before the others, its `finishing_kinds` first, then the smallest
-bottom level first. A task of the box that is not one of its finishing kinds is
+they come before the others, the smallest bottom level first. A task of the box is
 **late** when its **finish chance**, the chance that it and the work after it
 end before the deadline, is below `FINISH_CHANCE`. The chance comes from the
 `finish_chance` callback (`JournalEstimates.finish_chance`: the share of past
@@ -69,10 +72,7 @@ reaches it with a slot free. It is deferred (`cannot_finish`; a flow may answer
 the deferral) only when the pass filled every slot with other tasks before it:
 then its slot went to work more likely to finish. Each pass asks again, so the
 chance follows the samples of the tasks that finish and the time that passes.
-Past the deadline only the box's `finishing_kinds` still launch, for its grace
-window (`grace_s`); every other task in it is deferred. So the earliest deadline
-of a task's boxes stops it, and a finishing kind launches past a deadline only
-while each box it is in lets it. On top sit one retry for the stop values in
+On top sit one retry for the stop values in
 `retry_on`, for a result that is retryable (`TaskResult.retryable`), and throttling (two `throttle_on` results in a row halve the slots
 for `throttle_s`).
 
@@ -102,7 +102,7 @@ not deferred with it, and may start once that one is. A follow-up task `add()` r
 so whoever waits for it is answered. Finished results settle from one deque,
 never recursively, so a long chain of skipped follow-ups costs no stack. The
 run continues while follow-ups queue work, deferred results included: a
-`follow_up` may answer a deferral with a `finishing_kinds` task.
+`follow_up` may answer a deferral with a task of a shield box.
 
 A runner's result with stop `asked` ends no attempt: the task's agent ended its turn while the
 task's life held a question whose answer no session was handed (`TaskResult.question`). The
@@ -230,7 +230,8 @@ SLACK_SHARE = 0.25
 #: scheduling benchmark without more cost after it (`benchmarks/results/0.7.0.md`).
 FINISH_CHANCE = 0.35
 
-#: How long `finishing_kinds` still launch past the deadline, when `grace_s` is not given.
+#: How long past the run's deadline the tasks of a shield box still launch, when `grace_s` is
+#: not given.
 GRACE_S = 900.0
 
 #: Tasks running at once, when `max_concurrent` is not given.
@@ -397,7 +398,6 @@ class WorkQueue:
         grace_s: float = GRACE_S,
         retry_on: frozenset[str] = frozenset(),
         throttle_on: frozenset[str] = frozenset(),
-        finishing_kinds: tuple[str, ...] = (),
         claim_capacity: Mapping[str, int | ClaimCapacity] | None = None,
         estimate: Callable[[Task], float | None] | None = None,
         overdue_s: float = OVERDUE_S,
@@ -414,16 +414,13 @@ class WorkQueue:
         self.deadline_at: float | None = time.monotonic() - since + deadline_s if deadline_s else None
         # From `deadline - slack_s` on, the queue orders for the deadline (the module docstring).
         self.slack_s: float = slack_s if slack_s is not None else (SLACK_SHARE * deadline_s if deadline_s else 0.0)
-        # Post-deadline grace: opener kinds stop launching, but the caller's
-        # short finishing kinds (`finishing_kinds`, e.g. a report) still go;
-        # otherwise the finishing work would be deferred with everything else.
-        # The window ends `grace_s` after the later of the deadline and the queue's start, so a
-        # queue made past its deadline (a resume) launches them for a whole `grace_s`
-        # (`Queue.lean`'s `runBox`).
+        # The run's grace window: past the deadline the tasks of a shield box still launch, the
+        # flow's clean-up. It ends `grace_s` after the later of the deadline and the queue's start,
+        # so a queue made past its deadline (a resume) launches them for a whole `grace_s`
+        # (`Queue.lean`'s `hardStop`).
         self.grace_s = grace_s
         window = grace_s + max(0.0, since - deadline_s) if deadline_s else grace_s
         self.hard_stop_at: float | None = (self.deadline_at + window) if self.deadline_at is not None else None
-        self.finishing_kinds: tuple[str, ...] = tuple(finishing_kinds)
         #: The run's own time box, over every task; None without a deadline.
         self.time_box: TimeBox | None = (
             TimeBox._of(
@@ -436,9 +433,7 @@ class WorkQueue:
                 ),
                 deadline_s=float(deadline_s),
                 deadline_at=self.deadline_at,
-                grace_s=window,
                 slack_s=self.slack_s,
-                finishing_kinds=frozenset(self.finishing_kinds),
             )
             if self.deadline_at is not None and deadline_s
             else None
@@ -704,17 +699,27 @@ class WorkQueue:
         """From `deadline - slack_s` on: ordered for the deadline (the module docstring)."""
         return self.deadline_at is not None and time.monotonic() >= self.deadline_at - self.slack_s
 
+    @staticmethod
+    def _shielded(task: Task) -> bool:
+        """Whether `task` was created in a shield box."""
+        return any(box.shield for box in task.time_boxes)
+
     def _boxes(self, task: Task) -> tuple[TimeBox, ...]:
-        """Every time box `task` is held to: its flow calls' and the run's."""
-        return task.time_boxes + ((self.time_box,) if self.time_box is not None else ())
+        """Every time box whose deadline `task` is held to, outermost first: the run's and its flow
+        calls'; for a task of a shield box, the innermost shield box it is in and the boxes inside
+        it (`Queue.lean`'s `boxes`)."""
+        shields = [i for i, box in enumerate(task.time_boxes) if box.shield]
+        if shields:
+            return task.time_boxes[shields[-1] :]
+        return ((self.time_box,) if self.time_box is not None else ()) + task.time_boxes
 
     def _closed(self, task: Task, now: float) -> Deferral | None:
-        """Why a box `task` is in no longer lets it launch: past the box's grace window,
-        or past its deadline for a kind that is not one of its finishing kinds."""
+        """Why `task` may no longer launch: a task of a shield box, past the run's grace window;
+        any task, past the deadline of a box it is held to, the outermost first (`_boxes`)."""
+        if self.time_box is not None and self.hard_stop_at is not None and now >= self.hard_stop_at and self._shielded(task):
+            return Deferral(_named("grace window exhausted", self.time_box), self.time_box.cause("grace_window"))
         for box in self._boxes(task):
-            if now >= box.deadline_at + box.grace_s:
-                return Deferral(_named("grace window exhausted", box), box.cause("grace_window"))
-            if now >= box.deadline_at and task.kind not in box.finishing_kinds:
+            if now >= box.deadline_at:
                 return Deferral(_named("deadline", box), box.cause("deadline"))
         return None
 
@@ -913,7 +918,7 @@ class WorkQueue:
 
     def _order(self, tasks: list[Task], memo: dict[str, float], now: float, ready: Mapping[str, float] | None = None) -> list[Task]:
         """The launch order (the module docstring). First the tasks in a time box's
-        endgame: its finishing kinds first, then the smallest bottom level. Then
+        endgame, the smallest bottom level first. Then
         overdue tasks, the longest waiting first (tasks that became startable
         together: the highest bottom level first); then the highest bottom level.
         In each, the highest `priority` breaks a tie, then arrival. `ready`: when each task
@@ -922,9 +927,8 @@ class WorkQueue:
 
         def key(t: Task) -> tuple:
             seq = self._seq.get(t.id, 0)
-            box = self._endgame_box(t, now)
-            if box is not None:
-                return (0, 0 if t.kind in box.finishing_kinds else 1, self._blevel(t, memo), -t.priority, seq)
+            if self._endgame_box(t, now) is not None:
+                return (0, self._blevel(t, memo), -t.priority, seq)
             if self._overdue(t, now, since):
                 return (1, since[t.id], -self._blevel(t, memo), -t.priority, seq)
             return (2, 0.0, -self._blevel(t, memo), -t.priority, seq)
@@ -1029,15 +1033,15 @@ class WorkQueue:
 
     def _late(self, memo: dict[str, float], now: float) -> dict[str, Deferral]:
         """The late tasks, by `.id`, each with its deferral: startable, of the tasks that would
-        begin an attempt, in a time box's endgame before its deadline, not one of the box's finishing kinds (they have its
-        grace window), and with a finish chance below `FINISH_CHANCE`."""
+        begin an attempt, in a time box's endgame before its deadline, and with a finish chance below
+        `FINISH_CHANCE`."""
         late: dict[str, Deferral] = {}
         for t in self._queued.values():
             if self._goes_on(t) or not self._startable(t, now):
                 continue  # the endgame displaces no attempt that goes on
             for box in self._boxes(t):
                 left = box.deadline_at - now
-                if left <= 0 or now < box.deadline_at - box.slack_s or t.kind in box.finishing_kinds:
+                if left <= 0 or now < box.deadline_at - box.slack_s:
                     continue
                 chance = self._finish_chance(t, left, memo)
                 if chance is not None and chance < FINISH_CHANCE:
@@ -1207,7 +1211,7 @@ class WorkQueue:
 
         A `duplicate_key` result leaves the key's bookkeeping alone (the key
         belongs to the task in flight). A `deferred` result marks its key done,
-        so a finishing task after it can launch, but is no `end` and no entry
+        so a task after it can launch, but is no `end` and no entry
         in `results`: it never launched.
 
         `follow_up()` is caller-supplied logic (deciding what runs next) — a
