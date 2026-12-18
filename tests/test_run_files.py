@@ -346,7 +346,7 @@ def test_two_tasks_whose_keys_share_a_readable_name_keep_their_rows_apart(tmp_pa
         b = gather.options(key="pair_x")("B")
 
         async def read(pending) -> list[tuple[str, int]]:
-            return [(row.who, row.n) async for row in pending.emitted()]
+            return [(row.who, row.n) async for row in pending]
 
         rows = await asyncio.gather(read(a), read(b))
         await a

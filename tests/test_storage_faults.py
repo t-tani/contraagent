@@ -487,7 +487,7 @@ def test_the_open_ends_the_cut_line_of_an_emitted_rows_log(tmp_path):
     run_dir = run(tmp_path, lambda: count("a")).run_dir
     whole, inside = emitted.path_of(run_dir, "survey-a"), emitted.path_of(run_dir, "survey-b")
     for log in (whole, inside):
-        emitted.begin(log)
+        emitted.begin(log, "", 0)
         emitted.emit(log, {"n": 0}, max_emitted=None, attempt=0, session="0.a")
         emitted.finish(log)
     whole.write_bytes(whole.read_bytes().removesuffix(b"\n"))

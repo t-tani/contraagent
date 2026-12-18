@@ -17,7 +17,16 @@ from pydantic import BaseModel, Field, RootModel
 from contraagent import ConfigError, Pipeline, PluginError, agent_task
 from contraagent._internal.backends.agy.backend import server_name
 from contraagent._internal.contracts import mcp_server
-from contraagent._internal.contracts.calls import TOLD_CHARS, CallEmits, CallFile, SchemaRef, call_prompt, schema_ref_of, told_words
+from contraagent._internal.contracts.calls import (
+    TOLD_CHARS,
+    CallAsks,
+    CallEmits,
+    CallFile,
+    SchemaRef,
+    call_prompt,
+    schema_ref_of,
+    told_words,
+)
 from contraagent._internal.contracts.mcp_server import EMIT_TOOL, MODERN, SERVER, Emitter, Server
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import emitted
@@ -53,8 +62,8 @@ def _call(tmp_path: Path, *, cap: int | None = None, key: str = "survey-alpha", 
             log=str(emitted.path_of(tmp_path, key)),
             json_schema=Finding.model_json_schema(),
             schema_ref=ref or schema_ref_of(Finding),
-            max_emitted=cap,
         ),
+        max_emitted=cap,
     )
     call.write(tmp_path / "calls" / f"{key}.json")
     return call
@@ -62,10 +71,11 @@ def _call(tmp_path: Path, *, cap: int | None = None, key: str = "survey-alpha", 
 
 def _begun(log: str | Path) -> None:
     """Begin a life of the task, unless its current life is still open, as a run does as the
-    task first starts in an invocation: for the tool on its own, with no run around it."""
+    task first starts in an invocation: for the tool on its own, with no run around it, the
+    life after the current one."""
     life = emitted.current_life(log)
     if life is None or emitted.complete(log, life):
-        emitted.begin(log)
+        emitted.begin(log, "", 0 if life is None else life + 1)
 
 
 def _modern(method: str, ident: object = 1, **params: object) -> dict:
@@ -167,7 +177,7 @@ def test_a_row_the_log_refuses_is_answered_in_words_the_agent_can_act_on(tmp_pat
     _initialized(server)
     log = emitted.path_of(tmp_path, "survey-alpha")
     if refusal != "not_begun":
-        emitted.begin(log)
+        emitted.begin(log, "", 0)
     if refusal == "full":
         first = server.handle(_legacy("tools/call", 1, name="emit", arguments={"id": "a", "where": "x"}))
         assert _text(first) == ("Emitted as row 0.", False)
@@ -181,7 +191,7 @@ def test_a_row_the_log_refuses_is_answered_in_words_the_agent_can_act_on(tmp_pat
 
 def test_a_model_that_cannot_be_imported_refuses_every_row(tmp_path):
     call = _call(tmp_path, ref=SchemaRef(module="no_such_module_here", qualname="Finding"))
-    emitted.begin(call.emits.log if call.emits is not None else "")
+    emitted.begin(call.emits.log if call.emits is not None else "", "", 0)
     answer = Emitter(call, session="0.a", attempt=0).emit({"id": "a", "where": "x"})
     assert answer.error and answer.seq is None
     assert "no_such_module_here.Finding cannot be imported here" in answer.text and "Emit no more rows" in answer.text
@@ -227,7 +237,7 @@ def test_the_server_runs_over_stdio_and_its_standard_output_holds_messages_alone
         ),
     )
     path = call.write(tmp_path / "calls" / "k.json")
-    emitted.begin(log)
+    emitted.begin(log, "", 0)
     table = mcp_server.server_table(sys.executable, path, "0.feed", 0)
     assert table["args"] == ["-P", "-m", "contraagent", "call", "serve"]
     lines = [
@@ -283,7 +293,7 @@ def test_the_declaration_takes_a_model_of_a_row_and_refuses_what_cannot_emit():
         agent_task("survey", instructions="S.", emits=Listed)
     with pytest.raises(TypeError, match="emits must be a pydantic model"):
         agent_task("survey", instructions="S.", emits=dict)  # ty: ignore[invalid-argument-type]
-    with pytest.raises(TypeError, match="max_emitted caps the rows a task emits"):
+    with pytest.raises(TypeError, match="max_emitted caps the rows and questions a task sends: give emits= or asks="):
         agent_task("survey", instructions="S.", table={"max_emitted": 3})
     with pytest.raises(ConfigError, match="max_emitted = 0 is not a whole number of 1 or more"):
         agent_task("survey", instructions="S.", emits=Finding, table={"max_emitted": 0})
@@ -333,7 +343,7 @@ def test_the_config_s_max_emitted_outranks_the_declaration_s_and_reaches_the_cal
     config = PipelineConfig({"tasks": {"survey": {"max_emitted": 2}}})
     assert Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(lambda: survey("alpha")).ok
     [launch] = agent.launches
-    assert launch.call.emits is not None and launch.call.emits.max_emitted == 2
+    assert launch.call.emits is not None and launch.call.max_emitted == 2
     assert launch.call.emits.json_schema == Finding.model_json_schema() and launch.call.emits.schema_ref == schema_ref_of(Finding)
     log = Path(launch.call.emits.log)
     assert log.is_absolute() and log == emitted.path_of(log.parents[1], "survey-alpha")
@@ -349,7 +359,7 @@ def test_the_config_s_max_emitted_outranks_the_declaration_s_and_reaches_the_cal
             .run(lambda declared=declared: declared("a"))
             .ok
         )
-        assert agent.launches[-1].call.emits is not None and agent.launches[-1].call.emits.max_emitted == cap
+        assert agent.launches[-1].call.emits is not None and agent.launches[-1].call.max_emitted == cap
 
 
 def test_check_says_when_a_kind_cannot_emit_its_rows(tmp_path):
@@ -372,7 +382,8 @@ def test_check_says_when_a_kind_cannot_emit_its_rows(tmp_path):
     note = agent_task("note", instructions="N.", output=Report, table={"max_turns": 5, "timeout_s": 60})
     config = PipelineConfig({"tasks": {"note": {"max_emitted": 3}}})
     warned = Pipeline(config, backends=StubAgent({}).backends(), cwd=tmp_path).check(lambda: note("a"))
-    assert any("[tasks.note] max_emitted caps the rows a task emits, and kind note declares none" in w for w in warned.warnings)
+    ignored = "[tasks.note] max_emitted caps the rows and questions a task sends, and kind note declares neither"
+    assert any(ignored in w for w in warned.warnings)
 
 
 # --- the launch: wiring and what the agent is told ---------------------------------
@@ -479,6 +490,13 @@ def test_the_prompt_says_how_and_when_to_emit_and_the_cap(tmp_path):
     assert "correct a row that does not match the schema and emit it again" in text
     assert "This task may emit 3 rows at most." in text
     assert "leave the output as well" not in text  # no output
+    # A kind that also asks questions: one cap counts its rows and questions together, said once.
+    log = str(emitted.path_of(tmp_path, "survey-alpha"))
+    both = call_prompt(tmp_path / "c.json", call.model_copy(update={"asks": CallAsks(log=log, notices=str(tmp_path / "n.jsonl"))}))
+    assert "This task may emit rows and ask questions 3 times at most, together." in both
+    assert "may emit 3 rows" not in both and "may ask 3 questions" not in both
+    asks_only = call_prompt(tmp_path / "c.json", call.model_copy(update={"emits": None, "asks": CallAsks(log=log, notices=log)}))
+    assert "This task may ask 3 questions at most." in asks_only and "emit" not in asks_only
     plain = call_prompt(tmp_path / "c.json", CallFile(run="r", key="k", kind="k"))
     assert "emit" not in plain
 

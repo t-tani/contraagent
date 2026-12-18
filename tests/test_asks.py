@@ -1,11 +1,13 @@
 """Questions that a running agent task asks flow code, and flow code's answers, joined as
-`lean/Contraagent/Pipeline/Pipeline.lean` says: a question reaches flow code through
-`Pending.asks()`, `Ask.answer` sends the answer to the task's notices log, a question that no
-flow call reads is answered at once with no value, a task whose question has no answer stops and
-waits, queued, holding no slot, until the answer comes, and then goes on with its attempt; the run
-answers with no value the questions the waiting tasks wait for when nothing else will, a resume
-skips a finished task whatever it was answered, and a skipped task's questions reach flow code
-before its result, whose answers are refused."""
+`lean/Contraagent/Pipeline/Pipeline.lean` says: a question reaches flow code through `async for`
+over the task's `Pending`, which gives the task's rows and questions in the order the task sent
+them, `Ask.answer` sends the answer to the task's notices log, a question that no flow call reads
+is answered at once with no value, a task whose question has no answer stops and waits, queued,
+holding no slot, until the answer comes, and then goes on with its attempt; the run answers with
+no value the questions the waiting tasks wait for when nothing else will, one cap (`max_emitted`)
+counts a life's rows and questions together, a resume skips a finished task whatever it was
+answered, and a skipped task's questions reach flow code among its rows as the task sent them,
+before its result, and their answers are refused."""
 
 from __future__ import annotations
 
@@ -92,7 +94,7 @@ def test_flow_code_reads_each_question_once_and_its_answer_reaches_the_task(tmp_
 
     async def flow():
         r = review("a")
-        async for ask in r.asks():
+        async for ask in r:
             assert isinstance(ask, Ask) and isinstance(ask.question, Question)
             seen.append((ask.number, ask.question.command))
             ran = await check(ask.question.command)
@@ -111,7 +113,7 @@ def test_flow_code_reads_each_question_once_and_its_answer_reaches_the_task(tmp_
     asked = [row for row in rows(emitted.path_of(report.run_dir, "review-a")) if row.get("asked")]
     assert [(row["number"], row["question"]) for row in asked] == [(0, {"command": "pytest"}), (1, {"command": "ruff"})]
     [row] = [r for r in files.read_rows(report.run_dir / layout.JOURNAL) if r["key"] == "review-a"]
-    assert row["notified"] is True and row["emitted_life"] == 0
+    assert row["notified"] is True and row["life"] == 0
     assert agent.launches_of("review-a")[0].call.asks.answers_json_schema == Answer.model_json_schema()
 
 
@@ -129,8 +131,8 @@ def test_a_question_that_no_flow_call_reads_is_answered_at_once_with_no_value(tm
 def test_a_flow_call_that_awaits_the_task_it_must_answer_does_not_keep_the_run_waiting(tmp_path):
     async def flow():
         r = review("a")
-        async with r.asks():  # open, and never read: the flow call waits for the task that waits for it
-            return (await r).verdict
+        aiter(r)  # a reader, open and never read: the flow call waits for the task that waits for it
+        return (await r).verdict
 
     report = pipeline(tmp_path, StubAgent({"review": reviews})).run(flow, run_id="r")
     assert report.ok, report.failed
@@ -144,7 +146,7 @@ def test_a_second_answer_and_an_answer_of_another_model_raise_and_change_nothing
 
     async def flow():
         r = review("a")
-        async for ask in r.asks():
+        async for ask in r:
             try:
                 ask.answer(Checked(passed=True))
             except TypeError:
@@ -178,16 +180,16 @@ def test_an_answer_that_cannot_be_written_raises_and_leaves_the_question_open(tm
 
     async def flow():
         r = review("a")
-        async with r.asks() as questions:
-            ask = await anext(questions)
-            try:
-                ask.answer(Answer(passed=True))
-            except OSError:
-                if again:  # flow code may answer it again
-                    ask.answer(Answer(passed=True, output="again"))
-            async for later in questions:
-                later.answer(Answer(passed=True))
-            return (await r).verdict
+        questions = aiter(r)
+        ask = await anext(questions)
+        try:
+            ask.answer(Answer(passed=True))
+        except OSError:
+            if again:  # flow code may answer it again
+                ask.answer(Answer(passed=True, output="again"))
+        async for later in questions:
+            later.answer(Answer(passed=True))
+        return (await r).verdict
 
     report = pipeline(tmp_path, StubAgent({"review": reviews})).run(flow, run_id="r")
     assert report.ok, report.failed
@@ -196,26 +198,30 @@ def test_an_answer_that_cannot_be_written_raises_and_leaves_the_question_open(tm
     assert failed == [0] and sent[0] == {"sent": first, "sender": "flow", "answers": {"life": 0, "number": 0}}
 
 
-def test_a_resume_skips_a_task_that_got_answers_and_refuses_what_flow_code_sends_it_again(tmp_path):
+def test_a_resume_skips_a_task_that_got_answers_refuses_them_again_and_gives_a_notice_its_record(tmp_path):
     """A finished attempt's result is final: the answers its life got are part of its record.
-    Flow code that runs again reads the recorded questions and the result; the answers and the
-    notice it sends again reach a life that ended, and are refused and recorded, with no number."""
+    Flow code that runs again reads the recorded questions and the result; the answers it sends
+    again reach a life that ended, and are refused and recorded, with no number. The notice it
+    sends again has the id of the recorded one, its position, with the same text: it reads that
+    notice's outcome, the refusal the first invocation gave it, and adds no row."""
 
     async def flow():
         r = review("a")
-        async for ask in r.asks():
+        async for ask in r:
             ask.answer(Answer(passed=ask.number == 0))
         done = await r
-        r.notify("Thanks.")
-        return done.verdict
+        thanks = r.notify("Thanks.")
+        return done.verdict, await thanks
 
     agent = StubAgent({"review": reviews})
     first = pipeline(tmp_path, agent).run(flow, run_id="r")
     assert first.ok, first.failed
+    assert first.value[1] == "ended"  # sent once the task ended
     # A launch for each question it waits on, and one that writes the verdict.
     assert len(agent.launches_of("review-a")) == 3
     log = notices.path_of(first.run_dir, "review-a")
     before = rows(log)
+    assert before[-1] == {"refused": "ended", "text": "Thanks.", "id": {"call": "0", "number": 0}}
     asked = rows(emitted.path_of(first.run_dir, "review-a"))
     again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
     assert again.ok, again.failed
@@ -224,8 +230,7 @@ def test_a_resume_skips_a_task_that_got_answers_and_refuses_what_flow_code_sends
     after = rows(log)
     assert after[: len(before)] == before
     refused = [(row["refused"], row["text"], (row.get("answers") or {}).get("number")) for row in after[len(before) :] if "refused" in row]
-    answers = [("ended", '{"passed":true,"output":""}', 0), ("ended", '{"passed":false,"output":""}', 1)]
-    assert refused == [*answers, ("ended", "Thanks.", None)]
+    assert refused == [("ended", '{"passed":true,"output":""}', 0), ("ended", '{"passed":false,"output":""}', 1)]
     assert not any("sent" in row for row in after[len(before) :])
     held = notices.read(log)
     assert held.closed and [n.number for n in held.notices] == [0, 1]  # the answers of the first run only
@@ -240,12 +245,12 @@ def test_a_skipped_task_s_questions_reach_flow_code_before_its_result_and_its_an
 
     async def flow():
         r = review("a")
-        async with r.asks() as questions:
-            done = await r
-            order.append("result")
-            async for ask in questions:
-                order.append(ask.question.command)
-                ask.answer(Answer(passed=True))
+        questions = aiter(r)
+        done = await r
+        order.append("result")
+        async for ask in questions:
+            order.append(ask.question.command)
+            ask.answer(Answer(passed=True))
         return done.verdict
 
     def asks_and_ends(launch: StubLaunch) -> object:
@@ -263,7 +268,7 @@ def test_a_skipped_task_s_questions_reach_flow_code_before_its_result_and_its_an
 
     async def reads_first():
         r = review("a")
-        async for ask in r.asks():
+        async for ask in r:
             order.append(ask.question.command)
             ask.answer(Answer(passed=False))
         order.append("result")
@@ -276,6 +281,69 @@ def test_a_skipped_task_s_questions_reach_flow_code_before_its_result_and_its_an
     log = rows(notices.path_of(again.run_dir, "review-a"))
     refused = [(row["refused"], row["answers"]["number"]) for row in log if "refused" in row]
     assert refused == [("ended", 0), ("ended", 1)] * 2 and not any("sent" in row for row in log)
+
+
+class Finding(BaseModel):
+    id: str
+
+
+triage = agent_task("triage", instructions="Triage.", output=Review, emits=Finding, asks=Question, answers=Answer, table=BUDGET)
+
+
+def emit_now(launch: StubLaunch, ids: str) -> None:
+    """Emit a row of each id of `ids` now, through the emit tool of the launch's contraagent MCP
+    server, as its coding agent does in the middle of its work."""
+    table = plugin_files.mcp_servers(launch.launch.mcp_config)[mcp_server.SERVER]
+    emitter = mcp_server.Emitter.from_env(table["env"])
+    for id in ids:
+        emitter.emit({"id": id})
+
+
+def triages(launch: StubLaunch) -> object:
+    """Emit the row a, ask pytest, emit the row b once answered, ask ruff, and write the verdict with
+    the row c: each session emits only the rows its round reaches first."""
+
+    def after_pytest(answer: object) -> object:
+        if launch.n == 2:  # the answer round of pytest
+            emit_now(launch, "b")
+        return asks(Question(command="ruff"), lambda answer: writes(Review(verdict="done"), emits=[Finding(id="c")]))
+
+    if launch.n == 1:
+        emit_now(launch, "a")
+    return asks(Question(command="pytest"), after_pytest)
+
+
+async def _read_in_order():
+    """Read the triage's rows and questions with one reader, answering each question: what it is
+    given, in order, then the result."""
+    t = triage("a")
+    seen: list[str] = []
+    async for item in t:
+        if isinstance(item, Ask):
+            seen.append(f"ask {item.question.command}")
+            item.answer(Answer(passed=True))
+        else:
+            seen.append(f"row {item.id}")
+    seen.append(f"result {(await t).verdict}")
+    return seen
+
+
+def test_a_reader_gives_a_task_s_rows_and_questions_in_the_order_it_sent_them_also_on_a_resume(tmp_path):
+    """A question the task asked after a row comes after that row, and a row it emitted after a
+    question after that question. A resume that skips the task gives them in the same order, from
+    where each question came among the rows of the life its record names, before the result."""
+    agent = StubAgent({"triage": triages})
+    first = pipeline(tmp_path, agent).run(_read_in_order, run_id="r")
+    assert first.ok, first.failed
+    order = ["row a", "ask pytest", "row b", "ask ruff", "row c", "result done"]
+    assert first.value == order
+    log = emitted.path_of(first.run_dir, "triage-a")
+    assert emitted.count_of(log, 0) == 3 and emitted.asks_after_of(log, 0) == [1, 2]
+    launches = len(agent.launches)
+    again = pipeline(tmp_path, agent).run(_read_in_order, run_id="r", resume=True)
+    assert again.ok, again.failed
+    assert again.results["triage-a"].stop == "skipped" and len(agent.launches) == launches
+    assert again.value == order
 
 
 def test_no_take_hands_an_answer_and_a_new_session_is_told_the_answers_handed(tmp_path):
@@ -297,15 +365,32 @@ def test_no_take_hands_an_answer_and_a_new_session_is_told_the_answers_handed(tm
 
 def test_a_question_asked_again_waits_for_the_first_and_the_cap_refuses_new_ones(tmp_path):
     log = emitted.path_of(tmp_path, "t")
-    assert emitted.ask(log, {"a": 1}, max_asks=1, attempt=0, session="0.a") == "not_begun"
-    emitted.begin(log)
-    assert emitted.ask(log, {"a": 1, "b": 2}, max_asks=1, attempt=0, session="0.a") == 0
-    assert emitted.ask(log, {"b": 2, "a": 1}, max_asks=1, attempt=1, session="1.b") == 0  # the same question
-    assert emitted.ask(log, {"a": 2}, max_asks=1, attempt=1, session="1.b") == "full"
-    assert [q.number for q in emitted.told_asks(log)] == [0] and emitted.asks_count_of(log, 0) is None
+    assert emitted.ask(log, {"a": 1}, max_emitted=1, attempt=0, session="0.a") == "not_begun"
+    emitted.begin(log, "", 0)
+    assert emitted.ask(log, {"a": 1, "b": 2}, max_emitted=1, attempt=0, session="0.a") == 0
+    assert emitted.ask(log, {"b": 2, "a": 1}, max_emitted=1, attempt=1, session="1.b") == 0  # the same question
+    assert emitted.ask(log, {"a": 2}, max_emitted=1, attempt=1, session="1.b") == "full"
+    assert [q.number for q in emitted.told_asks(log)] == [0] and emitted.asks_after_of(log, 0) is None
     emitted.finish(log)
-    assert emitted.ask(log, {"a": 3}, max_asks=None, attempt=1, session="1.b") == "ended"
-    assert emitted.asks_count_of(log, 0) == 1 and emitted.count_of(log, 0) == 0
+    assert emitted.ask(log, {"a": 3}, max_emitted=None, attempt=1, session="1.b") == "ended"
+    assert emitted.asks_after_of(log, 0) == [0] and emitted.count_of(log, 0) == 0
+
+
+def test_max_emitted_counts_the_rows_and_the_questions_of_a_life_together(tmp_path):
+    """A question is no row: it changes no number of a row and no count of the life's end. The
+    cap bounds both together, and a reader knows how many rows came before each question."""
+    log = emitted.path_of(tmp_path, "t")
+    emitted.begin(log, "", 0)
+    assert emitted.emit(log, {"n": 0}, max_emitted=3, attempt=0, session="0.a") == 0
+    assert emitted.ask(log, {"q": "first"}, max_emitted=3, attempt=0, session="0.a") == 0
+    assert emitted.emit(log, {"n": 1}, max_emitted=3, attempt=0, session="0.a") == 1  # the second row is row 1
+    assert emitted.emit(log, {"n": 2}, max_emitted=3, attempt=0, session="0.a") == "full"
+    assert emitted.ask(log, {"q": "second"}, max_emitted=3, attempt=0, session="0.a") == "full"
+    assert emitted.ask(log, {"q": "first"}, max_emitted=3, attempt=0, session="0.a") == 0  # that one: nothing new
+    assert emitted.ask(log, {"q": "second"}, max_emitted=4, attempt=0, session="0.a") == 1
+    assert emitted.emit(log, {"n": 2}, max_emitted=4, attempt=0, session="0.a") == "full"
+    emitted.finish(log)
+    assert emitted.count_of(log, 0) == 2 and emitted.asks_after_of(log, 0) == [1, 2]
 
 
 @pytest.mark.parametrize(
@@ -313,7 +398,8 @@ def test_a_question_asked_again_waits_for_the_first_and_the_cap_refuses_new_ones
     [
         ({"asks": Question}, "asks= is given without answers="),
         ({"answers": Answer}, "answers= is given without asks="),
-        ({"table": {"max_asks": 2}}, "max_asks caps the questions"),
+        ({"table": {"max_emitted": 2}}, "max_emitted caps the rows and questions a task sends: give emits= or asks="),
+        ({"table": {"max_asks": 2}}, "'max_asks' is not one"),
         ({"asks": dict, "answers": Answer}, "asks must be a pydantic model"),
         ({"asks": Question, "answers": Answer, "tools": (), "output_from": "message"}, "cannot ask questions"),
     ],
@@ -323,12 +409,22 @@ def test_a_declaration_of_questions_is_checked(given, says):
         agent_task("asker", instructions="Ask.", output=Review, **given)
 
 
-def test_max_asks_is_a_whole_number_of_one_or_more():
-    with pytest.raises(ConfigError, match="max_asks"):
-        PipelineConfig({"tasks": {"review": {"max_asks": 0}}}).task_tables()
-    assert agent_task("capped", instructions="Ask.", output=Review, asks=Question, answers=Answer, table={"max_asks": 3}).config == {
-        "max_asks": 3
-    }
+def test_max_emitted_caps_a_kind_that_only_asks_and_is_a_whole_number_of_one_or_more():
+    with pytest.raises(ConfigError, match=r"\[tasks.review\].max_emitted = 0 is not a whole number of 1 or more"):
+        PipelineConfig({"tasks": {"review": {"max_emitted": 0}}}).task_tables()
+    capped = agent_task("capped", instructions="Ask.", output=Review, asks=Question, answers=Answer, table={"max_emitted": 3})
+    assert capped.config == {"max_emitted": 3}
+
+
+def test_a_config_key_max_asks_says_it_is_merged_into_max_emitted(tmp_path):
+    toml = tmp_path / "pipeline.toml"
+    toml.write_text("[defaults]\nmax_asks = 3\n\n[tasks.review]\nmax_asks = 2\n", encoding="utf-8")
+    config = PipelineConfig.load(toml)
+    merged = r"'max_asks' \(merged into max_emitted, which counts rows and questions together\)"
+    with pytest.raises(ConfigError, match=r"\[tasks.review\] has unknown keys " + merged):
+        config.task_tables()
+    with pytest.raises(ConfigError, match=merged):
+        config.defaults()
 
 
 def test_reading_the_questions_of_a_kind_that_asks_none_raises(tmp_path):
@@ -336,7 +432,7 @@ def test_reading_the_questions_of_a_kind_that_asks_none_raises(tmp_path):
 
     async def flow():
         with pytest.raises(TypeError, match="asks no questions"):
-            plain("a").asks()
+            aiter(plain("a"))
         return (await plain("a")).verdict
 
     report = pipeline(tmp_path, StubAgent({"plain": writes(Review(verdict="ok"))})).run(flow, run_id="r")
@@ -362,7 +458,7 @@ def test_an_answer_is_the_json_of_the_schema_the_agent_is_given(tmp_path):
 
     async def flow():
         r = aliased("a")
-        async for ask in r.asks():
+        async for ask in r:
             ask.answer(Aliased(testsPassed=True))
         return (await r).verdict
 
@@ -382,7 +478,7 @@ def test_a_kind_that_only_asks_gets_the_server_and_its_answer_round_resumes_the_
 
     async def flow():
         r = asking("a")
-        async for ask in r.asks():
+        async for ask in r:
             ask.answer(Answer(passed=True))
         return (await r).verdict
 
@@ -454,7 +550,7 @@ def test_an_answer_of_an_earlier_life_is_not_handed_to_a_later_question_of_the_s
     def flow(output: str):
         async def answering():
             r = again_asking("a")
-            async for ask in r.asks():
+            async for ask in r:
                 ask.answer(Answer(passed=True, output=output))
             return (await r).verdict
 
@@ -472,7 +568,7 @@ def test_a_task_that_waits_for_an_answer_holds_no_slot(tmp_path):
 
     async def flow():
         r = review("a")
-        async for ask in r.asks():
+        async for ask in r:
             ran = await check(ask.question.command)
             ask.answer(Answer(passed=ran.passed))
         return (await r).verdict
@@ -492,7 +588,7 @@ def test_a_task_that_waits_for_an_answer_holds_no_slot(tmp_path):
 def test_reviews_that_each_wait_for_a_check_all_finish(tmp_path):
     async def review_change(change: str) -> str:
         r = review(change)
-        async for ask in r.asks():
+        async for ask in r:
             ran = await check.options(key=f"check-{change}-{ask.number}")(ask.question.command)
             ask.answer(Answer(passed=ran.passed))
         return (await r).verdict
@@ -618,7 +714,7 @@ def _edits(tmp_path: Path, then: Callable[[Any], Any]) -> tuple[StubAgent, dict[
 
     async def flow():
         t = edit_a("x")
-        async for ask in t.asks():
+        async for ask in t:
             await edit_b("y")
             with contextlib.suppress(RuntimeError):  # the close may have answered it
                 ask.answer(Answer(passed=True))
@@ -645,8 +741,9 @@ def test_a_failed_attempt_that_waited_removes_no_file_of_a_task_whose_changes_ov
 
 
 def test_a_task_cancelled_while_it_waits_ends_its_attempt_with_its_launch(tmp_path):
-    """A `cancel_unawaited` task that waits is cancelled when flow code stops reading it: its attempt
-    ends `cancelled` without a launch, and its journal row holds the launch that asked."""
+    """A `cancel_unawaited` task that waits is cancelled when the flow call that reads it ends, which
+    closes its reader: its attempt ends `cancelled` without a launch, and its journal row holds the
+    launch that asked."""
 
     @python_task(kind="gate")
     def gate(unit: str) -> str:
@@ -665,7 +762,7 @@ def test_a_task_cancelled_while_it_waits_ends_its_attempt_with_its_launch(tmp_pa
     got = asyncio.Event()
 
     async def asker():
-        async for _ in edit_a.options(cancel_unawaited=True)("a").asks():
+        async for _ in edit_a.options(cancel_unawaited=True)("a"):
             got.set()
             await asyncio.Event().wait()  # holds the question, never answers
 
@@ -771,7 +868,7 @@ def test_an_answer_that_came_before_the_turn_ended_gets_its_answer_round(tmp_pat
     async def flow():
         r = task("a")
         if reads:
-            async for ask in r.asks():
+            async for ask in r:
                 ask.answer(Answer(passed=True))
         return (await r).verdict
 
@@ -803,7 +900,7 @@ def test_a_new_session_that_asks_a_question_of_an_earlier_session_again_waits_fo
 
     async def flow():
         t = retried("a")
-        async for ask in t.asks():
+        async for ask in t:
             if ask.question.command == "pytest":
                 ask.answer(Answer(passed=True))  # the other is left to the run's close
         return (await t).verdict
@@ -831,7 +928,7 @@ def test_an_answer_round_keeps_the_hops_and_the_spend_of_the_attempt(tmp_path):
 
     async def flow():
         t = review("a")
-        async for ask in t.asks():
+        async for ask in t:
             ask.answer(Answer(passed=True))
         return (await t).verdict
 
@@ -856,7 +953,7 @@ def test_an_answer_round_that_the_spend_cap_keeps_back_ends_on_the_attempt_s_lau
 
     async def flow():
         t = capped("a")
-        async for ask in t.asks():
+        async for ask in t:
             ask.answer(Answer(passed=True))
         return await t
 
@@ -890,7 +987,7 @@ def test_an_answer_round_whose_reservation_is_not_written_fails_its_launch(tmp_p
 
     async def flow():
         t = budgeted("a")
-        async for ask in t.asks():
+        async for ask in t:
             ask.answer(Answer(passed=True))
         return await t
 
@@ -936,7 +1033,7 @@ def test_an_answer_round_on_a_credential_that_rests_now_passes_its_hop_over(tmp_
 
     async def flow():
         t = review("a")
-        async for ask in t.asks():
+        async for ask in t:
             ask.answer(Answer(passed=True))
         return (await t).verdict
 
@@ -963,11 +1060,11 @@ def test_an_answer_round_s_429_moves_the_breaker_and_the_task_to_the_next_hop(tm
 
     async def flow():
         t = review("a")
-        async for ask in t.asks():
+        async for ask in t:
             ask.answer(Answer(passed=True))
         await t
         later = review("b")
-        async for ask in later.asks():
+        async for ask in later:
             ask.answer(Answer(passed=False))
         return (await later).verdict
 
@@ -1012,11 +1109,11 @@ def test_an_answer_round_s_429_cools_its_pool_member_and_the_next_member_goes_on
 
     async def flow():
         t = review("a")
-        async for ask in t.asks():
+        async for ask in t:
             ask.answer(Answer(passed=True))
         await t
         later = review("b")
-        async for ask in later.asks():
+        async for ask in later:
             ask.answer(Answer(passed=False))
         return (await later).verdict
 

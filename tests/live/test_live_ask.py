@@ -125,7 +125,7 @@ def journal(run_dir: Path) -> list[dict]:
 def _kind(ws: Path, name: str, agent: str):
     return agent_task(
         f"{name}_{agent}", plugin=ws / "plugins" / "asker", output=Written, asks=Topic, answers=CodeWord,
-        table={"max_asks": 3, "max_turns": 16, "timeout_s": 300, "retries": 0, **ROUTES[agent]},
+        table={"max_emitted": 3, "max_turns": 16, "timeout_s": 300, "retries": 0, **ROUTES[agent]},
     )  # fmt: skip
 
 
@@ -143,7 +143,7 @@ def test_a_task_asks_ends_its_turn_and_its_resumed_session_reads_the_answer(ws, 
 
     async def flow() -> Written:
         pending = kind("a")
-        async for ask in pending.asks():
+        async for ask in pending:
             questions.append(ask.question.topic)
             ask.answer(await give_word(f"{agent}-{ask.number}"))  # starts once the asking task gave its slot up
         return await pending
@@ -266,13 +266,13 @@ def test_a_task_asks_for_its_service_to_restart_and_its_answer_round_reaches_the
         hooks.write(Plugin.load(plugin))
     kind = agent_task(
         "read_word", plugin=plugin, output=Written, asks=Restart, answers=Restarted, claims=["words"],
-        table={"max_asks": 3, "max_turns": 20, "timeout_s": 300, "retries": 0, **ROUTES["claude"]},
+        table={"max_emitted": 3, "max_turns": 20, "timeout_s": 300, "retries": 0, **ROUTES["claude"]},
     )  # fmt: skip
     starts: list[str] = []
 
     async def flow() -> Written:
         pending = kind("a")
-        async for ask in pending.asks():
+        async for ask in pending:
             ask.answer(await restart_words(f"a-{ask.number}"))
         return await pending
 

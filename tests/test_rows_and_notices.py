@@ -1,5 +1,5 @@
 """A run's flow and its running tasks, joined as `lean/Contraagent/Pipeline/Pipeline.lean` says:
-the rows a task emits reach flow code while the task runs (`Pending.emitted()`), flow code
+the rows a task emits reach flow code while the task runs (`async for` over its `Pending`), flow code
 sends a running task notices (`Pending.notify`), a Python task emits rows and reads its notices
 (`contraagent.emit`, `contraagent.notices`), and a resume, or a run that resumes from another,
 gives the flow the rows of a task it skips, in their order, before its result."""
@@ -107,7 +107,7 @@ def test_an_agent_task_s_rows_reach_the_flow_while_it_runs(tmp_path):
     async def flow():
         s = survey("alpha")
         checks, kinds = [], set()
-        async for finding in s.emitted():
+        async for finding in s:
             kinds.add(type(finding))
             checks.append(verify(finding.id))
         return [c.unit for c in checks], [(await c).real for c in checks], (await s).count, kinds
@@ -118,7 +118,7 @@ def test_an_agent_task_s_rows_reach_the_flow_while_it_runs(tmp_path):
     log = emitted.path_of(report.run_dir, "survey-alpha")
     assert emitted.count_of(log, 0) == 2 and emitted.current_life(log) == 0
     [row] = [r for r in journal(report.run_dir) if r["key"] == "survey-alpha"]
-    assert row["emitted_life"] == 0 and row["notified"] is False
+    assert row["life"] == 0 and row["notified"] is False
 
 
 def test_leaving_async_with_early_cancels_a_cancel_unawaited_producer(tmp_path):
@@ -132,8 +132,8 @@ def test_leaving_async_with_early_cancels_a_cancel_unawaited_producer(tmp_path):
     async def flow():
         s = survey.options(cancel_unawaited=True)("alpha")
         seen = []
-        async with s.emitted() as rows:
-            async for finding in rows:
+        async with contraagent.arrivals(s) as arrived:  # closing it cancels the survey: nothing waits for it
+            async for _, finding in arrived:
                 seen.append(finding.id)
                 if len(seen) == 2:
                     break
@@ -158,7 +158,7 @@ def test_the_rows_of_a_task_that_waits_for_its_retry_reach_the_flow_only_once_it
 
     async def flow():
         s = once("alpha")
-        return [(finding.id, started()) async for finding in s.emitted()], (await s).count
+        return [(finding.id, started()) async for finding in s], (await s).count
 
     agent = StubAgent({"once": [fails(Stop.API_ERROR, emits=[Finding(id="a")]), writes(Report(count=1))]})
     report = Pipeline(
@@ -192,7 +192,7 @@ def test_a_log_the_poll_cannot_read_is_said_once_counted_and_read_again(tmp_path
 
     async def flow():
         s = survey("alpha")
-        return [finding.id async for finding in s.emitted()], (await s).count
+        return [finding.id async for finding in s], (await s).count
 
     report = pipeline(tmp_path, StubAgent({"survey": surveys}), lines=lines).run(flow, run_id="r")
     assert report.ok and report.value == (["a"], 1)
@@ -217,7 +217,7 @@ async def _read_and_verify():
     checks = []
 
     async def rows():
-        async for finding in s.emitted():
+        async for finding in s:
             order.append(finding.id)
             checks.append(verify(finding.id))
 
@@ -276,7 +276,7 @@ def test_a_cut_end_of_a_life_runs_its_task_again_in_a_new_life_that_goes_on_from
     assert [launch.key for launch in agent.launches].count("verify-a") == 1  # its row is the same: skipped
     assert emitted.current_life(log) == 1 and emitted.count_of(log, 1) == 3 and emitted.count_of(log, 0) is None
     assert [row.carried_from for row in emitted.rows_of(log, 1)] == [0, 0, 0]
-    assert [r["emitted_life"] for r in journal(again.run_dir) if r["key"] == "survey-alpha"] == [0, 1]
+    assert [r["life"] for r in journal(again.run_dir) if r["key"] == "survey-alpha"] == [0, 1]
 
 
 # --- a task that starts again goes on from the rows of its cut life -------------------------------
@@ -323,7 +323,7 @@ def test_a_kind_that_does_not_carry_starts_its_task_over_and_gives_none_of_the_c
 
     async def flow():
         s = declared("alpha")
-        found = [finding.id async for finding in s.emitted()]
+        found = [finding.id async for finding in s]
         return found, (await s).count
 
     cut = [True]
@@ -347,7 +347,7 @@ def test_a_task_whose_fingerprint_changed_starts_over(tmp_path):
     def flow_of(declared):
         async def flow():
             s = declared("alpha")
-            return [finding.id async for finding in s.emitted()], (await s).count
+            return [finding.id async for finding in s], (await s).count
 
         return flow
 
@@ -380,7 +380,7 @@ _collect_cut = [True]
 def test_a_python_task_that_failed_reads_its_carried_rows_and_goes_on_from_them(tmp_path):
     async def flow():
         c = collect("alpha")
-        return [finding.id async for finding in c.emitted()], await c
+        return [finding.id async for finding in c], await c
 
     _collect_cut[0] = True
     first = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
@@ -423,7 +423,7 @@ def test_a_run_that_resumes_from_another_gives_the_rows_its_skipped_tasks_emitte
     taken = pipeline(tmp_path, agent).run(_read_and_verify, run_id="b", resume_from="a")
     assert taken.ok and taken.value == earlier.value and len(agent.launches) == launched
     [row] = [r for r in journal(taken.run_dir) if r["key"] == "survey-alpha"]
-    assert row["resumed_from"] == "a" and row["emitted_life"] == 0
+    assert row["resumed_from"] == "a" and row["life"] == 0
     assert emitted.count_of(emitted.path_of(taken.run_dir, "survey-alpha"), 0) == 3  # copied with out/
     again = pipeline(tmp_path, agent).run(_read_and_verify, run_id="b", resume=True)
     assert again.ok and again.value == earlier.value and len(agent.launches) == launched
@@ -450,32 +450,39 @@ def test_a_run_that_resumes_from_another_keeps_a_person_s_notices_for_the_tasks_
 # --- notices of flow code -----------------------------------------------------------------------
 
 
-def test_a_notice_flow_code_sends_before_the_attach_waits_for_the_queue_and_one_to_a_skipped_task_is_refused(tmp_path):
+def test_a_notice_flow_code_sends_before_the_attach_waits_for_the_queue_and_a_skipped_task_gives_its_record(tmp_path):
     """A notice that the flow's first step sends, before the driver gives the queue its tasks, is
     held and sent once the queue took the task: into the life the queue began for it, handed as
     its session starts. On a resume that skips the task, the queue reports the skip first, so the
-    notice reaches a life that ended: refused (`ended`) and recorded, with no number, beginning no
-    life of its own."""
+    notice reaches a life that ended. Its id is its position, which the recorded life holds with
+    the same text: it reads that notice's outcome, `handed`, and adds no row. A notice at a
+    position the record does not hold is refused (`ended`) and recorded with its id, with no
+    number, beginning no life of its own."""
+    resumed = False
 
     async def flow():
         a = survey("alpha")
-        a.notify("Look at the tests too.")  # in the flow's first step: the queue has no task yet
-        return (await a).count
+        sent = [a.notify("Look at the tests too.")]  # in the flow's first step: the queue has no task yet
+        if resumed:
+            sent.append(a.notify("Look at the docs too."))
+        return (await a).count, [await n for n in sent]
 
     agent = StubAgent({"survey": lambda launch: writes(Report(count=1))})
     first = pipeline(tmp_path, agent).run(flow, run_id="r")
-    assert first.ok and first.value == 1
+    assert first.ok and first.value == (1, ["handed"])
     log = notices.path_of(first.run_dir, "survey-alpha")
     held = notices.read(log)
     assert [(n.number, n.sender, n.life) for n in held.notices] == [(0, "flow", 0)] and held.handings
     assert "Look at the tests too." in agent.launches[0].prompt
     before = files.read_rows(log)
+    resumed = True
     again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
-    assert again.ok and again.value == 1 and again.results["survey-alpha"].stop == "skipped"
+    assert again.ok and again.value == (1, ["handed", "ended"]) and again.results["survey-alpha"].stop == "skipped"
     assert len(agent.launches) == 1
     added = [{k: v for k, v in row.items() if k != "at"} for row in files.read_rows(log)[len(before) :]]
     # The queue's life of the skipped task (queued, then ended by the skip), then the refusal.
-    assert added == [{"reopened": True}, {"closed": True}, {"refused": "ended", "text": "Look at the tests too."}]
+    position = {"call": "0", "number": 1}
+    assert added == [{"reopened": True}, {"closed": True}, {"refused": "ended", "text": "Look at the docs too.", "id": position}]
     held = notices.read(log)
     assert [n.number for n in held.notices] == [0] and [(r.reason, r.life) for r in held.refused] == [("ended", 1)]
 
@@ -506,9 +513,9 @@ def test_a_notice_reaches_the_task_and_a_resume_skips_it_whoever_sent_it(tmp_pat
 
     async def flow():
         a, b = survey("alpha"), survey("beta")
-        told = [a.notify(f"{finding.id} is no finding", id=finding.id) async for finding in a.emitted()]
+        told = [a.notify(f"{finding.id} is no finding", id=finding.id) async for finding in a]
         reports = await asyncio.gather(a, b)
-        return [await sent.outcome() for sent in told], [report.count for report in reports]
+        return [await sent for sent in told], [report.count for report in reports]
 
     def sent(run_dir: Path, key: str = "survey-alpha") -> list[tuple[int, str, int]]:
         held = notices.read(notices.path_of(run_dir, key))
@@ -532,7 +539,7 @@ def test_a_notice_reaches_the_task_and_a_resume_skips_it_whoever_sent_it(tmp_pat
     assert emitted.path_of(again.run_dir, "survey-alpha").read_text(encoding="utf-8") == emitted_before
     assert sent(again.run_dir) == [(0, "flow", 0)] and sent(again.run_dir, "survey-beta") == [(0, "person", 0)]
     held = notices.read(notices.path_of(again.run_dir, "survey-alpha"))
-    assert held.closed and held.refused == () and rows["survey-alpha"]["notices_life"] == 0
+    assert held.closed and held.refused == () and rows["survey-alpha"]["life"] == 0
 
 
 def test_the_caps_refuse_notices_of_flow_code_and_rows_past_them(tmp_path):
@@ -547,11 +554,11 @@ def test_the_caps_refuse_notices_of_flow_code_and_rows_past_them(tmp_path):
 
     async def flow():
         s, t = survey("alpha"), tally("beta")
-        async for _ in s.emitted():
+        async for _ in s:
             for text in ("a notice longer than ten", "short", "again"):
                 s.notify(text)
         await s
-        return [finding.id async for finding in t.emitted()], (await t).count
+        return [finding.id async for finding in t], (await t).count
 
     agent = StubAgent({"survey": surveys, "tally": writes(Report(count=3), emits=[Finding(id=n) for n in "xyz"])})
     report = pipeline(tmp_path, agent, config).run(flow, run_id="r")
@@ -585,7 +592,7 @@ def test_a_python_task_s_table_caps_its_notices_before_the_defaults(tmp_path, ca
 
     async def flow():
         task = inbox()
-        async for _ in task.emitted():
+        async for _ in task:
             for text in ("a notice longer than ten", "short", "again"):
                 task.notify(text)
         return await task
@@ -621,8 +628,8 @@ def approvals() -> None:
 
 async def _decided():
     decisions = []
-    async with approvals.options(cancel_unawaited=True)().emitted() as rows:
-        async for decision in rows:
+    async with contraagent.arrivals(approvals.options(cancel_unawaited=True)()) as arrived:
+        async for _, decision in arrived:
             decisions.append(decision)
             if len(decisions) == 2:
                 break
@@ -657,7 +664,7 @@ def test_a_python_task_turns_a_person_s_notices_into_rows_ends_when_cancelled_an
     assert (given.stop, given.reason) == ("cancelled", "unawaited")
     assert notices.read(notices.path_of(run_dir, "python:approvals")).closed
     [row] = [r for r in journal(run_dir) if r["key"] == "python:approvals"]
-    assert row["emitted_life"] == 0 and row["notified"] is False and row["ok"] and row["stop"] == "completed"
+    assert row["life"] == 0 and row["notified"] is False and row["ok"] and row["stop"] == "completed"
     again = pipeline(tmp_path, StubAgent()).run(_decided, run_id="r", resume=True)
     assert again.ok and again.value == first.value and ran == ["approvals"]  # skipped: its rows replayed, in order
     assert again.results["python:approvals"].reason == "unawaited"
@@ -686,7 +693,7 @@ def inbox() -> None:
 
 
 async def flow():
-    return [d.x async for d in inbox().emitted()]
+    return [d.x async for d in inbox()]
 
 
 Pipeline(PipelineConfig({}), runs_dir=sys.argv[1], progress=lambda line: None).run(flow, run_id="r")
@@ -736,7 +743,7 @@ def test_a_python_task_s_emit_is_checked_and_capped_by_its_task_table(tmp_path):
 
     async def flow():
         d = decide()
-        return [row async for row in d.emitted()], await d
+        return [row async for row in d], await d
 
     report = pipeline(tmp_path, StubAgent(), {"tasks": {"decide": {"max_emitted": 1}}}).run(flow, run_id="r")
     assert report.ok, report.failed
@@ -784,7 +791,7 @@ def test_the_poll_and_each_emit_read_only_what_was_appended(tmp_path, monkeypatc
 
     async def flow():
         task = many()
-        return len([row async for row in task.emitted()]), await task
+        return len([row async for row in task]), await task
 
     report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
     assert report.ok and report.value == (300, 300)
@@ -813,7 +820,7 @@ def test_a_retried_python_task_reads_the_rows_of_its_life_and_does_not_emit_them
 
     async def flow():
         d = decide_once()
-        return [decision.approve async for decision in d.emitted()], await d
+        return [decision.approve async for decision in d], await d
 
     report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
     assert report.ok and tries == [0, 1]
@@ -839,7 +846,7 @@ def test_a_strict_model_s_rows_read_from_their_json(tmp_path):
 
     async def flow():
         s = stamp()
-        return [row async for row in s.emitted()], await s
+        return [row async for row in s], await s
 
     report = pipeline(tmp_path, StubAgent()).run(flow, run_id="r")
     assert report.ok, report.failed
@@ -882,7 +889,7 @@ def test_the_declarations_refuse_rows_they_cannot_emit_or_read(tmp_path):
 
     async def flow():
         try:
-            verify("a").emitted()
+            aiter(verify("a"))
         except TypeError as exc:
             return str(exc)
 

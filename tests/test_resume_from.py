@@ -265,7 +265,7 @@ def chained(reach: bool):
         contraagent.deadline(3600)
         write("dropped").cancel("not needed")
         surveyed = survey("s")
-        found = [finding.id async for finding in surveyed.emitted()]
+        found = [finding.id async for finding in surveyed]
         await surveyed
         first = [done.unit async for _, done in contraagent.arrivals(write("x"), write("y"))]
         if reach:

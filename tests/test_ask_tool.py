@@ -66,11 +66,11 @@ def _call(tmp_path: Path, *, cap: int | None = None, output: bool = False) -> Ca
             json_schema=Query.model_json_schema(),
             schema_ref=schema_ref_of(Query),
             answers_json_schema=Reply.model_json_schema(),
-            max_asks=cap,
         ),
+        max_emitted=cap,
     )
     call.write(tmp_path / "calls" / "inquire-a.json")
-    emitted.begin(call.asks.log if call.asks is not None else "")
+    emitted.begin(call.asks.log if call.asks is not None else "", "", 0)
     return call
 
 
@@ -169,12 +169,26 @@ def test_a_question_is_refused_past_the_cap_after_the_life_ended_and_off_its_sch
     server = Server(asker=Asker(call, session="0.a", attempt=0))
     _called(server, {"command": "pytest"})
     text, error = _called(server, {"command": "ruff"})
-    assert error and "the most it may (`max_asks`)" in text
+    assert error and "this task has sent 1 rows and questions, the most it may (`max_emitted`)" in text
     text, error = _called(server, {"cmd": 1})
     assert error and "does not match the schema of a question" in text
     emitted.finish(call.asks.log)
     text, error = _called(server, {"command": "pytest"})
     assert error and "your work on this task is over" in text
+
+
+def test_the_emit_and_ask_tools_share_one_cap(tmp_path):
+    """`max_emitted` counts a life's rows and questions together: once they reach it, each tool
+    refuses `full`, in words that name both."""
+    call = _call(tmp_path, cap=2).model_copy(update={"emits": _emits(tmp_path)})
+    emitter, asker = Emitter(call, session="0.a", attempt=0), Asker(call, session="0.a", attempt=0)
+    assert emitter.emit({"id": "a"}).seq == 0
+    assert asker.ask({"command": "pytest"}).text == NOT_YET.format(number=0)
+    full = emitter.emit({"id": "b"})
+    assert full.error and "this task has sent 2 rows and questions, the most it may (`max_emitted`)" in full.text
+    refused = asker.ask({"command": "ruff"})
+    assert refused.error and "this task has sent 2 rows and questions, the most it may (`max_emitted`)" in refused.text
+    assert asker.ask({"command": "pytest"}).text == NOT_YET.format(number=0)  # a question it holds is not a new one
 
 
 def test_the_stop_hook_lets_a_session_that_waits_for_an_answer_end_its_turn(tmp_path):
@@ -205,7 +219,7 @@ def _asking(launch: StubLaunch) -> object:
 
 async def _answered():
     r = inquire("a")
-    async for ask in r.asks():
+    async for ask in r:
         ask.answer(Reply(passed=True))
     return (await r).verdict
 
@@ -302,7 +316,7 @@ def test_a_replay_asks_the_recorded_questions_again_in_order(tmp_path):
     async def flow():
         r = inquire("a")
         seen = []
-        async for ask in r.asks():
+        async for ask in r:
             seen.append(ask.question.command)
             ask.answer(Reply(passed=ask.question.command == "pytest"))
         return seen, (await r).verdict

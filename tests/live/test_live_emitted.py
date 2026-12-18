@@ -139,7 +139,7 @@ def run(agent: str, route: dict, resume: bool):
 
     async def flow():
         pending = task("k")
-        got = [row.n async for row in pending.emitted()]
+        got = [row.n async for row in pending]
         return got, (await pending).count
 
     pipeline = Pipeline(HERE / "pipeline.toml", runs_dir=HERE / "runs", cwd=HERE, progress=print)
@@ -211,17 +211,17 @@ def test_the_rows_an_agent_emits_reach_the_flow_in_order_while_it_runs(ws, agent
 
     async def flow() -> Count:
         pending = count("c")
-        async for row in pending.emitted():
+        async for row in pending:
             got.append((row.n, row.parity.value, row.tag.text))
         return await pending
 
     report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(flow, run_id=f"emitted-{agent}")
     [row] = journal(report.run_dir)
     log = emitted.path_of(report.run_dir, f"count_{agent}-c")
-    print(f"\n  {agent}: {row['stop']} rounds={row.get('rounds')} got={got} life={row.get('emitted_life')}")
+    print(f"\n  {agent}: {row['stop']} rounds={row.get('rounds')} got={got} life={row.get('life')}")
     assert report.ok, report.failed
     assert got == [(1, "odd", "row-1"), (2, "even", "row-2"), (3, "odd", "row-3")], got
-    assert row["emitted_life"] == 0 and emitted.count_of(log, 0) == 3
+    assert row["life"] == 0 and emitted.count_of(log, 0) == 3
 
 
 @pytest.mark.parametrize("agent", list(ROUTES))
@@ -236,7 +236,7 @@ def test_a_notice_of_flow_code_stops_the_rows_and_the_journal_says_so(ws, agent)
 
     async def flow() -> Count:
         pending = slow("s")
-        async for row in pending.emitted():
+        async for row in pending:
             got.append(row.n)
             if row.n == 1:
                 pending.notify(NOTICE)

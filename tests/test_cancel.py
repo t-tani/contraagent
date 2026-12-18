@@ -474,7 +474,7 @@ def test_a_cancelled_python_task_reading_its_notices_ends_although_its_closed_ro
 
     async def flow():
         pending = listens()
-        async for _ in pending.emitted():
+        async for _ in pending:
             assert pending.cancel("enough")
             break
         try:
@@ -1009,7 +1009,7 @@ def test_notices_sent_to_a_cancelled_task_are_refused_ended(tmp_path):
         held = pending.notify("look at the tests first")  # held: the task has not started
         pending.cancel("not needed")
         later = pending.notify("and at the docs")
-        return await held.outcome(), await later.outcome(), await reason_of(pending)
+        return await held, await later, await reason_of(pending)
 
     report = pipeline(tmp_path, StubAgent({"probe": answered})).run(flow, run_id="r")
     assert report.value == ("ended", "ended", "cancelled: not needed")
@@ -1047,7 +1047,7 @@ def survey_flow(survey):
     async def flow():
         pending = survey("s")
         seen = []
-        async for row in pending.emitted():
+        async for row in pending:
             seen.append(row.i)
             if len(seen) == 2:
                 pending.cancel("two are enough")
@@ -1074,7 +1074,7 @@ def test_a_resume_records_the_cut_attempt_of_a_cancelled_task_and_gives_its_rows
     again = pipeline(tmp_path, StubAgent({})).run(flow, run_id="r", resume=True)
     assert again.value == ([0, 1], "two are enough") and started == ["s"]
     [row] = [row for row in journal(again) if row["key"] == key]
-    assert (row["stop"], row["ok"], row["reason"], row["emitted_life"]) == ("cancelled", False, "two are enough", 0)
+    assert (row["stop"], row["ok"], row["reason"], row["life"]) == ("cancelled", False, "two are enough", 0)
     assert emitted.EmittedLog(emitted.path_of(run_dir, key)).count_of(0) == 2  # the life it ran in, closed
     assert not (run_dir / "inflight").exists() or not list((run_dir / "inflight").iterdir())
     assert {r.task.key: r.reason for r in again.cancelled} == {key: "two are enough"}
@@ -1118,7 +1118,7 @@ def test_an_attempt_an_earlier_end_cut_before_the_cancel_is_not_recorded_as_the_
     cancels the task as it is queued, and cannot write that row: the in-flight marker of the cut
     attempt stays, and the resume wrote it again without the process that ran it. So the third
     does not take that attempt for one the cancel came before: it cancels the task as it is
-    queued, and gives no row of the cut attempt."""
+    queued, in the life of its own invocation, and gives no row of the cut attempt."""
     started: list[str] = []
 
     @python_task(emits=Row)
@@ -1131,7 +1131,7 @@ def test_an_attempt_an_earlier_end_cut_before_the_cancel_is_not_recorded_as_the_
         pending = dies("s")
         if cancel:
             pending.cancel("not needed")
-        seen = [row.i async for row in pending.emitted()]
+        seen = [row.i async for row in pending]
         try:
             await pending
         except TaskFailed as failed:
@@ -1158,4 +1158,7 @@ def test_an_attempt_an_earlier_end_cut_before_the_cancel_is_not_recorded_as_the_
     again = pipeline(tmp_path, StubAgent({})).run(flow, True, run_id="r", resume=True)
     assert again.value == ([], "not needed") and started == ["s"]
     [row] = [row for row in journal(again) if row["key"] == key]
-    assert (row["stop"], row["emitted_life"]) == ("cancelled", None)
+    # The row names the life of the third invocation, not the life 0 the cut attempt ran in, and
+    # no life of the emitted rows log began after that one.
+    assert (row["stop"], row["life"]) == ("cancelled", 2)
+    assert emitted.current_life(emitted.path_of(run_dir, key)) == 0

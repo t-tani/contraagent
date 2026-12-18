@@ -1,6 +1,7 @@
-"""What flow code reads of a notice it sends a task (`Pending.notify`, `SentNotice.outcome`), as
-`lean/Contraagent/Pipeline/Pipeline/Outcomes.lean` and `Known.lean` prove it of a run: an id takes
-effect once in a life, an outcome is decided once and stays, `handed` only once a session took the
+"""What flow code reads of a notice it sends a task (`Pending.notify`, `await sent`), as
+`lean/Contraagent/Pipeline/Pipeline/Outcomes.lean` and `Known.lean` prove it of a run: every notice
+has an id, the name flow code gave it or its position, which takes effect once in a life; an
+outcome is decided once and stays, `handed` only once a session took the
 notice, decided at the task's end at the latest; a notice sent before its task started is written
 as it starts; a resume gives a skipped task's notices the outcomes its record gave them, in the
 order its `Arrivals` recorded; and the appends that fail."""
@@ -91,10 +92,10 @@ def test_an_id_takes_effect_once_in_a_life_and_handed_needs_a_session_that_took_
 
     async def flow():
         s = survey("alpha")
-        async for _ in s.emitted():
+        async for _ in s:
             sent = [s.notify("Look at the tests.", id="tests") for _ in range(2)] + [s.notify("Look at the docs.", id="tests")]
         report = await s
-        return report.count, [await n.outcome() for n in sent], [(n.key, n.id, n.text) for n in sent][2]
+        return report.count, [await n for n in sent], [(n.key, n.id, n.text) for n in sent][2]
 
     report = pipeline(tmp_path, StubAgent({"survey": surveys})).run(flow, run_id="r")
     assert report.ok and report.value == (1, ["handed", "handed", "reused"], ("survey-alpha", "tests", "Look at the docs."))
@@ -110,7 +111,8 @@ def test_an_id_takes_effect_once_in_a_life_and_handed_needs_a_session_that_took_
 
 def test_a_notice_no_session_took_is_untaken_at_its_task_s_end_and_arrives_before_the_result(tmp_path):
     """The outcome is decided as the task ends, before its result is given, so an `Arrivals` gives
-    it first; a resume that skips the task follows the record and reads the same outcome."""
+    it after the row the task emitted before it and before the result; a resume that skips the
+    task follows the record and reads the same outcome."""
 
     def surveys(launch):
         emit_now(launch, [Finding(id="a")])
@@ -119,19 +121,22 @@ def test_a_notice_no_session_took_is_untaken_at_its_task_s_end_and_arrives_befor
 
     async def flow():
         s = survey("alpha")
-        rows = s.emitted()
-        async for _ in rows:
+        async for _ in s:
             sent = s.notify("Stop after this one.", id="stop")
             break
-        await rows.aclose()
-        order = [("outcome" if item is sent else "result") async for _, item in contraagent.arrivals(sent, s)]
-        return order, await sent.outcome()
+        arrived = contraagent.arrivals(sent, s)
+        order = [("outcome" if item is sent else "result") async for _, item in arrived if item is sent or item is s]
+        return order, await sent
 
     agent = StubAgent({"survey": surveys})
     first = pipeline(tmp_path, agent).run(flow, run_id="r")
     assert first.ok and first.value == (["outcome", "result"], "untaken")
     recorded = arrivals.read(arrivals.path_of(first.run_dir)).rows
-    assert [(r.item, r.mark) for r in recorded][0] == (arrivals.ArrivalItem("survey-alpha", notice=0), arrivals.NoticeMark(0))
+    assert [(r.item, r.mark) for r in recorded] == [
+        (arrivals.ArrivalItem("survey-alpha", row=0), 0),
+        (arrivals.ArrivalItem("survey-alpha", notice=0), arrivals.NoticeMark(0)),
+        (arrivals.ArrivalItem("survey-alpha"), files.read_rows(first.run_dir / layout.JOURNAL)[-1]["attempt_id"]),
+    ]
     again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
     assert again.ok and again.value == first.value and again.results["survey-alpha"].stop == "skipped"
     assert arrivals.read(arrivals.path_of(again.run_dir)).rows == recorded  # followed: nothing written
@@ -150,7 +155,7 @@ def test_a_notice_sent_before_its_task_starts_is_written_as_it_starts(tmp_path):
         s = survey.options(after=[v])("alpha")
         sent = s.notify("Look at the tests too.", id="tests")
         await s
-        return await sent.outcome()
+        return await sent
 
     agent = StubAgent({"verify": verifies, "survey": writes(Report(count=0))})
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
@@ -160,8 +165,9 @@ def test_a_notice_sent_before_its_task_starts_is_written_as_it_starts(tmp_path):
 
 def test_a_resume_gives_a_skipped_task_s_notices_the_outcomes_its_record_holds(tmp_path):
     """Of a task a resume skipped, a notice whose id the recorded life holds, of the same text,
-    reads that notice's outcome and adds no row; another text is refused `reused`; a notice with
-    no id, or an id the record does not hold, is refused `ended`. Each refusal is recorded."""
+    reads that notice's outcome and adds no row; another text is refused `reused`; a notice whose
+    id, a name or its position, the record does not hold is refused `ended`. Each refusal is
+    recorded with its id."""
     resumed = False
 
     async def flow():
@@ -169,10 +175,10 @@ def test_a_resume_gives_a_skipped_task_s_notices_the_outcomes_its_record_holds(t
         first = s.notify("Look at the tests.", id="tests")
         if not resumed:
             await s
-            return [await first.outcome()]
+            return [await first]
         sent = [first, s.notify("Look at the docs.", id="tests"), s.notify("Look again."), s.notify("New.", id="new")]
         await s
-        return [await n.outcome() for n in sent]
+        return [await n for n in sent]
 
     agent = StubAgent({"survey": writes(Report(count=1))})
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
@@ -185,8 +191,40 @@ def test_a_resume_gives_a_skipped_task_s_notices_the_outcomes_its_record_holds(t
         {"reopened": True},
         {"closed": True},
         {"refused": "reused", "text": "Look at the docs.", "id": "tests"},
-        {"refused": "ended", "text": "Look again."},
+        {"refused": "ended", "text": "Look again.", "id": {"call": "0", "number": 2}},
         {"refused": "ended", "text": "New.", "id": "new"},
+    ]
+
+
+def test_a_resume_gives_a_notice_sent_again_at_its_position_the_outcome_its_record_holds(tmp_path):
+    """A notice flow code gives no name has its position as its id: the flow call that sent it and
+    its number among that flow call's notices to the task. Of a task a resume skipped, a notice
+    sent again at a position the recorded life holds, of the same text, reads that notice's outcome
+    and adds no row; another text there is refused `reused`, and a notice at a position the record
+    does not hold is refused `ended`."""
+    resumed = False
+
+    async def flow():
+        s = survey("alpha")
+        texts = ["Look at the tests.", "Look at the code.", "Look again."] if resumed else ["Look at the tests.", "Look at the docs."]
+        sent = [s.notify(text) for text in texts]
+        await s
+        return [await n for n in sent], [n.id for n in sent]
+
+    agent = StubAgent({"survey": writes(Report(count=1))})
+    report = pipeline(tmp_path, agent).run(flow, run_id="r")
+    assert report.ok and report.value == (["handed", "handed"], [None, None])  # a position is no name
+    before = rows_of(report.run_dir, "survey-alpha")
+    assert [row.get("id") for row in before if "sent" in row] == [{"call": "0", "number": 0}, {"call": "0", "number": 1}]
+    resumed = True
+    again = pipeline(tmp_path, agent).run(flow, run_id="r", resume=True)
+    assert again.ok and again.value[0] == ["handed", "reused", "ended"] and len(agent.launches) == 1
+    assert again.results["survey-alpha"].stop == "skipped"
+    assert rows_of(again.run_dir, "survey-alpha")[len(before) :] == [
+        {"reopened": True},
+        {"closed": True},
+        {"refused": "reused", "text": "Look at the code.", "id": {"call": "0", "number": 1}},
+        {"refused": "ended", "text": "Look again.", "id": {"call": "0", "number": 2}},
     ]
 
 
@@ -209,7 +247,7 @@ def test_a_resume_follows_the_record_through_a_refused_notice(tmp_path):
             await s  # alpha's result is given before the notice is refused
         sent = t.notify("Too late.", id="late")
         order = [("outcome" if item is sent else "result") async for _, item in contraagent.arrivals(sent, s)]
-        return order, await sent.outcome()
+        return order, await sent
 
     agent = StubAgent({"survey": surveys})
     first = pipeline(tmp_path, agent).run(flow, run_id="r")
@@ -253,12 +291,12 @@ def test_a_notice_whose_append_fails_raises_and_its_id_takes_effect_when_sent_ag
 
     async def flow():
         s = survey("alpha")
-        async for _ in s.emitted():
+        async for _ in s:
             with pytest.raises(OSError, match="No space left"):
                 s.notify("Look at the tests.", id="tests")
             sent = s.notify("Look at the tests.", id="tests")
         await s
-        return await sent.outcome(), sent
+        return await sent, sent
 
     report = pipeline(tmp_path, StubAgent({"survey": surveys})).run(flow, run_id="r")
     assert report.ok and report.value[0] == "handed" and repr(report.value[1]) == "SentNotice(survey-alpha#0, id='tests')"
@@ -280,7 +318,7 @@ def test_held_notices_whose_append_fails_at_a_start_are_written_at_the_next_star
         s = once("alpha")
         sent = [s.notify("First."), s.notify("Second.", id="two")]
         await s
-        return [await n.outcome() for n in sent]
+        return [await n for n in sent]
 
     report = pipeline(tmp_path, StubAgent({"once": tries})).run(flow, run_id="r")
     assert report.ok and report.value == ["handed", "handed"] and len(prompts) == 2
@@ -302,12 +340,12 @@ def test_held_notices_whose_append_fails_at_an_end_are_decided_all_the_same(tmp_
         first = verify("first")
         s = survey.options(cancel_unawaited=True, after=[first])("alpha")
         await verify("second")
-        rows = s.emitted()
+        arrived = contraagent.arrivals(s)
         sent = s.notify("Look again.", id="again")  # held: the survey has not started
-        await rows.aclose()  # nothing waits for the survey any more: it is cancelled while queued
+        await arrived.aclose()  # nothing waits for the survey any more: it is cancelled while queued
         cancelled.set()
         await first
-        return await sent.outcome()
+        return await sent
 
     agent = StubAgent({"verify": lambda launch: verifies(launch) if launch.unit == "first" else writes(Verdict(real=True))})
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
@@ -330,12 +368,12 @@ def test_held_notices_decided_in_memory_are_decided_in_the_order_sent(tmp_path, 
         first = verify("first")
         s = survey.options(cancel_unawaited=True, after=[first])("alpha")
         await verify("second")
-        rows = s.emitted()
+        arrived = contraagent.arrivals(s)
         sent = [s.notify("Look again.", id="again"), s.notify("Look once more.", id="again")]
-        await rows.aclose()
+        await arrived.aclose()
         cancelled.set()
         await first
-        return [await n.outcome() for n in sent]
+        return [await n for n in sent]
 
     agent = StubAgent({"verify": lambda launch: verifies(launch) if launch.unit == "first" else writes(Verdict(real=True))})
     report = pipeline(tmp_path, agent).run(flow, run_id="r")
@@ -372,12 +410,12 @@ def test_a_notice_is_decided_at_its_task_s_end_although_the_closed_row_cannot_be
 
     async def flow():
         s = survey("alpha")
-        async for _ in s.emitted():
+        async for _ in s:
             sent = s.notify("Stop after this one.", id="stop")
             break
         await s
         late = s.notify("Too late.")
-        return [await sent.outcome(), await late.outcome()]
+        return [await sent, await late]
 
     report = pipeline(tmp_path, StubAgent({"survey": surveys})).run(flow, run_id="r")
     assert report.ok and report.value == ["untaken", "ended"] and refused

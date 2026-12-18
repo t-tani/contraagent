@@ -347,7 +347,7 @@ def test_a_confined_coding_agent_emits_rows_through_the_worker_to_the_flow(tmp_p
 
     async def flow():
         pending = noter("a")
-        async for row in pending.emitted():
+        async for row in pending:
             rows.append(row)
         got.append(await pending)
 
