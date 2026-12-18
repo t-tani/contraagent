@@ -24,7 +24,7 @@ def finding(n: int, doc: str = "docs/a.md") -> dict:
 
 
 def pipeline(tmp_path: Path, agent: StubAgent, config: Path | None = None) -> Pipeline:
-    return Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def journal(report) -> list[dict]:
@@ -263,7 +263,7 @@ def test_the_call_file_says_the_format(tmp_path):
 def test_a_replay_plays_a_partial_review_as_partial_again(tmp_path):
     def run(name: str, **kw):
         (tmp_path / name).mkdir()
-        return Pipeline(None, runs_dir=tmp_path / f"{name}-runs", cwd=tmp_path / name, log=lambda line: None, **kw).run(
+        return Pipeline(None, runs_dir=tmp_path / f"{name}-runs", cwd=tmp_path / name, progress=lambda line: None, **kw).run(
             example.reviews, units=["a"]
         )
 

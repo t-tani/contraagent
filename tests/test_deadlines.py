@@ -376,7 +376,9 @@ def slow(unit: str, seconds: float = 0.0) -> int:
 
 def pipeline(tmp_path: Path, agent: StubAgent | None = None, **kw: Any) -> Pipeline:
     agent = agent or StubAgent({})
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    return Pipeline(
+        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw
+    )
 
 
 def log_rows(path: Path) -> list[dict]:

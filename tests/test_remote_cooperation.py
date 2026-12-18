@@ -97,7 +97,7 @@ def _run(
             "tasks": {kind: table},
         }
     )
-    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, env=env, log=lambda line: None).run(flow)
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, env=env, progress=lambda line: None).run(flow)
     return report, report.run_dir
 
 

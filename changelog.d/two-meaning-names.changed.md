@@ -1,0 +1,1 @@
+Names that had two meanings are renamed, so that each name has one: `Pipeline(log=)` → `Pipeline(progress=)` and `Pipeline.log` → `Pipeline.progress`, the function given each progress line, apart from `contraagent.log`, which appends a row to a pipeline log; `contraagent.engine.Run(log=)` → `Run(progress=)`.

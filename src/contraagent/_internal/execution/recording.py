@@ -259,7 +259,7 @@ class Recorder:
     the run's working directory, where outputs are resolved, and a task's changes unless it
     has its own (`Task.cwd`), and the one `start` and `finish` compare; `run_dir`: the run whose transcripts are
     copied. It runs after the enricher that records the task's changes, so it sees them.
-    `max_file_mb`: an output or changed file larger is kept by hash only, and `log` is given
+    `max_file_mb`: an output or changed file larger is kept by hash only, and `progress` is given
     a line naming it; `summary()` is the line that sums up what this run recorded.
     `patterns(task)`: an agent task's `changes=` patterns, which declare what it may change
     (`start` and `finish` find the changes nothing declared). `exclude`: `Path.glob`
@@ -276,7 +276,7 @@ class Recorder:
         run_dir: Path,
         run_id: str = "",
         max_file_mb: float = MAX_FILE_MB,
-        log: Callable[[str], None] | None = None,
+        progress: Callable[[str], None] | None = None,
         patterns: Callable[[Task], Sequence[str]] = lambda task: (),
         exclude: Sequence[str] = (),
     ) -> None:
@@ -288,7 +288,7 @@ class Recorder:
         self._declared: set[str] = set()  # paths relative to cwd: outputs, and what changes= saw
         self._declared_patterns: set[tuple[str, ...]] = set()  # one task's patterns each: a `!` holds for its own
         self.max_file_mb = max_file_mb
-        self._log = log or (lambda line: None)
+        self._progress = progress or (lambda line: None)
         self._files = 0
         self._bytes = 0
         self._hashed = 0
@@ -405,7 +405,7 @@ class Recorder:
         try:
             told = emitted.told(log)
         except OSError as exc:
-            self._log(
+            self._progress(
                 f"[record] {task.key}: its emitted rows cannot be read from {log.as_posix()} ({type(exc).__name__}: {exc}): kept with none"
             )
             return []
@@ -420,7 +420,7 @@ class Recorder:
             asked = emitted.told_asks(log)
         except OSError as exc:
             why = f"{type(exc).__name__}: {exc}"
-            self._log(f"[record] {task.key}: its questions cannot be read from {log.as_posix()} ({why}): kept with none")
+            self._progress(f"[record] {task.key}: its questions cannot be read from {log.as_posix()} ({why}): kept with none")
             return []
         return [a.question for a in asked if a.attempt == task.attempt]
 
@@ -438,7 +438,7 @@ class Recorder:
         with self._lock:
             self._hashed += 1
             self._unplayable[task.key] = kind_name(task.kind)
-        self._log(f"[record] {task.key}: {shown} ({megabytes(size)}) stored by hash only, over {self.max_file_mb:g} MB")
+        self._progress(f"[record] {task.key}: {shown} ({megabytes(size)}) stored by hash only, over {self.max_file_mb:g} MB")
 
     def declare(
         self, outputs: Sequence[OutputContract], patterns: Sequence[str] = (), result: TaskResult | None = None, cwd: Path | None = None

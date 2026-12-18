@@ -101,7 +101,7 @@ def run_all():
         for unit in UNITS:
             handles[unit] = summarize(unit, Doc(path=f"in/{unit}.md"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=len(UNITS), log=print).run(live)
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=len(UNITS), progress=print).run(live)
     mon = Monitor(ws / "runs")
     rows = {r["key"]: r for r in mon.journal("live")[0]}
     return {"report": report, "rows": rows, "handles": handles, "monitor": mon}

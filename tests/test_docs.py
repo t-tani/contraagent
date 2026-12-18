@@ -840,7 +840,9 @@ def test_the_emitted_example_verifies_the_first_findings_as_they_come_and_cancel
         return {"real": launch.unit != "alpha-2", "reason": "checked"}
 
     agent = StubAgent({"survey": survey, "verify": verify})
-    report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow.audit, "alpha")
+    report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
+        flow.audit, "alpha"
+    )
     assert report.ok, report.failed
     assert [v.real for v in report.value] == [True, False, True] and verified_while_surveying == [True]
     assert sorted(key for key in report.results if key.startswith("verify-")) == ["verify-alpha-1", "verify-alpha-2", "verify-alpha-3"]
@@ -868,7 +870,7 @@ def test_the_emitted_example_tells_the_running_survey_of_a_false_finding_and_a_r
         return {"real": launch.unit == "alpha-1", "reason": "The file is closed by the with statement."}
 
     agent = StubAgent({"survey": survey, "verify": verify})
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
     report = pipeline.run(flow.steer, "alpha")
     assert report.ok, report.failed
     assert report.value == ["alpha-1"]
@@ -919,7 +921,7 @@ def test_the_inbox_example_turns_a_person_s_notices_into_decisions_and_ends_once
     sender = threading.Thread(target=person)
     sender.start()
     agent = StubAgent({"draft": lambda launch: {"text": f"{launch.unit} starts faster."}})
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
     report = pipeline.run(flow.release, ["alpha", "beta"])
     sender.join()
     assert report.ok, report.failed
@@ -946,7 +948,9 @@ def test_the_pages_example_goes_on_from_the_pages_its_first_attempt_emitted(tmp_
         return {"text": f"page {page['number']}: {', '.join(page['issues'])}"}
 
     agent = StubAgent({"summarize": summarize})
-    report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow.triage, "api")
+    report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
+        flow.triage, "api"
+    )
     assert report.ok, report.failed
     assert report.value == ["page 1: login fails, slow search", "page 2: typo on the home page", "page 3: export is empty"]
     rows = [r for r in _journal(report.run_dir) if r["key"] == "python:fetch_pages-api"]
@@ -982,7 +986,7 @@ def test_the_ask_example_runs_the_tests_a_review_asks_for_and_a_resume_skips_the
         return asks(flow.RunTests(tests=f"tests/test_cache.py::{test}"), write)
 
     agent = StubAgent({"review": review})
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
     report = pipeline.run(flow.review_all, ["c1", "c2"])
     assert report.ok, report.failed
     assert report.value == {"c1": True, "c2": False} and sorted(answers) == [("c1", True), ("c2", False)]
@@ -1052,7 +1056,7 @@ def test_the_restart_example_restarts_the_service_a_task_asks_for_and_the_run_s_
         return asks(flow.RestartCache(reason="no answer"), write)
 
     agent = StubAgent({"build": build})
-    pipeline = flow.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = flow.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
     report = pipeline.run(flow.build_all, ["alpha"])
     assert report.ok, report.failed
     assert report.value == {"alpha": True}
@@ -1112,7 +1116,7 @@ def test_the_race_example_takes_the_first_attempt_that_ends_ok_and_a_resume_take
         return {"summary": "Added clear().", "files": ["cache.py"]}
 
     agent = StubAgent({"attempt": attempt, "review": {"approved": True, "note": ""}})
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=repo, log=lambda line: None)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=repo, progress=lambda line: None)
     report = pipeline.run(flow.fastest, "the cache is never cleared")
     assert report.ok, report.failed
     patch, review = report.value
@@ -1125,7 +1129,7 @@ def test_the_race_example_takes_the_first_attempt_that_ends_ok_and_a_resume_take
     assert [(r["place"], r["key"]) for r in recorded] == [(0, "attempt-rewrite")]
 
     agent = StubAgent({"attempt": {"summary": "Cleared it.", "files": ["cache.py"]}, "review": {"approved": False, "note": "x"}})
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=repo, log=lambda line: None)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=repo, progress=lambda line: None)
     again = pipeline.run(flow.fastest, "the cache is never cleared", resume=True)
     assert again.ok and again.value == report.value
     assert again.results["attempt-rewrite"].stop == "skipped" and again.results["review-rewrite"].stop == "skipped"
@@ -1147,7 +1151,7 @@ def test_the_deadline_example_cancels_a_review_the_deadline_beat_and_a_resume_ta
         return fails(reason="stub: stopped")
 
     def run(agent, seconds, **kwargs):
-        pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+        pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
         return pipeline.run(flow.review_in_time, "change-1", seconds, **kwargs)
 
     report = run(StubAgent({"review": late}), 0.2, run_id="late")
@@ -1188,7 +1192,7 @@ def test_the_quorum_example_keeps_the_first_real_findings_and_cancels_the_rest(t
         return {"real": launch.unit.endswith("-2"), "reason": "checked"}
 
     agent = StubAgent({"survey": survey, "verify": verify})
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
     report = pipeline.run(flow.quorum, ["alpha", "beta"], enough=2)
     assert report.ok, report.failed
     assert sorted(report.value) == ["alpha-2", "beta-2"]
@@ -1220,7 +1224,7 @@ def test_the_deadline_example_wraps_up_once_the_run_s_deadline_arrives(tmp_path)
 
     def run(agent, deadline_s, run_id):
         pipeline = Pipeline(
-            runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None,
+            runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None,
             deadline_s=deadline_s, finishing_kinds=["summary"],
         )  # fmt: skip
         return pipeline.run(flow.reviews_until_the_deadline, ["c1", "c2"], run_id=run_id)

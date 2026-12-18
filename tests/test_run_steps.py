@@ -71,7 +71,7 @@ def agent() -> StubAgent:
 
 
 def pipeline(root: Path, stub: StubAgent) -> Pipeline:
-    return Pipeline(None, runs_dir=root / "runs", backends=stub.backends(), cwd=root, log=lambda line: None)
+    return Pipeline(None, runs_dir=root / "runs", backends=stub.backends(), cwd=root, progress=lambda line: None)
 
 
 def test_the_steps_of_a_run_and_its_resume_come_one_row_each_in_the_order_flow_code_saw_them(tmp_path):
@@ -156,7 +156,7 @@ def test_each_step_holds_what_a_replay_needs_without_the_run_s_files(tmp_path):
     stub = agent()
 
     def at(root: Path) -> Pipeline:
-        return Pipeline(config, runs_dir=root / "runs", backends=stub.backends(), cwd=root, log=lambda line: None)
+        return Pipeline(config, runs_dir=root / "runs", backends=stub.backends(), cwd=root, progress=lambda line: None)
 
     with RunSteps(path=tmp_path / "steps.jsonl") as noted:
         at(tmp_path).run(audit, "alpha", run_id="r")

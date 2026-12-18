@@ -209,7 +209,7 @@ def test_a_run_s_input_files_show_their_writer_and_their_check(tmp_path):
         words.options(after=[changed])("a", text=InputFile("in/spec.md"))
 
     agent = StubAgent({"note": "a note", "review": {"approved": True}})
-    Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow, run_id="r")
+    Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(flow, run_id="r")
     mon = Monitor(tmp_path / "runs")
     [given] = mon.task_detail("r", "review-a")["io"]["input_files"]
     assert (given["param"], given["root"], given["path"], given["writer"], given["check"]) == (

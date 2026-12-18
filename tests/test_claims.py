@@ -178,7 +178,9 @@ def written(launch):
 
 
 def run(tmp_path, flow, agent, **options):
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **options).run(flow)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options).run(
+        flow
+    )
 
 
 def plan_rows(report) -> dict[str, dict]:
@@ -298,7 +300,7 @@ def test_the_claims_example_writes_each_topic_one_task_at_a_time(tmp_path):
         runs_dir=tmp_path / "runs",
         cwd=tmp_path,
         backends=agent.backends(),
-        log=lambda line: None,
+        progress=lambda line: None,
         max_concurrent=8,
         claim_capacity=example.CLAIM_CAPACITY,
     )

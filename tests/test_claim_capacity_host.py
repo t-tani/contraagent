@@ -386,7 +386,7 @@ def test_a_run_sizes_a_per_task_capacity_by_the_host(tmp_path, monkeypatch):
         return await asyncio.gather(*[serve(u) for u in "abcd"])
 
     whole = PerTask(cores=processes.usable_cores())  # one task takes every core
-    p = Pipeline(None, runs_dir=tmp_path, backends=StubAgent().backends(), log=lambda line: None, claim_capacity={"index": whole})
+    p = Pipeline(None, runs_dir=tmp_path, backends=StubAgent().backends(), progress=lambda line: None, claim_capacity={"index": whole})
     assert p.run(flow).ok
     index = made[0]["index"]
     assert index.allowed(1) == 1  # one at a time

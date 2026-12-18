@@ -1057,7 +1057,7 @@ class Pipeline:
         preflight: PreflightPolicy | None = None,
         keep_transcripts: bool = True,
         env: Mapping[str, str] | None = None,
-        log: Callable[[str], None] | None = None,
+        progress: Callable[[str], None] | None = None,
         max_passes: int | None = None,
         max_run_spend_usd: float | None = None,
         quota_rule: QuotaRule | None = None,
@@ -1110,7 +1110,7 @@ class Pipeline:
         `keep_transcripts`: write each launch's stream file (`streams/<key>.stream.jsonl`).
         `env`: extra variables for every launch (a tool's own API key: a chosen
         credential removes every other secret-looking variable from the child).
-        `log`: a function given each progress line instead of the `logging` module.
+        `progress`: a function given each progress line instead of the `logging` module.
         `max_passes`: how many passes a `while` loop of flow code may make: a task call, or
         the creation of a child flow call, in a later pass raises `TooManyPasses`; default
         `[defaults] max_passes`, else 10. An `async def` function's `@max_passes(n)` bounds
@@ -1284,7 +1284,7 @@ class Pipeline:
             preflight if preflight is not None else config.defaults([]).get("preflight", "off"), "Pipeline: preflight"
         )
         self.keep_transcripts = keep_transcripts
-        self.log = log
+        self.progress = progress
         self.env: dict[str, str] = dict(env or {})
         # A malformed [defaults] is reported with every other routing problem, by the routing plan.
         self.max_passes: int = max_passes if max_passes is not None else int(config.defaults([]).get("max_passes", MAX_PASSES))
@@ -1510,7 +1510,7 @@ class Pipeline:
                 run_id,
                 self.runs_dir,
                 fresh=not resume,
-                log=self.log,
+                progress=self.progress,
                 cwd=self.cwd,
                 row_extras=self.row_extras,
                 config=self.config,
@@ -1535,7 +1535,7 @@ class Pipeline:
             services = Services(
                 self.services,
                 run.dir,
-                log=lambda line, warning: run.progress(line, warning=warning),
+                progress=lambda line, warning: run.progress(line, warning=warning),
                 plays=self._plays,
                 cooloff_s=self.service_cooloff_s,
                 on_record_failed=run._record_failed,
@@ -1572,7 +1572,7 @@ class Pipeline:
                     run_dir=run_dir,
                     run_id=run.run_id,
                     max_file_mb=self.record_max_file_mb,
-                    log=lambda line: run.progress(line, warning=True),
+                    progress=lambda line: run.progress(line, warning=True),
                     patterns=adapter.changes,
                     exclude=self.record_exclude,
                 )

@@ -114,7 +114,7 @@ def run_all():
         for name, task in tasks.items():
             handles[name] = task(name, Doc(path=f"in/{name}.md"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=2, log=print).run(live)
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=2, progress=print).run(live)
     mon = Monitor(ws / "runs")
     rows = {r["key"]: r for r in mon.journal("live")[0]}
     return {"report": report, "rows": rows, "handles": handles, "monitor": mon}

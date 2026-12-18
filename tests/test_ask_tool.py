@@ -195,7 +195,7 @@ def test_the_stop_hook_lets_a_session_that_waits_for_an_answer_end_its_turn(tmp_
 
 
 def _pipeline(tmp_path: Path, agent: StubAgent) -> Pipeline:
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def _asking(launch: StubLaunch) -> object:

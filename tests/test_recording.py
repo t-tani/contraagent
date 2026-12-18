@@ -308,7 +308,7 @@ def test_a_file_over_the_cap_is_kept_by_hash_and_its_task_cannot_be_replayed(tmp
     lines: list[str] = []
     cwd = tree(tmp_path / "live")
     rec = tmp_path / "rec"
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=stub(), record=rec, record_max_file_mb=1e-6, log=lines.append)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=stub(), record=rec, record_max_file_mb=1e-6, progress=lines.append)
     live = pipeline.run(lambda units: [write(units[0]), count(notes=[Note(title="a")] * 10)], units=["alpha"])
     assert live.ok, live.failed
     hashed = [line for line in lines if "stored by hash only" in line]
@@ -384,7 +384,7 @@ def test_a_recording_run_reports_the_changes_no_task_declared(tmp_path):
     lines: list[str] = []
     agent = StubAgent({"write": edit}, execute=["publish"])
     rec = tmp_path / "rec"
-    report = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=agent, record=rec, log=lines.append).run(flow, units=["alpha"])
+    report = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=agent, record=rec, progress=lines.append).run(flow, units=["alpha"])
     assert report.ok, report.failed
     body = json.loads((rec / "undeclared.json").read_text())
     # topics/alpha/** is write's changes=, so its files are declared; .git and __pycache__ are left out.
@@ -439,7 +439,7 @@ def test_a_top_level_directory_with_more_than_20_undeclared_changes_is_one_warni
     stray[:] = [cwd / "build" / f"{n:02}.o" for n in range(21)] + [cwd / "docs" / f"{n:02}.md" for n in range(20)] + [cwd / "z.txt"]
     lines: list[str] = []
     rec = tmp_path / "rec"
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=StubAgent(execute=["publish"]), record=rec, log=lines.append)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=StubAgent(execute=["publish"]), record=rec, progress=lines.append)
     report = pipeline.run(lambda: publish(title="done"))
     assert report.ok, report.failed
     warned = [line for line in lines if "undeclared" in line]
@@ -563,7 +563,7 @@ def test_a_pipeline_document_over_the_cap_makes_the_attempt_unplayable(tmp_path)
     lines: list[str] = []
     agent = StubAgent(execute=["tally"])
     rec = tmp_path / "rec"
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=tmp_path, stub=agent, record=rec, record_max_file_mb=1e-5, log=lines.append)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=tmp_path, stub=agent, record=rec, record_max_file_mb=1e-5, progress=lines.append)
     assert pipeline.run(tally_flow, units=["alpha"]).ok
     assert any(line.startswith("[record] python:tally-alpha: pipeline/counts.jsonl") for line in lines), lines
     body = json.loads((rec / "tally" / f"{layout.file_name('python:tally-alpha')}.json").read_text())

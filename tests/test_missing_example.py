@@ -21,7 +21,7 @@ def test_the_flow_fetches_what_a_review_misses_reviews_again_and_shows_what_stay
     monkeypatch.chdir(tmp_path)  # fetch writes documents/ under the process's directory
     agent = StubAgent({"review": answer})
     runs = tmp_path / "runs"
-    report = Pipeline(None, runs_dir=runs, cwd=tmp_path, backends=agent.backends(), log=lambda line: None).run(
+    report = Pipeline(None, runs_dir=runs, cwd=tmp_path, backends=agent.backends(), progress=lambda line: None).run(
         reviews, units={"north": ["notes.md"], "south": ["notes.md"]}, run_id="reviews"
     )
     assert report.ok, report.failed

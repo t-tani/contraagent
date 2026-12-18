@@ -52,7 +52,7 @@ tidy = agent_task("tidy", instructions="Remove the trailing spaces.", max_turns=
 
 def run(tmp_path, flow, *, run_id: str | None = None):
     stub = StubAgent(default=writes_example())
-    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, progress=lambda line: None)
     report = pipeline.run(flow, run_id=run_id)
     return report, stub
 

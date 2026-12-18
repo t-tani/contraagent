@@ -60,7 +60,9 @@ def test_each_attempt_reaches_its_milestones_under_its_own_number(tmp_path):
         return await count("u")
 
     with RunSteps() as noted:
-        report = Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent({}).backends(), log=lambda line: None).run(flow, run_id="r")
+        report = Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent({}).backends(), progress=lambda line: None).run(
+            flow, run_id="r"
+        )
     assert report.value == 2
     reached = [(s.milestone, s.attempt, s.emitted, s.facts) for s in noted.steps if s.step == "milestone"]
     assert reached == [
@@ -122,7 +124,7 @@ async def build_flow(gate: str) -> tuple[str, str]:
 
 
 def pipeline(root: Path, agent: ProcessAgent) -> Pipeline:
-    return Pipeline(None, runs_dir=root / "runs", backends=agent.backends(), cwd=root, log=lambda line: None)
+    return Pipeline(None, runs_dir=root / "runs", backends=agent.backends(), cwd=root, progress=lambda line: None)
 
 
 def run_killed(root: str) -> None:

@@ -107,7 +107,7 @@ def main_() -> None:
         backends=StubAgent().backends(),
         cwd=project,
         env={"ATTEMPT_READS": os.pathsep.join(reads), "ATTEMPT_RUN_VARIABLE": RUN_VARIABLE},
-        log=lambda line: None,
+        progress=lambda line: None,
     )
     report = pipeline.run(flow, UNITS, run_id=run_id)
     run_dir = Path(report.run_dir)

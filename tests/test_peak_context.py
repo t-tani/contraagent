@@ -44,9 +44,9 @@ def run(tmp_path, config: dict, *, peak: int, **declared):
     async def flow():
         await task("alpha")
 
-    report = Pipeline(PipelineConfig(config), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), log=lines.append).run(
-        flow
-    )
+    report = Pipeline(
+        PipelineConfig(config), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), progress=lines.append
+    ).run(flow)
     [row] = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     return report, row, lines
 

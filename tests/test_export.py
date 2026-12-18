@@ -40,7 +40,7 @@ def runs(tmp_path: Path, ids=("first", "second")) -> Path:
         }
     )
     for i, run_id in enumerate(ids):
-        Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), log=lambda line: None).run(
+        Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), progress=lambda line: None).run(
             lambda: [note("a"), note("b")], run_id=run_id
         )
         later(tmp_path / "runs" / run_id / "journal.jsonl", seconds=i)

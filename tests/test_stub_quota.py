@@ -36,7 +36,7 @@ def test_a_stub_run_rests_a_credential_past_its_cap_and_falls_over(tmp_path):
             deferred.append(str(exc))
 
     report = Pipeline(
-        PipelineConfig(CONFIG), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), log=lambda line: None
+        PipelineConfig(CONFIG), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), progress=lambda line: None
     ).run(flow)
     rows = {r["key"]: r for r in map(json.loads, (report.run_dir / "journal.jsonl").read_text().splitlines())}
     first, second = rows["q-first"], rows["q-second"]

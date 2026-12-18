@@ -174,7 +174,7 @@ CONFIG = {"defaults": {"agent": "claude", "model": "listed"}, "tasks": {"check":
 
 def test_a_stopped_run_launches_nothing_and_records_why(tmp_path):
     stub = Listed({"write": {"text": "n"}, "check": {"text": "ok"}})
-    p = Pipeline(PipelineConfig(CONFIG), runs_dir=tmp_path, stub=stub, preflight="stop", log=lambda line: None)
+    p = Pipeline(PipelineConfig(CONFIG), runs_dir=tmp_path, stub=stub, preflight="stop", progress=lambda line: None)
     with pytest.raises(PreflightStopped, match=r"check: claude/unlisted \(not in the claude model list\)"):
         p.run(flow, run_id="r")
     assert stub.launches == []
@@ -187,7 +187,7 @@ def test_a_stopped_run_launches_nothing_and_records_why(tmp_path):
 def test_a_substituted_run_records_where_each_kind_ran(tmp_path):
     stub = Listed({"write": {"text": "n"}, "check": {"text": "ok"}})
     config = PipelineConfig({**CONFIG, "defaults": {**CONFIG["defaults"], "preflight": "substitute"}})
-    report = Pipeline(config, runs_dir=tmp_path, stub=stub, log=lambda line: None).run(flow, run_id="r")
+    report = Pipeline(config, runs_dir=tmp_path, stub=stub, progress=lambda line: None).run(flow, run_id="r")
     assert report.ok
     assert {launch.kind: launch.model for launch in stub.launches} == {"write": "listed", "check": "listed"}
     plan = Plan.model_validate(Monitor(tmp_path).plan("r"))
@@ -198,7 +198,7 @@ def test_a_substituted_run_records_where_each_kind_ran(tmp_path):
 
 def test_a_run_with_the_preflight_off_records_its_policy(tmp_path):
     stub = StubAgent({"write": {"text": "n"}, "check": {"text": "ok"}})
-    assert Pipeline(None, runs_dir=tmp_path, stub=stub, log=lambda line: None).run(flow, run_id="r").ok
+    assert Pipeline(None, runs_dir=tmp_path, stub=stub, progress=lambda line: None).run(flow, run_id="r").ok
     assert json.loads((tmp_path / "r" / "run.json").read_text())["preflight"]["policy"] == "off"
 
 

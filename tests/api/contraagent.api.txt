@@ -365,7 +365,7 @@ class Pipeline
         preflight: PreflightPolicy | None = None,
         keep_transcripts: bool = True,
         env: Mapping[str, str] | None = None,
-        log: Callable[[str], None] | None = None,
+        progress: Callable[[str], None] | None = None,
         max_passes: int | None = None,
         max_run_spend_usd: float | None = None,
         quota_rule: QuotaRule | None = None,
@@ -400,13 +400,13 @@ class Pipeline
     env: dict[str, str]
     input_roots: dict[str, Path]
     keep_transcripts
-    log
     max_concurrent
     max_passes: int
     max_run_spend_usd: float | None
     mcp_servers: McpServers | None
     overrides
     preflight: PreflightPolicy
+    progress
     queue_options: dict[str, Any]
     quota_rule
     record: Path | None
@@ -2726,7 +2726,7 @@ class Run
         fresh: bool = False,
         row_extras: Callable[[TaskResult], dict[str, Any]] | None = None,
         unit_of: Callable[[Task], str] | None = None,
-        log: Callable[[str], None] | None = None,
+        progress: Callable[[str], None] | None = None,
         cwd: str | Path | None = None,
         config: PipelineConfig | None = None,
         resumed_from: Mapping[str, str] | None = None,

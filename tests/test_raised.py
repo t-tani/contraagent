@@ -45,7 +45,7 @@ def line_of(text: str) -> int:
 
 
 def test_a_python_task_that_raised_records_its_function_s_line_and_the_exception(tmp_path):
-    report = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None).run(lambda: [prepare("z"), read("w")])
+    report = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None).run(lambda: [prepare("z"), read("w")])
     by_key = {r["key"]: r for r in rows(report.run_dir, "journal.jsonl")}
     here = Path(__file__).resolve().relative_to(Path.cwd().resolve()).as_posix()
     # The line of the task's own function, not the helper's `raise`: the one its source shows.
@@ -80,7 +80,7 @@ def test_an_attempt_that_did_not_raise_records_none(tmp_path):
     def fine(unit: str) -> Note:
         return Note(text=unit)
 
-    report = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None).run(lambda: fine("a"))
+    report = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None).run(lambda: fine("a"))
     [row] = rows(report.run_dir, "journal.jsonl")
     assert row["stop"] == "completed" and row["raised"] is None
 
@@ -94,7 +94,7 @@ def test_the_plan_records_a_kind_s_own_cap_and_only_that(tmp_path):
     review = agent_task("review", instructions="Review.", output=Note, max_turns=3, timeout_s=60)
     config = PipelineConfig({"tasks": {"summarize": {"max_concurrent": 2}}})
     agent = StubAgent({"summarize": lambda launch: {"text": launch.unit}, "review": lambda launch: {"text": launch.unit}})
-    report = Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(
+    report = Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
         lambda: [crunch("a"), summarize("a"), review("a")]
     )
     assert report.ok, report.failed

@@ -344,7 +344,9 @@ def _pipeline(
         }
     )
     env = {"ATTEMPT_HIDDEN": str(tmp_path / "host-secret.txt"), **(env or {})}
-    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, env=env, log=lambda line: None)
+    pipeline = Pipeline(
+        config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, env=env, progress=lambda line: None
+    )
     return pipeline, project
 
 
@@ -646,7 +648,7 @@ def test_no_worker_s_copy_holds_the_runs_directory_or_the_config_file_found_by_i
     )
     for n in range(2):
         loaded = PipelineConfig.load(config)
-        again = Pipeline(loaded, runs_dir=runs, backends=StubAgent().backends(), cwd=project, env=pipeline.env, log=lambda line: None)
+        again = Pipeline(loaded, runs_dir=runs, backends=StubAgent().backends(), cwd=project, env=pipeline.env, progress=lambda line: None)
 
         async def flow(unit: str = f"u{n}", own: str = f"records/r{n}"):
             await given(unit, _Noted(note=InputFile("src/main.py")))

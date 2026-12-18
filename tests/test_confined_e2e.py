@@ -136,7 +136,7 @@ def _pipeline(tmp_path: Path, command: list[str]) -> Pipeline:
     )
     backends = StubAgent().backends()
     return Pipeline(
-        config, runs_dir=tmp_path / "runs", backends=backends, cwd=project, env={"ATTEMPT_HIDDEN": HIDDEN}, log=lambda line: None
+        config, runs_dir=tmp_path / "runs", backends=backends, cwd=project, env={"ATTEMPT_HIDDEN": HIDDEN}, progress=lambda line: None
     )
 
 

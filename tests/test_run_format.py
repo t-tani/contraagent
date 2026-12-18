@@ -70,7 +70,7 @@ def test_the_monitor_reads_a_run_of_each_format(tmp_path, fmt):
 
 
 def test_a_run_records_its_format(tmp_path):
-    run = Run("r", tmp_path / "runs", log=lambda line: None)
+    run = Run("r", tmp_path / "runs", progress=lambda line: None)
     run.close()
     assert json.loads((run.dir / layout.RUN_INFO).read_text())["format"] == layout.FORMAT
 
@@ -109,7 +109,7 @@ def test_a_run_of_format_1_is_read_and_not_resumed(tmp_path):
         before = info_path.read_text()
         assert layout.format_of(held) == 1 and 1 in layout.FORMATS
         with pytest.raises(RunFormatError, match=f"run format 1; this contraagent resumes run format {layout.FORMAT} only") as refused:
-            Run("review", runs, log=lambda line: None)
+            Run("review", runs, progress=lambda line: None)
         assert "start a new run id that resumes from it (resume_from='review', --resume-from review)" in str(refused.value)
         assert info_path.read_text() == before
         assert Monitor(runs).task_detail("review", "python:fetch-alpha")["io"]["outputs"]
@@ -117,7 +117,7 @@ def test_a_run_of_format_1_is_read_and_not_resumed(tmp_path):
 
 def test_a_fresh_run_directory_has_no_format_to_refuse(tmp_path):
     (tmp_path / "runs" / "r").mkdir(parents=True)  # made, and no run.json written yet
-    run = Run("r", tmp_path / "runs", log=lambda line: None)
+    run = Run("r", tmp_path / "runs", progress=lambda line: None)
     run.close()
     assert json.loads((run.dir / layout.RUN_INFO).read_text())["format"] == layout.FORMAT
 
@@ -191,7 +191,7 @@ def test_a_new_run_resumes_from_a_run_that_0_14_wrote_and_names_its_files_by_thi
     runs = _released_runs(tmp_path)
     before = _files(runs / "resumable")
     agent = StubAgent({"review": {"ok": True}})
-    pipeline = Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
     report = pipeline.run(made.flow, ["alpha", "beta"], run_id="after", resume_from="resumable")
     assert report.ok, report.failed
     assert report.value == ["alpha", "beta"]
@@ -224,7 +224,7 @@ def test_a_run_of_format_1_whose_keys_share_a_file_is_not_resumed_from(tmp_path)
 
     made = _released("make_v1_resumable")
     runs = _released_runs(tmp_path)
-    pipeline = Pipeline(None, runs_dir=runs, backends=StubAgent().backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(None, runs_dir=runs, backends=StubAgent().backends(), cwd=tmp_path, progress=lambda line: None)
     with pytest.raises(EarlierRunError) as refused:
         pipeline.run(made.flow, ["alpha", "beta"], pairs=True, run_id="after", resume_from="pairs")
     message = str(refused.value)

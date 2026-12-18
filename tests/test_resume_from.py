@@ -45,7 +45,7 @@ class Agent(StubAgent):
 
 
 def pipeline(tmp_path, agent, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def passing_on(instructions: str = "Write."):

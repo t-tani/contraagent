@@ -195,7 +195,7 @@ def test_check_and_the_run_s_start_refuse_a_host_path_under_the_working_director
     tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": shown}}
     fix = _fix()
     config = PipelineConfig({"workers": workers, "tasks": tasks})
-    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, log=lambda line: None)
+    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=project, progress=lambda line: None)
     said = "\n".join(pipeline.check(lambda: [fix("a")]).errors)
     for path in (project / "data", project / "lib", project):
         assert (
@@ -236,7 +236,7 @@ def test_the_run_s_start_refuses_a_worker_that_does_not_confine(tmp_path: Path):
         }
     )
     stub = StubAgent()
-    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=project, log=lambda line: None)
+    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=project, progress=lambda line: None)
     with pytest.raises(RoutingError, match=r"worker box does not confine: bubblewrap \(bwrap\) is not on its PATH"):
         pipeline.run(lambda: [fix("a")])
     assert not stub.launches

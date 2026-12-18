@@ -211,6 +211,17 @@ not written into a plugin. Only a [role](plugins.md#roles) that names its tools 
 names `mcp__contraagent__emit` or `mcp__contraagent__ask` when its kind emits rows or
 asks questions.
 
+## Renamed names
+
+Each of these names had a second meaning in 0.14, and 0.15 gives each meaning a name of
+its own. Rename them in a flow's code and in its program. A type checker finds a renamed
+argument.
+
+| 0.14 | 0.15 |
+|---|---|
+| `Pipeline(log=)` and `Pipeline.log`, the function given each progress line | `Pipeline(progress=)` and `Pipeline.progress`; `contraagent.log(name, row)` keeps its name |
+| `contraagent.engine.Run(log=)` | `Run(progress=)` |
+
 ## New in 0.15, and optional
 
 These need nothing from a pipeline of 0.14.

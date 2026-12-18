@@ -557,7 +557,7 @@ def test_omp_runs_confined_on_a_copy_of_its_login_which_comes_back_refreshed(tmp
     async def flow():
         got.append(await fix("a"))
 
-    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, log=lambda line: None).run(flow)
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, progress=lambda line: None).run(flow)
     rows = [json.loads(line) for log in (tmp_path / "runs").glob("*/launches.jsonl") for line in log.read_text().splitlines()]
     assert report.ok, [r.get("stderr_tail") for r in rows]
     seen = got[0]
@@ -619,7 +619,7 @@ def test_omp_runs_confined_on_a_login_of_a_provider_an_extension_adds_and_loads_
     async def flow():
         got.append(await fix("a"))
 
-    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, log=lambda line: None)
+    pipeline = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, progress=lambda line: None)
     warned = "\n".join(pipeline.check(lambda: [fix("a")]).warnings)
     assert (
         "workers: kind fix runs omp/fake-ext/m1@login confined, and omp knows no host of its provider fake-ext: the hosts of "

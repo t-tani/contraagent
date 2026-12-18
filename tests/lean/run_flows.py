@@ -385,7 +385,7 @@ def run(sc: dict[str, Any], root: Path) -> None:
             cwd=root,
             max_concurrent=sc["maxConcurrent"],
             max_run_spend_usd=cap,
-            log=lambda line: None,
+            progress=lambda line: None,
         )
 
     _cutting[0] = True

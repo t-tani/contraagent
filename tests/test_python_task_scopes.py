@@ -20,7 +20,7 @@ class Note(BaseModel):
 
 
 def pipeline(tmp_path, **options) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None, **options)
+    return Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None, **options)
 
 
 def rows(report) -> list[dict]:
@@ -237,7 +237,7 @@ def test_the_example_starts_an_index_server_for_each_attempt_of_find_sources(tmp
 
     agent = StubAgent({"summarize": {"text": "t"}})
     report = Pipeline(
-        None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=agent.backends(), scopes=[watching], log=lambda line: None
+        None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=agent.backends(), scopes=[watching], progress=lambda line: None
     ).run(flow.topics, names=["caching", "queues"])
     assert report.ok, report.failed
     assert sorted(seen_kinds) == ["find_sources", "find_sources", "summarize", "summarize"]

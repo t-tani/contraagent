@@ -70,8 +70,8 @@ def emit_now(launch: StubLaunch, rows: list[Finding]) -> list[str]:
 
 
 def pipeline(tmp_path: Path, agent: StubAgent, config: dict | None = None, lines: list[str] | None = None) -> Pipeline:
-    log = lines.append if lines is not None else (lambda line: None)
-    return Pipeline(PipelineConfig(config or {}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log)
+    progress = lines.append if lines is not None else (lambda line: None)
+    return Pipeline(PipelineConfig(config or {}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=progress)
 
 
 def journal(run_dir: Path) -> list[dict]:
@@ -160,10 +160,9 @@ def test_the_rows_of_a_task_that_waits_for_its_retry_reach_the_flow_only_once_it
         return [(finding.id, started()) async for finding in s.emitted()], (await s).count
 
     agent = StubAgent({"once": [fails(Stop.API_ERROR, emits=[Finding(id="a")]), writes(Report(count=1))]})
-    log = lines.append
-    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log, retry_wait_s=0).run(
-        flow, run_id="r"
-    )
+    report = Pipeline(
+        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lines.append, retry_wait_s=0
+    ).run(flow, run_id="r")
     assert report.ok, report.failed
     assert report.value == ([("a", 2)], 1)  # given once the retry started, not while it waited
 
@@ -695,7 +694,7 @@ async def flow():
     return [d.x async for d in inbox().emitted()]
 
 
-Pipeline(PipelineConfig({}), runs_dir=sys.argv[1], log=lambda line: None).run(flow, run_id="r")
+Pipeline(PipelineConfig({}), runs_dir=sys.argv[1], progress=lambda line: None).run(flow, run_id="r")
 """
 
 
@@ -941,7 +940,7 @@ class _Defers:
 
 
 def test_a_deferral_ends_the_life_it_began_and_closes_the_task_s_notices(tmp_path):
-    run = Run("r", tmp_path / "runs", log=lambda line: None)
+    run = Run("r", tmp_path / "runs", progress=lambda line: None)
     try:
         run.journal.emits = lambda task: True
         queue = run.queue(_Defers())
@@ -956,11 +955,11 @@ def test_a_deferral_ends_the_life_it_began_and_closes_the_task_s_notices(tmp_pat
 
 
 def test_a_resume_closes_every_notices_log_the_earlier_invocation_left_open(tmp_path):
-    first = Run("r", tmp_path / "runs", log=lambda line: None)
+    first = Run("r", tmp_path / "runs", progress=lambda line: None)
     log = notices.path_of(first.dir, "survey-a")
     notices.send(log, "keep going", sender="flow")  # its task ran as the run ended: its life is open
     first.close()
-    resumed = Run("r", tmp_path / "runs", log=lambda line: None)
+    resumed = Run("r", tmp_path / "runs", progress=lambda line: None)
     resumed.close()
     assert notices.read(log).closed and notices.ask(log, "0.a") == ([], True)
 

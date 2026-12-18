@@ -63,7 +63,7 @@ def wait_for(ready, timeout: float = 10.0) -> bool:
 
 def pipeline(tmp_path: Path, agent: StubAgent) -> Pipeline:
     return Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, retry_wait_s=0
+        PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, retry_wait_s=0
     )
 
 

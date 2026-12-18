@@ -227,7 +227,7 @@ def test_a_light_launch_whose_instructions_hold_a_long_param_is_launched(tmp_pat
     work = tmp_path / "work"
     work.mkdir()
     pipeline = Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends={"claude": claude}, cwd=work, preflight="off", log=lambda line: None
+        PipelineConfig({}), runs_dir=tmp_path / "runs", backends={"claude": claude}, cwd=work, preflight="off", progress=lambda line: None
     )
     handle = {}
     report = pipeline.run(lambda: handle.setdefault("m", measure("u", Note(text=LONG))))

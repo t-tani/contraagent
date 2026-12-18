@@ -195,7 +195,7 @@ def test_a_pipeline_runs_each_task_under_its_credential_and_records_only_its_nam
     analyze = agent_task("analyze", plugin=tmp_path / "plug", output=Out, requires=["zdr"])
     research = agent_task("research", plugin=tmp_path / "plug", output=Out)
     agent = Recorder()
-    rep = Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends={"claude": agent}, cwd=tmp_path, log=lambda line: None).run(
+    rep = Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends={"claude": agent}, cwd=tmp_path, progress=lambda line: None).run(
         lambda: (analyze("u"), research("u")), run_id="c"
     )
     assert rep.ok
@@ -253,7 +253,7 @@ def test_a_backend_whose_methods_take_no_directory_checks_and_runs_a_call_in_its
     def pipeline() -> Pipeline:
         backends = {"claude": agent}
         return Pipeline(
-            config(tmp_path), runs_dir=tmp_path / "runs", backends=backends, cwd=tmp_path, preflight="off", log=lambda line: None
+            config(tmp_path), runs_dir=tmp_path / "runs", backends=backends, cwd=tmp_path, preflight="off", progress=lambda line: None
         )
 
     flow = lambda: analyze.options(cwd="sub", credential="zdr")("u")

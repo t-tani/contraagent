@@ -613,7 +613,7 @@ A program gives the run id and the resume to `Pipeline.run`, as
 `contraagent run` takes the flow's arguments, the config, an agent or model override,
 the run id, the resume (`--resume`, `--resume-from`), the preflight and the stub, record and replay options. A
 `Pipeline` argument that is a function or an object (`row_extras`, `quota_rule`,
-`scopes`, `enrichers`, `backends`, `log`), and `env`, `max_concurrent`, `cwd`, a
+`scopes`, `enrichers`, `backends`, `progress`), and `env`, `max_concurrent`, `cwd`, a
 credential override and the queue's options, need a program like this one; its
 docstring lists them.
 

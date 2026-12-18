@@ -281,7 +281,7 @@ def test_a_pending_a_params_model_refused_is_explained_by_run_and_check(tmp_path
             out = capsys.readouterr().out
             assert "ValidationError: 2 validation errors for Review" in out and all(text in out for text in said), out
         agent = StubAgent({"find": lambda launch: {"text": "t"}})
-        pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+        pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
         [call] = pipeline.run(load_attr(f"{path}:flow"), run_id="python").flow_errors
         assert isinstance(call.error, ValidationError) and "Pending of" not in str(call.error)
     finally:

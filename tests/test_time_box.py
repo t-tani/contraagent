@@ -287,7 +287,7 @@ def rows(path):
 def test_a_pipeline_records_the_box_and_a_resume_starts_its_clock_again(tmp_path, clock):
     slept.clear()
     spent[:] = [clock]
-    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None)
     first = pipeline.run(cycle, run_id="c", unit="a")
     assert first.value == "cut"
     starts = [r for r in rows(first.run_dir / "flow_calls.jsonl") if r["event"] == "start" and r["id"] == "0.1"]
@@ -318,7 +318,7 @@ def test_the_time_box_example_cuts_the_writes_and_still_summarizes_and_publishes
         return {"topic": launch.unit, "summary": "s"}
 
     agent = StubAgent({"write": write, "summarize": {"text": "t"}})
-    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=agent.backends(), log=lambda line: None)
+    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=agent.backends(), progress=lambda line: None)
     report = pipeline.run(topics_cycle, topics=["a", "b", "c", "d"], deadline_s=0.4)
     assert report.value == ["a", "b"]  # c was created past the deadline
     assert [launch.key for launch in agent.launches] == ["write-a", "write-b", "summarize"]
@@ -333,7 +333,7 @@ def test_the_time_box_example_cuts_the_writes_and_still_summarizes_and_publishes
 
 def test_a_deferral_the_flow_caught_leaves_the_run_ok(tmp_path, clock):
     spent[:] = [clock]
-    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None).run(cycle, unit="a")
+    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None).run(cycle, unit="a")
     assert report.value == "cut" and report.ok and not report.failed and not report.flow_errors
     [deferred] = report.deferred
     assert deferred.task.key == "python:late-a" and deferred.stop == "deferred"
@@ -352,7 +352,7 @@ def test_a_deferral_the_flow_does_not_catch_ends_the_flow_and_the_run_is_not_ok(
     async def flow(unit):
         return await time_box(uncaught(unit), deadline_s=0.15)
 
-    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None).run(flow, unit="a")
+    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None).run(flow, unit="a")
     assert not report.ok and report.value is None and not report.failed
     assert [r.task.key for r in report.deferred] == ["python:late-a"]
     [call] = report.flow_errors
@@ -381,7 +381,7 @@ def test_a_deferred_input_raises_task_deferred_and_its_reader_is_never_created(t
         except TaskDeferred as exc:
             raised.append(exc.key)
 
-    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None).run(flow, unit="a")
+    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None).run(flow, unit="a")
     assert report.ok and not report.failed
     assert raised == ["python:late-a"]
     assert [r.task.key for r in report.deferred] == ["python:late-a"] and "python:echo-a" not in report.results

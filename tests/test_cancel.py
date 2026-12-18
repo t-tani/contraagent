@@ -40,7 +40,7 @@ probe = agent_task("probe", instructions="Answer the question.", output=Answer, 
 
 
 def pipeline(tmp_path, agent, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def journal(report) -> list[dict]:
@@ -531,7 +531,9 @@ def test_a_running_cancellable_agent_task_has_its_launch_stopped_and_is_not_retr
 
     backend = ClaudeBackend(base_env={"PATH": f"{bindir}{os.pathsep}/usr/bin:/bin", "HOME": str(tmp_path)})
     t0 = time.monotonic()
-    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends={"claude": backend}, cwd=work, preflight="off", log=lambda line: None)
+    pipeline = Pipeline(
+        None, runs_dir=tmp_path / "runs", backends={"claude": backend}, cwd=work, preflight="off", progress=lambda line: None
+    )
     report = pipeline.run(flow)
     assert time.monotonic() - t0 < 60
     assert report.value == "closed"
@@ -756,7 +758,7 @@ def test_the_cancel_wins_over_an_attempt_that_ends_ok_as_it_comes(tmp_path):
             return said, failed.stop, failed.result.reason
 
     lines: list[str] = []
-    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path, log=lines.append).run(
+    report = Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path, progress=lines.append).run(
         flow, run_id="r"
     )
     assert report.value == (True, "cancelled", "enough found")

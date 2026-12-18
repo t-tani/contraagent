@@ -58,7 +58,7 @@ def judge_task(plugin, **kw):
 
 
 def run(tmp_path, flow, stub):
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, log=lambda line: None).run(flow)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, progress=lambda line: None).run(flow)
 
 
 def test_the_call_is_in_the_prompt_and_the_role_is_the_system_prompt(plugin, tmp_path):

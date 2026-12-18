@@ -664,8 +664,8 @@ apply = agent_task("apply", instructions="Apply.", output=Report, **BUDGET)
 
 
 def pipeline(tmp_path: Path, agent: StubAgent, lines: list[str] | None = None) -> Pipeline:
-    log = lines.append if lines is not None else (lambda line: None)
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log)
+    progress = lines.append if lines is not None else (lambda line: None)
+    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=progress)
 
 
 def log_rows(run_dir: Path) -> list[dict[str, Any]]:
@@ -870,7 +870,7 @@ def test_a_result_deferred_after_a_retried_attempt_is_marked_with_no_attempt(tmp
         runs_dir=tmp_path / "runs",
         backends=agent.backends(),
         cwd=tmp_path,
-        log=lambda line: None,
+        progress=lambda line: None,
         max_concurrent=2,
         max_run_spend_usd=1.0,
     ).run(flow, run_id="r")

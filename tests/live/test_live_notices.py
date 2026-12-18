@@ -120,7 +120,7 @@ def test_a_notice_sent_while_the_agent_works_is_followed_in_the_same_session(ws,
     sent: list[str] = []
     sender = threading.Thread(target=send_when_it_runs, args=(run_dir, key, sent), daemon=True)
     sender.start()
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(lambda: step("s"), run_id=f"notices-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(lambda: step("s"), run_id=f"notices-{agent}")
     sender.join(timeout=10)
     [row] = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     out = report.run_dir / "out" / f"steps_{agent}" / "s.json"

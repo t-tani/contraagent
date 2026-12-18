@@ -57,7 +57,7 @@ def make_item(unit: str) -> Item:
 def run(tmp_path, flow, agent: StubAgent | None = None, **kwargs):
     seen.clear()
     backends = agent.backends() if agent is not None else None
-    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=backends, log=lambda line: None)
+    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=backends, progress=lambda line: None)
     return pipeline.run(flow, **kwargs)
 
 
@@ -140,7 +140,7 @@ def test_a_type_defined_after_the_function_resolves_at_the_first_call(tmp_path):
 
 def test_a_stub_run_refuses_what_a_run_refuses(tmp_path):
     seen.clear()
-    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, stub=StubAgent(), log=lambda line: None)
+    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, stub=StubAgent(), progress=lambda line: None)
     report = pipeline.run(lambda: take_item(item={"name": "a"}))  # pyright: ignore[reportArgumentType]
     [failed] = report.failed
     assert failed.stop == "invalid_input" and failed.reason == "invalid input: parameter item.size: Field required"

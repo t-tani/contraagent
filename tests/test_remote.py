@@ -594,7 +594,7 @@ def test_a_resume_starts_a_task_whose_lost_launch_may_still_run_once_its_lease_a
     given = {"PATH": f"{HERE}:{os.environ['PATH']}", "XDG_CACHE_HOME": str(tmp_path / "cache")}
     given |= {"FAKE_AGENT_SLEEP": "60", "FAKE_AGENT_PID": str(pid_file)}
     command = ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, str(HERE / "partition_worker.py"), str(down)]
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     client = WorkerClient("far", command, run="uid-16", grace_s=1, kill_grace_s=3, lease_s=3, start_timeout_s=10, lost=run._note_lost)
 
     class OnTheWorker:
@@ -628,7 +628,7 @@ def test_a_resume_starts_a_task_whose_lost_launch_may_still_run_once_its_lease_a
         assert first.is_alive(), "the launch returned while a process of it could still run"
         run.close()  # and its process ends: a resume takes the run over, the launch still waiting
 
-        resumed = Run("r1", tmp_path / "runs", log=lambda line: None)
+        resumed = Run("r1", tmp_path / "runs", progress=lambda line: None)
         starts: dict[str, tuple[float, bool]] = {}
 
         class Records:
@@ -689,7 +689,7 @@ def test_a_kind_on_a_worker_runs_there_and_its_output_reaches_the_flow(tmp_path:
     async def flow():
         got.append(await summarize("a"))
 
-    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, log=lambda line: None).run(flow)
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, progress=lambda line: None).run(flow)
     assert report.ok, report
     assert got and got[0].summary.endswith("/w/summarize-a-1/cwd")
     assert not any(project.iterdir())  # the agent worked in the worker's copy, not here
@@ -771,7 +771,7 @@ def _edit_pipeline(tmp_path: Path, project: Path, **env: str) -> Any:
     async def flow():
         await write("a")
 
-    return Pipeline(config, runs_dir=project / "runs", cwd=project, log=lambda line: None).run(flow)
+    return Pipeline(config, runs_dir=project / "runs", cwd=project, progress=lambda line: None).run(flow)
 
 
 def test_a_kept_attempt_s_declared_changes_come_back_and_nothing_else(tmp_path: Path):

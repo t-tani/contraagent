@@ -282,7 +282,7 @@ def _launch(tmp_path: Path, outside_tmp: Path, agent: str, version: str, credent
     async def flow():
         got.append(await fix("a"))
 
-    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, log=lambda line: None).run(flow)
+    report = Pipeline(config, runs_dir=tmp_path / "runs", cwd=project, progress=lambda line: None).run(flow)
     assert report.ok, [
         json.loads(line).get("stderr_tail") for log in (tmp_path / "runs").glob("*/launches.jsonl") for line in log.read_text().splitlines()
     ]

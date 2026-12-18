@@ -158,7 +158,7 @@ def test_a_run_does_not_refuse_a_plugin_whose_rendered_files_an_earlier_release_
     report = pipeline().check(flow)
     assert any(e.startswith(f"plugin {plugin_dir.resolve()}: omp/index.ts: out of date") for e in report.errors), report.errors
     agent = StubAgent({"summarize": {"points": ["p"]}})
-    ran = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    ran = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
     result = ran.run(flow)
     assert result.ok and result.value == ["p"]
     [launch] = agent.launches
@@ -543,7 +543,9 @@ def test_the_preflight_probes_every_reachable_kind(tmp_path, monkeypatch):
 
     monkeypatch.setattr(RoutingPlan, "preflight", preflight)
     agent = StubAgent({"summarize": {"unit": "a", "points": ["p"]}, "review": {"approved": True, "note": ""}})
-    p = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, preflight="substitute", log=lambda line: None)
+    p = Pipeline(
+        None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, preflight="substitute", progress=lambda line: None
+    )
     assert p.run(example.docs, units=["a"]).ok
     assert probed == [["review", "revise", "summarize"]]  # revise never ran, and was probed
 
@@ -706,7 +708,7 @@ def test_a_python_task_call_the_run_could_not_make_is_refused_at_the_call_and_re
 
 
 def test_a_python_task_whose_function_takes_a_credential_parameter_is_given_it(tmp_path):
-    p = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None)
+    p = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None)
     report = p.run(lambda: signed("a", credential="team"))
     assert report.ok, report.failed
     assert json.loads((report.run_dir / "out" / "signed" / "a.json").read_text())["path"] == "team"

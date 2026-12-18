@@ -348,11 +348,11 @@ def test_claims_keep_writes_to_one_topic_apart_and_leave_the_rest_parallel(ws, a
         (ws / d / f"{name}.md").write_text(f"Notes on {name}. It is about tea, which people drink.\n")
     lines: list[str] = []
 
-    def log(line: str) -> None:
+    def progress(line: str) -> None:
         print(line)
         lines.append(line)
 
-    report = pipeline(ws, max_concurrent=5, log=log).run(flow, run_id=f"claims-{agent}")
+    report = pipeline(ws, max_concurrent=5, progress=progress).run(flow, run_id=f"claims-{agent}")
     show(report)
     assert report.ok, report.failed
     s = spans(lines)

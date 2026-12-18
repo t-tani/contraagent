@@ -47,7 +47,7 @@ def pipeline(runs, agent=None):
         backends=backends,
         cwd=HERE,
         overrides=Overrides(agent="stub"),
-        log=lambda line: None,
+        progress=lambda line: None,
     )
 
 
