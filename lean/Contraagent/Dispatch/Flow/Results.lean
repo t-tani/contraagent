@@ -1,10 +1,10 @@
-import Contraagent.Dispatch.Flow.Emitted
+import Contraagent.Dispatch.Flow.Readers
 
 /-!
 # A result comes after its rows, in a run that gives each key's result once
 
 `give_result_after_rows` says that when the flow code is first given a key's result, every
-row that result counts was given before it. It does not follow that every result given
+row and every question that result counts was given before it. It does not follow that every result given
 counts only rows that were given: a second result of a key that is already done is given at
 once, whatever it counts. A run that gives the driver one result of a key with no rows, then
 a second with two, ends with the second given and none of its rows.
@@ -152,6 +152,20 @@ theorem Single.giveRow {s : FlowDriverState} (h : Single s) (key : Key) : Single
     · exact before
   · rw [kept, over]; exact h.once other
 
+/-- A row or a question given leaves the results as they were. -/
+theorem giveItem_frame (s : FlowDriverState) (key : Key) (what : KeptItem) :
+    (s.giveItem key what).done = s.done ∧ (s.giveItem key what).given = s.given
+      ∧ (s.giveItem key what).results = s.results ∧ (s.giveItem key what).replayed = s.replayed
+      ∧ (s.giveItem key what).kept = s.kept := by
+  cases what <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Giving a row or a question keeps every result given counting no row that was not given. -/
+theorem Single.giveItem {s : FlowDriverState} (h : Single s) (key : Key) (what : KeptItem) :
+    Single (s.giveItem key what) := by
+  cases what
+  · exact h.giveRow key
+  · exact h.same (giveAsk_frame s key).toSameRows
+
 /-- `followUp` of a refused duplicate's result, or of the result of a key whose result was not
 given and of which the driver keeps no result of its own. -/
 theorem Single.followUp {s : FlowDriverState} (h : Single s) (replay : List (Key × Nat)) (result : FlowResult)
@@ -177,11 +191,11 @@ theorem Single.followUp {s : FlowDriverState} (h : Single s) (replay : List (Key
       omega
 
 theorem Single.give {s : FlowDriverState} (h : Single s) : Single s.give.1 := by
-  rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩
+  rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩
       | ⟨result, _, next, enough, eq⟩ <;> rw [eq]
-  · exact (h.move (t := { s with emittedKept := rest }) rfl rfl rfl rfl).giveRow key
+  · exact (h.move (t := { s with kept := rest }) rfl rfl rfl rfl).giveItem key what
   · exact h
-  · exact h.giveRow result.key
+  · exact h.giveItem result.key what
   · obtain ⟨takenDone, _, takenGiven, _, _, _⟩ := takeNext_frame s
     obtain ⟨gotResults, gotReplayed, gotGiven, _, _, _⟩ := got_frame s.takeNext result
     have given : ∀ key, (s.takeNext.got result).rowsGiven key = s.rowsGiven key := fun key => by
@@ -218,10 +232,8 @@ theorem Single.give {s : FlowDriverState} (h : Single s) : Single s.give.1 := by
         · rfl
         · simp only [its, ↓reduceIte] at before
           omega
-      have counted : result.emitted ≤ s.rowsGiven result.key := by
-        rcases enough with over | fewer
-        · rw [undone] at over; cases over
-        · exact fewer
+      have counted : result.emitted ≤ s.rowsGiven result.key :=
+        ((owed_none enough).resolve_left (by rw [undone]; simp)).1
       refine ⟨fun other mem => ?_, fun key => ?_⟩
       · rw [given]
         rw [done] at mem
@@ -248,9 +260,16 @@ theorem Single.give {s : FlowDriverState} (h : Single s) : Single s.give.1 := by
           simp only [Bool.false_eq_true, ↓reduceIte, Nat.add_zero] at fewer
           omega
 
-theorem Single.emitted {s : FlowDriverState} (h : Single s) (key : Key) : Single (s.emitted key) := by
-  have frame := (emitted_frame s key).2
+theorem Single.keep {s : FlowDriverState} (h : Single s) (key : Key) (what : KeptItem) : Single (s.keep key what) := by
+  have frame := (keep_frame s key what).2
   exact h.move frame.done frame.emittedGiven frame.results frame.replayed
+
+theorem Single.emitted {s : FlowDriverState} (h : Single s) (key : Key) : Single (s.emitted key) :=
+  h.keep key .row
+
+theorem Single.asked {s : FlowDriverState} (h : Single s) (key : Key) : Single (s.asked key).1 := by
+  rw [show (s.asked key).1 = _ from asked_only s key]
+  exact (h.keep key .question).move rfl rfl rfl rfl
 
 /-! ## The keys of the results the queue gave the driver -/
 
@@ -280,14 +299,14 @@ theorem followUp_resultKeys (replay : List (Key × Nat)) (s : FlowDriverState) (
 
 /-- `give` moves the keys of the results at most. -/
 theorem give_resultKeys (s : FlowDriverState) : s.give.1.resultKeys.Perm s.resultKeys := by
-  rcases FlowDriverState.give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩
+  rcases FlowDriverState.give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩
       | ⟨result, _, next, _, eq⟩
   · rw [eq]
-    obtain ⟨_, given, results, replayed, _⟩ := FlowDriverState.giveRow_frame { s with emittedKept := rest } key
+    obtain ⟨_, given, results, replayed, _⟩ := FlowDriverState.giveItem_frame { s with kept := rest } key what
     exact List.Perm.of_eq (resultKeys_same given results replayed)
   · rw [eq]
   · rw [eq]
-    obtain ⟨_, given, results, replayed, _⟩ := FlowDriverState.giveRow_frame s result.key
+    obtain ⟨_, given, results, replayed, _⟩ := FlowDriverState.giveItem_frame s result.key what
     exact List.Perm.of_eq (resultKeys_same given results replayed)
   · rw [eq]
     obtain ⟨gotResults, gotReplayed, _⟩ := FlowDriverState.got_frame s.takeNext result
@@ -313,6 +332,11 @@ theorem emitted_resultKeys (s : FlowDriverState) (key : Key) : (s.emitted key).r
   have frame := (emitted_frame s key).2
   exact resultKeys_same frame.given frame.results frame.replayed
 
+theorem asked_resultKeys (s : FlowDriverState) (key : Key) : (s.asked key).1.resultKeys = s.resultKeys := by
+  rw [show (s.asked key).1 = _ from asked_only s key]
+  have frame := (keep_frame s key .question).2
+  exact resultKeys_same frame.given frame.results frame.replayed
+
 /-! ## Every record the driver reaches -/
 
 /-- The key of every result given is among the keys of the results given. -/
@@ -333,13 +357,13 @@ theorem Reachable.done_given {replay : List (Key × Nat)} {s : FlowDriverState} 
     obtain ⟨done, given, _⟩ := followUp_frame replay s result
     exact kept ih done given
   | @give s _ ih =>
-    rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
     · rw [eq]
-      exact kept (s := s) ih (giveRow_frame _ key).1 (giveRow_frame _ key).2.1
+      exact kept (s := s) ih (giveItem_frame _ key what).1 (giveItem_frame _ key what).2.1
     · rw [eq]
       exact ih
     · rw [eq]
-      exact kept ih (giveRow_frame _ _).1 (giveRow_frame _ _).2.1
+      exact kept ih (giveItem_frame _ _ what).1 (giveItem_frame _ _ what).2.1
     · rw [eq]
       obtain ⟨takenDone, takenGiven, _⟩ := takeNext_frame s
       obtain ⟨given, done⟩ := got_cases s.takeNext result
@@ -362,22 +386,21 @@ theorem Reachable.done_given {replay : List (Key × Nat)} {s : FlowDriverState} 
   | @emitted s key _ ih =>
     have frame := (emitted_frame s key).2
     exact kept ih frame.done frame.given
-  | @iterate s call key _ ih => exact same ih (iterate_frame s call key).1
-  | nextRow call id _ ih => exact same ih (nextRow_frame _ call id).toSameRows
-  | closeRows id _ ih => exact same ih (closeRows_frame _ id).toSameRows
+  | @read s call key _ ih => exact same ih (read_frame s call key).1
+  | nextItem call id _ ih => exact same ih (nextItem_frame _ call id).toSameRows
   | arrivals call oracle marks sources _ ih => exact same ih (arrivals_frame _ call oracle marks sources).toSameRows
   | addSource id source _ ih => exact same ih (addSource_frame _ id source).toSameRows
   | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
   | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
   | started key _ ih => exact same ih (started_frame _ key).toSameRows
-  | asked key _ ih => exact same ih (AskedOnly.frame (asked_only _ key)).toSameRows
-  | iterateAsks call key _ ih => exact same ih (AsksOnly.frame (iterateAsks_only _ call key)).toSameRows
-  | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
-  | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
+  | @asked s key _ ih =>
+    rw [show (s.asked key).1 = _ from asked_only s key]
+    exact kept ih (keep_frame s key .question).2.done (keep_frame s key .question).2.given
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
   | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
   | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
-  | deadline call time fresh _ ih => exact same ih (DeadlineOnly.frame (deadline_only _ call time fresh)).toSameRows
+  | notify call key _ ih => exact same ih (CountsOnly.frame (notify_only _ call key)).toSameRows
+  | deadline call time fresh _ ih => exact same ih (CountsOnly.frame (deadline_only _ call time fresh)).toSameRows
   | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
   | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
 
@@ -400,13 +423,13 @@ theorem Reachable.done_once {replay : List (Key × Nat)} {s : FlowDriverState} (
     obtain ⟨done, given, _⟩ := followUp_frame replay s result
     exact kept ih done given
   | @give s _ ih =>
-    rcases give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
     · rw [eq]
-      exact kept (s := s) ih (giveRow_frame _ key).1 (giveRow_frame _ key).2.1
+      exact kept (s := s) ih (giveItem_frame _ key what).1 (giveItem_frame _ key what).2.1
     · rw [eq]
       exact ih
     · rw [eq]
-      exact kept ih (giveRow_frame _ _).1 (giveRow_frame _ _).2.1
+      exact kept ih (giveItem_frame _ _ what).1 (giveItem_frame _ _ what).2.1
     · rw [eq]
       obtain ⟨takenDone, takenGiven, _⟩ := takeNext_frame s
       obtain ⟨_, done⟩ := got_cases s.takeNext result
@@ -429,22 +452,21 @@ theorem Reachable.done_once {replay : List (Key × Nat)} {s : FlowDriverState} (
   | @emitted s key _ ih =>
     have frame := (emitted_frame s key).2
     exact kept ih frame.done frame.given
-  | @iterate s call key _ ih => exact same ih (iterate_frame s call key).1
-  | nextRow call id _ ih => exact same ih (nextRow_frame _ call id).toSameRows
-  | closeRows id _ ih => exact same ih (closeRows_frame _ id).toSameRows
+  | @read s call key _ ih => exact same ih (read_frame s call key).1
+  | nextItem call id _ ih => exact same ih (nextItem_frame _ call id).toSameRows
   | arrivals call oracle marks sources _ ih => exact same ih (arrivals_frame _ call oracle marks sources).toSameRows
   | addSource id source _ ih => exact same ih (addSource_frame _ id source).toSameRows
   | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
   | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
   | started key _ ih => exact same ih (started_frame _ key).toSameRows
-  | asked key _ ih => exact same ih (AskedOnly.frame (asked_only _ key)).toSameRows
-  | iterateAsks call key _ ih => exact same ih (AsksOnly.frame (iterateAsks_only _ call key)).toSameRows
-  | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
-  | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
+  | @asked s key _ ih =>
+    rw [show (s.asked key).1 = _ from asked_only s key]
+    exact kept ih (keep_frame s key .question).2.done (keep_frame s key .question).2.given
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
   | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
   | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
-  | deadline call time fresh _ ih => exact same ih (DeadlineOnly.frame (deadline_only _ call time fresh)).toSameRows
+  | notify call key _ ih => exact same ih (CountsOnly.frame (notify_only _ call key)).toSameRows
+  | deadline call time fresh _ ih => exact same ih (CountsOnly.frame (deadline_only _ call time fresh)).toSameRows
   | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
   | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
 
@@ -496,22 +518,21 @@ theorem Reachable.single {replay : List (Key × Nat)} {s : FlowDriverState} (h :
   | @emitted s key _ ih =>
     intro once
     exact (ih (emitted_resultKeys s key ▸ once)).emitted key
-  | @iterate s call key _ ih => exact same ih (iterate_frame s call key).1
-  | nextRow call id _ ih => exact same ih (nextRow_frame _ call id).toSameRows
-  | closeRows id _ ih => exact same ih (closeRows_frame _ id).toSameRows
+  | @read s call key _ ih => exact same ih (read_frame s call key).1
+  | nextItem call id _ ih => exact same ih (nextItem_frame _ call id).toSameRows
   | arrivals call oracle marks sources _ ih => exact same ih (arrivals_frame _ call oracle marks sources).toSameRows
   | addSource id source _ ih => exact same ih (addSource_frame _ id source).toSameRows
   | nextArrival env call id _ ih => exact same ih (nextArrival_frame _ env call id).toSameRows
   | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows
   | started key _ ih => exact same ih (started_frame _ key).toSameRows
-  | asked key _ ih => exact same ih (AskedOnly.frame (asked_only _ key)).toSameRows
-  | iterateAsks call key _ ih => exact same ih (AsksOnly.frame (iterateAsks_only _ call key)).toSameRows
-  | nextAsk call id _ ih => exact same ih (AsksOnly.frame (nextAsk_only _ call id)).toSameRows
-  | closeAsks id _ ih => exact same ih (AsksOnly.frame (closeAsks_only _ id)).toSameRows
+  | @asked s key _ ih =>
+    intro once
+    exact (ih (asked_resultKeys s key ▸ once)).asked key
   | answer key number _ ih => exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows
   | awaitOutcome call handle key known _ ih => exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
   | decided handles known _ ih => exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows
-  | deadline call time fresh _ ih => exact same ih (DeadlineOnly.frame (deadline_only _ call time fresh)).toSameRows
+  | notify call key _ ih => exact same ih (CountsOnly.frame (notify_only _ call key)).toSameRows
+  | deadline call time fresh _ ih => exact same ih (CountsOnly.frame (deadline_only _ call time fresh)).toSameRows
   | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
   | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows
 
@@ -564,12 +585,12 @@ theorem ownResults_followUp {s : FlowDriverState} (h : s.OwnResults) (replay : L
       · simp only [List.mem_singleton] at new; rw [new]; exact own
 
 theorem ownResults_give {s : FlowDriverState} (h : s.OwnResults) : s.give.1.OwnResults := by
-  rcases FlowDriverState.give_cases s with ⟨key, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩
+  rcases FlowDriverState.give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩
       | ⟨result, _, next, _, eq⟩ <;> rw [eq]
-  · obtain ⟨done, given, results, replayed, _⟩ := FlowDriverState.giveRow_frame { s with emittedKept := rest } key
-    exact ownResults_same (s := { s with emittedKept := rest }) h done given results replayed
+  · obtain ⟨done, given, results, replayed, _⟩ := FlowDriverState.giveItem_frame { s with kept := rest } key what
+    exact ownResults_same (s := { s with kept := rest }) h done given results replayed
   · exact h
-  · obtain ⟨done, given, results, replayed, _⟩ := FlowDriverState.giveRow_frame s result.key
+  · obtain ⟨done, given, results, replayed, _⟩ := FlowDriverState.giveItem_frame s result.key what
     exact ownResults_same h done given results replayed
   · obtain ⟨gotResults, gotReplayed, _⟩ := FlowDriverState.got_frame s.takeNext result
     obtain ⟨gotGiven, gotDone⟩ := FlowDriverState.got_cases s.takeNext result
@@ -663,13 +684,13 @@ key with results keeps one, while no result kept is a refused duplicate's. -/
 theorem give_resultsOf (s : FlowDriverState) (own : s.OwnResults) (key : Key) :
     (∀ result ∈ s.give.1.resultsOf key, result ∈ s.resultsOf key)
       ∧ (s.resultsOf key ≠ [] → s.give.1.resultsOf key ≠ []) := by
-  rcases give_cases s with ⟨first, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, _, _, _, _, eq⟩ | ⟨result, _, next, _, eq⟩
+  rcases give_cases s with ⟨first, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, next, _, eq⟩
     <;> rw [eq]
-  · obtain ⟨done, _, results, replayed, _⟩ := giveRow_frame { s with emittedKept := rest } first
+  · obtain ⟨done, _, results, replayed, _⟩ := giveItem_frame { s with kept := rest } first what
     rw [resultsOf_same (s := s) results replayed done]
     exact ⟨fun _ mem => mem, id⟩
   · exact ⟨fun _ mem => mem, id⟩
-  · obtain ⟨done, _, results, replayed, _⟩ := giveRow_frame s result.key
+  · obtain ⟨done, _, results, replayed, _⟩ := giveItem_frame s result.key what
     rw [resultsOf_same results replayed done]
     exact ⟨fun _ mem => mem, id⟩
   · obtain ⟨gotResults, gotReplayed, _⟩ := got_frame s.takeNext result
