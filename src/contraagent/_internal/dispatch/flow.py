@@ -145,7 +145,7 @@ Rules:
   they come; the value of a row is `FlowRun.row_value(key, number)`, of a question an `Ask` of
   `FlowRun.question_value(key, number)`, the number by default.
 * Flow code reads a task's rows and questions with `async for item in pending`
-  (`iterate(item)`, a reader, which queues the task as a wait does): each item once, in the
+  (`read(item)`, a reader, which queues the task as a wait does): each item once, in the
   order the driver gave them, from the first, whatever another reader read, and it ends once
   the task's result is given, whatever the task ended with. An item reaches the flow call that
   reads it as its task's result would (its frontier, what it received). A reader is read in the
@@ -808,7 +808,7 @@ class FlowDriver:
         # For each key, how many of its rows were given to the flow code.
         self._rows_given: dict[str, int] = {}
         # For each key, its rows and questions given to the flow code, in the order given, and
-        # every reader of them flow code began (`iterate`), in that order.
+        # every reader of them flow code began (`read`), in that order.
         self._items: dict[str, list[ArrivalItem]] = {}
         self._readers_of: dict[str, list[_Reader]] = {}
         # Each item given to the flow code, a row, a question or a result, by its place in the
@@ -1366,7 +1366,7 @@ class FlowDriver:
             self._outcomes[id(exc)] = exc
             raise
 
-    def iterate(self, item: Any) -> AsyncIterator[Any]:
+    def read(self, item: Any) -> AsyncIterator[Any]:
         """A new reader of the rows and questions of the task that `waits_for(item)` gives (queued
         when it is not yet), from its first item (`Pending.__aiter__`). Called in the code of a flow
         call, which reads it (see the module docstring); RuntimeError elsewhere. As a wait does, it
@@ -2382,7 +2382,7 @@ ReaderState = Literal["open", "ended", "closed"]
 
 class _Reader:
     """One reader of the rows and questions of a task (`async for item in pending`, which
-    `FlowDriver.iterate` begins): each item once, in the order the task sent them, from the
+    `FlowDriver.read` begins): each item once, in the order the task sent them, from the
     first, whatever another reader read; it ends once the task's result was given and it gave
     every item. It is read in the flow call that began it, open until it ended or that flow call
     ended (`break` leaves it open): while it is open, the task's questions wait for an answer, and

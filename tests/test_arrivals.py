@@ -380,7 +380,7 @@ def test_a_value_that_is_no_source_raises_type_error_and_changes_nothing():
         with pytest.raises(TypeError, match="not int"):
             arrivals(t("a"), 42, t("b"))
         with pytest.raises(TypeError, match="not _Reader"):
-            arrivals(driver.iterate(t("a")))
+            arrivals(driver.read(t("a")))
         return len(driver._arrivals), dict(driver._arrivals_of)
 
     board = drive(driver, flow(), lambda b: finished(driver, b, "a"))

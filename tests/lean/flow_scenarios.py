@@ -264,10 +264,10 @@ class Noted(FlowDriver):
         self.note("emitted", call=None, key=key)
         super()._emitted(key)
 
-    def iterate(self, item: Any) -> Any:
+    def read(self, item: Any) -> Any:
         task = self._waits_for(item)
         at = self.note("read", key=task.key)
-        reader = super().iterate(item)
+        reader = super().read(item)
         self.answers[at] = len(self.readers)
         self.readers.append(reader)
         return reader
@@ -508,7 +508,7 @@ def _run(scenario: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any]
         made = task(key, stop, cancel_unawaited)
         if added:
             driver.add(made)
-        reader = driver.iterate(made)
+        reader = driver.read(made)
         children: list[asyncio.Task[None]] = [asyncio.create_task(lend(reader)) for _ in lent]
         later: list[Any] = []
         if mode == "hold":

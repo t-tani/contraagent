@@ -621,7 +621,7 @@ def test_async_for_reads_the_rows_of_a_task_while_it_runs():
 
     async def flow():
         got = []
-        async for row in driver.iterate(t("survey-1")):
+        async for row in driver.read(t("survey-1")):
             got.append(row)
             read[len(got) - 1].set()
         return got, (await driver.wait(t("survey-1"))).stop
@@ -650,7 +650,7 @@ def test_a_result_comes_after_every_row_it_counts():
     board = Board()
 
     async def flow():
-        async for number in driver.iterate(t("survey-1")):
+        async for number in driver.read(t("survey-1")):
             seen.append(f"row {number}")
         seen.append("end")
 
@@ -671,7 +671,7 @@ def test_the_rows_of_a_skipped_task_come_right_before_its_result_in_the_order_of
     board = Board()
 
     async def read(key: str) -> None:
-        async for number in driver.iterate(t(key)):
+        async for number in driver.read(t(key)):
             seen.append(f"{key} row {number}")
 
     async def flow():
@@ -698,7 +698,7 @@ def test_a_reader_gives_its_task_s_rows_and_questions_in_the_order_sent_and_read
 
     async def flow():
         got = []
-        async for item in driver.iterate(t("a-1")):
+        async for item in driver.read(t("a-1")):
             got.append(f"question {item.number}" if isinstance(item, Ask) else item)
         return got
 
@@ -788,7 +788,7 @@ def test_a_reader_left_by_a_break_closes_as_its_flow_call_ends_whose_end_alone_m
     async def flow():
         survey = Task("survey", key="survey-1", cancel_unawaited=True)
         driver.add(survey)
-        made.append(rows := driver.iterate(survey))
+        made.append(rows := driver.read(survey))
         async for _ in rows:
             break
         if not returns:
@@ -816,7 +816,7 @@ def test_an_open_reader_is_a_wait_for_its_task_that_closing_an_arrivals_does_not
     async def flow():
         survey = Task("survey", key="survey-1", cancel_unawaited=True)
         driver.add(survey)
-        rows = driver.iterate(survey)
+        rows = driver.read(survey)
         async for _ in rows:
             break
         async with driver.arrivals(survey):
@@ -843,9 +843,9 @@ def test_each_reader_reads_every_row_from_the_first():
     board = Board()
 
     async def flow():
-        first = [number async for number in driver.iterate(t("survey-1"))]
+        first = [number async for number in driver.read(t("survey-1"))]
         await driver.wait(t("survey-1"))
-        return first, [number async for number in driver.iterate(t("survey-1"))]
+        return first, [number async for number in driver.read(t("survey-1"))]
 
     with driver.driving():
         driver.start(flow())
@@ -869,14 +869,14 @@ def test_a_reader_is_read_in_the_flow_call_that_began_it():
         return [number async for number in rows]
 
     async def flow():
-        rows = driver.iterate(t("survey-1"))
+        rows = driver.read(t("survey-1"))
         with pytest.raises(RuntimeError, match="read in the flow call that began the async for"):
             await asyncio.create_task(read(rows))
         return await read(rows)
 
     with driver.driving():
         with pytest.raises(RuntimeError, match="in the code of an async flow"):
-            driver.iterate(t("survey-1"))
+            driver.read(t("survey-1"))
         driver.start(flow())
         driver.attach(board)
         driver.settle_here()
@@ -895,7 +895,7 @@ def test_a_row_reaches_the_flow_call_that_reads_it():
 
     async def flow():
         await driver.wait(t("other-1"))
-        rows = driver.iterate(t("survey-1"))
+        rows = driver.read(t("survey-1"))
         async for _ in rows:
             call = driver.current
             assert call is not None

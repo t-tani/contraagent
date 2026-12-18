@@ -275,7 +275,7 @@ class Pending[Out]:
         driver = self._graph.driver
         if driver is None:
             raise RuntimeError(f"{self.key}: rows and questions can be read only in an async flow that Pipeline.run runs")
-        return driver.iterate(self)
+        return driver.read(self)
 
     def notify(self, text: str, *, id: str | None = None) -> SentNotice:
         """Send the task a notice from flow code: `text`, which each session of its coding agent is
