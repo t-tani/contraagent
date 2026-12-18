@@ -1390,20 +1390,13 @@ class Run:
             self._estimates = JournalEstimates(self.runs_dir)
         return self._estimates
 
-    def credential_rests(
-        self,
-        credentials: Mapping[str, Credential],
-        rule: QuotaRule | None = None,
-        *,
-        finishing_kinds: Iterable[str] = (),
-        grace_s: float = GRACE_S,
-    ) -> CredentialRests:
+    def credential_rests(self, credentials: Mapping[str, Credential], rule: QuotaRule | None = None) -> CredentialRests:
         """The run's quota rests (`CredentialRests`) over `credentials`, told the utilization
         readings of the recent runs' journals (this run's included, when resumed): an
-        account's windows outlast a run. `finishing_kinds`, `grace_s`: the `CredentialRests`'.
-        `run.json` records the caps (`quota_caps`, by credential) and the rule's name
-        (`quota_rule`, '' for none); `rests.jsonl` each start and end of a rest."""
-        rests = CredentialRests(credentials, rule, finishing_kinds=finishing_kinds, grace_s=grace_s, on_change=self._record_rest)
+        account's windows outlast a run. `run.json` records the caps (`quota_caps`, by
+        credential) and the rule's name (`quota_rule`, '' for none); `rests.jsonl` each start
+        and end of a rest."""
+        rests = CredentialRests(credentials, rule, on_change=self._record_rest)
         caps = {c.credential: c.model_dump(exclude={"credential"}, exclude_none=True) for c in caps_of(credentials)}
         self.update_info(quota_caps=caps, quota_rule=_name_of(rule) if rule is not None else "")
         source = DirectorySource(self.runs_dir)
@@ -1430,7 +1423,6 @@ class Run:
         grace_s: float = GRACE_S,
         retry_on: frozenset[str] = RETRY_ON,
         throttle_on: frozenset[str] = THROTTLE_ON,
-        finishing_kinds: Iterable[str] = (),
         claim_capacity: Mapping[str, int | PerTask] | None = None,
         estimate: Callable[[Task], float | None] | None = None,
         overdue_s: float = OVERDUE_S,
@@ -1479,7 +1471,6 @@ class Run:
             grace_s=grace_s,
             retry_on=retry_on,
             throttle_on=throttle_on,
-            finishing_kinds=tuple(finishing_kinds),
             claim_capacity=sized(claim_capacity) if claim_capacity else None,
             estimate=estimate if estimate is not None else self.estimator().estimate,
             overdue_s=overdue_s,
@@ -1817,8 +1808,9 @@ class Run:
         `function` and `flow`, the flow path where the parent created it (the parent's frames,
         with their loops' passes, as in `plan.jsonl`; empty for a top flow call). `started_at`
         (`time.time()`): when the flow call started, the start row's `ts`; a flow call may go on
-        record after it started (`FlowDriver`). "time_box": the `time_box` its code entered (a
-        `TimeBoxRecord`), as it entered it.
+        record after it started (`FlowDriver`). "time_box": a `time_box` of its code (a
+        `TimeBoxRecord`), as it entered it, and again once it caught a deferral it caused
+        (`expired`).
         "end": its `state` and `error`, `raised_at` and `raised_by` when given, and for a top
         flow call the keys of its `unawaited` tasks when there are any; `ended_at`
         (`time.time()`): when it ended, the end row's `ts` (a top flow call's end may be
@@ -2111,7 +2103,6 @@ def _time_box_record(box: TimeBox) -> TimeBoxRecord:
         number=box._number,
         deadline=box.deadline.isoformat(timespec="microseconds"),
         deadline_s=box.deadline_s,
-        grace_s=box.grace_s,
-        slack_s=box.slack_s,
-        finishing_kinds=tuple(sorted(box.finishing_kinds)),
+        shield=box.shield,
+        expired=box.expired,
     )

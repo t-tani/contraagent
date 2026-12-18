@@ -1,10 +1,10 @@
 {
  "label": "main",
- "version": "0.12.0",
- "commit": "d409a78f562ee25e0ade25dec9d03ba2cd9c447b",
+ "version": "0.14.0",
+ "commit": "b7b9991e22a4d2a45f9a91a97dee840c924ac534",
  "modified": false,
  "python": "3.12.9",
- "platform": "Linux-6.8.0-147-generic-x86_64-with-glibc2.39",
+ "platform": "Linux-6.8.0-151-generic-x86_64-with-glibc2.39",
  "cpus": 12,
  "seeds": 20,
  "scale_s": 0.2,
@@ -13,8 +13,8 @@
    "runs": {
     "first": [
      {
-      "makespan": 31.94,
-      "idle": 15.32,
+      "makespan": 31.63,
+      "idle": 14.49,
       "launches": 24,
       "work": 80.32,
       "deferred": 0,
@@ -22,8 +22,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.18,
-      "idle": 23.06,
+      "makespan": 44.42,
+      "idle": 26.86,
       "launches": 24,
       "work": 106.32,
       "deferred": 0,
@@ -31,8 +31,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 48.04,
-      "idle": 26.19,
+      "makespan": 49.02,
+      "idle": 29.24,
       "launches": 24,
       "work": 117.74,
       "deferred": 0,
@@ -40,8 +40,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.36,
-      "idle": 6.62,
+      "makespan": 31.69,
+      "idle": 4.74,
       "launches": 24,
       "work": 90.24,
       "deferred": 0,
@@ -49,8 +49,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.66,
-      "idle": 31.2,
+      "makespan": 42.61,
+      "idle": 28.16,
       "launches": 24,
       "work": 99.61,
       "deferred": 0,
@@ -58,8 +58,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.82,
-      "idle": 16.2,
+      "makespan": 31.88,
+      "idle": 10.48,
       "launches": 24,
       "work": 85.08,
       "deferred": 0,
@@ -67,8 +67,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.54,
-      "idle": 23.34,
+      "makespan": 34.95,
+      "idle": 15.68,
       "launches": 24,
       "work": 89.11,
       "deferred": 0,
@@ -76,8 +76,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.16,
-      "idle": 10.97,
+      "makespan": 32.74,
+      "idle": 6.89,
       "launches": 24,
       "work": 91.26,
       "deferred": 0,
@@ -85,8 +85,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.85,
-      "idle": 42.87,
+      "makespan": 45.39,
+      "idle": 20.67,
       "launches": 24,
       "work": 115.43,
       "deferred": 0,
@@ -94,8 +94,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.94,
-      "idle": 25.99,
+      "makespan": 42.51,
+      "idle": 24.85,
       "launches": 24,
       "work": 102.61,
       "deferred": 0,
@@ -103,8 +103,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.42,
-      "idle": 20.42,
+      "makespan": 37.0,
+      "idle": 4.25,
       "launches": 24,
       "work": 106.68,
       "deferred": 0,
@@ -112,8 +112,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 27.0,
-      "idle": 5.44,
+      "makespan": 26.66,
+      "idle": 4.56,
       "launches": 24,
       "work": 75.36,
       "deferred": 0,
@@ -121,8 +121,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.01,
-      "idle": 8.05,
+      "makespan": 35.48,
+      "idle": 3.6,
       "launches": 24,
       "work": 102.75,
       "deferred": 0,
@@ -130,8 +130,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 49.47,
-      "idle": 48.73,
+      "makespan": 49.93,
+      "idle": 50.24,
       "launches": 24,
       "work": 99.47,
       "deferred": 0,
@@ -139,8 +139,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.54,
-      "idle": 6.86,
+      "makespan": 33.99,
+      "idle": 5.36,
       "launches": 24,
       "work": 96.55,
       "deferred": 0,
@@ -148,8 +148,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.43,
-      "idle": 13.06,
+      "makespan": 40.82,
+      "idle": 11.31,
       "launches": 24,
       "work": 111.06,
       "deferred": 0,
@@ -157,8 +157,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.76,
-      "idle": 10.54,
+      "makespan": 36.68,
+      "idle": 7.39,
       "launches": 24,
       "work": 102.58,
       "deferred": 0,
@@ -166,8 +166,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 28.17,
-      "idle": 5.14,
+      "makespan": 27.36,
+      "idle": 2.84,
       "launches": 24,
       "work": 79.16,
       "deferred": 0,
@@ -175,8 +175,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 31.4,
-      "idle": 5.41,
+      "makespan": 30.82,
+      "idle": 3.73,
       "launches": 24,
       "work": 88.64,
       "deferred": 0,
@@ -184,8 +184,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 28.68,
-      "idle": 11.15,
+      "makespan": 28.67,
+      "idle": 11.18,
       "launches": 24,
       "work": 74.75,
       "deferred": 0,
@@ -195,8 +195,8 @@
     ],
     "second": [
      {
-      "makespan": 34.58,
-      "idle": 23.14,
+      "makespan": 30.11,
+      "idle": 9.93,
       "launches": 24,
       "work": 80.32,
       "deferred": 0,
@@ -204,8 +204,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 48.03,
-      "idle": 37.53,
+      "makespan": 48.62,
+      "idle": 39.47,
       "launches": 24,
       "work": 106.32,
       "deferred": 0,
@@ -213,8 +213,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 47.21,
-      "idle": 23.72,
+      "makespan": 46.02,
+      "idle": 20.24,
       "launches": 24,
       "work": 117.74,
       "deferred": 0,
@@ -222,8 +222,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.84,
-      "idle": 8.1,
+      "makespan": 32.14,
+      "idle": 6.11,
       "launches": 24,
       "work": 90.24,
       "deferred": 0,
@@ -231,8 +231,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.38,
-      "idle": 18.38,
+      "makespan": 39.75,
+      "idle": 19.57,
       "launches": 24,
       "work": 99.61,
       "deferred": 0,
@@ -240,8 +240,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.48,
-      "idle": 15.18,
+      "makespan": 32.77,
+      "idle": 13.15,
       "launches": 24,
       "work": 85.08,
       "deferred": 0,
@@ -249,8 +249,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 35.56,
-      "idle": 17.39,
+      "makespan": 36.3,
+      "idle": 19.71,
       "launches": 24,
       "work": 89.11,
       "deferred": 0,
@@ -258,8 +258,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.26,
-      "idle": 8.33,
+      "makespan": 32.47,
+      "idle": 6.08,
       "launches": 24,
       "work": 91.26,
       "deferred": 0,
@@ -267,8 +267,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 54.2,
-      "idle": 46.98,
+      "makespan": 54.55,
+      "idle": 48.17,
       "launches": 24,
       "work": 115.43,
       "deferred": 0,
@@ -276,8 +276,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 40.85,
-      "idle": 19.73,
+      "makespan": 41.52,
+      "idle": 21.87,
       "launches": 24,
       "work": 102.61,
       "deferred": 0,
@@ -285,8 +285,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.54,
-      "idle": 23.75,
+      "makespan": 41.59,
+      "idle": 18.01,
       "launches": 24,
       "work": 106.68,
       "deferred": 0,
@@ -294,8 +294,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 27.14,
-      "idle": 5.86,
+      "makespan": 28.03,
+      "idle": 8.66,
       "launches": 24,
       "work": 75.36,
       "deferred": 0,
@@ -303,8 +303,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.59,
-      "idle": 15.87,
+      "makespan": 39.0,
+      "idle": 14.18,
       "launches": 24,
       "work": 102.75,
       "deferred": 0,
@@ -312,8 +312,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 48.6,
-      "idle": 46.18,
+      "makespan": 48.28,
+      "idle": 45.3,
       "launches": 24,
       "work": 99.47,
       "deferred": 0,
@@ -321,8 +321,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.2,
-      "idle": 11.92,
+      "makespan": 36.21,
+      "idle": 12.01,
       "launches": 24,
       "work": 96.55,
       "deferred": 0,
@@ -330,8 +330,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.27,
-      "idle": 15.59,
+      "makespan": 46.66,
+      "idle": 28.84,
       "launches": 24,
       "work": 111.06,
       "deferred": 0,
@@ -339,8 +339,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.97,
-      "idle": 11.1,
+      "makespan": 43.33,
+      "idle": 27.35,
       "launches": 24,
       "work": 102.58,
       "deferred": 0,
@@ -348,8 +348,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 30.13,
-      "idle": 11.05,
+      "makespan": 30.67,
+      "idle": 12.77,
       "launches": 24,
       "work": 79.16,
       "deferred": 0,
@@ -357,8 +357,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.82,
-      "idle": 27.69,
+      "makespan": 38.35,
+      "idle": 26.33,
       "launches": 24,
       "work": 88.64,
       "deferred": 0,
@@ -366,8 +366,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 28.47,
-      "idle": 10.51,
+      "makespan": 28.05,
+      "idle": 9.33,
       "launches": 24,
       "work": 74.75,
       "deferred": 0,
@@ -378,17 +378,17 @@
    },
    "summary": {
     "first": {
-     "makespan": 37.27,
-     "idle": 14.19,
+     "makespan": 35.22,
+     "idle": 10.83,
      "deferred": 0.0,
-     "makespan_worst": 52.85,
+     "makespan_worst": 49.93,
      "failed": 0
     },
     "second": {
-     "makespan": 38.39,
-     "idle": 16.63,
+     "makespan": 38.67,
+     "idle": 18.79,
      "deferred": 0.0,
-     "makespan_worst": 54.2,
+     "makespan_worst": 54.55,
      "failed": 0
     }
    }
@@ -397,8 +397,8 @@
    "runs": {
     "first": [
      {
-      "makespan": 31.95,
-      "idle": 15.39,
+      "makespan": 31.76,
+      "idle": 14.89,
       "launches": 24,
       "work": 80.32,
       "deferred": 0,
@@ -406,8 +406,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.61,
-      "idle": 27.36,
+      "makespan": 42.34,
+      "idle": 20.62,
       "launches": 24,
       "work": 106.32,
       "deferred": 0,
@@ -415,8 +415,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.74,
-      "idle": 7.33,
+      "makespan": 44.24,
+      "idle": 14.9,
       "launches": 24,
       "work": 117.74,
       "deferred": 0,
@@ -424,7 +424,7 @@
       "flow_errors": 0
      },
      {
-      "makespan": 31.84,
+      "makespan": 31.82,
       "idle": 5.14,
       "launches": 24,
       "work": 90.24,
@@ -433,8 +433,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 35.8,
-      "idle": 7.64,
+      "makespan": 35.43,
+      "idle": 6.61,
       "launches": 24,
       "work": 99.61,
       "deferred": 0,
@@ -442,8 +442,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 31.17,
-      "idle": 8.29,
+      "makespan": 30.69,
+      "idle": 6.94,
       "launches": 24,
       "work": 85.08,
       "deferred": 0,
@@ -451,8 +451,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.89,
-      "idle": 9.42,
+      "makespan": 34.86,
+      "idle": 15.38,
       "launches": 24,
       "work": 89.11,
       "deferred": 0,
@@ -460,8 +460,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.12,
-      "idle": 4.96,
+      "makespan": 33.13,
+      "idle": 8.05,
       "launches": 24,
       "work": 91.26,
       "deferred": 0,
@@ -469,8 +469,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 51.07,
-      "idle": 37.65,
+      "makespan": 50.89,
+      "idle": 37.14,
       "launches": 24,
       "work": 115.43,
       "deferred": 0,
@@ -478,8 +478,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.1,
-      "idle": 8.53,
+      "makespan": 46.23,
+      "idle": 36.0,
       "launches": 24,
       "work": 102.61,
       "deferred": 0,
@@ -487,8 +487,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.61,
-      "idle": 6.01,
+      "makespan": 38.09,
+      "idle": 7.52,
       "launches": 24,
       "work": 106.68,
       "deferred": 0,
@@ -496,8 +496,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 26.92,
-      "idle": 5.28,
+      "makespan": 28.05,
+      "idle": 8.72,
       "launches": 24,
       "work": 75.36,
       "deferred": 0,
@@ -505,8 +505,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.09,
-      "idle": 5.36,
+      "makespan": 37.04,
+      "idle": 8.32,
       "launches": 24,
       "work": 102.75,
       "deferred": 0,
@@ -514,8 +514,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 35.42,
-      "idle": 6.64,
+      "makespan": 35.25,
+      "idle": 6.21,
       "launches": 24,
       "work": 99.47,
       "deferred": 0,
@@ -523,8 +523,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.01,
-      "idle": 11.33,
+      "makespan": 36.08,
+      "idle": 11.61,
       "launches": 24,
       "work": 96.55,
       "deferred": 0,
@@ -532,8 +532,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.2,
-      "idle": 6.38,
+      "makespan": 39.11,
+      "idle": 6.2,
       "launches": 24,
       "work": 111.06,
       "deferred": 0,
@@ -541,8 +541,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.99,
-      "idle": 17.23,
+      "makespan": 40.26,
+      "idle": 18.12,
       "launches": 24,
       "work": 102.58,
       "deferred": 0,
@@ -550,8 +550,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 30.09,
-      "idle": 10.91,
+      "makespan": 29.63,
+      "idle": 9.66,
       "launches": 24,
       "work": 79.16,
       "deferred": 0,
@@ -559,8 +559,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.56,
-      "idle": 8.76,
+      "makespan": 31.8,
+      "idle": 6.68,
       "launches": 24,
       "work": 88.64,
       "deferred": 0,
@@ -568,8 +568,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 27.37,
-      "idle": 7.18,
+      "makespan": 25.79,
+      "idle": 2.55,
       "launches": 24,
       "work": 74.75,
       "deferred": 0,
@@ -579,8 +579,8 @@
     ],
     "second": [
      {
-      "makespan": 29.99,
-      "idle": 9.51,
+      "makespan": 29.37,
+      "idle": 7.72,
       "launches": 24,
       "work": 80.32,
       "deferred": 0,
@@ -588,8 +588,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.79,
-      "idle": 18.9,
+      "makespan": 42.37,
+      "idle": 20.72,
       "launches": 24,
       "work": 106.32,
       "deferred": 0,
@@ -597,8 +597,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.53,
-      "idle": 18.7,
+      "makespan": 45.22,
+      "idle": 17.85,
       "launches": 24,
       "work": 117.74,
       "deferred": 0,
@@ -606,8 +606,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 35.18,
-      "idle": 15.16,
+      "makespan": 34.02,
+      "idle": 11.75,
       "launches": 24,
       "work": 90.24,
       "deferred": 0,
@@ -615,8 +615,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.64,
-      "idle": 4.13,
+      "makespan": 34.5,
+      "idle": 3.82,
       "launches": 24,
       "work": 99.61,
       "deferred": 0,
@@ -624,8 +624,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.51,
-      "idle": 15.31,
+      "makespan": 33.38,
+      "idle": 14.99,
       "launches": 24,
       "work": 85.08,
       "deferred": 0,
@@ -633,8 +633,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 31.46,
-      "idle": 5.15,
+      "makespan": 35.19,
+      "idle": 16.37,
       "launches": 24,
       "work": 89.11,
       "deferred": 0,
@@ -642,8 +642,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.67,
-      "idle": 6.58,
+      "makespan": 32.55,
+      "idle": 6.33,
       "launches": 24,
       "work": 91.26,
       "deferred": 0,
@@ -651,8 +651,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 54.01,
-      "idle": 46.44,
+      "makespan": 49.39,
+      "idle": 32.66,
       "launches": 24,
       "work": 115.43,
       "deferred": 0,
@@ -660,8 +660,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.95,
-      "idle": 14.07,
+      "makespan": 41.92,
+      "idle": 23.09,
       "launches": 24,
       "work": 102.61,
       "deferred": 0,
@@ -669,8 +669,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 40.74,
-      "idle": 15.39,
+      "makespan": 42.27,
+      "idle": 20.05,
       "launches": 24,
       "work": 106.68,
       "deferred": 0,
@@ -678,8 +678,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 26.7,
-      "idle": 4.59,
+      "makespan": 26.83,
+      "idle": 5.05,
       "launches": 24,
       "work": 75.36,
       "deferred": 0,
@@ -687,8 +687,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.16,
-      "idle": 8.59,
+      "makespan": 35.29,
+      "idle": 3.04,
       "launches": 24,
       "work": 102.75,
       "deferred": 0,
@@ -696,8 +696,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.46,
-      "idle": 30.75,
+      "makespan": 45.45,
+      "idle": 36.82,
       "launches": 24,
       "work": 99.47,
       "deferred": 0,
@@ -705,8 +705,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.87,
-      "idle": 13.87,
+      "makespan": 35.58,
+      "idle": 10.13,
       "launches": 24,
       "work": 96.55,
       "deferred": 0,
@@ -714,8 +714,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 40.67,
-      "idle": 10.79,
+      "makespan": 43.28,
+      "idle": 18.7,
       "launches": 24,
       "work": 111.06,
       "deferred": 0,
@@ -723,8 +723,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.35,
-      "idle": 21.24,
+      "makespan": 40.99,
+      "idle": 20.31,
       "launches": 24,
       "work": 102.58,
       "deferred": 0,
@@ -732,8 +732,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 30.57,
-      "idle": 12.4,
+      "makespan": 30.42,
+      "idle": 12.01,
       "launches": 24,
       "work": 79.16,
       "deferred": 0,
@@ -741,8 +741,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 31.65,
-      "idle": 6.17,
+      "makespan": 31.57,
+      "idle": 5.97,
       "launches": 24,
       "work": 88.64,
       "deferred": 0,
@@ -750,8 +750,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 27.91,
-      "idle": 8.84,
+      "makespan": 27.76,
+      "idle": 8.47,
       "launches": 24,
       "work": 74.75,
       "deferred": 0,
@@ -762,17 +762,17 @@
    },
    "summary": {
     "first": {
-     "makespan": 35.61,
-     "idle": 7.96,
+     "makespan": 35.34,
+     "idle": 8.52,
      "deferred": 0.0,
-     "makespan_worst": 51.07,
+     "makespan_worst": 50.89,
      "failed": 0
     },
     "second": {
-     "makespan": 36.02,
-     "idle": 13.13,
+     "makespan": 35.24,
+     "idle": 13.5,
      "deferred": 0.0,
-     "makespan_worst": 54.01,
+     "makespan_worst": 49.39,
      "failed": 0
     }
    }
@@ -781,8 +781,8 @@
    "runs": {
     "first": [
      {
-      "makespan": 36.59,
-      "idle": 19.06,
+      "makespan": 35.68,
+      "idle": 16.43,
       "launches": 28,
       "work": 90.53,
       "deferred": 0,
@@ -790,8 +790,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 58.06,
-      "idle": 59.41,
+      "makespan": 59.39,
+      "idle": 63.47,
       "launches": 28,
       "work": 114.61,
       "deferred": 0,
@@ -799,8 +799,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 51.49,
-      "idle": 16.51,
+      "makespan": 52.05,
+      "idle": 18.29,
       "launches": 32,
       "work": 137.75,
       "deferred": 0,
@@ -808,8 +808,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 46.8,
-      "idle": 17.35,
+      "makespan": 42.41,
+      "idle": 4.28,
       "launches": 34,
       "work": 122.83,
       "deferred": 0,
@@ -817,8 +817,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.65,
-      "idle": 13.57,
+      "makespan": 42.42,
+      "idle": 10.01,
       "launches": 30,
       "work": 117.17,
       "deferred": 0,
@@ -826,8 +826,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.03,
-      "idle": 6.08,
+      "makespan": 35.33,
+      "idle": 4.11,
       "launches": 30,
       "work": 101.78,
       "deferred": 0,
@@ -835,8 +835,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.44,
-      "idle": 15.09,
+      "makespan": 38.58,
+      "idle": 15.63,
       "launches": 28,
       "work": 100.02,
       "deferred": 0,
@@ -844,8 +844,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.42,
-      "idle": 9.74,
+      "makespan": 46.47,
+      "idle": 19.06,
       "launches": 36,
       "work": 120.25,
       "deferred": 0,
@@ -853,8 +853,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 49.61,
-      "idle": 18.8,
+      "makespan": 49.02,
+      "idle": 17.18,
       "launches": 30,
       "work": 129.79,
       "deferred": 0,
@@ -862,8 +862,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.01,
-      "idle": 30.27,
+      "makespan": 49.56,
+      "idle": 23.09,
       "launches": 32,
       "work": 125.5,
       "deferred": 0,
@@ -871,8 +871,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.16,
-      "idle": 22.6,
+      "makespan": 37.77,
+      "idle": 6.57,
       "launches": 24,
       "work": 106.68,
       "deferred": 0,
@@ -880,8 +880,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.76,
-      "idle": 13.48,
+      "makespan": 36.35,
+      "idle": 6.38,
       "launches": 34,
       "work": 102.57,
       "deferred": 0,
@@ -889,8 +889,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.64,
-      "idle": 18.07,
+      "makespan": 55.55,
+      "idle": 18.17,
       "launches": 40,
       "work": 148.37,
       "deferred": 0,
@@ -898,8 +898,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.07,
-      "idle": 48.5,
+      "makespan": 49.97,
+      "idle": 42.32,
       "launches": 28,
       "work": 107.51,
       "deferred": 0,
@@ -907,8 +907,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.74,
-      "idle": 20.04,
+      "makespan": 52.69,
+      "idle": 20.09,
       "launches": 38,
       "work": 137.88,
       "deferred": 0,
@@ -916,8 +916,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.88,
-      "idle": 15.61,
+      "makespan": 43.07,
+      "idle": 13.29,
       "launches": 26,
       "work": 115.82,
       "deferred": 0,
@@ -925,8 +925,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.94,
-      "idle": 11.28,
+      "makespan": 42.29,
+      "idle": 6.57,
       "launches": 30,
       "work": 120.21,
       "deferred": 0,
@@ -934,8 +934,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 31.74,
-      "idle": 11.45,
+      "makespan": 31.11,
+      "idle": 9.72,
       "launches": 26,
       "work": 83.54,
       "deferred": 0,
@@ -943,8 +943,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 40.73,
-      "idle": 6.46,
+      "makespan": 40.89,
+      "idle": 7.14,
       "launches": 34,
       "work": 115.43,
       "deferred": 0,
@@ -952,8 +952,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.9,
-      "idle": 24.53,
+      "makespan": 36.22,
+      "idle": 19.57,
       "launches": 30,
       "work": 89.0,
       "deferred": 0,
@@ -963,8 +963,8 @@
     ],
     "second": [
      {
-      "makespan": 38.86,
-      "idle": 25.86,
+      "makespan": 37.9,
+      "idle": 23.08,
       "launches": 28,
       "work": 90.53,
       "deferred": 0,
@@ -972,8 +972,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.38,
-      "idle": 51.3,
+      "makespan": 56.13,
+      "idle": 53.68,
       "launches": 28,
       "work": 114.61,
       "deferred": 0,
@@ -981,8 +981,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 53.93,
-      "idle": 23.81,
+      "makespan": 52.02,
+      "idle": 18.22,
       "launches": 32,
       "work": 137.75,
       "deferred": 0,
@@ -990,8 +990,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.19,
-      "idle": 9.52,
+      "makespan": 46.86,
+      "idle": 17.59,
       "launches": 34,
       "work": 122.83,
       "deferred": 0,
@@ -999,8 +999,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.95,
-      "idle": 11.49,
+      "makespan": 43.55,
+      "idle": 13.25,
       "launches": 30,
       "work": 117.17,
       "deferred": 0,
@@ -1008,8 +1008,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.16,
-      "idle": 9.51,
+      "makespan": 36.89,
+      "idle": 8.8,
       "launches": 30,
       "work": 101.78,
       "deferred": 0,
@@ -1017,8 +1017,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.88,
-      "idle": 10.41,
+      "makespan": 37.29,
+      "idle": 11.77,
       "launches": 28,
       "work": 100.02,
       "deferred": 0,
@@ -1026,8 +1026,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.72,
-      "idle": 10.61,
+      "makespan": 41.25,
+      "idle": 3.39,
       "launches": 36,
       "work": 120.25,
       "deferred": 0,
@@ -1035,8 +1035,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 53.49,
-      "idle": 30.46,
+      "makespan": 52.79,
+      "idle": 28.47,
       "launches": 30,
       "work": 129.79,
       "deferred": 0,
@@ -1044,8 +1044,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 53.46,
-      "idle": 34.65,
+      "makespan": 49.74,
+      "idle": 23.64,
       "launches": 32,
       "work": 125.5,
       "deferred": 0,
@@ -1053,8 +1053,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.27,
-      "idle": 19.98,
+      "makespan": 42.36,
+      "idle": 20.32,
       "launches": 24,
       "work": 106.68,
       "deferred": 0,
@@ -1062,8 +1062,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.28,
-      "idle": 9.02,
+      "makespan": 35.86,
+      "idle": 4.91,
       "launches": 34,
       "work": 102.57,
       "deferred": 0,
@@ -1071,8 +1071,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.4,
-      "idle": 17.55,
+      "makespan": 53.84,
+      "idle": 13.02,
       "launches": 40,
       "work": 148.37,
       "deferred": 0,
@@ -1080,8 +1080,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 51.53,
-      "idle": 46.96,
+      "makespan": 51.66,
+      "idle": 47.4,
       "launches": 28,
       "work": 107.51,
       "deferred": 0,
@@ -1089,8 +1089,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 53.71,
-      "idle": 23.05,
+      "makespan": 53.88,
+      "idle": 23.54,
       "launches": 38,
       "work": 137.88,
       "deferred": 0,
@@ -1098,8 +1098,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 47.46,
-      "idle": 26.42,
+      "makespan": 46.39,
+      "idle": 23.26,
       "launches": 26,
       "work": 115.82,
       "deferred": 0,
@@ -1107,8 +1107,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.21,
-      "idle": 6.23,
+      "makespan": 42.11,
+      "idle": 6.03,
       "launches": 30,
       "work": 120.21,
       "deferred": 0,
@@ -1116,8 +1116,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.27,
-      "idle": 13.13,
+      "makespan": 32.03,
+      "idle": 12.48,
       "launches": 26,
       "work": 83.54,
       "deferred": 0,
@@ -1125,8 +1125,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.58,
-      "idle": 18.15,
+      "makespan": 44.22,
+      "idle": 17.12,
       "launches": 34,
       "work": 115.43,
       "deferred": 0,
@@ -1134,8 +1134,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.2,
-      "idle": 13.41,
+      "makespan": 33.12,
+      "idle": 10.26,
       "launches": 30,
       "work": 89.0,
       "deferred": 0,
@@ -1146,17 +1146,17 @@
    },
    "summary": {
     "first": {
-     "makespan": 43.77,
-     "idle": 16.93,
+     "makespan": 42.41,
+     "idle": 16.03,
      "deferred": 0.0,
-     "makespan_worst": 58.06,
+     "makespan_worst": 59.39,
      "failed": 0
     },
     "second": {
-     "makespan": 43.95,
-     "idle": 17.85,
+     "makespan": 43.88,
+     "idle": 17.36,
      "deferred": 0.0,
-     "makespan_worst": 55.4,
+     "makespan_worst": 56.13,
      "failed": 0
     }
    }
@@ -1165,20 +1165,20 @@
    "runs": {
     "first": [
      {
-      "makespan": 19.69,
-      "idle": 9.21,
+      "makespan": 17.26,
+      "idle": 5.04,
       "launches": 16,
-      "work": 49.79,
+      "work": 46.68,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 40.62,
-      "cost_after_deadline": 0.458,
+      "done_by_deadline": 39.42,
+      "cost_after_deadline": 0.3629,
       "deferred_would_fit": 4
      },
      {
-      "makespan": 25.35,
-      "idle": 21.55,
+      "makespan": 25.5,
+      "idle": 22.02,
       "launches": 14,
       "work": 54.44,
       "deferred": 5,
@@ -1186,11 +1186,11 @@
       "flow_errors": 0,
       "done_by_deadline": 37.99,
       "cost_after_deadline": 0.8225,
-      "deferred_would_fit": 4
+      "deferred_would_fit": 3
      },
      {
-      "makespan": 26.13,
-      "idle": 12.2,
+      "makespan": 26.04,
+      "idle": 11.95,
       "launches": 9,
       "work": 66.15,
       "deferred": 5,
@@ -1201,92 +1201,92 @@
       "deferred_would_fit": 4
      },
      {
-      "makespan": 23.77,
-      "idle": 15.92,
-      "launches": 15,
-      "work": 55.32,
-      "deferred": 4,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 31.64,
-      "cost_after_deadline": 1.1842,
-      "deferred_would_fit": 2
-     },
-     {
-      "makespan": 30.53,
-      "idle": 28.85,
-      "launches": 11,
-      "work": 62.69,
-      "deferred": 6,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 30.77,
-      "cost_after_deadline": 1.5963,
-      "deferred_would_fit": 0
-     },
-     {
-      "makespan": 20.33,
-      "idle": 8.64,
-      "launches": 13,
-      "work": 52.27,
+      "makespan": 16.34,
+      "idle": 2.32,
+      "launches": 14,
+      "work": 46.66,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 22.27,
-      "cost_after_deadline": 1.5001,
+      "done_by_deadline": 33.28,
+      "cost_after_deadline": 0.6692,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 19.9,
-      "idle": 13.82,
+      "makespan": 31.85,
+      "idle": 29.88,
+      "launches": 12,
+      "work": 65.63,
+      "deferred": 6,
+      "failed": 0,
+      "flow_errors": 1,
+      "done_by_deadline": 30.45,
+      "cost_after_deadline": 1.7589,
+      "deferred_would_fit": 0
+     },
+     {
+      "makespan": 23.72,
+      "idle": 13.19,
       "launches": 13,
-      "work": 45.82,
+      "work": 57.92,
+      "deferred": 5,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 22.45,
+      "cost_after_deadline": 1.7734,
+      "deferred_would_fit": 0
+     },
+     {
+      "makespan": 18.37,
+      "idle": 4.44,
+      "launches": 14,
+      "work": 50.64,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 40.07,
-      "cost_after_deadline": 0.2872,
-      "deferred_would_fit": 2
+      "done_by_deadline": 37.35,
+      "cost_after_deadline": 0.6641,
+      "deferred_would_fit": 1
      },
      {
-      "makespan": 18.64,
-      "idle": 9.94,
+      "makespan": 15.85,
+      "idle": 1.65,
       "launches": 13,
       "work": 45.84,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 34.97,
-      "cost_after_deadline": 0.5436,
+      "done_by_deadline": 40.54,
+      "cost_after_deadline": 0.265,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 22.3,
-      "idle": 17.85,
-      "launches": 11,
-      "work": 48.99,
+      "makespan": 21.44,
+      "idle": 15.13,
+      "launches": 13,
+      "work": 49.14,
+      "deferred": 4,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 40.42,
+      "cost_after_deadline": 0.4361,
+      "deferred_would_fit": 3
+     },
+     {
+      "makespan": 33.98,
+      "idle": 25.21,
+      "launches": 13,
+      "work": 76.7,
       "deferred": 5,
       "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 32.52,
-      "cost_after_deadline": 0.8236,
-      "deferred_would_fit": 0
+      "flow_errors": 1,
+      "done_by_deadline": 29.24,
+      "cost_after_deadline": 2.373,
+      "deferred_would_fit": 3
      },
      {
-      "makespan": 34.3,
-      "idle": 34.91,
-      "launches": 11,
-      "work": 67.94,
-      "deferred": 6,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 22.36,
-      "cost_after_deadline": 2.2794,
-      "deferred_would_fit": 4
-     },
-     {
-      "makespan": 28.8,
-      "idle": 26.07,
+      "makespan": 28.81,
+      "idle": 26.14,
       "launches": 12,
       "work": 60.25,
       "deferred": 4,
@@ -1297,8 +1297,8 @@
       "deferred_would_fit": 2
      },
      {
-      "makespan": 19.55,
-      "idle": 10.4,
+      "makespan": 19.49,
+      "idle": 10.24,
       "launches": 15,
       "work": 48.17,
       "deferred": 3,
@@ -1309,20 +1309,20 @@
       "deferred_would_fit": 0
      },
      {
-      "makespan": 18.68,
-      "idle": 5.64,
-      "launches": 12,
-      "work": 50.33,
+      "makespan": 17.96,
+      "idle": 5.1,
+      "launches": 11,
+      "work": 48.76,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 37.32,
+      "done_by_deadline": 35.76,
       "cost_after_deadline": 0.6503,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 19.12,
-      "idle": 15.58,
+      "makespan": 19.23,
+      "idle": 15.86,
       "launches": 15,
       "work": 41.71,
       "deferred": 4,
@@ -1333,32 +1333,32 @@
       "deferred_would_fit": 2
      },
      {
-      "makespan": 21.21,
-      "idle": 14.57,
-      "launches": 13,
-      "work": 49.01,
+      "makespan": 16.28,
+      "idle": 4.52,
+      "launches": 12,
+      "work": 44.28,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 31.92,
-      "cost_after_deadline": 0.8541,
+      "done_by_deadline": 32.45,
+      "cost_after_deadline": 0.5914,
       "deferred_would_fit": 3
      },
      {
-      "makespan": 30.3,
-      "idle": 30.33,
+      "makespan": 30.18,
+      "idle": 30.01,
       "launches": 12,
       "work": 60.51,
       "deferred": 5,
       "failed": 0,
-      "flow_errors": 0,
+      "flow_errors": 1,
       "done_by_deadline": 37.62,
       "cost_after_deadline": 1.1445,
       "deferred_would_fit": 3
      },
      {
-      "makespan": 24.53,
-      "idle": 20.4,
+      "makespan": 23.98,
+      "idle": 18.8,
       "launches": 15,
       "work": 53.11,
       "deferred": 4,
@@ -1369,46 +1369,46 @@
       "deferred_would_fit": 2
      },
      {
-      "makespan": 20.93,
-      "idle": 12.35,
-      "launches": 15,
-      "work": 50.37,
-      "deferred": 4,
+      "makespan": 22.95,
+      "idle": 17.53,
+      "launches": 14,
+      "work": 51.28,
+      "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 38.87,
-      "cost_after_deadline": 0.575,
-      "deferred_would_fit": 3
+      "done_by_deadline": 37.01,
+      "cost_after_deadline": 0.7134,
+      "deferred_would_fit": 4
      },
      {
-      "makespan": 26.38,
-      "idle": 20.86,
+      "makespan": 26.31,
+      "idle": 18.84,
       "launches": 13,
-      "work": 58.22,
+      "work": 60.03,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
       "done_by_deadline": 26.72,
-      "cost_after_deadline": 1.575,
+      "cost_after_deadline": 1.6655,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 18.24,
-      "idle": 6.09,
+      "makespan": 17.12,
+      "idle": 5.11,
       "launches": 14,
-      "work": 48.56,
+      "work": 46.2,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 37.03,
-      "cost_after_deadline": 0.5765,
-      "deferred_would_fit": 1
+      "done_by_deadline": 32.48,
+      "cost_after_deadline": 0.6857,
+      "deferred_would_fit": 2
      }
     ],
     "second": [
      {
-      "makespan": 15.92,
-      "idle": 5.82,
+      "makespan": 15.91,
+      "idle": 5.81,
       "launches": 14,
       "work": 41.88,
       "deferred": 5,
@@ -1419,8 +1419,8 @@
       "deferred_would_fit": 5
      },
      {
-      "makespan": 25.37,
-      "idle": 21.03,
+      "makespan": 24.89,
+      "idle": 19.64,
       "launches": 14,
       "work": 54.98,
       "deferred": 5,
@@ -1431,68 +1431,68 @@
       "deferred_would_fit": 5
      },
      {
-      "makespan": 28.92,
-      "idle": 26.78,
+      "makespan": 28.64,
+      "idle": 25.96,
       "launches": 10,
       "work": 59.92,
       "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 38.03,
-      "cost_after_deadline": 1.0943,
+      "done_by_deadline": 43.19,
+      "cost_after_deadline": 0.8364,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 16.86,
-      "idle": 3.6,
+      "makespan": 22.41,
+      "idle": 15.34,
       "launches": 14,
-      "work": 46.91,
+      "work": 51.86,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 37.77,
-      "cost_after_deadline": 0.4569,
+      "done_by_deadline": 37.21,
+      "cost_after_deadline": 0.7323,
       "deferred_would_fit": 5
      },
      {
-      "makespan": 23.33,
-      "idle": 15.68,
-      "launches": 12,
-      "work": 54.24,
-      "deferred": 6,
+      "makespan": 32.89,
+      "idle": 17.69,
+      "launches": 16,
+      "work": 80.92,
+      "deferred": 5,
       "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 32.19,
-      "cost_after_deadline": 1.1026,
+      "flow_errors": 1,
+      "done_by_deadline": 37.92,
+      "cost_after_deadline": 2.1498,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 18.96,
-      "idle": 5.4,
-      "launches": 10,
-      "work": 51.41,
-      "deferred": 7,
+      "makespan": 18.48,
+      "idle": 7.14,
+      "launches": 8,
+      "work": 48.29,
+      "deferred": 8,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 26.11,
-      "cost_after_deadline": 1.265,
-      "deferred_would_fit": 1
+      "done_by_deadline": 24.72,
+      "cost_after_deadline": 1.1783,
+      "deferred_would_fit": 0
      },
      {
-      "makespan": 18.59,
-      "idle": 6.65,
-      "launches": 12,
-      "work": 49.03,
-      "deferred": 5,
+      "makespan": 16.88,
+      "idle": 4.24,
+      "launches": 11,
+      "work": 46.37,
+      "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 37.61,
-      "cost_after_deadline": 0.5711,
-      "deferred_would_fit": 4
+      "done_by_deadline": 42.58,
+      "cost_after_deadline": 0.1893,
+      "deferred_would_fit": 5
      },
      {
-      "makespan": 15.83,
-      "idle": 4.05,
+      "makespan": 15.75,
+      "idle": 3.84,
       "launches": 10,
       "work": 43.39,
       "deferred": 7,
@@ -1500,71 +1500,71 @@
       "flow_errors": 0,
       "done_by_deadline": 36.66,
       "cost_after_deadline": 0.3367,
-      "deferred_would_fit": 5
+      "deferred_would_fit": 0
      },
      {
-      "makespan": 20.19,
-      "idle": 4.17,
-      "launches": 14,
-      "work": 56.35,
-      "deferred": 5,
+      "makespan": 25.81,
+      "idle": 12.26,
+      "launches": 16,
+      "work": 65.12,
+      "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 34.76,
-      "cost_after_deadline": 1.0793,
-      "deferred_would_fit": 5
+      "done_by_deadline": 36.69,
+      "cost_after_deadline": 1.4212,
+      "deferred_would_fit": 4
      },
      {
-      "makespan": 19.96,
-      "idle": 8.15,
-      "launches": 11,
-      "work": 51.69,
+      "makespan": 18.76,
+      "idle": 6.57,
+      "launches": 10,
+      "work": 49.68,
       "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 27.19,
-      "cost_after_deadline": 1.2253,
-      "deferred_would_fit": 1
+      "done_by_deadline": 26.34,
+      "cost_after_deadline": 1.1672,
+      "deferred_would_fit": 3
      },
      {
-      "makespan": 20.86,
-      "idle": 11.62,
+      "makespan": 21.16,
+      "idle": 12.56,
       "launches": 14,
       "work": 50.89,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 38.76,
-      "cost_after_deadline": 0.6067,
+      "done_by_deadline": 40.81,
+      "cost_after_deadline": 0.5038,
       "deferred_would_fit": 5
      },
      {
-      "makespan": 19.69,
-      "idle": 11.81,
+      "makespan": 19.6,
+      "idle": 7.72,
       "launches": 14,
-      "work": 47.19,
+      "work": 51.03,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 39.68,
-      "cost_after_deadline": 0.3753,
+      "done_by_deadline": 35.82,
+      "cost_after_deadline": 0.7605,
       "deferred_would_fit": 5
      },
      {
-      "makespan": 22.63,
-      "idle": 3.37,
-      "launches": 12,
-      "work": 64.47,
-      "deferred": 6,
+      "makespan": 20.21,
+      "idle": 5.11,
+      "launches": 10,
+      "work": 55.5,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 36.11,
-      "cost_after_deadline": 1.4179,
+      "done_by_deadline": 26.73,
+      "cost_after_deadline": 1.4382,
       "deferred_would_fit": 5
      },
      {
-      "makespan": 20.88,
-      "idle": 10.09,
+      "makespan": 20.76,
+      "idle": 9.75,
       "launches": 14,
       "work": 52.49,
       "deferred": 5,
@@ -1575,99 +1575,99 @@
       "deferred_would_fit": 5
      },
      {
-      "makespan": 22.93,
-      "idle": 7.63,
-      "launches": 14,
-      "work": 61.08,
-      "deferred": 5,
+      "makespan": 21.9,
+      "idle": 12.62,
+      "launches": 12,
+      "work": 53.04,
+      "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 41.8,
-      "cost_after_deadline": 0.9644,
+      "done_by_deadline": 31.91,
+      "cost_after_deadline": 1.0567,
       "deferred_would_fit": 5
      },
      {
-      "makespan": 30.26,
-      "idle": 30.22,
+      "makespan": 30.21,
+      "idle": 30.09,
       "launches": 12,
       "work": 60.51,
       "deferred": 5,
       "failed": 0,
-      "flow_errors": 0,
+      "flow_errors": 1,
       "done_by_deadline": 37.62,
       "cost_after_deadline": 1.1445,
       "deferred_would_fit": 3
      },
      {
-      "makespan": 17.44,
-      "idle": 7.01,
-      "launches": 12,
-      "work": 45.24,
-      "deferred": 6,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 36.23,
-      "cost_after_deadline": 0.4506,
-      "deferred_would_fit": 1
-     },
-     {
-      "makespan": 15.96,
-      "idle": 5.07,
-      "launches": 12,
-      "work": 42.77,
-      "deferred": 6,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 38.98,
-      "cost_after_deadline": 0.1892,
-      "deferred_would_fit": 5
-     },
-     {
-      "makespan": 33.5,
-      "idle": 38.59,
-      "launches": 12,
-      "work": 61.87,
-      "deferred": 7,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 31.83,
-      "cost_after_deadline": 1.5024,
-      "deferred_would_fit": 5
-     },
-     {
-      "makespan": 21.75,
-      "idle": 11.03,
+      "makespan": 29.86,
+      "idle": 30.26,
       "launches": 14,
-      "work": 54.16,
+      "work": 59.26,
+      "deferred": 6,
+      "failed": 0,
+      "flow_errors": 1,
+      "done_by_deadline": 39.88,
+      "cost_after_deadline": 0.9693,
+      "deferred_would_fit": 0
+     },
+     {
+      "makespan": 22.16,
+      "idle": 14.56,
+      "launches": 14,
+      "work": 51.88,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 36.75,
-      "cost_after_deadline": 0.8704,
-      "deferred_would_fit": 1
+      "done_by_deadline": 40.84,
+      "cost_after_deadline": 0.5516,
+      "deferred_would_fit": 5
+     },
+     {
+      "makespan": 33.35,
+      "idle": 35.34,
+      "launches": 12,
+      "work": 64.67,
+      "deferred": 7,
+      "failed": 0,
+      "flow_errors": 1,
+      "done_by_deadline": 31.11,
+      "cost_after_deadline": 1.678,
+      "deferred_would_fit": 5
+     },
+     {
+      "makespan": 17.52,
+      "idle": 3.95,
+      "launches": 14,
+      "work": 48.56,
+      "deferred": 5,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 37.7,
+      "cost_after_deadline": 0.5429,
+      "deferred_would_fit": 5
      }
     ]
    },
    "summary": {
     "first": {
-     "makespan": 21.76,
-     "idle": 15.07,
+     "makespan": 22.2,
+     "idle": 14.16,
      "deferred": 5.0,
-     "done_by_deadline": 35.45,
-     "cost_after_deadline": 0.84,
+     "done_by_deadline": 35.84,
+     "cost_after_deadline": 0.7,
      "deferred_would_fit": 2.0,
-     "makespan_worst": 34.3,
-     "failed": 0
+     "makespan_worst": 33.98,
+     "failed": 3
     },
     "second": {
-     "makespan": 20.52,
-     "idle": 7.89,
+     "makespan": 21.53,
+     "idle": 12.41,
      "deferred": 5.0,
-     "done_by_deadline": 37.61,
-     "cost_after_deadline": 0.79,
+     "done_by_deadline": 37.66,
+     "cost_after_deadline": 0.8,
      "deferred_would_fit": 5.0,
-     "makespan_worst": 33.5,
-     "failed": 0
+     "makespan_worst": 33.35,
+     "failed": 4
     }
    }
   },
@@ -1675,32 +1675,32 @@
    "runs": {
     "first": [
      {
-      "makespan": 14.45,
-      "idle": 2.7,
+      "makespan": 16.2,
+      "idle": 4.4,
       "launches": 15,
-      "work": 40.58,
-      "deferred": 4,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 40.58,
-      "cost_after_deadline": 0,
-      "deferred_would_fit": 4
-     },
-     {
-      "makespan": 41.14,
-      "idle": 51.43,
-      "launches": 13,
-      "work": 71.91,
+      "work": 44.16,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 34.02,
-      "cost_after_deadline": 1.8947,
+      "done_by_deadline": 41.53,
+      "cost_after_deadline": 0.1313,
       "deferred_would_fit": 4
      },
      {
-      "makespan": 24.19,
-      "idle": 9.92,
+      "makespan": 22.2,
+      "idle": 16.08,
+      "launches": 13,
+      "work": 50.46,
+      "deferred": 5,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 37.12,
+      "cost_after_deadline": 0.667,
+      "deferred_would_fit": 4
+     },
+     {
+      "makespan": 24.18,
+      "idle": 9.89,
       "launches": 7,
       "work": 62.62,
       "deferred": 7,
@@ -1711,104 +1711,104 @@
       "deferred_would_fit": 0
      },
      {
-      "makespan": 25.53,
-      "idle": 11.92,
-      "launches": 15,
-      "work": 64.61,
-      "deferred": 6,
+      "makespan": 26.24,
+      "idle": 23.26,
+      "launches": 14,
+      "work": 55.42,
+      "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 36.61,
-      "cost_after_deadline": 1.3998,
-      "deferred_would_fit": 2
+      "done_by_deadline": 38.17,
+      "cost_after_deadline": 0.8626,
+      "deferred_would_fit": 1
      },
      {
-      "makespan": 23.35,
-      "idle": 14.48,
-      "launches": 9,
-      "work": 55.52,
+      "makespan": 23.25,
+      "idle": 14.9,
+      "launches": 8,
+      "work": 54.82,
       "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 25.24,
-      "cost_after_deadline": 1.5143,
+      "done_by_deadline": 22.18,
+      "cost_after_deadline": 1.6319,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 20.66,
-      "idle": 10.07,
-      "launches": 13,
-      "work": 51.82,
-      "deferred": 6,
+      "makespan": 20.57,
+      "idle": 6.59,
+      "launches": 12,
+      "work": 55.09,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 25.54,
-      "cost_after_deadline": 1.3142,
+      "done_by_deadline": 19.62,
+      "cost_after_deadline": 1.7734,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 16.36,
-      "idle": 3.01,
+      "makespan": 16.26,
+      "idle": 2.74,
       "launches": 12,
       "work": 46.01,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 35.28,
-      "cost_after_deadline": 0.5366,
+      "done_by_deadline": 41.21,
+      "cost_after_deadline": 0.2399,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 16.91,
-      "idle": 4.23,
-      "launches": 13,
-      "work": 46.43,
-      "deferred": 6,
+      "makespan": 17.26,
+      "idle": 3.6,
+      "launches": 14,
+      "work": 48.13,
+      "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 34.97,
-      "cost_after_deadline": 0.573,
-      "deferred_would_fit": 0
+      "done_by_deadline": 40.41,
+      "cost_after_deadline": 0.3862,
+      "deferred_would_fit": 2
      },
      {
-      "makespan": 14.84,
-      "idle": 2.24,
-      "launches": 10,
-      "work": 42.21,
+      "makespan": 20.81,
+      "idle": 13.36,
+      "launches": 11,
+      "work": 49.05,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
       "done_by_deadline": 42.21,
-      "cost_after_deadline": 0,
-      "deferred_would_fit": 0
+      "cost_after_deadline": 0.3419,
+      "deferred_would_fit": 3
      },
      {
-      "makespan": 17.64,
-      "idle": 4.12,
-      "launches": 10,
-      "work": 48.74,
+      "makespan": 34.5,
+      "idle": 35.53,
+      "launches": 11,
+      "work": 67.94,
+      "deferred": 6,
+      "failed": 0,
+      "flow_errors": 1,
+      "done_by_deadline": 23.05,
+      "cost_after_deadline": 2.2448,
+      "deferred_would_fit": 3
+     },
+     {
+      "makespan": 26.08,
+      "idle": 21.56,
+      "launches": 11,
+      "work": 56.63,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 22.46,
-      "cost_after_deadline": 1.3141,
-      "deferred_would_fit": 3
+      "done_by_deadline": 32.11,
+      "cost_after_deadline": 1.2258,
+      "deferred_would_fit": 1
      },
      {
-      "makespan": 18.13,
-      "idle": 8.75,
-      "launches": 11,
-      "work": 45.58,
-      "deferred": 6,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 34.5,
-      "cost_after_deadline": 0.554,
-      "deferred_would_fit": 3
-     },
-     {
-      "makespan": 14.8,
-      "idle": 2.21,
+      "makespan": 14.68,
+      "idle": 1.87,
       "launches": 13,
       "work": 42.14,
       "deferred": 4,
@@ -1819,166 +1819,166 @@
       "deferred_would_fit": 4
      },
      {
-      "makespan": 18.71,
-      "idle": 4.88,
-      "launches": 11,
-      "work": 51.2,
-      "deferred": 7,
+      "makespan": 18.58,
+      "idle": 3.31,
+      "launches": 12,
+      "work": 52.39,
+      "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 34.3,
+      "done_by_deadline": 35.49,
       "cost_after_deadline": 0.8451,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 35.29,
-      "idle": 41.63,
+      "makespan": 35.25,
+      "idle": 36.98,
       "launches": 13,
-      "work": 64.19,
-      "deferred": 5,
+      "work": 68.74,
+      "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 31.93,
-      "cost_after_deadline": 1.613,
+      "done_by_deadline": 29.32,
+      "cost_after_deadline": 1.9706,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 16.03,
-      "idle": 1.4,
-      "launches": 12,
-      "work": 46.62,
-      "deferred": 7,
+      "makespan": 26.76,
+      "idle": 19.29,
+      "launches": 14,
+      "work": 60.95,
+      "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 30.29,
-      "cost_after_deadline": 0.8165,
-      "deferred_would_fit": 2
+      "done_by_deadline": 36.43,
+      "cost_after_deadline": 1.2262,
+      "deferred_would_fit": 1
      },
      {
-      "makespan": 28.03,
-      "idle": 27.92,
+      "makespan": 28.06,
+      "idle": 29.26,
       "launches": 10,
-      "work": 56.13,
+      "work": 54.9,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 37.62,
+      "done_by_deadline": 36.39,
       "cost_after_deadline": 0.9254,
       "deferred_would_fit": 4
      },
      {
-      "makespan": 16.91,
-      "idle": 4.65,
-      "launches": 14,
-      "work": 45.99,
-      "deferred": 5,
+      "makespan": 18.79,
+      "idle": 8.33,
+      "launches": 15,
+      "work": 47.97,
+      "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 34.93,
+      "done_by_deadline": 36.91,
       "cost_after_deadline": 0.5531,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 20.85,
-      "idle": 12.75,
+      "makespan": 20.76,
+      "idle": 12.53,
       "launches": 14,
-      "work": 49.73,
+      "work": 49.71,
       "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 40.76,
-      "cost_after_deadline": 0.4485,
+      "done_by_deadline": 42.46,
+      "cost_after_deadline": 0.3624,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 24.94,
-      "idle": 16.45,
-      "launches": 13,
-      "work": 58.31,
-      "deferred": 7,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 26.87,
-      "cost_after_deadline": 1.5718,
-      "deferred_would_fit": 0
-     },
-     {
-      "makespan": 15.06,
-      "idle": 12.26,
-      "launches": 11,
-      "work": 31.89,
+      "makespan": 24.91,
+      "idle": 15.56,
+      "launches": 14,
+      "work": 59.14,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 31.06,
-      "cost_after_deadline": 0.0416,
+      "done_by_deadline": 26.72,
+      "cost_after_deadline": 1.6209,
+      "deferred_would_fit": 2
+     },
+     {
+      "makespan": 18.72,
+      "idle": 6.98,
+      "launches": 15,
+      "work": 49.12,
+      "deferred": 4,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 36.49,
+      "cost_after_deadline": 0.6314,
       "deferred_would_fit": 2
      }
     ],
     "second": [
      {
-      "makespan": 28.19,
-      "idle": 16.31,
-      "launches": 17,
-      "work": 68.17,
-      "deferred": 7,
+      "makespan": 30.86,
+      "idle": 20.61,
+      "launches": 20,
+      "work": 71.91,
+      "deferred": 3,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 39.99,
-      "cost_after_deadline": 1.4089,
-      "deferred_would_fit": 0
+      "done_by_deadline": 39.41,
+      "cost_after_deadline": 1.6249,
+      "deferred_would_fit": 1
      },
      {
-      "makespan": 19.34,
-      "idle": 9.51,
-      "launches": 12,
-      "work": 48.45,
+      "makespan": 42.52,
+      "idle": 40.82,
+      "launches": 16,
+      "work": 86.7,
       "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 36.68,
-      "cost_after_deadline": 0.5884,
-      "deferred_would_fit": 4
+      "done_by_deadline": 41.79,
+      "cost_after_deadline": 2.2451,
+      "deferred_would_fit": 1
      },
      {
-      "makespan": 28.73,
-      "idle": 11.93,
-      "launches": 9,
-      "work": 74.21,
-      "deferred": 8,
+      "makespan": 29.13,
+      "idle": 11.14,
+      "launches": 10,
+      "work": 76.22,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 36.02,
-      "cost_after_deadline": 1.9095,
+      "done_by_deadline": 43.19,
+      "cost_after_deadline": 1.6515,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 25.85,
-      "idle": 13.1,
-      "launches": 14,
-      "work": 64.36,
-      "deferred": 8,
+      "makespan": 26.53,
+      "idle": 9.2,
+      "launches": 17,
+      "work": 70.33,
+      "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 40.69,
-      "cost_after_deadline": 1.1833,
+      "done_by_deadline": 41.53,
+      "cost_after_deadline": 1.44,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 29.85,
-      "idle": 13.91,
-      "launches": 14,
-      "work": 75.57,
+      "makespan": 29.62,
+      "idle": 9.46,
+      "launches": 15,
+      "work": 79.35,
       "deferred": 8,
       "failed": 0,
       "flow_errors": 0,
       "done_by_deadline": 34.77,
-      "cost_after_deadline": 2.04,
-      "deferred_would_fit": 2
+      "cost_after_deadline": 2.229,
+      "deferred_would_fit": 1
      },
      {
-      "makespan": 22.54,
-      "idle": 7.72,
+      "makespan": 21.87,
+      "idle": 5.77,
       "launches": 13,
       "work": 59.8,
       "deferred": 8,
@@ -1989,195 +1989,195 @@
       "deferred_would_fit": 1
      },
      {
-      "makespan": 15.36,
-      "idle": 6.04,
-      "launches": 9,
-      "work": 39.99,
-      "deferred": 8,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 36.84,
-      "cost_after_deadline": 0.1577,
-      "deferred_would_fit": 5
-     },
-     {
-      "makespan": 23.3,
-      "idle": 12.1,
-      "launches": 15,
-      "work": 57.72,
+      "makespan": 16.33,
+      "idle": 3.68,
+      "launches": 11,
+      "work": 45.28,
       "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 29.79,
-      "cost_after_deadline": 1.3965,
-      "deferred_would_fit": 0
+      "done_by_deadline": 42.13,
+      "cost_after_deadline": 0.1577,
+      "deferred_would_fit": 4
      },
      {
-      "makespan": 28.97,
-      "idle": 12.1,
-      "launches": 15,
-      "work": 74.75,
-      "deferred": 8,
+      "makespan": 21.57,
+      "idle": 7.07,
+      "launches": 14,
+      "work": 57.62,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 36.04,
-      "cost_after_deadline": 1.9353,
+      "done_by_deadline": 36.52,
+      "cost_after_deadline": 1.0546,
+      "deferred_would_fit": 2
+     },
+     {
+      "makespan": 29.76,
+      "idle": 12.93,
+      "launches": 16,
+      "work": 76.31,
+      "deferred": 7,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 28.92,
+      "cost_after_deadline": 2.3692,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 32.12,
-      "idle": 24.05,
-      "launches": 11,
-      "work": 72.26,
-      "deferred": 8,
+      "makespan": 34.34,
+      "idle": 32.31,
+      "launches": 12,
+      "work": 70.68,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 24.8,
-      "cost_after_deadline": 2.373,
-      "deferred_would_fit": 3
+      "done_by_deadline": 26.71,
+      "cost_after_deadline": 2.1985,
+      "deferred_would_fit": 2
      },
      {
-      "makespan": 36.52,
-      "idle": 20.06,
-      "launches": 15,
-      "work": 89.43,
-      "deferred": 8,
+      "makespan": 35.13,
+      "idle": 16.89,
+      "launches": 14,
+      "work": 88.46,
+      "deferred": 9,
       "failed": 0,
       "flow_errors": 0,
       "done_by_deadline": 35.11,
-      "cost_after_deadline": 2.7161,
-      "deferred_would_fit": 1
+      "cost_after_deadline": 2.6677,
+      "deferred_would_fit": 2
      },
      {
-      "makespan": 22.17,
-      "idle": 8.18,
-      "launches": 16,
-      "work": 58.26,
-      "deferred": 8,
+      "makespan": 20.57,
+      "idle": 1.77,
+      "launches": 17,
+      "work": 59.91,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 39.06,
-      "cost_after_deadline": 0.96,
+      "done_by_deadline": 33.07,
+      "cost_after_deadline": 1.3421,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 33.93,
-      "idle": 22.09,
+      "makespan": 32.92,
+      "idle": 19.1,
       "launches": 14,
       "work": 79.62,
       "deferred": 8,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 24.9,
-      "cost_after_deadline": 2.7364,
+      "done_by_deadline": 34.28,
+      "cost_after_deadline": 2.2674,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 37.13,
-      "idle": 47.24,
-      "launches": 14,
-      "work": 64.03,
-      "deferred": 6,
+      "makespan": 44.34,
+      "idle": 57.0,
+      "launches": 15,
+      "work": 75.96,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 34.03,
-      "cost_after_deadline": 1.5,
-      "deferred_would_fit": 1
+      "done_by_deadline": 38.04,
+      "cost_after_deadline": 1.8959,
+      "deferred_would_fit": 2
      },
      {
-      "makespan": 28.99,
-      "idle": 17.58,
+      "makespan": 27.92,
+      "idle": 14.41,
       "launches": 14,
       "work": 69.31,
       "deferred": 8,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 32.77,
-      "cost_after_deadline": 1.8271,
+      "done_by_deadline": 33.78,
+      "cost_after_deadline": 1.7767,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 43.38,
-      "idle": 43.88,
+      "makespan": 37.52,
+      "idle": 24.89,
       "launches": 14,
-      "work": 85.67,
-      "deferred": 8,
+      "work": 87.63,
+      "deferred": 9,
       "failed": 0,
       "flow_errors": 0,
       "done_by_deadline": 31.14,
-      "cost_after_deadline": 2.7264,
+      "cost_after_deadline": 2.8247,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 25.84,
-      "idle": 19.33,
-      "launches": 13,
-      "work": 57.47,
-      "deferred": 8,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 41.39,
-      "cost_after_deadline": 0.804,
-      "deferred_would_fit": 3
-     },
-     {
-      "makespan": 25.5,
-      "idle": 14.79,
+      "makespan": 33.98,
+      "idle": 26.26,
       "launches": 15,
-      "work": 60.75,
-      "deferred": 8,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 33.85,
-      "cost_after_deadline": 1.345,
-      "deferred_would_fit": 0
-     },
-     {
-      "makespan": 31.58,
-      "idle": 44.84,
-      "launches": 11,
-      "work": 49.32,
+      "work": 75.62,
       "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 27.59,
-      "cost_after_deadline": 1.0862,
-      "deferred_would_fit": 3
+      "done_by_deadline": 39.88,
+      "cost_after_deadline": 1.7872,
+      "deferred_would_fit": 2
      },
      {
-      "makespan": 16.84,
-      "idle": 3.43,
-      "launches": 14,
-      "work": 47.02,
-      "deferred": 8,
+      "makespan": 24.54,
+      "idle": 10.79,
+      "launches": 16,
+      "work": 62.79,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 39.55,
-      "cost_after_deadline": 0.3734,
+      "done_by_deadline": 41.74,
+      "cost_after_deadline": 1.0522,
+      "deferred_would_fit": 0
+     },
+     {
+      "makespan": 31.56,
+      "idle": 24.71,
+      "launches": 15,
+      "work": 69.89,
+      "deferred": 8,
+      "failed": 0,
+      "flow_errors": 1,
+      "done_by_deadline": 37.98,
+      "cost_after_deadline": 1.5954,
+      "deferred_would_fit": 2
+     },
+     {
+      "makespan": 18.44,
+      "idle": 1.68,
+      "launches": 16,
+      "work": 53.58,
+      "deferred": 6,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 40.57,
+      "cost_after_deadline": 0.6506,
       "deferred_would_fit": 2
      }
     ]
    },
    "summary": {
     "first": {
-     "makespan": 18.42,
-     "idle": 9.34,
-     "deferred": 5.5,
-     "done_by_deadline": 34.4,
-     "cost_after_deadline": 0.83,
+     "makespan": 21.5,
+     "idle": 12.95,
+     "deferred": 5.0,
+     "done_by_deadline": 36.46,
+     "cost_after_deadline": 0.85,
      "deferred_would_fit": 2.0,
-     "makespan_worst": 41.14,
-     "failed": 0
+     "makespan_worst": 35.25,
+     "failed": 1
     },
     "second": {
-     "makespan": 28.46,
-     "idle": 14.35,
-     "deferred": 8.0,
-     "done_by_deadline": 34.94,
-     "cost_after_deadline": 1.45,
-     "deferred_would_fit": 1.0,
-     "makespan_worst": 43.38,
-     "failed": 0
+     "makespan": 29.69,
+     "idle": 13.67,
+     "deferred": 7.0,
+     "done_by_deadline": 37.25,
+     "cost_after_deadline": 1.77,
+     "deferred_would_fit": 1.5,
+     "makespan_worst": 44.34,
+     "failed": 1
     }
    }
   },
@@ -2185,8 +2185,8 @@
    "runs": {
     "first": [
      {
-      "makespan": 75.19,
-      "idle": 117.71,
+      "makespan": 76.94,
+      "idle": 123.06,
       "launches": 28,
       "work": 107.68,
       "deferred": 0,
@@ -2194,8 +2194,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.56,
-      "idle": 54.02,
+      "makespan": 43.91,
+      "idle": 52.14,
       "launches": 27,
       "work": 79.5,
       "deferred": 0,
@@ -2203,8 +2203,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 47.02,
-      "idle": 49.5,
+      "makespan": 47.56,
+      "idle": 51.18,
       "launches": 31,
       "work": 91.4,
       "deferred": 0,
@@ -2212,8 +2212,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.89,
-      "idle": 28.15,
+      "makespan": 30.45,
+      "idle": 20.89,
       "launches": 30,
       "work": 70.37,
       "deferred": 0,
@@ -2221,8 +2221,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 31.35,
-      "idle": 21.25,
+      "makespan": 31.15,
+      "idle": 20.71,
       "launches": 29,
       "work": 72.67,
       "deferred": 0,
@@ -2230,8 +2230,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.78,
-      "idle": 43.63,
+      "makespan": 43.26,
+      "idle": 54.07,
       "launches": 26,
       "work": 75.6,
       "deferred": 0,
@@ -2239,8 +2239,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.18,
-      "idle": 64.81,
+      "makespan": 54.63,
+      "idle": 63.23,
       "launches": 30,
       "work": 100.56,
       "deferred": 0,
@@ -2248,8 +2248,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 35.24,
-      "idle": 28.65,
+      "makespan": 35.94,
+      "idle": 30.8,
       "launches": 29,
       "work": 76.92,
       "deferred": 0,
@@ -2257,8 +2257,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.89,
-      "idle": 39.45,
+      "makespan": 39.18,
+      "idle": 40.45,
       "launches": 30,
       "work": 76.98,
       "deferred": 0,
@@ -2266,8 +2266,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 30.35,
-      "idle": 27.81,
+      "makespan": 30.09,
+      "idle": 27.08,
       "launches": 30,
       "work": 63.08,
       "deferred": 0,
@@ -2275,8 +2275,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.53,
-      "idle": 73.88,
+      "makespan": 55.24,
+      "idle": 73.07,
       "launches": 29,
       "work": 92.55,
       "deferred": 0,
@@ -2284,8 +2284,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.39,
-      "idle": 38.86,
+      "makespan": 41.32,
+      "idle": 38.69,
       "launches": 29,
       "work": 85.18,
       "deferred": 0,
@@ -2293,8 +2293,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 30.99,
-      "idle": 18.74,
+      "makespan": 30.66,
+      "idle": 17.8,
       "launches": 30,
       "work": 74.08,
       "deferred": 0,
@@ -2302,8 +2302,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.17,
-      "idle": 48.45,
+      "makespan": 42.75,
+      "idle": 47.41,
       "launches": 30,
       "work": 80.74,
       "deferred": 0,
@@ -2311,8 +2311,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.01,
-      "idle": 26.99,
+      "makespan": 31.73,
+      "idle": 26.24,
       "launches": 28,
       "work": 68.86,
       "deferred": 0,
@@ -2320,8 +2320,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 25.87,
-      "idle": 13.64,
+      "makespan": 25.67,
+      "idle": 13.13,
       "launches": 29,
       "work": 63.79,
       "deferred": 0,
@@ -2329,8 +2329,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.77,
-      "idle": 29.84,
+      "makespan": 33.97,
+      "idle": 27.5,
       "launches": 29,
       "work": 74.32,
       "deferred": 0,
@@ -2338,8 +2338,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 60.8,
-      "idle": 84.8,
+      "makespan": 60.29,
+      "idle": 83.34,
       "launches": 29,
       "work": 97.45,
       "deferred": 0,
@@ -2347,8 +2347,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 57.93,
-      "idle": 79.12,
+      "makespan": 55.97,
+      "idle": 73.29,
       "launches": 28,
       "work": 94.52,
       "deferred": 0,
@@ -2356,8 +2356,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.83,
-      "idle": 46.38,
+      "makespan": 38.54,
+      "idle": 42.55,
       "launches": 27,
       "work": 72.97,
       "deferred": 0,
@@ -2367,8 +2367,8 @@
     ],
     "second": [
      {
-      "makespan": 75.97,
-      "idle": 120.05,
+      "makespan": 80.26,
+      "idle": 133.01,
       "launches": 28,
       "work": 107.68,
       "deferred": 0,
@@ -2376,8 +2376,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.95,
-      "idle": 58.21,
+      "makespan": 48.67,
+      "idle": 66.42,
       "launches": 27,
       "work": 79.5,
       "deferred": 0,
@@ -2385,8 +2385,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 47.78,
-      "idle": 51.8,
+      "makespan": 49.45,
+      "idle": 56.83,
       "launches": 31,
       "work": 91.4,
       "deferred": 0,
@@ -2394,8 +2394,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 28.83,
-      "idle": 15.96,
+      "makespan": 28.96,
+      "idle": 16.42,
       "launches": 30,
       "work": 70.37,
       "deferred": 0,
@@ -2403,8 +2403,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.07,
-      "idle": 26.4,
+      "makespan": 32.45,
+      "idle": 24.58,
       "launches": 29,
       "work": 72.67,
       "deferred": 0,
@@ -2412,8 +2412,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.35,
-      "idle": 51.34,
+      "makespan": 41.69,
+      "idle": 49.39,
       "launches": 26,
       "work": 75.6,
       "deferred": 0,
@@ -2421,8 +2421,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 56.48,
-      "idle": 68.73,
+      "makespan": 55.31,
+      "idle": 65.26,
       "launches": 30,
       "work": 100.56,
       "deferred": 0,
@@ -2430,8 +2430,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.03,
-      "idle": 21.96,
+      "makespan": 29.89,
+      "idle": 12.64,
       "launches": 29,
       "work": 76.92,
       "deferred": 0,
@@ -2439,8 +2439,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.82,
-      "idle": 42.32,
+      "makespan": 40.33,
+      "idle": 43.91,
       "launches": 30,
       "work": 76.98,
       "deferred": 0,
@@ -2448,8 +2448,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 30.91,
-      "idle": 29.52,
+      "makespan": 30.13,
+      "idle": 27.24,
       "launches": 30,
       "work": 63.08,
       "deferred": 0,
@@ -2457,8 +2457,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 56.83,
-      "idle": 77.78,
+      "makespan": 56.11,
+      "idle": 75.7,
       "launches": 29,
       "work": 92.55,
       "deferred": 0,
@@ -2466,8 +2466,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.94,
-      "idle": 40.48,
+      "makespan": 43.02,
+      "idle": 43.8,
       "launches": 29,
       "work": 85.18,
       "deferred": 0,
@@ -2475,8 +2475,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.51,
-      "idle": 29.23,
+      "makespan": 36.09,
+      "idle": 34.09,
       "launches": 30,
       "work": 74.08,
       "deferred": 0,
@@ -2484,8 +2484,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.7,
-      "idle": 50.22,
+      "makespan": 42.98,
+      "idle": 48.12,
       "launches": 30,
       "work": 80.74,
       "deferred": 0,
@@ -2493,8 +2493,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.86,
-      "idle": 32.55,
+      "makespan": 33.06,
+      "idle": 30.22,
       "launches": 28,
       "work": 68.86,
       "deferred": 0,
@@ -2502,8 +2502,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 24.78,
-      "idle": 10.4,
+      "makespan": 24.16,
+      "idle": 8.61,
       "launches": 29,
       "work": 63.79,
       "deferred": 0,
@@ -2511,8 +2511,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 35.38,
-      "idle": 31.64,
+      "makespan": 35.01,
+      "idle": 30.61,
       "launches": 29,
       "work": 74.32,
       "deferred": 0,
@@ -2520,8 +2520,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 61.37,
-      "idle": 86.5,
+      "makespan": 60.35,
+      "idle": 83.49,
       "launches": 29,
       "work": 97.45,
       "deferred": 0,
@@ -2529,8 +2529,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 57.02,
-      "idle": 76.41,
+      "makespan": 57.37,
+      "idle": 77.49,
       "launches": 28,
       "work": 94.52,
       "deferred": 0,
@@ -2538,8 +2538,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 40.9,
-      "idle": 49.53,
+      "makespan": 42.71,
+      "idle": 55.06,
       "launches": 27,
       "work": 72.97,
       "deferred": 0,
@@ -2550,17 +2550,17 @@
    },
    "summary": {
     "first": {
-     "makespan": 39.8,
-     "idle": 41.54,
+     "makespan": 40.25,
+     "idle": 41.5,
      "deferred": 0.0,
-     "makespan_worst": 75.19,
+     "makespan_worst": 76.94,
      "failed": 0
     },
     "second": {
-     "makespan": 41.42,
-     "idle": 45.92,
+     "makespan": 42.2,
+     "idle": 46.02,
      "deferred": 0.0,
-     "makespan_worst": 75.97,
+     "makespan_worst": 80.26,
      "failed": 0
     }
    }
@@ -2569,8 +2569,8 @@
    "runs": {
     "first": [
      {
-      "makespan": 63.51,
-      "idle": 4.99,
+      "makespan": 63.97,
+      "idle": 5.97,
       "launches": 33,
       "work": 121.87,
       "deferred": 0,
@@ -2578,8 +2578,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 68.63,
-      "idle": 3.82,
+      "makespan": 70.75,
+      "idle": 8.1,
       "launches": 33,
       "work": 133.29,
       "deferred": 0,
@@ -2587,8 +2587,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 59.61,
-      "idle": 4.95,
+      "makespan": 59.46,
+      "idle": 4.72,
       "launches": 33,
       "work": 114.1,
       "deferred": 0,
@@ -2596,8 +2596,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 62.78,
-      "idle": 2.98,
+      "makespan": 62.53,
+      "idle": 2.55,
       "launches": 33,
       "work": 122.41,
       "deferred": 0,
@@ -2605,8 +2605,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 62.71,
-      "idle": 6.38,
+      "makespan": 61.59,
+      "idle": 4.23,
       "launches": 33,
       "work": 118.86,
       "deferred": 0,
@@ -2614,8 +2614,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 60.72,
-      "idle": 3.22,
+      "makespan": 60.42,
+      "idle": 2.69,
       "launches": 33,
       "work": 118.03,
       "deferred": 0,
@@ -2623,8 +2623,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 59.7,
-      "idle": 5.93,
+      "makespan": 59.28,
+      "idle": 5.18,
       "launches": 33,
       "work": 113.28,
       "deferred": 0,
@@ -2632,8 +2632,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 64.44,
-      "idle": 6.09,
+      "makespan": 64.03,
+      "idle": 5.37,
       "launches": 33,
       "work": 122.59,
       "deferred": 0,
@@ -2641,8 +2641,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 56.88,
-      "idle": 2.26,
+      "makespan": 57.37,
+      "idle": 3.32,
       "launches": 33,
       "work": 111.32,
       "deferred": 0,
@@ -2650,8 +2650,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.04,
-      "idle": 3.34,
+      "makespan": 51.53,
+      "idle": 2.4,
       "launches": 33,
       "work": 100.56,
       "deferred": 0,
@@ -2659,8 +2659,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 63.82,
-      "idle": 5.2,
+      "makespan": 62.92,
+      "idle": 3.53,
       "launches": 33,
       "work": 122.11,
       "deferred": 0,
@@ -2668,8 +2668,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 60.51,
-      "idle": 4.3,
+      "makespan": 59.91,
+      "idle": 3.27,
       "launches": 33,
       "work": 116.46,
       "deferred": 0,
@@ -2677,8 +2677,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 61.28,
-      "idle": 4.26,
+      "makespan": 60.93,
+      "idle": 3.62,
       "launches": 33,
       "work": 118.12,
       "deferred": 0,
@@ -2686,8 +2686,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 64.97,
-      "idle": 3.18,
+      "makespan": 64.82,
+      "idle": 2.96,
       "launches": 33,
       "work": 126.59,
       "deferred": 0,
@@ -2695,8 +2695,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 58.89,
-      "idle": 3.09,
+      "makespan": 58.54,
+      "idle": 2.46,
       "launches": 33,
       "work": 114.51,
       "deferred": 0,
@@ -2704,8 +2704,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 56.97,
-      "idle": 4.95,
+      "makespan": 56.64,
+      "idle": 4.35,
       "launches": 33,
       "work": 108.84,
       "deferred": 0,
@@ -2713,8 +2713,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 53.36,
-      "idle": 1.59,
+      "makespan": 53.15,
+      "idle": 1.24,
       "launches": 33,
       "work": 104.97,
       "deferred": 0,
@@ -2722,8 +2722,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 56.83,
-      "idle": 2.06,
+      "makespan": 56.63,
+      "idle": 1.72,
       "launches": 33,
       "work": 111.43,
       "deferred": 0,
@@ -2731,8 +2731,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 71.17,
-      "idle": 5.52,
+      "makespan": 70.91,
+      "idle": 5.1,
       "launches": 33,
       "work": 136.63,
       "deferred": 0,
@@ -2740,8 +2740,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 60.1,
-      "idle": 1.63,
+      "makespan": 59.88,
+      "idle": 1.28,
       "launches": 33,
       "work": 118.39,
       "deferred": 0,
@@ -2751,8 +2751,8 @@
     ],
     "second": [
      {
-      "makespan": 62.67,
-      "idle": 3.3,
+      "makespan": 62.12,
+      "idle": 2.28,
       "launches": 33,
       "work": 121.87,
       "deferred": 0,
@@ -2760,8 +2760,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 69.52,
-      "idle": 5.59,
+      "makespan": 69.23,
+      "idle": 5.06,
       "launches": 33,
       "work": 133.29,
       "deferred": 0,
@@ -2769,8 +2769,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 58.26,
-      "idle": 2.25,
+      "makespan": 58.15,
+      "idle": 2.11,
       "launches": 33,
       "work": 114.1,
       "deferred": 0,
@@ -2778,8 +2778,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 63.13,
-      "idle": 3.68,
+      "makespan": 62.32,
+      "idle": 2.14,
       "launches": 33,
       "work": 122.41,
       "deferred": 0,
@@ -2787,8 +2787,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 61.36,
-      "idle": 3.66,
+      "makespan": 60.72,
+      "idle": 2.49,
       "launches": 33,
       "work": 118.86,
       "deferred": 0,
@@ -2796,8 +2796,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 61.27,
-      "idle": 4.31,
+      "makespan": 60.83,
+      "idle": 3.53,
       "launches": 33,
       "work": 118.03,
       "deferred": 0,
@@ -2805,8 +2805,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 59.87,
-      "idle": 6.28,
+      "makespan": 59.22,
+      "idle": 5.05,
       "launches": 33,
       "work": 113.28,
       "deferred": 0,
@@ -2814,8 +2814,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 65.06,
-      "idle": 7.34,
+      "makespan": 64.26,
+      "idle": 5.83,
       "launches": 33,
       "work": 122.59,
       "deferred": 0,
@@ -2823,8 +2823,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 57.98,
-      "idle": 4.48,
+      "makespan": 57.11,
+      "idle": 2.8,
       "launches": 33,
       "work": 111.32,
       "deferred": 0,
@@ -2832,8 +2832,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.56,
-      "idle": 4.39,
+      "makespan": 52.19,
+      "idle": 3.71,
       "launches": 33,
       "work": 100.56,
       "deferred": 0,
@@ -2841,8 +2841,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 62.61,
-      "idle": 2.94,
+      "makespan": 62.3,
+      "idle": 2.38,
       "launches": 33,
       "work": 122.11,
       "deferred": 0,
@@ -2850,8 +2850,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 59.48,
-      "idle": 2.35,
+      "makespan": 59.44,
+      "idle": 2.34,
       "launches": 33,
       "work": 116.46,
       "deferred": 0,
@@ -2859,8 +2859,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 61.28,
-      "idle": 4.28,
+      "makespan": 60.73,
+      "idle": 3.23,
       "launches": 33,
       "work": 118.12,
       "deferred": 0,
@@ -2868,8 +2868,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 64.51,
-      "idle": 2.28,
+      "makespan": 64.07,
+      "idle": 1.46,
       "launches": 33,
       "work": 126.59,
       "deferred": 0,
@@ -2877,8 +2877,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 58.61,
-      "idle": 2.55,
+      "makespan": 58.35,
+      "idle": 2.08,
       "launches": 33,
       "work": 114.51,
       "deferred": 0,
@@ -2886,8 +2886,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 56.16,
-      "idle": 3.32,
+      "makespan": 55.87,
+      "idle": 2.81,
       "launches": 33,
       "work": 108.84,
       "deferred": 0,
@@ -2895,8 +2895,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 53.8,
-      "idle": 2.44,
+      "makespan": 53.75,
+      "idle": 2.42,
       "launches": 33,
       "work": 104.97,
       "deferred": 0,
@@ -2904,8 +2904,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 57.64,
-      "idle": 3.7,
+      "makespan": 57.33,
+      "idle": 3.13,
       "launches": 33,
       "work": 111.43,
       "deferred": 0,
@@ -2913,8 +2913,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 70.77,
-      "idle": 4.76,
+      "makespan": 70.44,
+      "idle": 4.14,
       "launches": 33,
       "work": 136.63,
       "deferred": 0,
@@ -2922,8 +2922,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 61.8,
-      "idle": 5.03,
+      "makespan": 61.14,
+      "idle": 3.8,
       "launches": 33,
       "work": 118.39,
       "deferred": 0,
@@ -2934,17 +2934,17 @@
    },
    "summary": {
     "first": {
-     "makespan": 60.61,
-     "idle": 4.04,
+     "makespan": 60.16,
+     "idle": 3.42,
      "deferred": 0.0,
-     "makespan_worst": 71.17,
+     "makespan_worst": 70.91,
      "failed": 0
     },
     "second": {
-     "makespan": 61.28,
-     "idle": 3.69,
+     "makespan": 60.72,
+     "idle": 2.8,
      "deferred": 0.0,
-     "makespan_worst": 70.77,
+     "makespan_worst": 70.44,
      "failed": 0
     }
    }
@@ -2953,8 +2953,8 @@
    "runs": {
     "first": [
      {
-      "makespan": 43.09,
-      "idle": 8.04,
+      "makespan": 42.9,
+      "idle": 7.51,
       "launches": 36,
       "work": 121.09,
       "deferred": 0,
@@ -2962,8 +2962,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.69,
-      "idle": 12.1,
+      "makespan": 43.43,
+      "idle": 11.39,
       "launches": 36,
       "work": 118.79,
       "deferred": 0,
@@ -2971,8 +2971,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.07,
-      "idle": 4.43,
+      "makespan": 38.7,
+      "idle": 3.42,
       "launches": 36,
       "work": 112.59,
       "deferred": 0,
@@ -2980,8 +2980,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 48.57,
-      "idle": 20.07,
+      "makespan": 47.73,
+      "idle": 17.63,
       "launches": 36,
       "work": 125.45,
       "deferred": 0,
@@ -2989,8 +2989,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 47.33,
-      "idle": 16.7,
+      "makespan": 46.78,
+      "idle": 15.12,
       "launches": 36,
       "work": 125.11,
       "deferred": 0,
@@ -2998,8 +2998,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 50.25,
-      "idle": 8.83,
+      "makespan": 49.36,
+      "idle": 6.36,
       "launches": 36,
       "work": 141.6,
       "deferred": 0,
@@ -3007,8 +3007,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.88,
-      "idle": 10.33,
+      "makespan": 39.38,
+      "idle": 8.93,
       "launches": 36,
       "work": 109.1,
       "deferred": 0,
@@ -3016,8 +3016,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.3,
-      "idle": 7.82,
+      "makespan": 36.52,
+      "idle": 5.63,
       "launches": 36,
       "work": 103.82,
       "deferred": 0,
@@ -3025,8 +3025,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.07,
-      "idle": 16.68,
+      "makespan": 40.62,
+      "idle": 12.41,
       "launches": 36,
       "work": 109.31,
       "deferred": 0,
@@ -3034,8 +3034,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.43,
-      "idle": 10.06,
+      "makespan": 38.83,
+      "idle": 8.34,
       "launches": 36,
       "work": 108.04,
       "deferred": 0,
@@ -3043,8 +3043,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.04,
-      "idle": 9.92,
+      "makespan": 43.53,
+      "idle": 8.5,
       "launches": 36,
       "work": 121.98,
       "deferred": 0,
@@ -3052,8 +3052,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 47.57,
-      "idle": 11.69,
+      "makespan": 47.95,
+      "idle": 12.96,
       "launches": 36,
       "work": 130.77,
       "deferred": 0,
@@ -3061,8 +3061,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.57,
-      "idle": 15.12,
+      "makespan": 45.2,
+      "idle": 14.12,
       "launches": 36,
       "work": 121.4,
       "deferred": 0,
@@ -3070,8 +3070,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.74,
-      "idle": 8.68,
+      "makespan": 44.92,
+      "idle": 6.34,
       "launches": 36,
       "work": 128.31,
       "deferred": 0,
@@ -3079,8 +3079,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 46.68,
-      "idle": 10.13,
+      "makespan": 46.24,
+      "idle": 8.96,
       "launches": 36,
       "work": 129.66,
       "deferred": 0,
@@ -3088,8 +3088,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 49.45,
-      "idle": 14.15,
+      "makespan": 48.71,
+      "idle": 12.07,
       "launches": 36,
       "work": 133.96,
       "deferred": 0,
@@ -3097,8 +3097,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 35.7,
-      "idle": 7.96,
+      "makespan": 35.15,
+      "idle": 6.4,
       "launches": 36,
       "work": 98.92,
       "deferred": 0,
@@ -3106,8 +3106,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.71,
-      "idle": 13.82,
+      "makespan": 41.54,
+      "idle": 13.42,
       "launches": 36,
       "work": 111.09,
       "deferred": 0,
@@ -3115,8 +3115,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.75,
-      "idle": 12.93,
+      "makespan": 45.82,
+      "idle": 13.29,
       "launches": 36,
       "work": 124.06,
       "deferred": 0,
@@ -3124,8 +3124,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.33,
-      "idle": 13.33,
+      "makespan": 40.57,
+      "idle": 11.23,
       "launches": 36,
       "work": 110.38,
       "deferred": 0,
@@ -3135,8 +3135,8 @@
     ],
     "second": [
      {
-      "makespan": 41.79,
-      "idle": 4.09,
+      "makespan": 41.52,
+      "idle": 3.34,
       "launches": 36,
       "work": 121.09,
       "deferred": 0,
@@ -3144,8 +3144,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.54,
-      "idle": 5.65,
+      "makespan": 41.08,
+      "idle": 4.33,
       "launches": 36,
       "work": 118.79,
       "deferred": 0,
@@ -3153,8 +3153,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.09,
-      "idle": 4.5,
+      "makespan": 38.56,
+      "idle": 2.98,
       "launches": 36,
       "work": 112.59,
       "deferred": 0,
@@ -3162,8 +3162,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.47,
-      "idle": 4.63,
+      "makespan": 42.86,
+      "idle": 3.02,
       "launches": 36,
       "work": 125.45,
       "deferred": 0,
@@ -3171,8 +3171,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.8,
-      "idle": 6.07,
+      "makespan": 42.84,
+      "idle": 3.29,
       "launches": 36,
       "work": 125.11,
       "deferred": 0,
@@ -3180,8 +3180,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 49.56,
-      "idle": 6.87,
+      "makespan": 49.17,
+      "idle": 5.8,
       "launches": 36,
       "work": 141.6,
       "deferred": 0,
@@ -3189,8 +3189,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.66,
-      "idle": 6.66,
+      "makespan": 37.81,
+      "idle": 4.21,
       "launches": 36,
       "work": 109.1,
       "deferred": 0,
@@ -3198,8 +3198,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.35,
-      "idle": 7.99,
+      "makespan": 36.9,
+      "idle": 6.77,
       "launches": 36,
       "work": 103.82,
       "deferred": 0,
@@ -3207,8 +3207,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.98,
-      "idle": 4.4,
+      "makespan": 37.61,
+      "idle": 3.42,
       "launches": 36,
       "work": 109.31,
       "deferred": 0,
@@ -3216,8 +3216,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 37.25,
-      "idle": 3.32,
+      "makespan": 38.36,
+      "idle": 6.95,
       "launches": 36,
       "work": 108.04,
       "deferred": 0,
@@ -3225,8 +3225,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.37,
-      "idle": 7.93,
+      "makespan": 42.79,
+      "idle": 6.29,
       "launches": 36,
       "work": 121.98,
       "deferred": 0,
@@ -3234,8 +3234,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 46.9,
-      "idle": 9.74,
+      "makespan": 46.25,
+      "idle": 7.87,
       "launches": 36,
       "work": 130.77,
       "deferred": 0,
@@ -3243,8 +3243,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.44,
-      "idle": 8.73,
+      "makespan": 42.86,
+      "idle": 7.09,
       "launches": 36,
       "work": 121.4,
       "deferred": 0,
@@ -3252,8 +3252,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.15,
-      "idle": 3.9,
+      "makespan": 43.67,
+      "idle": 2.59,
       "launches": 36,
       "work": 128.31,
       "deferred": 0,
@@ -3261,8 +3261,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.86,
-      "idle": 4.72,
+      "makespan": 44.19,
+      "idle": 2.81,
       "launches": 36,
       "work": 129.66,
       "deferred": 0,
@@ -3270,8 +3270,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 46.35,
-      "idle": 4.89,
+      "makespan": 46.49,
+      "idle": 5.4,
       "launches": 36,
       "work": 133.96,
       "deferred": 0,
@@ -3279,8 +3279,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.27,
-      "idle": 3.67,
+      "makespan": 34.28,
+      "idle": 3.69,
       "launches": 36,
       "work": 98.92,
       "deferred": 0,
@@ -3288,8 +3288,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.45,
-      "idle": 4.07,
+      "makespan": 38.08,
+      "idle": 3.03,
       "launches": 36,
       "work": 111.09,
       "deferred": 0,
@@ -3297,8 +3297,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.37,
-      "idle": 8.82,
+      "makespan": 44.05,
+      "idle": 7.99,
       "launches": 36,
       "work": 124.06,
       "deferred": 0,
@@ -3306,8 +3306,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.68,
-      "idle": 5.46,
+      "makespan": 38.38,
+      "idle": 4.66,
       "launches": 36,
       "work": 110.38,
       "deferred": 0,
@@ -3318,17 +3318,17 @@
    },
    "summary": {
     "first": {
-     "makespan": 43.86,
-     "idle": 11.01,
+     "makespan": 43.48,
+     "idle": 10.1,
      "deferred": 0.0,
-     "makespan_worst": 50.25,
+     "makespan_worst": 49.36,
      "failed": 0
     },
     "second": {
-     "makespan": 42.58,
-     "idle": 5.17,
+     "makespan": 42.16,
+     "idle": 4.27,
      "deferred": 0.0,
-     "makespan_worst": 49.56,
+     "makespan_worst": 49.17,
      "failed": 0
     }
    }
@@ -3337,8 +3337,8 @@
    "runs": {
     "first": [
      {
-      "makespan": 33.4,
-      "idle": 31.48,
+      "makespan": 33.37,
+      "idle": 31.53,
       "launches": 24,
       "work": 68.49,
       "deferred": 0,
@@ -3346,8 +3346,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 27.96,
-      "idle": 13.91,
+      "makespan": 27.66,
+      "idle": 13.08,
       "launches": 24,
       "work": 69.81,
       "deferred": 0,
@@ -3355,8 +3355,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.29,
-      "idle": 14.97,
+      "makespan": 38.11,
+      "idle": 14.5,
       "launches": 24,
       "work": 99.77,
       "deferred": 0,
@@ -3364,8 +3364,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.02,
-      "idle": 13.61,
+      "makespan": 42.74,
+      "idle": 12.83,
       "launches": 24,
       "work": 115.3,
       "deferred": 0,
@@ -3373,8 +3373,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 46.07,
-      "idle": 35.73,
+      "makespan": 45.7,
+      "idle": 34.66,
       "launches": 24,
       "work": 102.35,
       "deferred": 0,
@@ -3382,8 +3382,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 49.66,
-      "idle": 12.19,
+      "makespan": 49.12,
+      "idle": 10.67,
       "launches": 24,
       "work": 136.63,
       "deferred": 0,
@@ -3391,8 +3391,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 56.27,
-      "idle": 31.27,
+      "makespan": 56.24,
+      "idle": 31.26,
       "launches": 24,
       "work": 137.39,
       "deferred": 0,
@@ -3400,8 +3400,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.09,
-      "idle": 11.77,
+      "makespan": 31.82,
+      "idle": 11.02,
       "launches": 24,
       "work": 84.36,
       "deferred": 0,
@@ -3409,8 +3409,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.84,
-      "idle": 12.05,
+      "makespan": 39.65,
+      "idle": 11.53,
       "launches": 24,
       "work": 107.36,
       "deferred": 0,
@@ -3418,8 +3418,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 54.39,
-      "idle": 28.51,
+      "makespan": 54.34,
+      "idle": 28.43,
       "launches": 24,
       "work": 134.52,
       "deferred": 0,
@@ -3427,8 +3427,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 54.36,
-      "idle": 45.45,
+      "makespan": 54.11,
+      "idle": 44.76,
       "launches": 24,
       "work": 117.49,
       "deferred": 0,
@@ -3436,8 +3436,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 49.12,
-      "idle": 32.23,
+      "makespan": 48.95,
+      "idle": 31.77,
       "launches": 24,
       "work": 115.0,
       "deferred": 0,
@@ -3445,8 +3445,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 57.99,
-      "idle": 13.35,
+      "makespan": 57.96,
+      "idle": 13.32,
       "launches": 24,
       "work": 160.48,
       "deferred": 0,
@@ -3454,8 +3454,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.75,
-      "idle": 32.62,
+      "makespan": 39.45,
+      "idle": 31.77,
       "launches": 24,
       "work": 86.51,
       "deferred": 0,
@@ -3463,8 +3463,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.64,
-      "idle": 42.61,
+      "makespan": 55.56,
+      "idle": 42.44,
       "launches": 24,
       "work": 124.18,
       "deferred": 0,
@@ -3472,8 +3472,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.88,
-      "idle": 13.43,
+      "makespan": 33.61,
+      "idle": 12.68,
       "launches": 24,
       "work": 88.09,
       "deferred": 0,
@@ -3481,8 +3481,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.3,
-      "idle": 21.64,
+      "makespan": 43.86,
+      "idle": 20.37,
       "launches": 24,
       "work": 111.13,
       "deferred": 0,
@@ -3490,8 +3490,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.41,
-      "idle": 29.65,
+      "makespan": 44.33,
+      "idle": 26.46,
       "launches": 24,
       "work": 106.45,
       "deferred": 0,
@@ -3499,8 +3499,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 63.7,
-      "idle": 49.13,
+      "makespan": 62.78,
+      "idle": 46.45,
       "launches": 24,
       "work": 141.81,
       "deferred": 0,
@@ -3508,8 +3508,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 61.03,
-      "idle": 59.84,
+      "makespan": 60.94,
+      "idle": 59.64,
       "launches": 24,
       "work": 123.11,
       "deferred": 0,
@@ -3519,8 +3519,8 @@
     ],
     "second": [
      {
-      "makespan": 26.44,
-      "idle": 10.7,
+      "makespan": 26.29,
+      "idle": 10.31,
       "launches": 24,
       "work": 68.49,
       "deferred": 0,
@@ -3528,8 +3528,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 25.18,
-      "idle": 5.59,
+      "makespan": 24.8,
+      "idle": 4.53,
       "launches": 24,
       "work": 69.81,
       "deferred": 0,
@@ -3537,8 +3537,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.95,
-      "idle": 4.93,
+      "makespan": 34.62,
+      "idle": 4.02,
       "launches": 24,
       "work": 99.77,
       "deferred": 0,
@@ -3546,8 +3546,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.57,
-      "idle": 9.28,
+      "makespan": 41.22,
+      "idle": 8.27,
       "launches": 24,
       "work": 115.3,
       "deferred": 0,
@@ -3555,8 +3555,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.54,
-      "idle": 22.15,
+      "makespan": 42.24,
+      "idle": 24.3,
       "launches": 24,
       "work": 102.35,
       "deferred": 0,
@@ -3564,8 +3564,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.49,
-      "idle": 20.69,
+      "makespan": 52.32,
+      "idle": 20.24,
       "launches": 24,
       "work": 136.63,
       "deferred": 0,
@@ -3573,8 +3573,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 57.11,
-      "idle": 33.81,
+      "makespan": 56.96,
+      "idle": 33.42,
       "launches": 24,
       "work": 137.39,
       "deferred": 0,
@@ -3582,8 +3582,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 31.9,
-      "idle": 11.2,
+      "makespan": 31.63,
+      "idle": 10.46,
       "launches": 24,
       "work": 84.36,
       "deferred": 0,
@@ -3591,8 +3591,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 44.28,
-      "idle": 25.34,
+      "makespan": 44.03,
+      "idle": 24.66,
       "launches": 24,
       "work": 107.36,
       "deferred": 0,
@@ -3600,8 +3600,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.94,
-      "idle": 24.16,
+      "makespan": 52.7,
+      "idle": 23.5,
       "launches": 24,
       "work": 134.52,
       "deferred": 0,
@@ -3609,8 +3609,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 54.95,
-      "idle": 47.11,
+      "makespan": 54.46,
+      "idle": 45.83,
       "launches": 24,
       "work": 117.49,
       "deferred": 0,
@@ -3618,8 +3618,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.08,
-      "idle": 41.11,
+      "makespan": 51.86,
+      "idle": 40.52,
       "launches": 24,
       "work": 115.0,
       "deferred": 0,
@@ -3628,7 +3628,7 @@
      },
      {
       "makespan": 57.71,
-      "idle": 12.52,
+      "idle": 12.56,
       "launches": 24,
       "work": 160.48,
       "deferred": 0,
@@ -3636,8 +3636,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.19,
-      "idle": 12.91,
+      "makespan": 33.09,
+      "idle": 12.67,
       "launches": 24,
       "work": 86.51,
       "deferred": 0,
@@ -3645,8 +3645,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.33,
-      "idle": 41.66,
+      "makespan": 54.75,
+      "idle": 40.01,
       "launches": 24,
       "work": 124.18,
       "deferred": 0,
@@ -3654,8 +3654,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 32.15,
-      "idle": 8.23,
+      "makespan": 32.59,
+      "idle": 9.6,
       "launches": 24,
       "work": 88.09,
       "deferred": 0,
@@ -3663,8 +3663,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.08,
-      "idle": 14.98,
+      "makespan": 41.84,
+      "idle": 14.13,
       "launches": 24,
       "work": 111.13,
       "deferred": 0,
@@ -3672,8 +3672,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.1,
-      "idle": 16.72,
+      "makespan": 41.01,
+      "idle": 16.49,
       "launches": 24,
       "work": 106.45,
       "deferred": 0,
@@ -3681,8 +3681,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 64.35,
-      "idle": 51.1,
+      "makespan": 65.08,
+      "idle": 53.36,
       "launches": 24,
       "work": 141.81,
       "deferred": 0,
@@ -3690,8 +3690,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 60.69,
-      "idle": 58.84,
+      "makespan": 60.56,
+      "idle": 58.49,
       "launches": 24,
       "work": 123.11,
       "deferred": 0,
@@ -3702,17 +3702,17 @@
    },
    "summary": {
     "first": {
-     "makespan": 45.74,
-     "idle": 29.08,
+     "makespan": 45.02,
+     "idle": 27.45,
      "deferred": 0.0,
-     "makespan_worst": 63.7,
+     "makespan_worst": 62.78,
      "failed": 0
     },
     "second": {
-     "makespan": 43.18,
-     "idle": 18.7,
+     "makespan": 43.14,
+     "idle": 18.36,
      "deferred": 0.0,
-     "makespan_worst": 64.35,
+     "makespan_worst": 65.08,
      "failed": 0
     }
    }
@@ -3721,8 +3721,8 @@
    "runs": {
     "first": [
      {
-      "makespan": 39.29,
-      "idle": 13.95,
+      "makespan": 37.36,
+      "idle": 8.25,
       "launches": 31,
       "work": 103.75,
       "deferred": 0,
@@ -3730,8 +3730,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.58,
-      "idle": 22.75,
+      "makespan": 43.07,
+      "idle": 21.31,
       "launches": 31,
       "work": 107.83,
       "deferred": 0,
@@ -3739,8 +3739,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.42,
-      "idle": 16.27,
+      "makespan": 43.02,
+      "idle": 15.14,
       "launches": 31,
       "work": 113.83,
       "deferred": 0,
@@ -3748,8 +3748,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 52.2,
-      "idle": 19.37,
+      "makespan": 51.79,
+      "idle": 18.2,
       "launches": 31,
       "work": 137.08,
       "deferred": 0,
@@ -3757,8 +3757,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.48,
-      "idle": 11.53,
+      "makespan": 41.37,
+      "idle": 11.26,
       "launches": 31,
       "work": 112.75,
       "deferred": 0,
@@ -3766,8 +3766,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.81,
-      "idle": 15.01,
+      "makespan": 55.61,
+      "idle": 14.46,
       "launches": 31,
       "work": 152.28,
       "deferred": 0,
@@ -3775,8 +3775,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.14,
-      "idle": 25.14,
+      "makespan": 44.92,
+      "idle": 24.53,
       "launches": 31,
       "work": 110.13,
       "deferred": 0,
@@ -3784,8 +3784,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.96,
-      "idle": 20.69,
+      "makespan": 39.82,
+      "idle": 20.32,
       "launches": 31,
       "work": 99.06,
       "deferred": 0,
@@ -3793,8 +3793,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.16,
-      "idle": 15.3,
+      "makespan": 40.28,
+      "idle": 12.71,
       "launches": 31,
       "work": 108.03,
       "deferred": 0,
@@ -3802,8 +3802,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 34.3,
-      "idle": 5.9,
+      "makespan": 34.17,
+      "idle": 5.56,
       "launches": 31,
       "work": 96.87,
       "deferred": 0,
@@ -3811,8 +3811,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.26,
-      "idle": 6.21,
+      "makespan": 41.77,
+      "idle": 7.8,
       "launches": 31,
       "work": 117.42,
       "deferred": 0,
@@ -3820,8 +3820,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.8,
-      "idle": 20.66,
+      "makespan": 45.57,
+      "idle": 20.0,
       "launches": 31,
       "work": 116.6,
       "deferred": 0,
@@ -3829,8 +3829,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 62.18,
-      "idle": 8.39,
+      "makespan": 61.51,
+      "idle": 6.44,
       "launches": 31,
       "work": 178.0,
       "deferred": 0,
@@ -3838,8 +3838,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.05,
-      "idle": 14.89,
+      "makespan": 40.74,
+      "idle": 14.03,
       "launches": 31,
       "work": 108.08,
       "deferred": 0,
@@ -3847,8 +3847,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 48.78,
-      "idle": 20.24,
+      "makespan": 48.41,
+      "idle": 19.24,
       "launches": 31,
       "work": 125.89,
       "deferred": 0,
@@ -3856,8 +3856,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 38.32,
-      "idle": 14.78,
+      "makespan": 37.88,
+      "idle": 13.39,
       "launches": 31,
       "work": 100.04,
       "deferred": 0,
@@ -3865,8 +3865,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 42.95,
-      "idle": 29.76,
+      "makespan": 42.57,
+      "idle": 28.64,
       "launches": 31,
       "work": 98.96,
       "deferred": 0,
@@ -3874,8 +3874,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.28,
-      "idle": 16.22,
+      "makespan": 38.66,
+      "idle": 14.43,
       "launches": 31,
       "work": 101.45,
       "deferred": 0,
@@ -3883,8 +3883,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 60.25,
-      "idle": 33.28,
+      "makespan": 59.88,
+      "idle": 32.32,
       "launches": 31,
       "work": 147.24,
       "deferred": 0,
@@ -3892,8 +3892,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 53.05,
-      "idle": 20.58,
+      "makespan": 52.88,
+      "idle": 20.1,
       "launches": 31,
       "work": 138.43,
       "deferred": 0,
@@ -3903,8 +3903,8 @@
     ],
     "second": [
      {
-      "makespan": 36.92,
-      "idle": 6.85,
+      "makespan": 35.45,
+      "idle": 2.49,
       "launches": 31,
       "work": 103.75,
       "deferred": 0,
@@ -3912,8 +3912,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 40.45,
-      "idle": 13.37,
+      "makespan": 40.26,
+      "idle": 12.85,
       "launches": 31,
       "work": 107.83,
       "deferred": 0,
@@ -3921,8 +3921,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.85,
-      "idle": 5.57,
+      "makespan": 39.64,
+      "idle": 4.98,
       "launches": 31,
       "work": 113.83,
       "deferred": 0,
@@ -3930,8 +3930,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 49.38,
-      "idle": 10.91,
+      "makespan": 49.18,
+      "idle": 10.38,
       "launches": 31,
       "work": 137.08,
       "deferred": 0,
@@ -3939,8 +3939,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.23,
-      "idle": 10.82,
+      "makespan": 41.15,
+      "idle": 10.61,
       "launches": 31,
       "work": 112.75,
       "deferred": 0,
@@ -3948,8 +3948,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 54.93,
-      "idle": 12.38,
+      "makespan": 54.89,
+      "idle": 12.29,
       "launches": 31,
       "work": 152.28,
       "deferred": 0,
@@ -3957,8 +3957,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.39,
-      "idle": 13.9,
+      "makespan": 41.29,
+      "idle": 13.64,
       "launches": 31,
       "work": 110.13,
       "deferred": 0,
@@ -3966,8 +3966,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.86,
-      "idle": 11.38,
+      "makespan": 36.66,
+      "idle": 10.84,
       "launches": 31,
       "work": 99.06,
       "deferred": 0,
@@ -3975,8 +3975,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 39.07,
-      "idle": 9.02,
+      "makespan": 38.85,
+      "idle": 8.41,
       "launches": 31,
       "work": 108.03,
       "deferred": 0,
@@ -3984,8 +3984,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 33.19,
-      "idle": 2.57,
+      "makespan": 33.06,
+      "idle": 2.22,
       "launches": 31,
       "work": 96.87,
       "deferred": 0,
@@ -3993,8 +3993,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 41.11,
-      "idle": 5.75,
+      "makespan": 41.48,
+      "idle": 6.93,
       "launches": 31,
       "work": 117.42,
       "deferred": 0,
@@ -4002,8 +4002,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 43.28,
-      "idle": 13.11,
+      "makespan": 42.9,
+      "idle": 12.02,
       "launches": 31,
       "work": 116.6,
       "deferred": 0,
@@ -4011,8 +4011,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 63.56,
-      "idle": 12.54,
+      "makespan": 62.97,
+      "idle": 10.82,
       "launches": 31,
       "work": 178.0,
       "deferred": 0,
@@ -4020,8 +4020,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 40.08,
-      "idle": 11.96,
+      "makespan": 39.57,
+      "idle": 10.54,
       "launches": 31,
       "work": 108.08,
       "deferred": 0,
@@ -4029,8 +4029,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 45.66,
-      "idle": 10.92,
+      "makespan": 45.31,
+      "idle": 9.94,
       "launches": 31,
       "work": 125.89,
       "deferred": 0,
@@ -4038,8 +4038,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.02,
-      "idle": 7.89,
+      "makespan": 36.59,
+      "idle": 9.62,
       "launches": 31,
       "work": 100.04,
       "deferred": 0,
@@ -4047,8 +4047,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 35.64,
-      "idle": 7.81,
+      "makespan": 34.9,
+      "idle": 5.64,
       "launches": 31,
       "work": 98.96,
       "deferred": 0,
@@ -4056,8 +4056,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 36.64,
-      "idle": 8.34,
+      "makespan": 35.37,
+      "idle": 4.56,
       "launches": 31,
       "work": 101.45,
       "deferred": 0,
@@ -4065,8 +4065,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 55.74,
-      "idle": 19.83,
+      "makespan": 55.63,
+      "idle": 19.55,
       "launches": 31,
       "work": 147.24,
       "deferred": 0,
@@ -4074,8 +4074,8 @@
       "flow_errors": 0
      },
      {
-      "makespan": 62.53,
-      "idle": 49.0,
+      "makespan": 62.41,
+      "idle": 48.69,
       "launches": 31,
       "work": 138.43,
       "deferred": 0,
@@ -4086,17 +4086,17 @@
    },
    "summary": {
     "first": {
-     "makespan": 43.19,
-     "idle": 16.24,
+     "makespan": 42.8,
+     "idle": 14.8,
      "deferred": 0.0,
-     "makespan_worst": 62.18,
+     "makespan_worst": 61.51,
      "failed": 0
     },
     "second": {
-     "makespan": 40.78,
-     "idle": 10.91,
+     "makespan": 40.7,
+     "idle": 10.46,
      "deferred": 0.0,
-     "makespan_worst": 63.56,
+     "makespan_worst": 62.97,
      "failed": 0
     }
    }
@@ -4105,92 +4105,92 @@
    "runs": {
     "first": [
      {
-      "makespan": 60.07,
-      "idle": 54.05,
-      "launches": 17,
-      "work": 126.07,
-      "deferred": 7,
+      "makespan": 60.72,
+      "idle": 55.25,
+      "launches": 18,
+      "work": 126.85,
+      "deferred": 6,
       "failed": 0,
-      "flow_errors": 1,
-      "done_by_deadline": 40.69,
-      "cost_after_deadline": 4.2691,
+      "flow_errors": 0,
+      "done_by_deadline": 41.74,
+      "cost_after_deadline": 4.2558,
       "deferred_would_fit": 3
      },
      {
-      "makespan": 34.35,
-      "idle": 15.64,
+      "makespan": 34.11,
+      "idle": 7.51,
       "launches": 22,
-      "work": 87.31,
+      "work": 94.75,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 66.29,
-      "cost_after_deadline": 1.0513,
-      "deferred_would_fit": 1
+      "done_by_deadline": 62.36,
+      "cost_after_deadline": 1.6194,
+      "deferred_would_fit": 0
      },
      {
-      "makespan": 30.23,
-      "idle": 5.76,
+      "makespan": 29.99,
+      "idle": 5.07,
       "launches": 22,
       "work": 84.83,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 70.62,
-      "cost_after_deadline": 0.7108,
+      "done_by_deadline": 71.65,
+      "cost_after_deadline": 0.6592,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 32.81,
-      "idle": 6.75,
-      "launches": 17,
-      "work": 91.59,
-      "deferred": 7,
+      "makespan": 32.58,
+      "idle": 2.24,
+      "launches": 18,
+      "work": 95.44,
+      "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 59.13,
-      "cost_after_deadline": 1.623,
+      "done_by_deadline": 54.65,
+      "cost_after_deadline": 2.0393,
       "deferred_would_fit": 2
      },
      {
-      "makespan": 38.99,
-      "idle": 25.24,
-      "launches": 22,
-      "work": 91.62,
+      "makespan": 38.87,
+      "idle": 15.7,
+      "launches": 23,
+      "work": 100.85,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 73.26,
-      "cost_after_deadline": 0.9179,
+      "done_by_deadline": 70.76,
+      "cost_after_deadline": 1.5045,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 33.78,
-      "idle": 7.24,
+      "makespan": 33.72,
+      "idle": 7.1,
       "launches": 24,
       "work": 93.99,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 58.24,
-      "cost_after_deadline": 1.7876,
+      "done_by_deadline": 63.08,
+      "cost_after_deadline": 1.5455,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 59.45,
-      "idle": 42.88,
-      "launches": 22,
-      "work": 135.38,
-      "deferred": 6,
+      "makespan": 60.27,
+      "idle": 49.82,
+      "launches": 23,
+      "work": 130.91,
+      "deferred": 4,
       "failed": 0,
-      "flow_errors": 1,
-      "done_by_deadline": 60.52,
-      "cost_after_deadline": 3.7432,
+      "flow_errors": 0,
+      "done_by_deadline": 59.82,
+      "cost_after_deadline": 3.5547,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 30.12,
-      "idle": 2.2,
+      "makespan": 30.05,
+      "idle": 2.01,
       "launches": 18,
       "work": 88.09,
       "deferred": 6,
@@ -4201,8 +4201,8 @@
       "deferred_would_fit": 0
      },
      {
-      "makespan": 39.39,
-      "idle": 12.43,
+      "makespan": 39.36,
+      "idle": 12.37,
       "launches": 16,
       "work": 105.67,
       "deferred": 8,
@@ -4213,56 +4213,56 @@
       "deferred_would_fit": 0
      },
      {
-      "makespan": 36.22,
-      "idle": 18.19,
-      "launches": 18,
-      "work": 90.36,
-      "deferred": 6,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 60.68,
-      "cost_after_deadline": 1.4843,
-      "deferred_would_fit": 1
-     },
-     {
-      "makespan": 30.32,
-      "idle": 9.62,
+      "makespan": 36.1,
+      "idle": 13.38,
       "launches": 19,
-      "work": 81.25,
-      "deferred": 6,
+      "work": 94.86,
+      "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 77.85,
-      "cost_after_deadline": 0.1698,
-      "deferred_would_fit": 5
+      "done_by_deadline": 61.3,
+      "cost_after_deadline": 1.6781,
+      "deferred_would_fit": 0
      },
      {
-      "makespan": 32.97,
-      "idle": 13.61,
-      "launches": 24,
-      "work": 85.17,
-      "deferred": 6,
+      "makespan": 29.45,
+      "idle": 1.63,
+      "launches": 20,
+      "work": 86.66,
+      "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 70.34,
-      "cost_after_deadline": 0.7417,
+      "done_by_deadline": 79.1,
+      "cost_after_deadline": 0.3781,
+      "deferred_would_fit": 3
+     },
+     {
+      "makespan": 31.74,
+      "idle": 1.78,
+      "launches": 25,
+      "work": 93.37,
+      "deferred": 4,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 70.73,
+      "cost_after_deadline": 1.1321,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 34.36,
-      "idle": 8.28,
+      "makespan": 34.24,
+      "idle": 7.95,
       "launches": 21,
       "work": 94.71,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 55.83,
-      "cost_after_deadline": 1.944,
+      "done_by_deadline": 55.13,
+      "cost_after_deadline": 1.9788,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 29.05,
-      "idle": 1.82,
+      "makespan": 28.93,
+      "idle": 1.49,
       "launches": 18,
       "work": 85.23,
       "deferred": 6,
@@ -4273,20 +4273,20 @@
       "deferred_would_fit": 1
      },
      {
-      "makespan": 43.14,
-      "idle": 36.38,
-      "launches": 18,
-      "work": 92.96,
-      "deferred": 7,
+      "makespan": 44.82,
+      "idle": 32.96,
+      "launches": 21,
+      "work": 101.43,
+      "deferred": 4,
       "failed": 0,
-      "flow_errors": 1,
-      "done_by_deadline": 49.83,
-      "cost_after_deadline": 2.1568,
-      "deferred_would_fit": 4
+      "flow_errors": 0,
+      "done_by_deadline": 52.53,
+      "cost_after_deadline": 2.4452,
+      "deferred_would_fit": 2
      },
      {
-      "makespan": 28.68,
-      "idle": 1.24,
+      "makespan": 28.61,
+      "idle": 0.94,
       "launches": 23,
       "work": 84.68,
       "deferred": 6,
@@ -4297,94 +4297,94 @@
       "deferred_would_fit": 0
      },
      {
-      "makespan": 29.85,
-      "idle": 10.02,
-      "launches": 23,
-      "work": 79.41,
+      "makespan": 29.75,
+      "idle": 2.02,
+      "launches": 25,
+      "work": 87.14,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 73.45,
-      "cost_after_deadline": 0.2981,
-      "deferred_would_fit": 1
-     },
-     {
-      "makespan": 34.32,
-      "idle": 9.27,
-      "launches": 23,
-      "work": 93.56,
-      "deferred": 4,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 62.13,
-      "cost_after_deadline": 1.5714,
+      "done_by_deadline": 70.74,
+      "cost_after_deadline": 0.8201,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 47.57,
-      "idle": 28.23,
-      "launches": 22,
-      "work": 114.39,
-      "deferred": 7,
+      "makespan": 54.52,
+      "idle": 41.06,
+      "launches": 23,
+      "work": 122.42,
+      "deferred": 5,
       "failed": 0,
-      "flow_errors": 1,
-      "done_by_deadline": 61.67,
-      "cost_after_deadline": 2.636,
+      "flow_errors": 0,
+      "done_by_deadline": 59.09,
+      "cost_after_deadline": 3.1667,
+      "deferred_would_fit": 0
+     },
+     {
+      "makespan": 47.45,
+      "idle": 28.96,
+      "launches": 21,
+      "work": 113.32,
+      "deferred": 8,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 57.8,
+      "cost_after_deadline": 2.7758,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 34.56,
-      "idle": 8.73,
-      "launches": 20,
-      "work": 94.82,
-      "deferred": 6,
+      "makespan": 34.42,
+      "idle": 11.12,
+      "launches": 19,
+      "work": 92.07,
+      "deferred": 7,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 61.27,
-      "cost_after_deadline": 1.6778,
-      "deferred_would_fit": 1
+      "done_by_deadline": 65.0,
+      "cost_after_deadline": 1.3538,
+      "deferred_would_fit": 3
      }
     ],
     "second": [
      {
-      "makespan": 60.01,
-      "idle": 36.1,
+      "makespan": 60.87,
+      "idle": 39.57,
       "launches": 18,
-      "work": 143.83,
+      "work": 142.97,
       "deferred": 9,
       "failed": 0,
-      "flow_errors": 1,
+      "flow_errors": 0,
       "done_by_deadline": 39.49,
-      "cost_after_deadline": 5.2173,
+      "cost_after_deadline": 5.1742,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 35.9,
-      "idle": 11.47,
+      "makespan": 33.18,
+      "idle": 3.36,
       "launches": 23,
       "work": 96.09,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 61.87,
-      "cost_after_deadline": 1.7113,
+      "done_by_deadline": 52.6,
+      "cost_after_deadline": 2.1749,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 58.43,
-      "idle": 55.83,
-      "launches": 22,
-      "work": 119.35,
-      "deferred": 5,
+      "makespan": 58.35,
+      "idle": 54.58,
+      "launches": 23,
+      "work": 120.39,
+      "deferred": 4,
       "failed": 0,
-      "flow_errors": 1,
-      "done_by_deadline": 70.62,
-      "cost_after_deadline": 2.4369,
+      "flow_errors": 0,
+      "done_by_deadline": 68.55,
+      "cost_after_deadline": 2.5917,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 29.27,
-      "idle": 2.28,
+      "makespan": 29.23,
+      "idle": 2.16,
       "launches": 15,
       "work": 85.48,
       "deferred": 7,
@@ -4395,44 +4395,44 @@
       "deferred_would_fit": 4
      },
      {
-      "makespan": 36.93,
-      "idle": 26.13,
-      "launches": 20,
-      "work": 84.56,
+      "makespan": 36.88,
+      "idle": 9.73,
+      "launches": 23,
+      "work": 100.85,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 67.02,
-      "cost_after_deadline": 0.8771,
-      "deferred_would_fit": 2
+      "done_by_deadline": 61.64,
+      "cost_after_deadline": 1.9606,
+      "deferred_would_fit": 0
      },
      {
-      "makespan": 40.58,
-      "idle": 26.16,
+      "makespan": 38.82,
+      "idle": 20.91,
       "launches": 24,
       "work": 95.46,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 74.4,
-      "cost_after_deadline": 1.0533,
+      "done_by_deadline": 75.48,
+      "cost_after_deadline": 0.9991,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 60.64,
-      "idle": 56.46,
-      "launches": 21,
-      "work": 125.37,
+      "makespan": 60.85,
+      "idle": 47.34,
+      "launches": 22,
+      "work": 135.15,
       "deferred": 6,
       "failed": 0,
-      "flow_errors": 1,
-      "done_by_deadline": 49.16,
-      "cost_after_deadline": 3.8106,
+      "flow_errors": 0,
+      "done_by_deadline": 57.71,
+      "cost_after_deadline": 3.8719,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 30.57,
-      "idle": 3.12,
+      "makespan": 30.42,
+      "idle": 2.71,
       "launches": 20,
       "work": 88.49,
       "deferred": 7,
@@ -4443,44 +4443,44 @@
       "deferred_would_fit": 1
      },
      {
-      "makespan": 33.12,
-      "idle": 5.01,
-      "launches": 14,
-      "work": 94.27,
+      "makespan": 33.08,
+      "idle": 1.81,
+      "launches": 15,
+      "work": 97.37,
       "deferred": 8,
       "failed": 0,
       "flow_errors": 0,
       "done_by_deadline": 36.6,
-      "cost_after_deadline": 2.8833,
+      "cost_after_deadline": 3.0385,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 41.39,
-      "idle": 34.05,
-      "launches": 18,
-      "work": 90.06,
-      "deferred": 7,
+      "makespan": 41.37,
+      "idle": 26.76,
+      "launches": 19,
+      "work": 97.28,
+      "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 62.36,
-      "cost_after_deadline": 1.3848,
+      "done_by_deadline": 59.86,
+      "cost_after_deadline": 1.8712,
       "deferred_would_fit": 1
      },
      {
-      "makespan": 31.81,
-      "idle": 12.05,
-      "launches": 19,
-      "work": 83.28,
+      "makespan": 32.58,
+      "idle": 11.25,
+      "launches": 20,
+      "work": 86.43,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 58.11,
-      "cost_after_deadline": 1.2583,
+      "done_by_deadline": 59.58,
+      "cost_after_deadline": 1.3429,
       "deferred_would_fit": 4
      },
      {
-      "makespan": 26.42,
-      "idle": 1.73,
+      "makespan": 26.29,
+      "idle": 1.37,
       "launches": 20,
       "work": 77.44,
       "deferred": 4,
@@ -4491,123 +4491,123 @@
       "deferred_would_fit": 3
      },
      {
-      "makespan": 41.16,
-      "idle": 14.38,
-      "launches": 23,
-      "work": 108.98,
+      "makespan": 41.04,
+      "idle": 17.98,
+      "launches": 22,
+      "work": 105.09,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 57.82,
-      "cost_after_deadline": 2.5579,
+      "done_by_deadline": 58.3,
+      "cost_after_deadline": 2.3397,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 30.37,
-      "idle": 1.82,
+      "makespan": 30.19,
+      "idle": 1.3,
       "launches": 19,
       "work": 89.21,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 52.67,
-      "cost_after_deadline": 1.8269,
-      "deferred_would_fit": 1
+      "done_by_deadline": 52.93,
+      "cost_after_deadline": 1.8141,
+      "deferred_would_fit": 0
      },
      {
-      "makespan": 43.14,
-      "idle": 23.29,
+      "makespan": 47.06,
+      "idle": 42.98,
       "launches": 20,
-      "work": 106.02,
-      "deferred": 8,
+      "work": 98.13,
+      "deferred": 4,
       "failed": 0,
-      "flow_errors": 1,
-      "done_by_deadline": 43.6,
-      "cost_after_deadline": 3.121,
-      "deferred_would_fit": 2
+      "flow_errors": 0,
+      "done_by_deadline": 53.37,
+      "cost_after_deadline": 2.2382,
+      "deferred_would_fit": 3
      },
      {
-      "makespan": 29.16,
-      "idle": 4.57,
+      "makespan": 29.55,
+      "idle": 2.11,
       "launches": 22,
-      "work": 82.8,
+      "work": 86.47,
       "deferred": 5,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 62.29,
-      "cost_after_deadline": 1.0254,
-      "deferred_would_fit": 1
+      "done_by_deadline": 62.82,
+      "cost_after_deadline": 1.1824,
+      "deferred_would_fit": 0
      },
      {
-      "makespan": 36.2,
-      "idle": 16.76,
+      "makespan": 34.82,
+      "idle": 12.72,
       "launches": 25,
       "work": 91.67,
       "deferred": 4,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 73.49,
-      "cost_after_deadline": 0.9091,
+      "done_by_deadline": 76.76,
+      "cost_after_deadline": 0.7458,
       "deferred_would_fit": 0
      },
      {
-      "makespan": 32.71,
-      "idle": 4.31,
-      "launches": 23,
-      "work": 93.56,
-      "deferred": 4,
-      "failed": 0,
-      "flow_errors": 0,
-      "done_by_deadline": 59.17,
-      "cost_after_deadline": 1.7197,
-      "deferred_would_fit": 0
-     },
-     {
-      "makespan": 43.62,
-      "idle": 34.33,
-      "launches": 20,
-      "work": 96.42,
-      "deferred": 8,
-      "failed": 0,
-      "flow_errors": 1,
-      "done_by_deadline": 73.03,
-      "cost_after_deadline": 1.1693,
-      "deferred_would_fit": 1
-     },
-     {
-      "makespan": 35.47,
-      "idle": 11.24,
-      "launches": 20,
-      "work": 95.0,
+      "makespan": 52.63,
+      "idle": 38.65,
+      "launches": 22,
+      "work": 119.17,
       "deferred": 6,
       "failed": 0,
       "flow_errors": 0,
-      "done_by_deadline": 60.32,
-      "cost_after_deadline": 1.7339,
-      "deferred_would_fit": 3
+      "done_by_deadline": 68.45,
+      "cost_after_deadline": 2.5359,
+      "deferred_would_fit": 0
+     },
+     {
+      "makespan": 47.24,
+      "idle": 35.64,
+      "launches": 23,
+      "work": 106.0,
+      "deferred": 5,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 76.76,
+      "cost_after_deadline": 1.462,
+      "deferred_would_fit": 0
+     },
+     {
+      "makespan": 36.31,
+      "idle": 6.36,
+      "launches": 20,
+      "work": 102.49,
+      "deferred": 7,
+      "failed": 0,
+      "flow_errors": 0,
+      "done_by_deadline": 55.87,
+      "cost_after_deadline": 2.3308,
+      "deferred_would_fit": 0
      }
     ]
    },
    "summary": {
     "first": {
-     "makespan": 34.34,
-     "idle": 9.82,
-     "deferred": 6.0,
-     "done_by_deadline": 61.9,
-     "cost_after_deadline": 1.53,
-     "deferred_would_fit": 1.0,
-     "makespan_worst": 60.07,
-     "failed": 4
+     "makespan": 34.17,
+     "idle": 7.73,
+     "deferred": 4.5,
+     "done_by_deadline": 62.72,
+     "cost_after_deadline": 1.58,
+     "deferred_would_fit": 0.0,
+     "makespan_worst": 60.72,
+     "failed": 0
     },
     "second": {
-     "makespan": 36.05,
-     "idle": 13.21,
+     "makespan": 36.59,
+     "idle": 11.98,
      "deferred": 5.0,
-     "done_by_deadline": 62.08,
-     "cost_after_deadline": 1.55,
-     "deferred_would_fit": 1.0,
-     "makespan_worst": 60.64,
-     "failed": 5
+     "done_by_deadline": 60.75,
+     "cost_after_deadline": 1.92,
+     "deferred_would_fit": 0.0,
+     "makespan_worst": 60.87,
+     "failed": 0
     }
    }
   }

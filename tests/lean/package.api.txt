@@ -875,16 +875,31 @@ Contraagent.PipelineState.Promises.money_caps_refuse : ∀ (cfg : Contraagent.Pi
                             e.waits = false ∧
                               Contraagent.startable now (s.closeAsked cfg env ready now lost).queue e = true) ∧
             s.driver.closeStuck ready = (s.driver, false)
-@Contraagent.PipelineState.Promises.finishing_launch_after_deadline : ∀ {cfg : Contraagent.PipelineConfig}
-  {countsFrom began : Contraagent.Time} {deadlineS graceS slackS : Contraagent.Duration}
-  {kinds : List Contraagent.Kind},
-  cfg.queue.timeBox = some (Contraagent.runBox countsFrom began deadlineS graceS slackS kinds) →
-    (∀ (task : Contraagent.Task) (now : Contraagent.Time),
-        task.timeBoxes = [] →
-          kinds.contains task.kind = true →
-            now < max (countsFrom + deadlineS) began + graceS → Contraagent.closed cfg.queue now task = none) ∧
-      ∀ (task : Contraagent.Task) (now : Contraagent.Time),
-        max (countsFrom + deadlineS) began + graceS ≤ now → (Contraagent.closed cfg.queue now task).isSome = true
+@Contraagent.PipelineState.Promises.shield_launch : ∀ {cfg : Contraagent.PipelineConfig}
+  {countsFrom began : Contraagent.Time} {deadlineS graceS slackS : Contraagent.Duration},
+  cfg.queue.timeBox = some (Contraagent.runBox countsFrom deadlineS slackS) →
+    cfg.queue.hardStopAt = some (Contraagent.hardStop countsFrom began deadlineS graceS) →
+      0 ≤ graceS →
+        (∀ (task : Contraagent.Task) (now : Contraagent.Time),
+            Contraagent.shielded task = true →
+              (Contraagent.closed cfg.queue now task = none ↔
+                now < max (countsFrom + deadlineS) began + graceS ∧
+                  ∀ (box : Contraagent.TimeBox), box ∈ Contraagent.fromShield task.timeBoxes → now < box.deadlineAt)) ∧
+          ∀ (task : Contraagent.Task) (now : Contraagent.Time),
+            max (countsFrom + deadlineS) began + graceS ≤ now → (Contraagent.closed cfg.queue now task).isSome = true
+@Contraagent.PipelineState.Promises.box_catches_own : ∀ {cfg : Contraagent.QueueConfig},
+  (∀ (now : Contraagent.Time) (task : Contraagent.Task) (why : Contraagent.Deferral),
+      Contraagent.closed cfg now task = some why →
+        (why.cause.timeBox = none ∧ ∀ (box : Contraagent.TimeBox), box.catches why.cause = false) ∨
+          ∃ outer box inner,
+            Contraagent.boxes cfg task = outer ++ box :: inner ∧
+              (∀ (b : Contraagent.TimeBox), b ∈ outer → now < b.deadlineAt) ∧
+                box.deadlineAt ≤ now ∧
+                  box.catches why.cause = box.name.isSome ∧
+                    ∀ (other : Contraagent.TimeBox), other.catches why.cause = true → other.name = box.name) ∧
+    (∀ (box : Contraagent.TimeBox) (cause : Contraagent.DeferralCause),
+        cause.timeBox = none → box.catches cause = false) ∧
+      ∀ (box : Contraagent.TimeBox), box.catches Contraagent.runSpendCause = false
 Contraagent.PipelineState.Promises.deadline_counts_from : (∀ (t : Contraagent.Time) (s : Contraagent.RunStarts),
     Contraagent.RunStarts.Chained t s → s.countsFrom Contraagent.DeadlineFrom.chain = t) ∧
   (∀ (t : Contraagent.Time) (s : Contraagent.RunStarts),

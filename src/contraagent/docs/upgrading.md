@@ -41,10 +41,13 @@ Do these steps in this order for a pipeline that runs in production.
 6. Give no `cancel_unawaited=True` to a task call that a flow call returns to its caller
    unawaited: the run now
    [cancels such a task as the flow call returns](#cancelled-and-failed-tasks-in-flow-code).
-7. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
+7. Move each [time box](#time-boxes) into an `async with` block, read `box.expired` after
+   it where the code caught the box's `TaskDeferred`, and call the tasks of each finishing
+   kind in a shield box.
+8. When the runs go to a hub, upgrade the hub first, then the relays, then the clients
    of [the monitor's API](#the-monitor).
-8. [Render again](#plugins-render-them-again) each plugin with hooks.
-9. [Check the upgrade](#check-the-upgrade).
+9. [Render again](#plugins-render-them-again) each plugin with hooks.
+10. [Check the upgrade](#check-the-upgrade).
 
 ## Run format 2
 
@@ -205,9 +208,26 @@ the run's deadline is the outermost box
 coroutine ran into the block, and the steps that must run however it went after it. A box
 is also a source of an `Arrivals`.
 
+A box now catches the `TaskDeferred` of a task it deferred itself: its block ends there with
+no exception, and `box.expired` is true after it. Code that caught that `TaskDeferred` around
+the box reads `box.expired` after the block instead; a deferral by another box, by the run's
+deadline, for a resting credential or for the run spend cap still raises. The finishing
+kinds are gone, the run's and a box's. Clean-up after a box goes after its block, where the
+box's deadline does not reach it; clean-up past the run's deadline goes in a shield box,
+`async with contraagent.time_box(seconds, shield=True)`, whose tasks launch past the
+deadlines outside it until the run's grace window ends
+([shield boxes](tasks.md#clean-up-past-the-runs-deadline-shield-boxes)). The queue no longer
+orders clean-up first as a deadline nears, since it sees a shield box only once the flow
+enters it. A resting credential no longer lets any task launch for a grace window.
+
 | 0.14 | 0.15 |
 |---|---|
-| `result = await time_box(sub(...), deadline_s=600, grace_s=, finishing_kinds=, slack_s=)` | `async with contraagent.time_box(600, grace_s=, finishing_kinds=, slack_s=) as box: result = await sub(...)` |
+| `result = await time_box(sub(...), deadline_s=600)` | `async with contraagent.time_box(600) as box: result = await sub(...)` |
+| `try: await time_box(...)` and `except TaskDeferred:` for the box's own deferral | `async with contraagent.time_box(seconds) as box: ...`, then `if box.expired:` after the block |
+| `time_box(..., finishing_kinds=, grace_s=)`, the kinds that launch past the box's deadline for its grace window | their task calls after the block, or in `async with contraagent.time_box(seconds, shield=True)` |
+| `time_box(..., slack_s=)` | none: a box orders its tasks for its deadline from the last quarter of its seconds |
+| `TimeBox.grace_s`, `TimeBox.finishing_kinds` | `TimeBox.shield`, and `TimeBox.expired` once it caught a deferral |
+| `flow_calls.jsonl` time box `grace_s`, `slack_s`, `finishing_kinds` | `shield`, and `expired` in the box's row written again as it caught a deferral |
 | `TimeBox(...)`, built by hand | `contraagent.time_box(seconds)`; `contraagent.time_box()` gives the box the code is in, at the top level the run's |
 | `TimeBox.flow_call` | `TimeBox.name`, `<flow call>#<number>`; `TimeBox.deadline`, the instant it passes |
 | `DeferralCause.flow_call`, the flow call whose time box deferred a task (`deferred.jsonl` `cause.flow_call`) | `DeferralCause.time_box`, the box's name (`cause.time_box`) |
@@ -302,7 +322,11 @@ its new place: `'max_passes' (moved to the run table, [run])`.
 | 0.14 | 0.15 |
 |---|---|
 | `Pipeline(..., max_concurrent=, max_passes=, preflight=, keep_transcripts=)` | `max_concurrent`, `max_passes`, `preflight`, `keep_transcripts` in `[run]`, or `Pipeline({"run": {...}})` |
-| `Pipeline(..., deadline_s=, grace_s=, slack_s=, finishing_kinds=, overdue_s=, retry_wait_s=, throttle_s=)` | the same keys in `[run]`; `contraagent run --deadline-s` replaces the file's |
+| `Pipeline(..., deadline_s=, grace_s=, slack_s=, overdue_s=, retry_wait_s=, throttle_s=)` | the same keys in `[run]`; `contraagent run --deadline-s` replaces the file's |
+| `Pipeline(..., finishing_kinds=["summary"])`, the kinds that launch past the run's deadline | the summary's task call in `async with contraagent.time_box(seconds, shield=True)`; `[run] grace_s` still bounds it; a config that gives `[run] finishing_kinds` is refused with this |
+| `WorkQueue(finishing_kinds=)`, `Run.queue(finishing_kinds=)` | none: a task of a shield box (`TimeBox.shield`) launches past the deadlines outside it |
+| `CredentialRests(finishing_kinds=, grace_s=, clock=)`, `Run.credential_rests(finishing_kinds=, grace_s=)`, a finishing kind launching on a resting credential for `grace_s` | none: no task launches on a resting credential |
+| `CredentialRests.rests(name, kind, account, agent, model)`, `.reason(...)`, `.resting_members(pool, kind, ...)` | the same with no `kind` |
 | `Pipeline(..., service_cooloff_s=)` | `[run] service_cooloff_s` |
 | `Pipeline(..., claim_capacity={"index": PerTask(memory_mb=1500)})` | `[run.claim_capacity]`, a `PerTask` as a table: `index = { memory_mb = 1500 }` |
 | `[defaults] max_passes`, `[defaults] preflight`, `[defaults.claim_capacity]` | `[run] max_passes`, `[run] preflight`, `[run.claim_capacity]` |
@@ -338,7 +362,7 @@ as it starts.
 | `contraagent.engine.Run(log=)` | `Run(progress=)` |
 | `.options(cancellable=True)` | `.options(cancel_unawaited=True)`: the run cancels the task once no flow call waits for it; any task can be cancelled with `pending.cancel(reason)` |
 | `Task.cancellable` | `Task.cancel_unawaited` |
-| `[workers.<name>] grace_s` and `WorkerSpec.grace_s`, how long past a launch's `timeout_s` the run waits for the worker's end | `timeout_grace_s`; the `grace_s` of a deadline and of a time box keeps its name |
+| `[workers.<name>] grace_s` and `WorkerSpec.grace_s`, how long past a launch's `timeout_s` the run waits for the worker's end | `timeout_grace_s`; the run's `grace_s`, its grace window after its deadline, keeps its name |
 
 ## New in 0.15, and optional
 
@@ -367,8 +391,8 @@ These need nothing from a pipeline of 0.14.
   0.14), on the run's first invocation (`"run"`), so they hold across its resumes, or on
   the first invocation of its chain of runs (`"chain"`), which a run that resumes from
   another takes from that run. `run.json` keeps the starts they count from
-  (`first_started_at`, `chain_started_at`). Past the deadline the finishing kinds launch
-  until a grace window after the later of the deadline and the start of the invocation,
+  (`first_started_at`, `chain_started_at`). Past the deadline the tasks of a shield box
+  launch until a grace window after the later of the deadline and the start of the invocation,
   and flow code reads the run's box as an item of an `Arrivals` (`contraagent.time_box()`).
   `contraagent run --deadline-s` and `--deadline-from` give them too.
 

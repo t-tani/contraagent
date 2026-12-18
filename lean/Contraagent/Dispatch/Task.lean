@@ -56,17 +56,25 @@ def named : List Stop :=
 end Stop
 
 /-- A time box (`TimeBox`): a deadline over the tasks created in a block of flow code and in the flow
-calls it starts. From `deadlineAt` on, only `finishingKinds` still launch, for `graceS`; from
-`deadlineAt - slackS` on, the queue orders its tasks for the deadline. `name` names the box, `none`
-for the run's box, the queue's own deadline over the whole run. -/
+calls it starts. From `deadlineAt` on, its tasks no longer launch; from `deadlineAt - slackS` on, the
+queue orders them for the deadline. A `shield` box lets its tasks launch past the deadlines of the
+boxes outside it, the run's included, up to its own and the end of the run's grace window. `name`
+names the box, `none` for the run's box, the queue's own deadline over the whole run. -/
 structure TimeBox where
   deadlineAt : Time
   deadlineS : Duration
-  graceS : Duration
   slackS : Duration := 0
-  finishingKinds : List Kind := []
+  shield : Bool := false
   name : Option String := none
   deriving DecidableEq, Repr
+
+/-- Whether `box` catches a deferral of the cause `cause` (`FlowDriver._catches`), which then ends
+the box's block with no exception: the cause names the box, whose own deadline deferred
+the task. A deferral by another box, by the run's deadline or its grace window, for a resting
+credential or for the run spend cap names no box or another one, and passes the box. The run's
+box, which no flow code enters, catches nothing. -/
+def TimeBox.catches (box : TimeBox) (cause : DeferralCause) : Bool :=
+  box.name.isSome && cause.timeBox == box.name
 
 /-- Why a task is not launched (`Deferral`). -/
 structure Deferral where

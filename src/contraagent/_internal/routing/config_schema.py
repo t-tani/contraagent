@@ -187,9 +187,10 @@ class RunTable(_Table):
         'invocation, counted from its start; "run", on the run\'s first invocation, kept across its resumes; or "chain", on '
         'the first invocation of its chain of runs, which a run that resumes from another takes from that run ("invocation")',
     )
-    grace_s: Seconds | None = Field(None, description="how long past the deadline the finishing kinds still launch (900)")
+    grace_s: Seconds | None = Field(
+        None, description="how long past the deadline the tasks of a shield box, the flow's clean-up, still launch (900)"
+    )
     slack_s: Seconds | None = Field(None, description="from how long before the deadline the queue orders for it (a quarter of deadline_s)")
-    finishing_kinds: list[str] | None = Field(None, description="the kinds that still launch past the deadline, first as it nears")
     overdue_s: Seconds | None = Field(None, description="how long a task that can start may wait before it comes first (600)")
     retry_wait_s: Seconds | None = Field(
         None, description="the wait before the one retry of a task that ended api_error, no_output or launch_failed (60)"

@@ -45,6 +45,11 @@ class Board:
     """In the queue's place, where no event loop runs: the tasks the driver gave it, and the
     keys it cancelled."""
 
+    #: The run's own time box and the end of its grace window, which the driver caps the boxes of
+    #: flow code by: none, as in a run with no deadline.
+    time_box = None
+    hard_stop_at = None
+
     def __init__(self) -> None:
         self.tasks: dict[str, Task] = {}
         self.cancels: list[str] = []
@@ -541,7 +546,7 @@ def wrap_up(unit: str) -> str:
 
 async def until_the_run_s_deadline(wait: float) -> list[str]:
     """Reads a slow task and the run's box in one order: once the run's deadline came first, it
-    cancels the task and wraps up with a task of a finishing kind."""
+    cancels the task and wraps up with a task of a shield box."""
     pending = slow.options(cancel_unawaited=True)("x", seconds=wait)
     end = contraagent.time_box()
     seen: list[str] = []
@@ -550,7 +555,8 @@ async def until_the_run_s_deadline(wait: float) -> list[str]:
             if source is end:
                 pending.cancel("the run's deadline")
                 assert end.deadline is not None
-                return [*seen, "deadline", end.deadline.isoformat(), await wrap_up("x")]
+                async with contraagent.time_box(60, shield=True):  # launches past the run's deadline
+                    return [*seen, "deadline", end.deadline.isoformat(), await wrap_up("x")]
             seen.append("task")
     return seen
 
@@ -558,14 +564,15 @@ async def until_the_run_s_deadline(wait: float) -> list[str]:
 def test_the_run_s_box_arrives_in_its_place_and_a_resume_gives_it_there_again(tmp_path: Path):
     """`contraagent.time_box()` at the top level is the run's box: it arrives once the run's
     deadline passed, in its place among the items of the `Arrivals`, and the run writes no row of
-    it. The resume counts its deadline from its own start, but its `Arrivals` follows the record:
-    the box arrives first again, and the wrap-up is skipped."""
-    runs = pipeline(tmp_path, deadline_s=0.3, finishing_kinds=("wrap_up",))
+    it, only of the shield box of the wrap-up. The resume counts its deadline from its own start,
+    but its `Arrivals` follows the record: the box arrives first again, and the wrap-up is
+    skipped."""
+    runs = pipeline(tmp_path, deadline_s=0.3)
     first = runs.run(until_the_run_s_deadline, 1.0, run_id="r")
     assert first.ok and first.value[0] == "deadline" and first.value[2] == "wrapped x", first.flow_errors
     started = datetime.fromisoformat(json.loads((first.run_dir / layout.RUN_INFO).read_text())["started_at"])
     assert abs((datetime.fromisoformat(first.value[1]) - started).total_seconds() - 0.3) < 1
-    assert not (first.run_dir / layout.DEADLINES).exists()
+    assert [(row["call"], row["number"]) for row in log_rows(first.run_dir / layout.DEADLINES)] == [("0", 1)]
     arrived = log_rows(first.run_dir / layout.ARRIVALS)
     assert arrived == [
         {"call": "0", "arrivals": 0, "place": 0, "key": "", "row": None, "deadline": {"call": "0", "number": 0}, "mark": {"deadline": 0}}
@@ -575,7 +582,8 @@ def test_the_run_s_box_arrives_in_its_place_and_a_resume_gives_it_there_again(tm
     assert again.ok and again.value[0] == "deadline" and again.value[2] == "wrapped x"
     assert again.value[1] > first.value[1]  # the run's deadline of the resume's own invocation
     assert again.results["python:wrap_up-x"].stop == "skipped"
-    assert log_rows(again.run_dir / layout.ARRIVALS) == arrived and not (again.run_dir / layout.DEADLINES).exists()
+    assert log_rows(again.run_dir / layout.ARRIVALS) == arrived
+    assert [(row["call"], row["number"]) for row in log_rows(again.run_dir / layout.DEADLINES)] == [("0", 1), ("0", 1)]
 
 
 def test_the_run_s_box_in_a_run_with_none_has_no_deadline_and_takes_no_number(tmp_path: Path):

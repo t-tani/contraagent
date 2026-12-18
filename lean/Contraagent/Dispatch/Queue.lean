@@ -45,6 +45,9 @@ structure QueueConfig where
   maxConcurrent : Nat := 8
   /-- The run's own time box, over every task; `none` without a deadline. -/
   timeBox : Option TimeBox := none
+  /-- The end of the run's grace window (`hard_stop_at`): from then on no task of a shield box
+  launches either; `none` without a deadline. -/
+  hardStopAt : Option Time := none
   retryOn : List Stop := []
   throttleOn : List Stop := []
   throttleS : Duration := 300
@@ -222,33 +225,52 @@ end QueueState
 
 /-- The run's own time box as a queue is made with it (`WorkQueue.__init__`, `QueueConfig.timeBox`):
 its deadline is `deadlineS` after `countsFrom`, the start the run's deadline counts from
-(`started_at`), and `began` is the clock's reading as the queue is made, as the invocation begins.
-Its grace window ends `graceS` after the later of the two, the deadline and `began`: an invocation
-that begins past the deadline has a whole grace window, from its start, for its finishing kinds. -/
-def runBox (countsFrom began : Time) (deadlineS graceS slackS : Duration) (finishingKinds : List Kind) : TimeBox where
+(`started_at`). -/
+def runBox (countsFrom : Time) (deadlineS slackS : Duration) : TimeBox where
   deadlineAt := countsFrom + deadlineS
   deadlineS := deadlineS
-  graceS := graceS + max 0 (began - (countsFrom + deadlineS))
   slackS := slackS
-  finishingKinds := finishingKinds
 
-/-- Every time box a task is held to (`_boxes`): its flow calls' and the run's. -/
+/-- The end of the run's grace window as a queue is made with it (`hard_stop_at`,
+`QueueConfig.hardStopAt`): `graceS` after the later of the run's deadline and `began`, the clock's
+reading as the queue is made, as the invocation begins. An invocation that begins past the deadline
+has a whole grace window, from its start, for the tasks of its shield boxes. -/
+def hardStop (countsFrom began : Time) (deadlineS graceS : Duration) : Time :=
+  max (countsFrom + deadlineS) began + graceS
+
+/-- Whether a task was created in a shield box (`_shielded`). -/
+def shielded (task : Task) : Bool :=
+  task.timeBoxes.any (·.shield)
+
+/-- Of some boxes, outermost first, those from the innermost shield box on (`_boxes`); all of them
+when none is a shield box. -/
+def fromShield : List TimeBox → List TimeBox
+  | [] => []
+  | box :: rest => if rest.any (·.shield) then fromShield rest else box :: rest
+
+/-- Every time box whose deadline a task is held to, outermost first (`_boxes`): the run's and its
+flow calls'. A task of a shield box is held to that box and the boxes inside it, and to the run's
+grace window, not to the run's deadline (`closed`). -/
 def boxes (cfg : QueueConfig) (task : Task) : List TimeBox :=
-  task.timeBoxes ++ cfg.timeBox.toList
+  if shielded task then fromShield task.timeBoxes else cfg.timeBox.toList ++ task.timeBoxes
 
-/-- Why a box no longer lets a task launch (`_closed`): past the box's grace window, or
-past its deadline for a kind that is not one of its finishing kinds. -/
-def closedBy (now : Time) (task : Task) : List TimeBox → Option Deferral
+/-- The first of some boxes, outermost first, whose deadline passed, as the deferral it makes
+(`_closed`). -/
+def closedBy (now : Time) : List TimeBox → Option Deferral
   | [] => none
   | box :: rest =>
-    if now ≥ box.deadlineAt + box.graceS then
-      some { cause := { cause := "grace_window", timeBox := box.name } }
-    else if now ≥ box.deadlineAt ∧ ¬ box.finishingKinds.contains task.kind then
-      some { cause := { cause := "deadline", timeBox := box.name } }
-    else closedBy now task rest
+    if now ≥ box.deadlineAt then some { cause := { cause := "deadline", timeBox := box.name } }
+    else closedBy now rest
 
+/-- Why a task may no longer launch (`_closed`): a task of a shield box, from the end of the run's
+grace window on; any task, past the deadline of a box it is held to (`boxes`), the outermost
+first. -/
 def closed (cfg : QueueConfig) (now : Time) (task : Task) : Option Deferral :=
-  closedBy now task (boxes cfg task)
+  match cfg.hardStopAt with
+  | some stop =>
+    if shielded task ∧ now ≥ stop then some { cause := { cause := "grace_window" } }
+    else closedBy now (boxes cfg task)
+  | none => closedBy now (boxes cfg task)
 
 /-- The box, of those in their endgame, with the earliest deadline (`_endgame_box`); the
 first of them when two share it. -/
@@ -371,15 +393,15 @@ def lexLe : List Int → List Int → Bool
   | a :: as, b :: bs => if a < b then true else if b < a then false else lexLe as bs
 
 /-- What a queued task is ordered by (`_order`): first the tasks in a time box's endgame,
-its finishing kinds first, then the smallest bottom level; then the overdue tasks, the
+the smallest bottom level first; then the overdue tasks, the
 longest waiting first; then the highest bottom level. In each, the highest priority breaks
 a tie, then arrival. -/
 def orderKey (cfg : QueueConfig) (env : QueueEnv) (now : Time) (s : QueueState)
     (e : QueueEntry) : List Int :=
   let level := blevel env s e.task
   match endgameBox cfg now e.task with
-  | some box =>
-    [0, if box.finishingKinds.contains e.task.kind then 0 else 1, level, -e.task.priority, e.seq]
+  | some _ =>
+    [0, level, -e.task.priority, e.seq]
   | none =>
     if overdue cfg now e then [1, e.readySince.getD 0, -level, -e.task.priority, e.seq]
     else [2, 0, -level, -e.task.priority, e.seq]
@@ -398,14 +420,13 @@ def finishChance (env : QueueEnv) (s : QueueState) (task : Task) (left : Duratio
     | some known => some (if known + max after (task.tailS.getD 0) ≤ left then 100 else 0)
 
 /-- Why a task is late under one of its boxes (`_late`): the first box, in whose endgame it
-is before the deadline and of which it is no finishing kind, that its finish chance falls
-short under. -/
+is before the deadline, that its finish chance falls short under. -/
 def lateBy (env : QueueEnv) (now : Time) (s : QueueState) (task : Task) :
     List TimeBox → Option Deferral
   | [] => none
   | box :: rest =>
     let left := box.deadlineAt - now
-    if left ≤ 0 ∨ now < box.deadlineAt - box.slackS ∨ box.finishingKinds.contains task.kind then
+    if left ≤ 0 ∨ now < box.deadlineAt - box.slackS then
       lateBy env now s task rest
     else
       match finishChance env s task left with

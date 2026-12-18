@@ -588,7 +588,6 @@ class AgentRunner:
             return []
         return self.rests.rests(
             self._credential_name(task, route),
-            kind_name(task.kind),
             self._accounts_on(task, route),
             self.backend_for_route(task, route).name,
             self._model_on(task, route),
@@ -931,7 +930,6 @@ class AgentRunner:
         it (`Backend.resumed`)."""
         if self.rests is not None and self.rests.rests(
             session.credential.label,
-            kind_name(task.kind),
             self._accounts_on(task, session.route),
             session.backend.name,
             self._model_on(task, session.route),
@@ -1231,9 +1229,7 @@ class AgentRunner:
         model = self._model_on(task, route)
         # Members resting on their quota or refused on this route are passed over like those that answered 429.
         resting = (
-            self.rests.resting_members(
-                pool.name, kind_name(task.kind), self._accounts_on(task, route), self.backend_for_route(task, route).name, model
-            )
+            self.rests.resting_members(pool.name, self._accounts_on(task, route), self.backend_for_route(task, route).name, model)
             if self.rests is not None
             else set()
         )

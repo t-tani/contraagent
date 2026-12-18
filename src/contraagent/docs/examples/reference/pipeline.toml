@@ -17,11 +17,10 @@
 max_concurrent = 4                  # tasks running at once, across kinds (default 4); a kind's own max_concurrent caps it further
 # max_passes = 10                   # passes each `while` loop of flow code may make; a function's @max_passes(n) outranks it
 # max_run_spend_usd = 20            # the run spend cap: what every launch of the run may cost together, across its resumes, in USD; every kind on a metered credential then needs a max_spend_usd or a max_budget_usd
-# deadline_s = 3600                 # the run's deadline in seconds: past it only the finishing_kinds launch, until grace_s after the later of the deadline and the invocation's start, and flow code gets TaskDeferred for every other task; none by default
+# deadline_s = 3600                 # the run's deadline in seconds: past it only the tasks of a shield box launch, until grace_s after the later of the deadline and the invocation's start, and flow code gets TaskDeferred for every other task; none by default
 # deadline_from = "run"             # how the deadlines are fixed, the run's and every time box's: "invocation", on each invocation (default); "run", on the run's first invocation, kept across its resumes; "chain", on the first invocation of its chain of runs, which a run that resumes from another takes from that run
-# grace_s = 900                     # how long past the deadline the finishing_kinds still launch (default 900)
-# finishing_kinds = ["summarize"]   # the kinds that still launch past the deadline, and come first as it nears
-# slack_s = 900                     # from how long before the deadline the queue orders for it: the finishing_kinds first, then the shortest remaining work (default a quarter of deadline_s)
+# grace_s = 900                     # how long past the deadline the tasks of a shield box, async with contraagent.time_box(seconds, shield=True), still launch (default 900)
+# slack_s = 900                     # from how long before the deadline the queue orders for it: the shortest remaining work first (default a quarter of deadline_s)
 # overdue_s = 600                   # how long a task that can start may wait before it comes first (default 600)
 # retry_wait_s = 60                 # the wait before the one retry of a task that ended api_error, no_output or launch_failed (default 60)
 # throttle_s = 300                  # how long two rate_limited ends in a row halve the tasks running at once (default 300)

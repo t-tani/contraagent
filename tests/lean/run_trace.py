@@ -123,9 +123,8 @@ def _box(box: Any) -> dict[str, Any]:
     return {
         "deadlineAt": us(box.deadline_at),
         "deadlineS": us(box.deadline_s),
-        "graceS": us(box.grace_s),
         "slackS": us(box.slack_s),
-        "finishingKinds": sorted(box.finishing_kinds),
+        "shield": box.shield,
         "name": box.name,
     }
 
@@ -2030,6 +2029,7 @@ def end_invocation(trace: RunTrace) -> None:
             "queue": {
                 "maxConcurrent": queue.max_concurrent if queue is not None else 1,
                 "timeBox": _box(box) if box is not None else None,
+                "hardStopAt": us(queue.hard_stop_at) if queue is not None and queue.hard_stop_at is not None else None,
                 "retryOn": sorted(queue.retry_on) if queue is not None else [],
                 "throttleOn": sorted(queue.throttle_on) if queue is not None else [],
                 "throttleS": us(queue.throttle_s) if queue is not None else 0,

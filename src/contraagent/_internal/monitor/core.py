@@ -1020,8 +1020,10 @@ class Monitor:
                     "time_boxes": [],
                 }
             elif row.get("event") == "time_box" and cid in calls:
-                if (box := _time_box(row.get("time_box"))) is not None:
-                    calls[cid]["time_boxes"].append(box)
+                if (box := _time_box(row.get("time_box"))) is not None:  # a box's later row, as it expired, replaces its first
+                    boxes = calls[cid]["time_boxes"]
+                    at = next((i for i, b in enumerate(boxes) if b["number"] == box["number"]), len(boxes))
+                    boxes[at : at + 1] = [box]
             elif row.get("event") == "end" and cid in calls:
                 at = row.get("raised_at")
                 by = row.get("raised_by")

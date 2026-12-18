@@ -68,7 +68,8 @@ unit names, stop values such as `completed`, model and role names).
 | usage rule (the quota rule) | 利用率のルール |
 | deadline / finishing time (the grace window after it) | 締め切り/仕上げの猶予 |
 | a time box (a deadline over a block of flow code): Past the deadline of `fn`; Past deadline N of `fn`; Deadline N | `fn` の締め切りを過ぎた; `fn` の締め切り N を過ぎた; 締め切り N (a time box is a deadline too: no other word) |
-| finishing kinds (the kinds that still launch past a deadline) | 仕上げの種別 |
+| clean-up (a shield box: its tasks launch past the deadlines outside it) | 後始末 |
+| stopped at the deadline (a time box that caught a deferral it caused) | 締め切りで打ち切り |
 | question / answer (what an agent task asks flow code while it runs, and the reply) | 質問/回答（「問い」「答え」と書かない） |
 | answer round (a round of the same session once flow code answered its question) | 回答ラウンド |
 

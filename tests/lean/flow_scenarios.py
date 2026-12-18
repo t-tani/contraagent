@@ -69,6 +69,11 @@ class Board:
     many), and the poll gives the driver some of the rows and some of the questions it did not
     give before (`rows_found`, `asks_found`, how many in all)."""
 
+    #: The run's own time box and the end of its grace window, which the driver caps the boxes of
+    #: flow code by: none, as in a run with no deadline.
+    time_box = None
+    hard_stop_at = None
+
     def __init__(self, own: list[str], follow_up: Any) -> None:
         self.flying: dict[str, Task] = {key: Task("step", key=key) for key in own}
         self.sent: list[str] = []

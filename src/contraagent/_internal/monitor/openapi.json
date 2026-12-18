@@ -2024,7 +2024,7 @@
               }
             ],
             "title": "Time Box",
-            "description": "`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`); null for the run's"
+            "description": "`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`), which catches the deferral; null for the run's"
           },
           "rests": {
             "items": {
@@ -2053,7 +2053,7 @@
           "cause"
         ],
         "title": "DeferralCause",
-        "description": "Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,\n`grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),\n`dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim\ncapacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for\neach other, or for it), `dependency_deferred` (written by releases before 0.7: a task\nwhose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:\n`rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's\nown name. A field a cause does not have is left unset, and `deferred.jsonl` records only\nthe fields set."
+        "description": "Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,\n`grace_window` (a task of a shield box past the run's grace window), `cannot_finish` (`need_s`, `left_s`),\n`dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim\ncapacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for\neach other, or for it), `dependency_deferred` (written by releases before 0.7: a task\nwhose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:\n`rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's\nown name. A field a cause does not have is left unset, and `deferred.jsonl` records only\nthe fields set."
       },
       "DefinitionFile": {
         "properties": {
@@ -7619,33 +7619,24 @@
             "title": "Deadline S",
             "description": "the seconds it was made with"
           },
-          "grace_s": {
-            "type": "number",
-            "title": "Grace S",
-            "description": "seconds past the deadline its `finishing_kinds` still launch"
+          "shield": {
+            "type": "boolean",
+            "title": "Shield",
+            "description": "a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes outside it, up to its own and the end of the run's grace window",
+            "default": false
           },
-          "slack_s": {
-            "type": "number",
-            "title": "Slack S",
-            "description": "seconds before the deadline from which its tasks are ordered for it"
-          },
-          "finishing_kinds": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Finishing Kinds",
-            "description": "the kinds that still launch past the deadline",
-            "default": []
+          "expired": {
+            "type": "boolean",
+            "title": "Expired",
+            "description": "it caught the deferral of a task it deferred, which ended its block; the box's row is written again then",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "number",
           "deadline",
-          "deadline_s",
-          "grace_s",
-          "slack_s"
+          "deadline_s"
         ],
         "title": "TimeBoxRecord",
         "description": "A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as\n`flow_calls.jsonl` records it."

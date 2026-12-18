@@ -169,7 +169,7 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
     class Rests:
         """Credential rests that answer as the round in play says, by the route's model."""
 
-        def rests(self, name: str, kind: str = "", account: Any = None, agent: str = "", model: str = "") -> list[Rest]:
+        def rests(self, name: str, account: Any = None, agent: str = "", model: str = "") -> list[Rest]:
             round_ = script()
             why = round_["rests"][place[model]] if round_ is not None else None
             if why is None:

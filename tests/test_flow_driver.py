@@ -257,17 +257,18 @@ def test_gather_with_return_exceptions_gives_each_failure_by_position():
     assert sorted(runner.launched) == ["a-early", "a-late", "a-ok"]
 
 
-def test_a_deferred_task_raises_task_deferred_and_the_flow_may_await_a_finishing_task():
+def test_a_deferred_task_raises_task_deferred_and_the_flow_may_await_a_task_of_a_shield_box():
     driver = FlowDriver(answer=result_or_raise)
 
     async def flow():
         try:
             await driver.wait(t("scan-1"))
         except TaskDeferred as exc:
-            report = await driver.wait(t("report-1"))
+            async with time_box(60, shield=True):
+                report = await driver.wait(t("report-1"))
             return (exc.stop, report.stop)
 
-    q = WorkQueue(Runner(), deadline_s=0.001, finishing_kinds=("report",))
+    q = WorkQueue(Runner(), deadline_s=0.001)
     while not q.past_deadline():
         pass
     driver.run(q, flow())
@@ -294,7 +295,7 @@ def test_past_the_grace_window_a_waiting_flow_call_gets_the_deferral_and_goes_on
     while not q.past_hard_stop():
         pass
     driver.run(q, flow())
-    assert driver.calls["0"].value == ("scan-1", "grace_window", "deferred")
+    assert driver.calls["0"].value == ("scan-1", "deadline", "deferred")
     assert {c.id: c.state for c in driver.calls.values()} == {"0": "returned", "0.1": "raised"}
     assert driver.flow_errors() == []
 
@@ -579,6 +580,11 @@ def test_a_flow_is_a_coroutine():
 class Board:
     """In the queue's place, where no event loop runs: the tasks the driver gave it, by key,
     and the keys it cancelled."""
+
+    #: The run's own time box and the end of its grace window, which the driver caps the boxes of
+    #: flow code by: none, as in a run with no deadline.
+    time_box = None
+    hard_stop_at = None
 
     def __init__(self) -> None:
         self.tasks: dict[str, Task] = {}

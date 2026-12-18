@@ -2121,14 +2121,6 @@
   <source>Cannot finish before the deadline of <x id="0" equiv-text="${own}"/></source>
   <target><x id="0" equiv-text="${own}"/> の締め切りまでに終わらない</target>
 </trans-unit>
-<trans-unit id="s68d5849bad94a91d">
-  <source>finishing time <x id="0" equiv-text="${fmtDur(box.grace_s)}"/></source>
-  <target>仕上げの猶予 <x id="0" equiv-text="${fmtDur(box.grace_s)}"/></target>
-</trans-unit>
-<trans-unit id="s9b1a9a1aec8c5703">
-  <source>finishing kinds: <x id="0" equiv-text="${listText(kinds)}"/></source>
-  <target>仕上げの種別: <x id="0" equiv-text="${listText(kinds)}"/></target>
-</trans-unit>
 <trans-unit id="se211e3d21bbf3bff">
   <source>Measure</source>
   <target>指標</target>
@@ -3849,6 +3841,14 @@
 <trans-unit id="s0c34e72dcd4ecba6">
   <source>A deadline over a block of flow code (time_box)</source>
   <target>フローのコードの一部にかかる締め切り（time_box）</target>
+</trans-unit>
+<trans-unit id="s52543d4047f9f34c">
+  <source>clean-up</source>
+  <target>後始末</target>
+</trans-unit>
+<trans-unit id="s606d9eaf6a2c72b0">
+  <source>Stopped at the deadline</source>
+  <target>締め切りで打ち切り</target>
 </trans-unit>
 </body>
 </file>

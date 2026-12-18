@@ -1213,8 +1213,8 @@ def test_the_quorum_example_keeps_the_first_real_findings_and_cancels_the_rest(t
 
 def test_the_deadline_example_wraps_up_once_the_run_s_deadline_arrives(tmp_path):
     """The tasks topic's run deadline: one review ends in time, the other runs past the run's
-    deadline, which arrives first. The flow cancels the late review and writes the summary, of a
-    finishing kind, past the deadline. A run whose reviews all end in time summarizes them all."""
+    deadline, which arrives first. The flow cancels the late review and writes the summary, in a
+    shield box, past the deadline. A run whose reviews all end in time summarizes them all."""
     from contraagent import Pipeline
     from contraagent._internal.backends.process import stop_requested
     from contraagent.docs.examples.deadline import flow
@@ -1227,7 +1227,7 @@ def test_the_deadline_example_wraps_up_once_the_run_s_deadline_arrives(tmp_path)
         return {"approved": True, "note": ""}
 
     def run(agent, deadline_s, run_id):
-        run = {"deadline_s": deadline_s, "finishing_kinds": ["summary"]}
+        run = {"deadline_s": deadline_s}
         pipeline = Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
         return pipeline.run(flow.reviews_until_the_deadline, ["c1", "c2"], run_id=run_id)
 
