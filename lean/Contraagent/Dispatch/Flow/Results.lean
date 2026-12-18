@@ -542,6 +542,291 @@ theorem Reachable.results_after_rows {replay : List (Key × Nat)} {s : FlowDrive
     (once : s.resultKeys.Nodup) : ∀ result ∈ s.done, result.emitted ≤ s.rowsGiven result.key :=
   (h.single once).rows
 
+/-! ## Every question a result counts was given before it -/
+
+/-- A give in a record where `Single` holds gives no result of a key whose result was given: each
+result of such a key given after it was given before. -/
+theorem Single.give_done {s : FlowDriverState} (h : Single s) {key : Key} (over : s.isDone key = true) :
+    ∀ r ∈ s.give.1.done, r.key = key → r ∈ s.done := by
+  rcases give_cases s with ⟨first, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩
+      | ⟨result, _, next, _, eq⟩ <;> rw [eq]
+  · intro r mem _
+    rwa [(giveItem_frame _ first what).1] at mem
+  · intro r mem _
+    exact mem
+  · intro r mem _
+    rwa [(giveItem_frame _ _ what).1] at mem
+  · intro r mem its
+    have takenDone := (takeNext_frame s).1
+    rcases (got_cases s.takeNext result).2 with ⟨_, done⟩ | ⟨own, done⟩
+    · rw [done, takenDone] at mem
+      exact mem
+    · rw [done, takenDone] at mem
+      rcases List.mem_append.mp mem with old | new
+      · exact (List.mem_filter.mp old).1
+      · simp only [List.mem_singleton] at new
+        rw [new] at its
+        have kept := keptOwn_takeNext next result.key
+        have mine : ownOf result.key result = true := by simp [ownOf, own]
+        have before := h.once result.key
+        have was : s.isDone result.key = true := its ▸ over
+        simp only [mine, ↓reduceIte] at kept
+        simp only [was, ↓reduceIte] at before
+        omega
+
+/-- Every result given counts no question that was not given. -/
+def AsksCounted (s : FlowDriverState) : Prop :=
+  ∀ result ∈ s.done, result.asks.length ≤ s.asksGivenOf result.key
+
+theorem AsksCounted.tame {s t : FlowDriverState} (h : AsksCounted s) (tame : Tame s t) : AsksCounted t :=
+  fun result mem => by
+    rw [tame.asksGivenOf]
+    exact h result (tame.done ▸ mem)
+
+theorem AsksCounted.keep {s : FlowDriverState} (h : AsksCounted s) (key : Key) (what : KeptItem) :
+    AsksCounted (s.keep key what) := by
+  unfold FlowDriverState.keep
+  split
+  · exact h
+  · exact h
+
+theorem AsksCounted.asksOnly {s t : FlowDriverState} (h : AsksCounted s) (only : AsksOnly s t) : AsksCounted t := by
+  rw [only]
+  exact h
+
+theorem AsksCounted.give {s : FlowDriverState} (h : AsksCounted s) (single : Single s) : AsksCounted s.give.1 := by
+  intro result mem
+  cases before : s.isDone result.key
+  · have after : s.give.1.isDone result.key = true := List.any_eq_true.mpr ⟨result, mem, beq_self_eq_true _⟩
+    exact (give_result_after_rows s before after result mem rfl).2
+  · exact Nat.le_trans (h result (single.give_done before result mem rfl)) ((give_asks s).2.2 result.key)
+
+theorem read_asks (s : FlowDriverState) (call : FlowCallPath) (key : Key) :
+    (s.read call key).1.asksGiven = s.asksGiven ∧ (s.read call key).1.asksTaken = s.asksTaken
+      ∧ (s.read call key).1.answered = s.answered := by
+  simp only [FlowDriverState.read, FlowDriverState.enqueue, FlowDriverState.ownWaited, FlowDriverState.own,
+    FlowDriverState.setCall]
+  split <;> split <;> (try split) <;> exact ⟨rfl, rfl, rfl⟩
+
+theorem nextItem_answered (s : FlowDriverState) (call : FlowCallPath) (id : Nat) :
+    (s.nextItem call id).1.answered = s.answered := by
+  rcases nextItem_cases s call id with eq | eq <;> rw [eq]
+
+theorem emitted_answered (s : FlowDriverState) (key : Key) : (s.emitted key).answered = s.answered := by
+  unfold FlowDriverState.emitted FlowDriverState.keep
+  split <;> rfl
+
+/-- In a record the driver reaches whose queue gave it at most one result of each key, every
+result given to the flow code counts no question that was not given to it. -/
+theorem Reachable.results_after_asks {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s)
+    (once : s.resultKeys.Nodup) : ∀ result ∈ s.done, result.asks.length ≤ s.asksGivenOf result.key := by
+  suffices all : s.resultKeys.Nodup → AsksCounted s from all once
+  clear once
+  have same : ∀ {s t : FlowDriverState}, (s.resultKeys.Nodup → AsksCounted s) → SameRows s t →
+      (AsksCounted s → AsksCounted t) → t.resultKeys.Nodup → AsksCounted t := fun ih frame step once =>
+    step (ih (frame.resultKeys ▸ once))
+  induction h with
+  | start => intro _ _ mem; nomatch mem
+  | createTop _ ih => exact same ih (create_frame _ none).toSameRows (·.tame (create_tame _ none))
+  | create up _ _ ih => exact same ih (create_frame _ _).toSameRows (·.tame (create_tame _ _))
+  | add call key cancelUnawaited _ ih =>
+    exact same ih (add_frame _ call key cancelUnawaited).toSameRows (·.tame (add_tame _ call key cancelUnawaited))
+  | wait call key _ ih => exact same ih (wait_frame _ call key).toSameRows (·.tame (wait_tame _ call key))
+  | @followUp s result _ ih =>
+    intro once
+    have both := (followUp_resultKeys replay s result).nodup_iff.mp once
+    rw [List.nodup_append] at both
+    exact (ih both.1).tame (followUp_tame replay _ result)
+  | @give s reached ih =>
+    intro once
+    have before := (give_resultKeys s).nodup_iff.mp once
+    exact (ih before).give (reached.single before)
+  | cancelled call _ ih => exact same ih (cancelled_frame _ call).toSameRows (·.tame (cancelled_tame _ call))
+  | ended call how _ ih => exact same ih (ended_frame _ call how).toSameRows (·.tame (ended_tame _ call how))
+  | attach _ ih => exact same ih ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ (·.tame (attach_tame _))
+  | closeStuck ready _ ih => exact same ih (closeStuck_frame _ ready).toSameRows (·.tame (closeStuck_tame _ ready))
+  | endStuck ready _ ih => exact same ih (endStuck_frame _ ready).toSameRows (·.tame (endStuck_tame _ ready))
+  | cancelRest _ ih => exact same ih ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ (·.tame (cancelRest_tame _))
+  | closeRest _ ih => exact same ih (closeEach_frame _ _).toSameRows (·.tame (closeRest_tame _))
+  | @emitted s key _ ih =>
+    intro once
+    exact (ih (emitted_resultKeys s key ▸ once)).keep key .row
+  | @read s call key _ ih =>
+    exact same ih (read_frame s call key).1 fun counted result mem => by
+      rw [show (s.read call key).1.asksGivenOf result.key = s.asksGivenOf result.key by
+        simp [FlowDriverState.asksGivenOf, (read_asks s call key).1]]
+      exact counted result ((read_frame s call key).1.done ▸ mem)
+  | @nextItem s call id _ ih =>
+    exact same ih (nextItem_frame _ call id).toSameRows fun counted => by
+      rcases nextItem_cases s call id with eq | eq <;> rw [eq]
+      · exact counted
+      · exact counted
+  | arrivals call oracle marks sources _ ih =>
+    exact same ih (arrivals_frame _ call oracle marks sources).toSameRows (·.tame (arrivals_tame _ call oracle marks sources))
+  | addSource id source _ ih =>
+    exact same ih (addSource_frame _ id source).toSameRows (·.tame (addSource_tame _ id source))
+  | nextArrival env call id _ ih =>
+    exact same ih (nextArrival_frame _ env call id).toSameRows (·.tame (nextArrival_advanced _ env call id).tame)
+  | closeArrivals id _ ih => exact same ih (closeArrivals_frame _ id).toSameRows (·.tame (closeArrivals_tame _ id))
+  | started key _ ih => exact same ih (started_frame _ key).toSameRows (·.tame (started_tame _ key))
+  | @asked s key _ ih =>
+    intro once
+    exact ((ih (asked_resultKeys s key ▸ once)).keep key .question).asksOnly (asked_only s key)
+  | answer key number _ ih =>
+    exact same ih (AsksOnly.frame (answer_only _ key number)).toSameRows (·.asksOnly (answer_only _ key number))
+  | awaitOutcome call handle key known _ ih =>
+    exact same ih (OutcomesOnly.frame (awaitOutcome_only _ call handle key known)).toSameRows
+      (·.tame (OutcomesOnly.tame (awaitOutcome_only _ call handle key known)))
+  | decided handles known _ ih =>
+    exact same ih (DecidedOnly.frame (decided_only _ handles known)).toSameRows (·.tame (decided_tame _ handles known))
+  | notify call key _ ih =>
+    exact same ih (CountsOnly.frame (notify_only _ call key)).toSameRows (·.tame (CountsOnly.tame (notify_only _ call key)))
+  | deadline call time fresh _ ih =>
+    exact same ih (CountsOnly.frame (deadline_only _ call time fresh)).toSameRows
+      (·.tame (CountsOnly.tame (deadline_only _ call time fresh)))
+  | tick now _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows (·.tame (due_tame _ _ _))
+  | dueRecorded _ ih => exact same ih (DecidedOnly.frame (due_only _ _ _)).toSameRows (·.tame (due_tame _ _ _))
+
+/-! ## Every question the poll took was given or is kept -/
+
+/-- Of each key, the poll took no more questions than the driver gave the flow code and keeps for
+it. -/
+def TakenKept (s : FlowDriverState) : Prop :=
+  ∀ key, s.asksTakenOf key ≤ s.asksGivenOf key + s.kept.count (key, .question)
+
+theorem TakenKept.tame {s t : FlowDriverState} (h : TakenKept s) (tame : Tame s t) : TakenKept t := by
+  intro key
+  have taken : t.asksTakenOf key = s.asksTakenOf key := by simp [FlowDriverState.asksTakenOf, tame.asksTaken]
+  rw [taken, tame.asksGivenOf, tame.kept]
+  exact h key
+
+theorem TakenKept.keep {s : FlowDriverState} (h : TakenKept s) (key : Key) (what : KeptItem) :
+    TakenKept (s.keep key what) := by
+  unfold FlowDriverState.keep
+  split
+  · exact h
+  · intro other
+    show s.asksTakenOf other ≤ s.asksGivenOf other + (s.kept ++ [(key, what)]).count (other, .question)
+    rw [List.count_append]
+    have := h other
+    omega
+
+theorem TakenKept.asked {s : FlowDriverState} (h : TakenKept s) (key : Key) : TakenKept (s.asked key).1 := by
+  unfold FlowDriverState.asked
+  split
+  · exact h
+  · rename_i undone
+    have kept : s.keep key .question = { s with kept := s.kept ++ [(key, .question)] } := by
+      simp [FlowDriverState.keep, undone]
+    rw [kept]
+    intro other
+    show (((key, s.asksTakenOf key + 1) :: s.asksTaken.filter (·.1 != key)).lookup other).getD 0
+      ≤ s.asksGivenOf other + (s.kept ++ [(key, KeptItem.question)]).count (other, KeptItem.question)
+    rw [lookup_bump, List.count_append]
+    have := h other
+    split
+    · rename_i same
+      subst same
+      simp only [List.count_singleton, beq_self_eq_true, ↓reduceIte]
+      omega
+    · show s.asksTakenOf other ≤ _
+      omega
+
+theorem TakenKept.give {s : FlowDriverState} (h : TakenKept s) : TakenKept s.give.1 := by
+  rcases give_cases s with ⟨first, what, rest, kept, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩
+      | ⟨result, _, _, _, eq⟩ <;> rw [eq]
+  · intro key
+    have before := h key
+    rw [kept, List.count_cons] at before
+    cases what
+    · show s.asksTakenOf key ≤ s.asksGivenOf key + rest.count (key, .question)
+      have : ((first, KeptItem.row) == (key, KeptItem.question)) = false := by simp
+      rw [this] at before
+      simpa using before
+    · show s.asksTakenOf key ≤ (({ s with kept := rest } : FlowDriverState).giveAsk first).asksGivenOf key
+        + rest.count (key, .question)
+      rw [asksGivenOf_giveAsk]
+      show s.asksTakenOf key ≤ (if key = first then s.asksGivenOf first + 1 else s.asksGivenOf key) + _
+      split
+      · rename_i same
+        subst same
+        simp only [beq_self_eq_true, ↓reduceIte] at before
+        omega
+      · rename_i differ
+        have : ((first, KeptItem.question) == (key, KeptItem.question)) = false := by
+          simp only [beq_eq_false_iff_ne, ne_eq, Prod.mk.injEq, and_true]
+          exact fun eq => differ eq.symm
+        rw [this] at before
+        simpa using before
+  · exact h
+  · intro key
+    obtain ⟨_, taken, more⟩ := giveItem_asks s result.key what
+    have kept := (giveItem_frame s result.key what).2.2.2.2
+    have same : (s.giveItem result.key what).asksTakenOf key = s.asksTakenOf key := by
+      simp [FlowDriverState.asksTakenOf, taken]
+    rw [same, kept]
+    exact Nat.le_trans (h key) (Nat.add_le_add_right (more key) _)
+  · intro key
+    obtain ⟨_, taken, given⟩ := got_asks s.takeNext result
+    have tame := takeNext_tame s
+    have keptGot := (got_frame s.takeNext result).2.2.2.1
+    show (s.takeNext.got result).asksTakenOf key
+      ≤ (s.takeNext.got result).asksGivenOf key + (s.takeNext.got result).kept.count (key, .question)
+    rw [keptGot, tame.kept]
+    have a : (s.takeNext.got result).asksTakenOf key = s.asksTakenOf key := by
+      simp [FlowDriverState.asksTakenOf, taken, tame.asksTaken]
+    have b : (s.takeNext.got result).asksGivenOf key = s.asksGivenOf key := by
+      simp [FlowDriverState.asksGivenOf, given, tame.asksGiven]
+    rw [a, b]
+    exact h key
+
+/-- In every record the driver reaches, the poll took of each key no more questions than the
+driver gave the flow code and keeps for it: with nothing kept, every question taken was given. -/
+theorem Reachable.asks_taken_given {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :
+    ∀ key, s.asksTakenOf key ≤ s.asksGivenOf key + s.kept.count (key, .question) := by
+  suffices all : TakenKept s from all
+  induction h with
+  | start => intro _; simp [FlowDriverState.asksTakenOf]
+  | createTop _ ih => exact ih.tame (create_tame _ none)
+  | create up _ _ ih => exact ih.tame (create_tame _ _)
+  | add call key cancelUnawaited _ ih => exact ih.tame (add_tame _ call key cancelUnawaited)
+  | wait call key _ ih => exact ih.tame (wait_tame _ call key)
+  | followUp result _ ih => exact ih.tame (followUp_tame replay _ result)
+  | give _ ih => exact ih.give
+  | cancelled call _ ih => exact ih.tame (cancelled_tame _ call)
+  | ended call how _ ih => exact ih.tame (ended_tame _ call how)
+  | attach _ ih => exact ih.tame (attach_tame _)
+  | closeStuck ready _ ih => exact ih.tame (closeStuck_tame _ ready)
+  | endStuck ready _ ih => exact ih.tame (endStuck_tame _ ready)
+  | cancelRest _ ih => exact ih.tame (cancelRest_tame _)
+  | closeRest _ ih => exact ih.tame (closeRest_tame _)
+  | emitted key _ ih => exact ih.keep key .row
+  | @read s call key _ ih =>
+    intro other
+    have taken : (s.read call key).1.asksTakenOf other = s.asksTakenOf other := by
+      simp [FlowDriverState.asksTakenOf, (read_asks s call key).2.1]
+    have given : (s.read call key).1.asksGivenOf other = s.asksGivenOf other := by
+      simp [FlowDriverState.asksGivenOf, (read_asks s call key).1]
+    rw [taken, given, (read_frame s call key).1.kept]
+    exact ih other
+  | @nextItem s call id _ ih =>
+    rcases nextItem_cases s call id with eq | eq <;> rw [eq]
+    · exact ih
+    · exact ih
+  | arrivals call oracle marks sources _ ih => exact ih.tame (arrivals_tame _ call oracle marks sources)
+  | addSource id source _ ih => exact ih.tame (addSource_tame _ id source)
+  | nextArrival env call id _ ih => exact ih.tame (nextArrival_advanced _ env call id).tame
+  | closeArrivals id _ ih => exact ih.tame (closeArrivals_tame _ id)
+  | started key _ ih => exact ih.tame (started_tame _ key)
+  | asked key _ ih => exact ih.asked key
+  | answer key number _ ih => exact ih
+  | notify call key _ ih => exact ih.tame (CountsOnly.tame (notify_only _ call key))
+  | awaitOutcome call handle key known _ ih => exact ih.tame (OutcomesOnly.tame (awaitOutcome_only _ call handle key known))
+  | decided handles known _ ih => exact ih.tame (decided_tame _ handles known)
+  | deadline call time fresh _ ih => exact ih.tame (CountsOnly.tame (deadline_only _ call time fresh))
+  | tick now _ ih => exact ih.tame (due_tame _ _ _)
+  | dueRecorded _ ih => exact ih.tame (due_tame _ _ _)
+
 /-! ## The results the driver keeps are the tasks' own -/
 
 /-- No result the driver keeps is a refused duplicate's, and every key whose result it gave is
