@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import platform
 import secrets
+import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -39,6 +40,8 @@ from contraagent._internal.remote.confine import (
     Unverified,
     check_problems,
     declared_parent,
+    host_path,
+    host_paths,
     start_problems,
     unconfining,
 )
@@ -240,6 +243,51 @@ def _git_dirs(top: Path) -> list[Path]:
             elif entry.is_dir() and not entry.is_symlink():
                 pending.append(entry)
     return found
+
+
+def link_messages(plan: RoutingPlan) -> list[str]:
+    """`contraagent check`'s warnings of the paths of the host that a confined launch finds
+    elsewhere than written: each path a confined kind shows by `read` or `mount` (by its declared
+    parent, when it names a field), and each path of its worker's `read`, whose links lead, on
+    this host, to another path. A worker shows each path of its host where its links lead, so a
+    launch that names the path as written does not find it. Said on Linux alone, where a worker
+    confines: another host's links say nothing of a worker's."""
+    if not sys.platform.startswith("linux"):
+        return []
+    workers = plan.config.workers()
+    out: list[str] = []
+    for kind, rc in plan.configs.items():
+        if rc.confinement is None:
+            continue
+        for path in host_paths(rc.confinement):
+            parent = declared_parent(path)
+            real = _elsewhere(parent)
+            if real is not None:
+                what = f"{path}, which" if parent == path else f"{path}, whose part before its first field, {parent},"
+                out.append(f"workers: kind {kind_name(kind)} shows {what} {_found(real, parent == path)}")
+        worker = workers.get(rc.worker) if rc.worker else None
+        for path in worker.read if worker is not None else ():
+            real = _elsewhere(path)
+            if real is not None:
+                out.append(f"workers: worker {rc.worker} reads {path}, which {_found(real, True)}")
+    return list(dict.fromkeys(out))
+
+
+def _elsewhere(path: str) -> str | None:
+    """Where the links of a path of this host lead, when that is another path; None when it is
+    the path itself, or the path names `..`, which a worker refuses."""
+    if ".." in host_path(path):
+        return None
+    real = os.path.realpath(path)
+    return real if host_path(real) != host_path(path) else None
+
+
+def _found(real: str, whole: bool) -> str:
+    at = "at" if whole else "under"
+    return (
+        f"leads to {real} on this host: a confined launch finds it {at} {real} alone, as a worker shows each path of"
+        f" its host where its links lead; write {real} in the config and in what the task is told"
+    )
 
 
 def unnamed_messages(plan: RoutingPlan) -> list[str]:

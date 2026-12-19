@@ -71,7 +71,10 @@ leaves out of every copy by their device and inode (`left`, an argument of `ship
 namespace Contraagent
 
 /-- A path of the worker's host by its segments, as the kernel compares paths once it resolved
-them: absolute, with no `.`, `..` or symbolic link left. -/
+them: absolute, with no `.`, `..` or symbolic link left. Every path a plan names is so: the
+worker resolves each path a kind or its own `read` shows (`throughNoLink`), and its own
+directory once as it starts. A launch is shown a path of the host there, where its links lead,
+and not at a path written through a link, unless a path it is shown holds that link. -/
 abbrev HostPath := List String
 
 /-- Whether two paths share no file: neither is the other or under it. -/

@@ -85,6 +85,13 @@ sees no copy of another launch of any run there. A worker started with another c
 by another user or with another `XDG_CACHE_HOME`, keeps its files where this worker does not
 look: offer no path that holds them.
 
+A launch sees each path of the host where its links lead. When a path of `read` or `offer`, or a
+directory above it, is a symbolic link (a home directory that is itself a link, say), the
+launch finds what lies under it at the path the link leads to; the path as written leads there
+only when a path the launch is shown holds the link. Write the path the link leads to in the
+config and in what the task is told. `contraagent check` warns of each path that a confined
+kind or its worker's `read` shows whose links lead elsewhere on the run's host.
+
 A socket under a path a launch is shown lets the launch connect to the process outside that
 listens there, which could then act for it. Before each launch, the worker looks for a socket
 under each path of the host the kind shows, by `read` or `mount`, and under each path of its

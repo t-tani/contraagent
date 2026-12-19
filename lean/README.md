@@ -2406,7 +2406,8 @@ one or more for each promise of the documentation:
   names alone (`fillPath_parent`, `fillPath_named`, `fillPath_within`), and the worker shows it
   only when it passes through no link below the path of its `read` or `offer` that holds it, so
   the path the host resolves it to lies under the declared parent as that path resolves
-  (`throughNoLink_resolved`, `fill_resolved_within`).
+  (`throughNoLink_resolved`, `fill_resolved_within`). The worker shows it there, where its links
+  lead (`HostPath`), not at the path written through a link above the offer.
 - The coding agent's add-ons that a kind asks for are shown read-only at their own path, and
   no process writes under one (`Plan.addOn_read_only`). No file that the coding agent's backend
   names as holding a secret (its login, settings or config, `Needs.secrets`) is shown: nothing a

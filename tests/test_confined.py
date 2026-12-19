@@ -465,6 +465,39 @@ def test_a_confined_launch_sees_its_kind_s_host_paths_and_mounts_read_only_and_n
 
 
 @needs_bwrap
+def test_a_path_offered_through_a_symbolic_link_is_shown_where_the_link_leads_and_check_says_so(tmp_path: Path, outside_tmp: Path):
+    """A worker shows each path of its host where its links lead: a kind that names a path through
+    a link above its worker's offer (a home directory that is itself a link) is shown it at the
+    path the link leads to, read-only, and the path as written does not exist inside. `contraagent
+    check` names the path to write."""
+    data, link = outside_tmp / "data", outside_tmp / "link"
+    for rel in ("lib/m.txt", "set/s.txt", "other/o.txt"):
+        (data / rel).parent.mkdir(parents=True, exist_ok=True)
+        (data / rel).write_text(rel)
+    link.symlink_to(data)
+    shown = {"read": ["docs/**", "src/keep.txt", str(link / "set")], "write": ["src"], "mount": {"vendor/lib": str(link / "lib")}}
+    env = {"ATTEMPT_MOUNTED": "vendor/lib/m.txt", "ATTEMPT_KIND_READ": str(data / "set" / "s.txt")}
+    env |= {"ATTEMPT_OFFERED": str(data / "other" / "o.txt"), "ATTEMPT_WRITTEN": str(link / "set" / "s.txt")}
+    pipeline, _ = _pipeline(tmp_path, outside_tmp, confinement=shown, offer=[str(link)], env=env)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
+    got: list[Attempted] = []
+
+    async def flow():
+        got.append(await fix("a"))
+
+    warnings = pipeline.check(flow).warnings
+    assert any(w.startswith(f"workers: kind fix shows {link}/set, which leads to {data}/set on this host") for w in warnings)
+    assert any(w.startswith(f"workers: kind fix shows {link}/lib, which leads to {data}/lib on this host") for w in warnings)
+    report = pipeline.run(flow)
+    assert report.ok, report
+    expected = {"read_mounted": "ok", "write_mounted": "EROFS", "read_kind": "ok", "write_kind": "EROFS", "read_offered": "ENOENT"}
+    expected["read_written"] = "ENOENT"
+    assert {k: got[0].own[k] for k in expected} == expected and {k: got[0].child[k] for k in expected} == expected
+
+
+@needs_bwrap
 def test_a_confined_launch_sees_its_coding_agent_s_add_ons_read_only_only_when_its_kind_asks(tmp_path: Path, outside_tmp: Path):
     add_ons, offered, elsewhere = outside_tmp / "home" / "addons", outside_tmp / "offered", outside_tmp / "elsewhere"
     for directory in (add_ons, offered / "plugin", elsewhere / "plugin"):

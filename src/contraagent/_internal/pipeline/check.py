@@ -49,7 +49,7 @@ from contraagent._internal.pipeline.reads import WHAT, Read, flow_reads
 from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
 from contraagent._internal.remote.confine import confined_workers
-from contraagent._internal.remote.refusals import add_on_notes, check_messages, git_messages, kind_specs, unnamed_messages
+from contraagent._internal.remote.refusals import add_on_notes, check_messages, git_messages, kind_specs, link_messages, unnamed_messages
 from contraagent._internal.routing.kind_config import default_budgets
 from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables, resolved_task_tables
 from contraagent._internal.routing.router import Route
@@ -614,7 +614,7 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     report.add("workers", unfilled(nodes, lambda kind: plan.configs[kind].confinement if kind in plan.configs else None))
     changes = {kind: spec.changes for kind, spec in specs.items()}
     report.add("workers", check_messages(plan, changes, pipeline.cwd))
-    report.warnings += unnamed_messages(plan) + git_messages(plan)
+    report.warnings += unnamed_messages(plan) + git_messages(plan) + link_messages(plan)
     for kind, shown in add_on_notes(plan).items():
         report.routes[kind] = report.routes.get(kind, "") + f"; add-ons shown: {', '.join(shown)}"
     kinds = kind_specs(plan, changes, pipeline.cwd)

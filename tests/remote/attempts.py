@@ -47,15 +47,18 @@ def through_egress(name):
 def shown():
     """With `ATTEMPT_MOUNTED`, a file of a mount of the kind (`vendor/lib`), a path of the worker's
     host its `read` names (`ATTEMPT_KIND_READ`) and one its worker offers that it does not name
-    (`ATTEMPT_OFFERED`)."""
+    (`ATTEMPT_OFFERED`); with `ATTEMPT_WRITTEN` too, the kind's path as its `read` writes it,
+    through a symbolic link."""
     if not os.environ.get("ATTEMPT_MOUNTED"):
         return {}
+    written = os.environ.get("ATTEMPT_WRITTEN")
     return {
         "read_mounted": outcome(lambda: read(os.environ["ATTEMPT_MOUNTED"])),
         "write_mounted": outcome(lambda: write(os.environ["ATTEMPT_MOUNTED"])),
         "read_kind": outcome(lambda: read(os.environ["ATTEMPT_KIND_READ"])),
         "write_kind": outcome(lambda: write(os.environ["ATTEMPT_KIND_READ"])),
         "read_offered": outcome(lambda: read(os.environ["ATTEMPT_OFFERED"])),
+        **({"read_written": outcome(lambda: read(written))} if written else {}),
     }
 
 

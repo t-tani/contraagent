@@ -798,6 +798,36 @@ def test_the_directories_a_launch_may_list_take_time_in_proportion_to_what_it_is
     assert took < 5, took
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the check judges the links of a Linux host alone, as a worker's")
+def test_check_warns_of_a_path_a_confined_launch_finds_where_its_links_lead_not_as_written(tmp_path: Path):
+    """A worker shows each path of its host where its links lead: a path a confined kind shows by
+    `read` or `mount` (by its declared parent when it names a field), or its worker's `read`
+    shows, whose links lead elsewhere gets a warning that names the path to write; a path with
+    no link gets none."""
+    real = (tmp_path / "data").resolve()
+    for d in ("set", "lib", "own", "plain"):
+        (real / d).mkdir(parents=True)
+    link = tmp_path.resolve() / "link"
+    link.symlink_to(real)
+    workers = {"box": {"command": ["true"], "offer": [str(link), str(real)], "read": [str(link / "own")]}}
+    confinement = {"read": [str(link / "set"), f"{link}/{{unit}}", str(real / "plain")], "mount": {"vendor/lib": str(link / "lib")}}
+    tasks = {"fix": {"agent": "stub", "worker": "box", "confinement": confinement}}
+    pipeline = Pipeline(PipelineConfig({"workers": workers, "tasks": tasks}), runs_dir=tmp_path / "runs", backends=StubAgent().backends())
+    warnings = [w for w in pipeline.check(lambda: [_fix()("a")]).warnings if "where its links lead" in w]
+    found = "on this host: a confined launch finds it"
+    assert warnings == [
+        f"workers: kind fix shows {link}/set, which leads to {real}/set {found} at {real}/set alone, as a worker shows each path"
+        f" of its host where its links lead; write {real}/set in the config and in what the task is told",
+        f"workers: kind fix shows {link}/{{unit}}, whose part before its first field, {link}, leads to {real} {found} under"
+        f" {real} alone, as a worker shows each path of its host where its links lead; write {real} in the config and in what"
+        " the task is told",
+        f"workers: kind fix shows {link}/lib, which leads to {real}/lib {found} at {real}/lib alone, as a worker shows each path"
+        f" of its host where its links lead; write {real}/lib in the config and in what the task is told",
+        f"workers: worker box reads {link}/own, which leads to {real}/own {found} at {real}/own alone, as a worker shows each"
+        f" path of its host where its links lead; write {real}/own in the config and in what the task is told",
+    ]
+
+
 def test_check_warns_of_a_git_directory_a_kind_shows_whole_and_names_the_hide_entry_to_add(tmp_path: Path):
     """A path of the host a confined kind shows whole that holds a git directory no `hide` entry
     covers gets a warning that names the entry to add; a hidden one gets none, and a hidden path
