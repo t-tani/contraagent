@@ -2372,7 +2372,7 @@ one or more for each promise of the documentation:
 - A launch's processes see nothing but what the confinement shows, what the launch needs and
   what the worker shows every launch, besides what is no path of the worker's host (a new
   `/tmp`, a new `/proc` of the launch's own PID namespace, a new `/dev` with bubblewrap's
-  devices, and the names of the links at the root, each of which leads under a shared path):
+  devices, and the names of the links the plan makes, each of which leads under a shared path):
   what a plan shows is under one of them, and any other path does not exist in it, but as a
   directory above a mount (`Plan.sees_listed`, `Plan.unlisted_absent`). Their working
   directory is under the copy (`Plan.cwd_shown`).

@@ -595,14 +595,14 @@ class Worker:
         asks = RequestSocket(sockets / REQUESTS_SOCKET, lambda request: self.relay(id, request))
         try:
             asks.start()
-            if (servers := relayed_server(launch, asks.path, sys.executable)) is not None:  # through no link a launch left
+            if (servers := relayed_server(launch, asks.path, bwrap.python())) is not None:  # through no link a launch left
                 written = beneath.write(place, MCP_SERVERS, plugin_files.mcp_servers_json(servers).encode("utf-8"))
                 launch = replace(launch, mcp_config=str(written))
         except (OSError, beneath.Unfit, ValueError) as exc:
             asks.close()
             self._refuse(id, agent, launch, f"its socket of requests to the run cannot be made: {exc}")
             return
-        env = {**launch.env, envvars.PYTHON: sys.executable, envvars.REQUESTS: str(asks.path)}
+        env = {**launch.env, envvars.PYTHON: bwrap.python(), envvars.REQUESTS: str(asks.path)}
         launch = replace(launch, stream_path=place / ".stream", env=env)
         jail: confined.Confined | None = None
         if launch.confinement is not None:

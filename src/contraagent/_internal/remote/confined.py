@@ -927,6 +927,7 @@ def _confine_kind(
         run_env=tuple((k, v) for k, v in env if k.startswith("CONTRAAGENT_")),
         port=bwrap.RELAY_PORT,
     )
+    given = replace(given, links=bwrap.links_apart(given.links, given.shared()))
     made: Plan | Refusal = prepare(worker.hello, given)
     if not isinstance(made, Plan):
         return refusal(made, worker.hello)

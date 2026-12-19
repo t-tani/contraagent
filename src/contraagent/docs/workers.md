@@ -149,9 +149,11 @@ and the contraagent it runs must not be under `/tmp`: a launch sees them at thei
 where its new `/tmp` would hide them. The canary's plan then cannot be made, so the worker
 does not confine, and `contraagent check --workers` and the run's start say why, naming the
 two paths as placed so that a plan could show what it must not. Install them elsewhere, as
-`uv tool install` and a virtual environment in a project do. A cache directory reached through
-a symbolic link is fine: the worker resolves its directory once as it starts, and the rule on
-`/tmp` holds for the path the link leads to.
+`uv tool install` and a virtual environment in a project do. A virtual environment whose
+`python` leads, through symbolic links, to an installation elsewhere (one that uv installs, say)
+runs inside too: the worker shows the installation, and makes each link on the way to it again
+inside. A cache directory reached through a symbolic link is fine: the worker resolves its
+directory once as it starts, and the rule on `/tmp` holds for the path the link leads to.
 
 A confined launch runs in bubblewrap, in new namespaces, over an empty root. It sees the
 system directories of the worker's host, the worker's Python and contraagent, the coding

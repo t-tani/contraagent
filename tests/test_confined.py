@@ -340,6 +340,32 @@ def test_the_canary_judges_its_own_pid_namespace_alone_though_linux_gives_its_nu
 
 
 @needs_bwrap
+def test_a_worker_s_python_that_leads_through_a_link_outside_what_a_plan_shows_runs_inside(outside_tmp: Path):
+    """A virtual environment's `python` leads to the installation it was made from, often through a
+    link the installer keeps for a minor version (uv's `cpython-3.12-linux-x86_64-gnu`), which lies
+    beside the installation, outside every path a plan shows: the worker makes again each link on
+    the way to its Python, leading where it leads outside, so the program runs inside at the path
+    the worker starts it by."""
+    installs, venv = outside_tmp / "installs", outside_tmp / "venv"
+    (installs / "tool-1.2.3" / "bin").mkdir(parents=True)
+    (venv / "bin").mkdir(parents=True)
+    shutil.copy(str(shutil.which("true")), installs / "tool-1.2.3" / "bin" / "true")
+    (installs / "tool-1.2").symlink_to("tool-1.2.3")  # relative, as uv makes it
+    (venv / "bin" / "true").symlink_to(installs / "tool-1.2" / "bin" / "true")
+    host = bwrap.host()
+    shown = (*host.system, confine.host_path(str(venv)), confine.host_path(str(installs / "tool-1.2.3")))
+    links = bwrap.links_on_the_way(str(venv / "bin" / "true"), shown)
+    assert links == [(confine.host_path(str(installs / "tool-1.2")), confine.host_path(str(installs / "tool-1.2.3")))]
+    inside = (confine.host_path(str(venv / "bin" / "true")), confine.host_path(str(installs / "tool-1.2.3" / "bin" / "true")))
+    assert bwrap.links_apart([*links, inside], shown) == tuple(links)  # the mount of the environment shows its own link
+    without = _confined_input(outside_tmp, system=shown)
+    assert "No such file or directory" in _inside(without, [str(venv / "bin" / "true")]).stderr
+    given = _confined_input(outside_tmp, system=shown, links=(*host.links, *links))
+    ran = _inside(given, [str(venv / "bin" / "true")])
+    assert ran.returncode == 0, ran.stderr
+
+
+@needs_bwrap
 @pytest.mark.parametrize(
     ("left_out", "item"),
     [("--disable-userns", 11), ("--die-with-parent", 15), ("--new-session", 14)],

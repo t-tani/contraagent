@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO
 
@@ -160,6 +160,7 @@ def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
         links=host.links,
         port=bwrap.RELAY_PORT,
     ).canary(host_path(str(tree)))
+    given = replace(given, links=bwrap.links_apart(given.links, given.shared()))
     made = compile(MECHANISMS, given)
     try:
         if not isinstance(made, Plan):
@@ -238,7 +239,7 @@ def _probe(
         executable,
         bwrap.arguments(plan, taken.take, given.kind_read),
         bwrap.spec(plan, given.state, given.egress(), given.port),
-        [sys.executable, "-I", "-S", str(PROGRAM), json.dumps(spec)],
+        [bwrap.python(), "-I", "-S", str(PROGRAM), json.dumps(spec)],
         tuple(taken.taken),
     )
     try:

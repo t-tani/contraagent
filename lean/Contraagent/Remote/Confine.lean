@@ -24,8 +24,9 @@ kind's mounts (a path of the host the kind shows, read-only at a path under the 
 directory of the launch's sockets (its
 egress's, and the one its MCP server and notice hooks send their requests to the run through,
 `Remote/Client.lean`), besides what no path of the worker's host is: a new `/proc` of the launch's own PID namespace, a new `/dev`
-with bubblewrap's devices, and the links at the root that lead into a shared path (`/bin` to
-`/usr/bin`). Paths are those of the worker's host, and a plan mounts each at its own path,
+with bubblewrap's devices, and the links of the worker's host that lead into a shared path, apart
+from every shared path (`/bin` to `/usr/bin`, and those on the way from the worker's Python to
+its installation, `bwrap.host`). Paths are those of the worker's host, and a plan mounts each at its own path,
 but a mount of the kind, which shows its path of the host at a path under the copy.
 
 A kind's `hide` leaves paths of the worker's host out of those its `read` shows, and always wins:
@@ -160,8 +161,9 @@ own path, where links of the state directory lead; the paths of the worker's hos
 (`hide`), the holes in them its `read` fills in for the task call (`holes`), and the directories
 a launch may list (`listable`).
 Of the worker: the directory that holds its records and its copies (`home`), `/tmp`, `/proc`
-and `/dev` (each made new), the links at the root of its host that lead into a shared path
-(`links`: each link's path and the path it leads to), what no plan shows (`hidden`: the file
+and `/dev` (each made new), the links of its host that lead into a shared path, apart from every
+shared path (`links`: each link's path and the path it leads to: those at the root, and those on
+the way from the worker's Python to its installation), what no plan shows (`hidden`: the file
 of records and the run's working directory, and with them the backend's `secrets`), its
 system directories, its `read` and `network`, and the loopback port of the relay to the
 egress. -/
