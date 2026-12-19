@@ -60,7 +60,8 @@ def _cannot_confine() -> str:
 CANNOT = _cannot_confine()
 needs_bwrap = pytest.mark.skipif(bool(CANNOT), reason=CANNOT or "-")
 #: A test of what a worker does only on Linux, where it confines: its paths held by `O_PATH`, its
-#: options on a `memfd`, its canary, its egress at a socket's path of any length.
+#: walk of a shown path, which tells a mount's root by statx, its options on a `memfd`, its canary,
+#: its egress at a socket's path of any length.
 on_linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a worker confines on Linux only")
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 
@@ -1012,6 +1013,7 @@ def test_a_worker_shows_a_path_but_what_its_kind_hides_and_follows_no_link_on_th
     assert isinstance(up, str) and "names .." in up
 
 
+@on_linux
 @pytest.mark.parametrize(
     ("on_disk", "written"),
     [
@@ -1031,6 +1033,7 @@ def test_a_worker_refuses_a_hidden_path_that_is_not_on_its_host_as_written(tmp_p
     assert isinstance(said, str) and "which its confinement hides, is not on this worker's host as written" in said
 
 
+@on_linux
 def test_a_worker_leaves_out_a_hidden_path_by_its_device_and_inode_whatever_the_listing_spells(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
