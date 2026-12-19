@@ -11,7 +11,9 @@ wrapper starts runs under a reaper of its own (`platform/reaper.py`, `reaped`), 
 process of its group: a process that leaves the group (a session of its own) stays below the
 reaper, which stops it, so it ends with the launch too. On macOS a process that leaves the
 group is not stopped. So the runner, which starts a task's next attempt only after its launch
-returned, never has two attempts of a task alive.
+returned, never has two attempts of a task alive. The reaper starts the command only once the
+group is registered (`watched`), and so known to the watchdog of a run's process killed outright
+(`live_processes`).
 
 A launch also stops when its task is cancelled: the runner of the task marks the
 launches it makes (`stopped_by`), and once the mark is set, `run_process` refuses to
@@ -32,6 +34,7 @@ import errno
 import json
 import os
 import queue
+import socket
 import subprocess
 import sys
 import threading
@@ -111,21 +114,26 @@ def spawn_error(exc: OSError) -> NotStarted:
 REAPER_GRACE_S = KILL_AFTER_S - 1.0
 
 
-def reaped(started: Wrapped) -> tuple[Wrapped, int]:
-    """`started` under a reaper of its own (`platform/reaper.py`), and the descriptor on which the
-    reaper says whether it started the command (`await_start`)."""
-    said, told = os.pipe()
+def reaped(started: Wrapped) -> tuple[Wrapped, socket.socket]:
+    """`started` under a reaper of its own (`platform/reaper.py`), and the run's end of the socket on
+    which the reaper waits for the run's word to start the command and says whether it did
+    (`watched`)."""
+    ours, theirs = socket.socketpair()
+    told = theirs.detach()  # closed with `started.fds` once the reaper is started
     argv = [sys.executable, "-I", reaper.__file__, str(REAPER_GRACE_S), str(told), *started.argv]
-    return Wrapped(argv, started.env, (*started.fds, told)), said
+    return Wrapped(argv, started.env, (*started.fds, told)), ours
 
 
-def await_start(proc: subprocess.Popen, said: int, program: str) -> None:
-    """Wait for the reaper `proc` to say whether it started the command (on `said`, which this
-    closes); raise the command's `spawn_error` when it did not, with the reaper waited for."""
-    try:
-        word = os.read(said, 32)
-    finally:
-        os.close(said)
+def await_start(proc: subprocess.Popen, said: socket.socket, program: str) -> None:
+    """Tell the reaper `proc` to start the command (on `said`, which this closes) and wait for it to
+    say whether it did; raise the command's `spawn_error` when it did not, with the reaper waited
+    for."""
+    with said:
+        try:
+            said.sendall(reaper.GO, getattr(socket, "MSG_NOSIGNAL", 0))  # a reaper gone is an error, never a SIGPIPE
+            word = said.recv(32)
+        except OSError:
+            word = b""
     if word == b"ok":
         return
     proc.wait()
@@ -135,6 +143,31 @@ def await_start(proc: subprocess.Popen, said: int, program: str) -> None:
     if not word.isdigit():
         raise NotStarted("its reaper ended before it started the command")
     raise spawn_error(OSError(int(word), os.strerror(int(word)), program))
+
+
+def watched(proc: subprocess.Popen, said: socket.socket | None, program: str, since: int, task: str) -> None:
+    """Register the started `proc` with the run (`live_processes.register`, which tells the
+    watchdog its group), then, under a reaper (`said`), let the reaper start the command
+    (`await_start`). The reaper starts it only after the registration, and ends without starting
+    it when the run's process is gone first, so a run's process killed at any moment of a launch
+    leaves no command that its watchdog does not know of. Raises `LaunchError` when the run refuses
+    the launch (its group is stopped and waited for), or the command's `spawn_error`, with `proc`
+    forgotten."""
+    if not live_processes.register(proc, since=since, task=task):
+        if said is not None:
+            said.close()
+        stop_group(proc)
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None:
+                pipe.close()
+        raise LaunchError(live_processes.REFUSED)
+    if said is None:
+        return
+    try:
+        await_start(proc, said, program)
+    except BaseException:
+        live_processes.unregister(proc)
+        raise
 
 
 #: Why a launch is refused once its task is cancelled (`stopped_by`).
@@ -384,19 +417,12 @@ def run_process(
         )
     except OSError as exc:
         if said is not None:
-            os.close(said)
+            said.close()
         raise spawn_error(exc) from exc
     finally:
         for fd in started.fds:
             os.close(fd)
-    if said is not None:
-        await_start(proc, said, command[0])
-    if not live_processes.register(proc, since=since, task=launch.label):  # stopped already; waited for here
-        stop_group(proc)
-        for pipe in (proc.stdin, proc.stdout, proc.stderr):
-            if pipe is not None:
-                pipe.close()
-        raise LaunchError(live_processes.REFUSED)
+    watched(proc, said, command[0], since, launch.label)
     try:
         return _supervise(proc, argv, launch, sink, started_wall, stderr_sink, stdin_text)
     finally:

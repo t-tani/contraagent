@@ -171,7 +171,10 @@ sets it.
   killer), a watchdog process stops the agent groups that are still running; on
   Windows the OS ends each launch's job. The watchdog compares the start time of
   each group's first process with the one it recorded, so it does not signal an
-  unrelated process that the OS later gave the same process id. A resume of the run
+  unrelated process that the OS later gave the same process id. On Linux a
+  launch's subreaper starts the agent only once the watchdog knows its group. On
+  macOS and Windows the agent starts a moment before the watchdog or the job holds
+  it, and a kill in that moment leaves the agent running. A resume of the run
   stops the groups that the run's in-flight markers name, and waits until none is
   alive, before it starts a task.
 - Codex runs in its `workspace-write` sandbox (the OS's own: bubblewrap on Linux,

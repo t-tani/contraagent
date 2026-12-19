@@ -1,15 +1,24 @@
 """The subreaper of one launch on Linux: a script run in a process of its own, in the launch's process
 group and in place of the launch's command, as `python -I reaper.py <grace> <fd> <command...>`
-(`backends.process.run_process`).
+(`backends.process.run_process`). Descriptor `<fd>` is one end of a socket pair whose other end
+the run holds.
+
+The reaper starts nothing until the run says so: one byte (`GO`) on `<fd>`, which the run sends
+once the launch's group is registered (`live_processes.register`), and so known to the watchdog
+that stops the group when the run's process is killed outright. At the end of file instead, the
+run's process is gone or the run refused the launch, and the reaper ends without starting the
+command; so does a stop that comes first. So a run's process killed at any moment leaves no
+command that its watchdog does not know of.
 
 It makes itself the subreaper of what it starts (`PR_SET_CHILD_SUBREAPER`) and starts the command.
 A process below it whose parent ends becomes its child, whatever session or group it went to (a
 daemon's double fork, `setsid`, Node's `detached`), so every process the command started stays
 below the reaper. It writes on descriptor `<fd>` whether the command started (`ok`) or the errno
-its start gave, and puts `/dev/null` in place of its own stdin, stdout and stderr, which are then
-the command's alone. When the command has ended, the reaper asks every process left below it to
-stop (SIGTERM), kills what is left `<grace>` seconds later (SIGKILL), collects each one, and ends
-as the command ended: with its exit status, or by the signal that ended it.
+its start gave; a run that is gone by then is not told, and its watchdog stops the group. It puts
+`/dev/null` in place of its own stdin, stdout and stderr, which are then the command's alone.
+When the command has ended, the reaper asks every process left below it to stop (SIGTERM), kills
+what is left `<grace>` seconds later (SIGKILL), collects each one, and ends as the command ended:
+with its exit status, or by the signal that ended it.
 
 A stop the launch's group is asked for (SIGTERM, SIGINT, SIGHUP) reaches the reaper too: it passes
 it to every process below it that is outside the group, which the signal to the group did not
@@ -31,6 +40,9 @@ import time
 
 #: Whether a launch runs under a reaper on this OS: Linux has `PR_SET_CHILD_SUBREAPER`.
 AVAILABLE = sys.platform.startswith("linux")
+
+#: What the run sends on the reaper's descriptor once the launch's group is registered.
+GO = b"g"
 
 _PR_SET_CHILD_SUBREAPER = 36
 #: How often the reaper collects what ended, in seconds.
@@ -107,6 +119,9 @@ def main(argv: list[str]) -> None:
         raise SystemExit("the reaper runs on Linux only")
     grace, fd, command = float(argv[1]), int(argv[2]), argv[3:]
     os.set_inheritable(fd, False)
+    # Until the run says so, a stop takes its default course: the reaper ends, with nothing started.
+    if os.read(fd, len(GO)) != GO:
+        raise SystemExit(1)
     ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
     asked: list[float] = []
 
@@ -118,7 +133,10 @@ def main(argv: list[str]) -> None:
     for name in _STOPS:
         signal.signal(getattr(signal, name), on_stop)
     pid, word = _start(command)
-    os.write(fd, word or b"ok")
+    try:
+        os.write(fd, word or b"ok")
+    except OSError:
+        pass  # the run's process is gone; the reaper still holds what the command starts
     os.close(fd)
     null = os.open(os.devnull, os.O_RDWR)
     for n in (0, 1, 2):

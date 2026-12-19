@@ -44,11 +44,11 @@ from contraagent._internal.backends.process import (
     LaunchError,
     NotStarted,
     Wrapped,
-    await_start,
     reaped,
     spawn_error,
     stop_group,
     stop_requested,
+    watched,
 )
 from contraagent._internal.backends.refusal import FAILED_STOPS, Signals
 from contraagent._internal.backends.transcript import Transcript
@@ -224,14 +224,12 @@ class OmpRpcBackend(OmpBackend):
             )
         except OSError as exc:
             if said is not None:
-                os.close(said)
+                said.close()
             raise spawn_error(exc) from exc
         finally:
             for fd in started.fds:
                 os.close(fd)
-        if said is not None:
-            await_start(proc, said, argv[0])
-        live_processes.register(proc, since=since, task=launch.label)
+        watched(proc, said, argv[0], since, launch.label)
         stderr: list[str] = []
         drain: threading.Thread | None = None
         in_time = False
