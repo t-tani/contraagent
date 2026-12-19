@@ -198,7 +198,8 @@ def test_a_log_the_poll_cannot_read_is_said_once_counted_and_read_again(tmp_path
     assert report.ok and report.value == (["a"], 1)
     [line] = unread()
     log = emitted.path_of(report.run_dir, "survey-alpha").as_posix()
-    assert line.startswith(f"[error] {log} not read for survey-alpha: IsADirectoryError")
+    opened = "PermissionError" if sys.platform == "win32" else "IsADirectoryError"  # what opening a directory raises
+    assert line.startswith(f"[error] {log} not read for survey-alpha: {opened}")
     assert report.summary["record_failures"] == {layout.EMITTED: 1}
 
 
