@@ -963,12 +963,16 @@ ITEMS: Mapping[int, str] = {
     18: "a file in a listable directory that only Landlock refuses",
 }
 
+#: The operating systems a hello names by Python's `sys.platform` whose users know them by another name.
+SYSTEMS: Mapping[str, str] = {"darwin": "macOS"}
+
 
 def unconfining(why: Unconfining, hello: Hello) -> str:
     """Why a worker whose hello is `hello` does not confine, in words."""
     match why:
         case NotLinux(os=os):
-            return f"it runs on {os or 'an operating system it does not name'}, and a worker confines on Linux only"
+            system = SYSTEMS.get(os, os) or "an operating system it does not name"
+            return f"it runs on {system}, and a worker confines on Linux only"
         case NoBwrap(seen=Bwrap.SETUID):
             return "its bwrap is setuid, which a worker does not use"
         case NoBwrap():

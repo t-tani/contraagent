@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -42,6 +43,13 @@ def _worker(tmp_path: Path) -> list[str]:
     """The command of a worker on this host that does not confine: no bubblewrap on its PATH."""
     given = {"PATH": str(HERE), "XDG_CACHE_HOME": str(tmp_path / "cache")}
     return ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, "-m", "contraagent", "worker"]
+
+
+#: Why the worker of `_worker` does not confine: on Linux, the bubblewrap its PATH lacks; on macOS,
+#: the system, which it names first.
+UNCONFINED = (
+    "bubblewrap (bwrap) is not on its PATH" if sys.platform.startswith("linux") else "it runs on macOS, and a worker confines on Linux only"
+)
 
 
 def _fix(changes: tuple[str, ...] | list[str] = (), **table: object):
@@ -227,6 +235,7 @@ def test_check_refuses_a_worker_that_runs_confined_and_unconfined_kinds(tmp_path
     assert "workers" in report.topics
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 def test_the_run_s_start_refuses_a_worker_that_does_not_confine(tmp_path: Path):
     fix = _fix()
     project = tmp_path / "project"
@@ -240,7 +249,7 @@ def test_the_run_s_start_refuses_a_worker_that_does_not_confine(tmp_path: Path):
     )
     stub = StubAgent()
     pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=project, progress=lambda line: None)
-    with pytest.raises(RoutingError, match=r"worker box does not confine: bubblewrap \(bwrap\) is not on its PATH"):
+    with pytest.raises(RoutingError, match=f"worker box does not confine: {re.escape(UNCONFINED)}"):
         pipeline.run(lambda: [fix("a")])
     assert not stub.launches
     assert not (tmp_path / "cache" / "contraagent" / "workers").exists() or not any(
@@ -266,7 +275,7 @@ def test_the_run_sends_no_confined_launch_to_a_worker_that_does_not_confine(tmp_
     finally:
         client.close()
     assert result.stop is Stop.LAUNCH_FAILED and not result.retryable
-    assert "worker box: it does not confine: bubblewrap (bwrap) is not on its PATH" in result.stderr_tail
+    assert f"worker box: it does not confine: {UNCONFINED}" in result.stderr_tail
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
