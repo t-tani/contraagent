@@ -65,12 +65,18 @@ KNOWN_UPDATES = omp_wire.KNOWN_UPDATES - {"image_end"}
 
 
 class PiTraceReader(TraceReader):
-    """omp's `TraceReader`, reading pi's events and pi's refusals."""
+    """omp's `TraceReader`, reading pi's events and pi's refusals.
+
+    pi itself runs no subagents (its `README.md`: it skips sub-agents). An extension may add
+    a tool that starts other `pi` processes (pi's `examples/extensions/subagent`): their events
+    are not on this wire, and what they spent is only in that tool's result, in a form of the
+    extension's own, which this reader does not read. The launch's cost leaves them out."""
 
     agent = "pi"
     known_events = frozenset(KNOWN_EVENTS)
     known_updates = frozenset(KNOWN_UPDATES)
     signals = SIGNALS
+    subagent_tool = None
 
     def __init__(self) -> None:
         super().__init__()

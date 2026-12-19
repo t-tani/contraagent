@@ -1,8 +1,8 @@
 // The selection's card: what is selected, its facts and where it leads. The
 // generic graph places it beside the item (its `inspector` slot).
-import { isLaunched, type TaskState } from '@contraagent/api';
+import { isLaunched, spendOf, type TaskState, type TimeBoxRecord } from '@contraagent/api';
 import { cycleIcon, innerIcon } from '@contraagent/elements/graph';
-import { toneAttr } from '@contraagent/elements';
+import { factLine, toneAttr } from '@contraagent/elements';
 import { msg, str } from '@lit/localize';
 import { html, nothing } from 'lit';
 import { shortName } from '../../../adapters/graph/flow-index.js';
@@ -11,9 +11,11 @@ import type { Selected } from '../../../adapters/graph/selection.js';
 import type { GraphNode, LayerMark } from '../../../adapters/graph/types.js';
 import { doneOf, exceptions, executorWord, neighbours, notDone, stateWord, taskStateStyles, where } from '../../../adapters/graph/words.js';
 import { executorIcon } from '../../../words/executor.js';
-import { fmtDur, kindUnit, listText, usd } from '../../../words/format.js';
-import { deadlineAtText, passCount, passLabel, passSpread, passesRan, timeBoxFacts, timeBoxTip } from '../../../words/index.js';
-import { stoppedAt, stoppedHere } from '../../../words/flow-calls.js';
+import { fmtDur, kindUnit, listText } from '../../../words/format.js';
+import { costText, costTip } from '../../../words/cost.js';
+import { passCount, passLabel, passSpread, passesRan, timeBoxFacts, timeBoxLabel, timeBoxLine, timeBoxTip } from '../../../words/index.js';
+import { arrivalOrderLabel, stoppedAt, stoppedHere } from '../../../words/flow-calls.js';
+import { arrivedList, ordersOf } from './arrivals.js';
 import { taskChip } from '../../shared/task-chip.js';
 import { primary, select, tasksOf } from './actions.js';
 import type { PipelineHost } from './host.js';
@@ -79,7 +81,7 @@ function nodeRows(h: PipelineHost, n: GraphNode) {
     ${row(msg('Later tasks'), namesOrNone(feeds))}`;
 }
 
-/** A flow call's mark: its status, its pass, its deadline, its tasks, its error and where it stopped. */
+/** A flow call's mark: its status, its pass, the deadlines of its time boxes, its tasks, its error and where it stopped. */
 function flowCallCard(h: PipelineHost, s: Of<'mark'>, flow: string) {
   const m = s.mark;
   const c = m.counts;
@@ -87,12 +89,20 @@ function flowCallCard(h: PipelineHost, s: Of<'mark'>, flow: string) {
     <dl>
       ${row(msg('Status', { id: 'status', desc: 'The status of a task: done, failed, not started' }), status(h, m))}
       ${passRow(s)}
-      ${m.deadlineAt ? row(msg('Deadline'), html`<span title=${timeBoxTip()}>${deadlineAtText(m.deadlineAt)}</span>`) : nothing}
+      ${boxRows(m.timeBoxes ?? [])}
       ${c ? row(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), html`${doneOf(c)}${notDone(c, h.live).map((t) => html`<div>${t}</div>`)}`) : nothing}
       ${m.error !== undefined ? row(msg('Error'), html`<span class="err">${m.error || msg('Flow call stopped with an error')}</span>`) : nothing}
       ${stopRow(h, m.key)}
+      ${arrivalRows(h, m.key)}
     </dl>
     ${actions(h, s, msg(str`Inside ${shortName(flow)}`))}`;
+}
+
+/** A row per time box a flow call entered, in order: its deadline as an absolute time, its length, and its marks. */
+function boxRows(boxes: readonly TimeBoxRecord[]) {
+  return boxes.map(
+    (b) => html`${row(timeBoxLabel(b, boxes.length), html`<span title=${timeBoxTip()}>${factLine(timeBoxLine(b))}</span>`)}`,
+  );
 }
 
 /** A mark of one or more tasks: its status (and why it did not start), its pass, its attempts, their time and cost, and the flow calls its failure stopped. */
@@ -102,7 +112,7 @@ function taskCard(h: PipelineHost, s: Of<'mark'>) {
   const cause = m.state === 'blocked' ? causeOf(h)(m.key) : '';
   const keys = new Set(m.keys);
   const ran = h.journal.filter((r) => keys.has(r.key)).filter(isLaunched);
-  const costs = ran.map((r) => r.cost_usd).filter((x): x is number => typeof x === 'number');
+  const spend = spendOf(ran);
   const wall = ran.reduce((a, r) => a + (r.wall_s ?? 0), 0);
   return html`${markHead(h, s)}
     <dl>
@@ -111,7 +121,10 @@ function taskCard(h: PipelineHost, s: Of<'mark'>) {
       ${m.count > 1 ? row(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), msg(str`${m.count} tasks`)) : nothing}
       ${row(msg('Attempts'), ran.length || msg('none', { id: 'none', desc: 'An empty value' }))}
       ${row(msg('Time'), ran.length ? fmtDur(wall) : msg('none', { id: 'none', desc: 'An empty value' }))}
-      ${row(msg('Cost'), costs.length ? usd(costs.reduce((a, x) => a + x, 0)) : '—')}
+      ${row(
+        msg('Cost'),
+        spend ? html`<span title=${costTip(spend.cost, spend.unknown) || nothing}>${costText(spend.cost, spend.unknown)}</span>` : '—',
+      )}
       ${task ? stoppedRow(h, task.key) : nothing}
     </dl>
     ${actions(h, s, msg('Task detail'), node.kinds.length === 1 ? link(msg(str`Tasks of ${node.label}`), () => tasksOf(h, node)) : nothing)}`;
@@ -188,5 +201,17 @@ function stoppedRow(h: PipelineHost, key: string) {
   return row(
     msg('Stopped', { id: 'flow-call-stopped', desc: 'Where a flow call stopped, and the failure that stopped it' }),
     calls.map((f) => html`<div>${stoppedAt(f, h.run)}</div>`),
+  );
+}
+
+/**
+ * A flow call's arrival orders (`FlowCallNode.arrivals`): each its label, and under it the whole
+ * width of the card for its items, in the order the flow call received them.
+ */
+function arrivalRows(h: PipelineHost, id: string) {
+  const orders = ordersOf(h, id);
+  return orders.map(
+    (order) =>
+      html`<dt class="wide">${arrivalOrderLabel(order.number, orders.length > 1)}</dt><dd class="wide">${arrivedList(h, order)}</dd>`,
   );
 }

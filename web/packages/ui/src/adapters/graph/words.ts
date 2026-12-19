@@ -10,13 +10,14 @@ import { SEVERITY } from './states.js';
 import type { EdgeType, GraphNode, LayerGraph, LayerMark, NodeCounts } from './types.js';
 
 /** The states the legend can show, in this order; it shows the ones the view has. */
-export const LEGEND: readonly TaskState[] = ['done', 'partial', 'running', 'pending', 'failed', 'blocked', 'skipped', 'cancelled'];
+export const LEGEND: readonly TaskState[] = ['done', 'partial', 'running', 'asked', 'pending', 'failed', 'blocked', 'skipped', 'cancelled'];
 
-/** How each task state looks: done round, partly done half filled, running round and breathing, waiting a ring, failed square, not started hatched, skipped muted, cancelled a muted ring. */
+/** How each task state looks: done round, partly done half filled, running round and breathing, waiting for an answer a ring of attention, waiting a ring, failed square, not started hatched, skipped muted, cancelled a muted ring. */
 const LOOKS: Record<TaskState, Pick<StateStyle, 'tone' | 'shape'>> = {
   done: { tone: 'done', shape: 'round' },
   partial: { tone: 'attention', shape: 'half' },
   running: { tone: 'running', shape: 'round' },
+  asked: { tone: 'attention', shape: 'ring' },
   pending: { tone: 'neutral', shape: 'ring' },
   failed: { tone: 'failed', shape: 'square' },
   blocked: { tone: 'attention', shape: 'hatched' },
@@ -57,7 +58,7 @@ export function doneOf(c: NodeCounts): string {
 
 /** The tasks that are not done, by state, most severe first: "1 failed", "1 not started", "1 partly done". */
 export function notDone(c: NodeCounts, live: boolean): string[] {
-  return (['failed', 'blocked', 'partial', 'running', 'pending', 'cancelled', 'skipped'] as const)
+  return (['failed', 'blocked', 'partial', 'running', 'asked', 'pending', 'cancelled', 'skipped'] as const)
     .filter((s) => c[s])
     .map((s) => countOf(s, c[s], live));
 }
@@ -75,6 +76,7 @@ export function exceptions(n: Pick<GraphNode, 'counts' | 'errors'>, live: boolea
   if (c.blocked) out.push(['warn', countOf('blocked', c.blocked, live)]);
   if (c.partial) out.push(['warn', countOf('partial', c.partial, live)]);
   if (c.running) out.push(['live', countOf('running', c.running, live)]);
+  if (c.asked) out.push(['warn', countOf('asked', c.asked, live)]);
   if (c.pending) out.push(['mut', countOf('pending', c.pending, live)]);
   if (c.skipped) out.push(['mut', countOf('skipped', c.skipped, live)]);
   return out;

@@ -27,7 +27,7 @@ parts `pill` and `tone-<tone>`.
 
 `legend` draws a list of entries, each a swatch (a colour, a tone and a shape,
 a class, or an icon of its own) and its word; add `legendStyles` to the
-element's styles. `factLine` draws a row of facts separated by ` | ` that
+element's styles. `factLine` draws a row of facts set apart by space, with no glyph between them, that
 breaks between facts, never inside one; a fact with a tone is in its status
 colour.
 

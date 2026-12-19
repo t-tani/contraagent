@@ -1,8 +1,9 @@
 """`SpecAdapter`: the `TaskAdapter` a pipeline hands its runner, built from `agent_task` declarations.
 
 For each agent task it writes the call file (its params, copied as JSON at the task
-call, each input file of an input root by its absolute path, their JSON Schema, and its
-output contract) just before launch, points the CLI at the task's plugin
+call, each input file of an input root by its absolute path, their JSON Schema, its
+output contract and, for a kind that emits rows, what the `emit` tool checks them
+against) just before launch, points the CLI at the task's plugin
 and role, and declares the contract the runner checks after the turn: the output it
 must leave behind with its validators.
 """
@@ -12,13 +13,13 @@ from __future__ import annotations
 import copy
 import json
 import string
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from contraagent._internal.backends import plugin_files
 from contraagent._internal.backends.base import Backend, exit_dir, safe_label
-from contraagent._internal.contracts.calls import CallFile, CallOutput, call_prompt, inline_prompt, schema_ref_of
+from contraagent._internal.contracts.calls import CallAsks, CallEmits, CallFile, CallOutput, call_prompt, inline_prompt, schema_ref_of
 from contraagent._internal.contracts.contract import OutputContract
 from contraagent._internal.contracts.input_file import OUT, with_absolute_paths
 from contraagent._internal.contracts.validators import CommandValidator
@@ -27,7 +28,8 @@ from contraagent._internal.execution.adapter import McpServers, TaskAdapter
 from contraagent._internal.pipeline.graph import Node
 from contraagent._internal.platform import envvars
 from contraagent._internal.plugins.scaffold import DEFAULT_SETTINGS
-from contraagent._internal.runs import layout
+from contraagent._internal.routing.kind_config import KindConfig
+from contraagent._internal.runs import emitted, layout, notices
 
 
 def checked_mcp_servers(key: str, given: object) -> dict[str, dict[str, Any]]:
@@ -53,7 +55,10 @@ def checked_mcp_servers(key: str, given: object) -> dict[str, dict[str, Any]]:
 class SpecAdapter(TaskAdapter):
     """`mcp_servers`: the run's `McpServers` function (`Pipeline(mcp_servers=)`), or None.
     `input_roots`: the run's input roots by name (`Pipeline(input_roots=)`), each directory
-    absolute: the call file holds a file of one, or of the run's `out/`, by its absolute path."""
+    absolute: the call file holds a file of one, or of the run's `out/`, by its absolute path.
+    `kind_config`: each task's `KindConfig` as its runner resolves it (`AgentRunner.config`),
+    which the pipeline sets once its runner exists; the call file's `max_emitted` is its
+    `max_emitted`. Until then, the declaration's own."""
 
     def __init__(
         self,
@@ -68,6 +73,7 @@ class SpecAdapter(TaskAdapter):
         self.cwd = Path(cwd) if cwd is not None else Path.cwd()
         self.roots: dict[str, Path] = {**(input_roots or {}), OUT: Path(run_dir) / layout.OUT}
         self.mcp_servers = mcp_servers
+        self.kind_config: Callable[[Task], KindConfig] | None = None
         self._mcp_dir: Path | None = None
 
     @staticmethod
@@ -102,6 +108,45 @@ class SpecAdapter(TaskAdapter):
             params_json_schema=spec.params_json_schema,
             output=output,
             cwd=str((task.cwd or self.cwd).resolve()),
+            emits=self._emits(task),
+            asks=self._asks(task),
+            max_emitted=self._max_emitted(task, spec),
+        )
+
+    def _max_emitted(self, task: Task, spec: Any) -> int | None:
+        """The cap the `emit` and `ask` tools share (`max_emitted`) of a kind that emits rows or
+        asks questions; None for any other, and for a kind with no cap."""
+        if spec.emits is None and spec.asks is None:
+            return None
+        return self.kind_config(task).max_emitted if self.kind_config is not None else spec.config.get("max_emitted")
+
+    def _emits(self, task: Task) -> CallEmits | None:
+        """What the call file says of the rows the task emits (`agent_task(emits=)`): its
+        emitted rows log, the schema of a row and where to import its model. None for a kind that
+        emits none."""
+        spec = self._node(task).spec
+        if spec.emits is None:
+            return None
+        return CallEmits(
+            log=str(emitted.path_of(self.calls_dir.parent, task.key).resolve()),
+            json_schema=spec.emits.model_json_schema(),
+            schema_ref=schema_ref_of(spec.emits),
+        )
+
+    def _asks(self, task: Task) -> CallAsks | None:
+        """What the call file says of the questions the task asks (`agent_task(asks=)`): its
+        emitted rows log and its notices log, the schemas of a question and of an answer, where
+        to import the question's model. None for a kind that asks none."""
+        spec = self._node(task).spec
+        if spec.asks is None or spec.answers is None:
+            return None
+        run_dir = self.calls_dir.parent
+        return CallAsks(
+            log=str(emitted.path_of(run_dir, task.key).resolve()),
+            notices=str(notices.path_of(run_dir, task.key).resolve()),
+            json_schema=spec.asks.model_json_schema(),
+            schema_ref=schema_ref_of(spec.asks),
+            answers_json_schema=spec.answers.model_json_schema(),
         )
 
     # --- TaskAdapter -------------------------------------------------------

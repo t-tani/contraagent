@@ -324,7 +324,7 @@ export class CaeLayeredGraph extends LitElement {
   /** After a new selection: the card describes the item, the live region names it, and on a narrow screen the item is scrolled into view. */
   private selectionChanged(): void {
     const [name, status] = this.card.describe();
-    const said = name ? [name, status].filter(Boolean).join(' | ') : '';
+    const said = name ? [name, status].filter(Boolean).join(', ') : '';
     if (said !== this.announced) this.announced = said;
     if (this.down) this.card.whenReleased(() => this.card.revealOverSheet());
   }

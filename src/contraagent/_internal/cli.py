@@ -8,6 +8,7 @@ contraagent plugin render <plugin>       # hooks.toml -> each coding agent's nat
 contraagent plugin hook --agent codex --root DIR SCRIPT  # what a rendered Codex hook runs
 contraagent plugin hook --agent agy --root DIR  # what agy runs for a plugin's hooks
 contraagent call validate [--call PATH]  # what a plugin's Stop hook runs (default: $CONTRAAGENT_CALL)
+contraagent call serve [--call PATH]     # contraagent's MCP server, which a launch's coding agent starts
 contraagent check tasks.py:docs --config pipeline.toml --kwargs '{"units": ["alpha"]}'
                                          # a flow, checked without launching anything
 contraagent run tasks.py:docs --config pipeline.toml --kwargs '{"units": ["alpha"]}' [--run-id ID] [--resume]
@@ -143,7 +144,9 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
         sub, "notice", help="notices to a running task (contraagent docs tasks, Notices)", add_arguments=_no_arguments, run=_notice
     )
     nsub = notice.add_subparsers(dest="ncmd", required=True)
-    send = nsub.add_parser("send", help="send a notice to a task of a run, which its coding agent is handed at its next turn")
+    send = nsub.add_parser(
+        "send", help="send a notice to a task of a run, which its coding agent is handed at its next turn, a Python task as it next asks"
+    )
     send.add_argument("run_dir", help="the run's directory")
     send.add_argument("key", help="the task's key, as the run's plan names it")
     send.add_argument("text", help="what the task's coding agent is told; - reads it from stdin")
@@ -155,6 +158,13 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
     csub = call.add_subparsers(dest="ccmd", required=True)
     val = csub.add_parser("validate", help="check the output a call file names (a plugin's Stop hook)")
     val.add_argument("--call", default=None, help="the call file (default: $CONTRAAGENT_CALL)")
+    srv = csub.add_parser(
+        "serve",
+        help="serve the emit and ask tools of a task's session over stdio, as an MCP server (a launch's coding agent starts it)",
+        epilog="the session is $CONTRAAGENT_SESSION and the attempt $CONTRAAGENT_ATTEMPT; exit status 2 when one of them "
+        "or the call file is missing, 0 when standard input closes",
+    )
+    srv.add_argument("--call", default=None, help="the call file (default: $CONTRAAGENT_CALL)")
 
     recording = add_command(
         sub,
@@ -220,7 +230,11 @@ def parser(command: str | None = "") -> argparse.ArgumentParser:
         "cannot be read, 2 on a usage error",
     )
     add_command(
-        sub, "docs", help="the documentation installed with this version: the index, or one topic", add_arguments=_docs_arguments, run=_docs
+        sub,
+        "docs",
+        help="the documentation installed with this version: the index, one topic, or the reference of a public name",
+        add_arguments=_docs_arguments,
+        run=_docs,
     )
     return ap
 
@@ -234,11 +248,23 @@ def _notice(args) -> int:
 
     from contraagent._internal.platform import envvars
     from contraagent._internal.runs import layout, notices
-    from contraagent._internal.runs.files import read_rows
+    from contraagent._internal.runs.files import read_document, read_rows
+    from contraagent._internal.runs.source import parse_info
 
     if args.ncmd == "take":  # a notice hook: it never fails its coding agent's turn
         log, session = os.environ.get(envvars.NOTICES, ""), os.environ.get(envvars.SESSION, "")
-        if log and session:
+        if relay := os.environ.get(envvars.REQUESTS, ""):  # a launch on a worker: the run takes them
+            from contraagent._internal.platform import sockets
+
+            try:
+                reply = sockets.ask(relay, {"op": "take", "point": args.point})
+            except (OSError, ValueError) as exc:
+                reply = {"refused": f"the run could not be reached: {exc}"}
+            if "refused" in reply:
+                print(f"contraagent notice take: {reply['refused']}", file=sys.stderr)
+                return 0
+            sys.stdout.write(notice_hooks.answer(args.form, args.point, str(reply.get("words", ""))))
+        elif log and session:
             try:
                 words = notices.words(notices.take(log, session, args.point), os.environ.get(envvars.NOTICE_MARK, ""))
             except OSError as exc:
@@ -257,15 +283,20 @@ def _notice(args) -> int:
     if not text.strip():
         print("a notice needs some text", file=sys.stderr)
         return 2
-    number = notices.send(notices.path_of(run_dir, args.key), text)
+    log = notices.path_of(run_dir, args.key, layout.read_format(parse_info(read_document(run_dir / layout.RUN_INFO))))
+    number = notices.send(log, text, sender="person")  # under no cap: refused only once the task ended
     if number is None:
         print(f"{args.key} has ended: the notice is not sent", file=sys.stderr)
         return 1
-    print(f"sent notice {number} to {args.key}; its coding agent is handed it at its next turn")
+    print(f"sent notice {number} to {args.key}; its coding agent is handed it at its next turn, a Python task as it next asks")
     return 0
 
 
 def _call(args) -> int:
+    if args.ccmd == "serve":
+        from contraagent._internal.contracts import mcp_server
+
+        return mcp_server.main(args.call)
     from contraagent._internal.contracts.calls import validate_call
 
     code, message = validate_call(args.call, sys.stdin.read() if not sys.stdin.isatty() else "")
@@ -312,7 +343,12 @@ def _diagnose(args) -> int:
 
 
 def _docs_arguments(docs: argparse.ArgumentParser) -> None:
-    docs.add_argument("topic", nargs="?", help="a topic the index lists (guide, tasks, ...)")
+    docs.add_argument(
+        "topic",
+        nargs="?",
+        help="a topic the index lists (guide, tasks, ...), or a public name, whose signature and docstring it prints "
+        "(agent_task, Pending.cancel, contraagent.config.TaskTable)",
+    )
     docs.add_argument("--path", action="store_true", help="print where the documentation and its examples are installed")
     docs.add_argument(
         "--pointer",
@@ -324,6 +360,13 @@ def _docs_arguments(docs: argparse.ArgumentParser) -> None:
 def _check_arguments(chk: argparse.ArgumentParser) -> None:
     _flow_arguments(chk)
     chk.add_argument("--stub", action="store_true", help="the stub agent stands in for every coding agent (a config naming a custom one)")
+    chk.add_argument(
+        "--workers",
+        action="store_true",
+        help="also start each worker that a kind names and say which user it runs as, and for a worker that a kind with "
+        "a confinement names, read its canary and say whether it confines (contraagent docs workers); the check fails "
+        "when a worker does not answer, or one that a kind with a confinement names does not confine",
+    )
 
 
 def _run_arguments(run: argparse.ArgumentParser) -> None:
@@ -343,7 +386,24 @@ def _run_arguments(run: argparse.ArgumentParser) -> None:
         choices=("substitute", "stop", "off"),
         default=None,
         help="probe every route before the first task; a kind left with no route that answered runs on the first route "
-        "that answered (substitute) or refuses the run (stop); off: no probe (default: [defaults] preflight, else off)",
+        "that answered (substitute) or refuses the run (stop); off: no probe (default: [run] preflight, else off)",
+    )
+    run.add_argument(
+        "--deadline-s",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="the run's deadline, in seconds from the start it counts from: past it only the tasks of a shield box launch, "
+        "for the grace window, and every other task is deferred (default: [run] deadline_s, else none)",
+    )
+    run.add_argument(
+        "--deadline-from",
+        choices=("invocation", "run", "chain"),
+        default=None,
+        help="how the deadlines are fixed, the run's and every time box's: invocation, on this invocation, counted from "
+        "its start; run, on the run's first invocation, kept across its resumes; chain, on the first invocation of its "
+        "chain of runs, which a run that resumes from another takes from that run (default: [run] deadline_from, else "
+        "invocation)",
     )
     run.add_argument(
         "--stub",
@@ -448,10 +508,35 @@ def _input_roots(given: list[str]) -> dict[str, str]:
     return roots
 
 
+def _with_run_flags(args: argparse.Namespace):
+    """The config of `--config`, its run table with the values of `--preflight`, `--deadline-s`
+    and `--deadline-from` in place of the file's (`[run]`); ValueError for a `--deadline-s` that
+    is not one."""
+    from contraagent._internal.routing.config import DEADLINE_S_RANGE, PipelineConfig, is_deadline_s
+
+    config = PipelineConfig.load(args.config) if args.config else PipelineConfig()
+    flags = {key: getattr(args, key, None) for key in ("preflight", "deadline_s", "deadline_from")}
+    given = {key: value for key, value in flags.items() if value is not None}
+    if "deadline_s" in given and not is_deadline_s(given["deadline_s"]):
+        raise ValueError(f"--deadline-s {given['deadline_s']:g} {DEADLINE_S_RANGE}")
+    if not given:
+        return config
+    table = config.raw.get("run")
+    return PipelineConfig({**config.raw, "run": {**(table if isinstance(table, dict) else {}), **given}}, config.path)
+
+
 def _spent(s: dict) -> str:
-    """A run's time, cost and correction rounds, from its `RunReport.summary`."""
+    """A run's time, cost and correction rounds, from its `RunReport.summary`; under a run spend
+    cap, what the run spent of it, every invocation's together."""
     spent = [f"{s.get('wall_s', 0):.1f}s"]
-    spent += [f"${s['cost_usd']:.4f}"] if s.get("cost_usd") is not None else []
+    unknown = s.get("cost_unknown") or 0
+    rounds = f"{unknown} launch round{'s' if unknown != 1 else ''} with no cost reported"
+    if s.get("cost_usd") is not None:
+        spent += [f"${s['cost_usd']:.4f}" + (f" and {rounds}" if unknown else "")]
+    elif unknown:
+        spent += [rounds]
+    if s.get("max_run_spend_usd") is not None:
+        spent += [f"${s.get('run_spent_usd') or 0:.4f} of the run's max_run_spend_usd {s['max_run_spend_usd']:g}"]
     spent += [f"{s['corrections']} correction round{'s' if s['corrections'] != 1 else ''}"] if s.get("corrections") else []
     return ", ".join(spent)
 
@@ -466,6 +551,7 @@ def _flow_command(args) -> int:
     from contraagent._internal.pipeline import Pipeline
     from contraagent._internal.pipeline.check import where
     from contraagent._internal.pipeline.graph import pending_guidance
+    from contraagent._internal.remote.refusals import check_workers
     from contraagent._internal.routing import Overrides
 
     try:
@@ -490,11 +576,11 @@ def _flow_command(args) -> int:
         backends = None
         stub = None
         if args.cmd == "check" and args.stub:
-            from contraagent._internal.testing import StubAgent
+            from contraagent._internal.testing.stub import StubAgent
 
             backends = StubAgent().backends()
         elif args.cmd == "run" and args.stub:
-            from contraagent._internal.testing import StubAgent, writes_example
+            from contraagent._internal.testing.stub import StubAgent, writes_example
 
             stub = StubAgent(default=writes_example(), execute=args.execute)
         record = getattr(args, "record", None)
@@ -514,13 +600,12 @@ def _flow_command(args) -> int:
             return 2
         overrides = Overrides(agent=args.agent, model=args.model)
         pipeline = Pipeline(
-            args.config,
+            _with_run_flags(args),
             runs_dir=getattr(args, "runs_dir", "runs"),
             backends=backends,
             overrides=overrides,
             input_roots=input_roots,
             stub=stub,
-            preflight=getattr(args, "preflight", None),
             record=record,
             replay=replay,
             execute=args.execute if replay is not None else (),
@@ -535,7 +620,18 @@ def _flow_command(args) -> int:
     if args.cmd == "check":
         report = pipeline.check(flow, **kwargs)
         print(report)
-        return 0 if report.ok else 1
+        confines = True
+        if args.workers:
+            specs = pipeline.config.workers() if pipeline.config is not None else {}
+            said = check_workers(specs, [w for w in report.workers if w in specs], report.confined_workers)
+            for one in said:
+                print(f"{'✓' if one.ok else '✗'} {one.line}")
+                if one.warning:
+                    print(f"  warning: {one.warning}")
+            if not said:
+                print("no kind names a worker")
+            confines = all(one.ok for one in said)
+        return 0 if report.ok and confines else 1
     if missing := missing_roots(pipeline.input_roots):
         print(f"✗ {args.flow}\n  error: --input-root: {'; '.join(missing)}")
         return 1
@@ -559,11 +655,12 @@ def _flow_command(args) -> int:
             raise
         print(f"✗ {args.flow}\n  error: {where(exc)}{type(exc).__name__}: {exc}{pending_guidance(exc)}\n  read: (contraagent docs tasks)")
         return 1
-    done = len(result.results) - len(result.failed) - len(result.deferred)
+    done = len(result.results) - len(result.failed) - len(result.deferred) - len(result.cancelled)
     spent = _spent(result.summary)
     if stub is not None:
         _print_created(result)
     later = f", {len(result.deferred)} deferred" if result.deferred else ""
+    later += f", {len(result.cancelled)} cancelled" if result.cancelled else ""
     run_dir = Path(result.run_dir)
     print(f"{'✓' if result.ok else '✗'} {done}/{len(result.results)} tasks done{later} in {spent}; run in {run_dir.as_posix()}")
     for failed in result.failed:
@@ -572,6 +669,8 @@ def _flow_command(args) -> int:
         print(f"  {failed.task.key}: {failed.stop} {reason[:300]}")
     for deferred in result.deferred:
         print(f"  {deferred.task.key}: deferred {deferred.reason[:300]}")
+    for cancelled in result.cancelled:
+        print(f"  {cancelled.task.key}: cancelled {cancelled.reason[:300]}")
     for call in result.flow_errors:
         at = f" at {_shown(Path(call.raised_at.file))}:{call.raised_at.line}" if call.raised_at is not None else ""
         error = f"{type(call.error).__name__}: {str(call.error)[:300]}{pending_guidance(call.error)}"

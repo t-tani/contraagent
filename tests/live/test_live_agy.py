@@ -16,6 +16,7 @@ import shutil
 import stat
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -35,11 +36,11 @@ from pydantic import BaseModel, Field  # noqa: E402
 from contraagent import Pipeline, agent_task  # noqa: E402
 from contraagent._internal.plugins import hooks  # noqa: E402
 from contraagent.backends import AgyBackend, Launch, Stop  # noqa: E402
-from contraagent.config import Limits  # noqa: E402
+from contraagent.config import Limits, PipelineConfig  # noqa: E402
 from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import Plugin, new_plugin  # noqa: E402
 
-MODEL = os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-3.8-flash-low")
+MODEL = os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-4-neon-low")
 
 CONFIG = f"""
 [defaults]
@@ -94,14 +95,14 @@ def run_all():
     for unit in UNITS:
         (ws / "in" / f"{unit}.md").write_text(DOC)
     (ws / "pipeline.toml").write_text(CONFIG)
-    summarize = agent_task("summarize", plugin=plugin, params=Doc, output=Summary, max_turns=16, timeout_s=300)
+    summarize = agent_task("summarize", plugin=plugin, params=Doc, output=Summary, table={"max_turns": 16, "timeout_s": 300})
     handles = {}
 
     def live():
         for unit in UNITS:
             handles[unit] = summarize(unit, Doc(path=f"in/{unit}.md"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=len(UNITS), log=print).run(live)
+    report = Pipeline(_with_run(ws / "pipeline.toml", max_concurrent=len(UNITS)), runs_dir=ws / "runs", cwd=ws, progress=print).run(live)
     mon = Monitor(ws / "runs")
     rows = {r["key"]: r for r in mon.journal("live")[0]}
     return {"report": report, "rows": rows, "handles": handles, "monitor": mon}
@@ -113,7 +114,11 @@ def test_the_task_ran_on_agy_and_met_its_contract(run_all, unit):
     print(f"\n  stop={row['stop']} ok={row['ok']} wall={row['wall_s']}s model={row['model']} calls={row['usage']['calls']}")
     assert row["agent"] == "agy" and row["model"] == MODEL
     assert row["ok"] and row["stop"] == "completed", row["reason"]
-    assert row["cost_usd"] is None and row["usage"]["calls"] > 0 and row["usage"]["peak_context"] > 0  # tokens of each response, no cost
+    assert row["usage"]["calls"] > 0 and row["usage"]["peak_context"] > 0  # tokens of each response
+    # agy reports no cost: on its Google login (flat-rate) a launch costs 0 and has no list-price
+    # estimate; on a Gemini API key (metered) its cost is not known
+    flat_rate = row["hops"][0]["billing"] == "flat-rate"
+    assert row["cost_usd"] == (0 if flat_rate else None) and row["list_price_usd"] is None, row["hops"][0]
     summary = run_all["handles"][unit].output
     assert summary.unit == unit and summary.points and summary.summary  # its own unit's: the two ran at once
 
@@ -266,3 +271,9 @@ def test_limits_reach_agy(tmp_path):
     r = AgyBackend().run(launch)
     print(f"\n  stop={r.stop.value} turns={r.num_turns} tools={r.tool_uses}")
     assert r.stop is Stop.MAX_TURNS and not r.ok and r.num_turns is not None and r.num_turns <= 2
+
+
+def _with_run(path: Path, **run: Any) -> PipelineConfig:
+    """The config file at `path` with the run table `run` (`[run]`)."""
+    config = PipelineConfig.load(path)
+    return PipelineConfig({**config.raw, "run": run}, config.path)

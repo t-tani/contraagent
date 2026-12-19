@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, RoutingError, Task, TaskResult, agent_task, python_task
+from contraagent import ConfigError, Pipeline, RoutingError, Task, TaskResult, agent_task, python_task
+from contraagent.config import PipelineConfig
 from contraagent.engine import WorkQueue
 from contraagent.testing import StubAgent
 
@@ -178,7 +179,9 @@ def written(launch):
 
 
 def run(tmp_path, flow, agent, **options):
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **options).run(flow)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options).run(
+        flow
+    )
 
 
 def plan_rows(report) -> dict[str, dict]:
@@ -192,8 +195,7 @@ def test_claims_are_filled_in_from_the_unit_the_key_the_kind_and_the_params(tmp_
         params=Topics,
         output=Written,
         claims=["topic:{params.topics}", "kind:{kind}", "{key}"],
-        max_turns=3,
-        timeout_s=60,
+        table={"max_turns": 3, "timeout_s": 60},
     )
 
     @python_task(claims=["topic:{unit}", "batch:{params.batch}"])
@@ -213,22 +215,34 @@ def test_claims_are_filled_in_from_the_unit_the_key_the_kind_and_the_params(tmp_
 
 def test_claim_templates_are_checked_where_they_are_declared_and_called(tmp_path):
     with pytest.raises(ValueError, match="names topic; it may name unit, key, kind and params.<name>"):
-        agent_task("bad", instructions="x", claims=["{topic}"], max_turns=1, timeout_s=1)
+        agent_task("bad", instructions="x", claims=["{topic}"], table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(TypeError, match="list of names"):
-        agent_task("bad", instructions="x", claims="topic:{unit}", max_turns=1, timeout_s=1)
+        agent_task("bad", instructions="x", claims="topic:{unit}", table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(ValueError, match="takes no format"):
         python_task(claims=["{unit:>4}"])(lambda: None)
-    lonely = agent_task("lonely", instructions="x", output=Written, claims=["topic:{unit}"], max_turns=1, timeout_s=1)
+    lonely = agent_task("lonely", instructions="x", output=Written, claims=["topic:{unit}"], table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(ValueError, match="names \\{unit\\}, and the task has no unit"):
         run(tmp_path / "1", lambda: lonely(), StubAgent({"lonely": written}))
     with pytest.raises(ValueError, match="names params.topic, and it takes no params"):
-        agent_task("by_param", instructions="x", output=Written, claims=["topic:{params.topic}"], max_turns=1, timeout_s=1)
+        agent_task("by_param", instructions="x", output=Written, claims=["topic:{params.topic}"], table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(ValueError, match="names params.topic, and its params are topics"):
-        agent_task("by_param", instructions="x", params=Topics, output=Written, claims=["topic:{params.topic}"], max_turns=1, timeout_s=1)
+        agent_task(
+            "by_param",
+            instructions="x",
+            params=Topics,
+            output=Written,
+            claims=["topic:{params.topic}"],
+            table={"max_turns": 1, "timeout_s": 1},
+        )
     with pytest.raises(ValueError, match="names params.topic, and its params are batch"):
         python_task(claims=["topic:{params.topic}"])(lambda batch: None)
     by_param = agent_task(
-        "by_param", instructions="x", params=OneTopic, output=Written, claims=["topic:{params.topic}"], max_turns=1, timeout_s=1
+        "by_param",
+        instructions="x",
+        params=OneTopic,
+        output=Written,
+        claims=["topic:{params.topic}"],
+        table={"max_turns": 1, "timeout_s": 1},
     )
     with pytest.raises(TypeError, match="a claim takes strings and numbers"):
         run(tmp_path / "3", lambda: by_param("a", OneTopic(topic={"x": 1})), StubAgent({"by_param": written}))
@@ -237,7 +251,7 @@ def test_claim_templates_are_checked_where_they_are_declared_and_called(tmp_path
 
 
 def test_a_claim_of_the_key_names_each_task_of_one_key_apart(tmp_path):
-    own = agent_task("own", instructions="x", output=Written, claims=["{key}"], max_turns=1, timeout_s=1)
+    own = agent_task("own", instructions="x", output=Written, claims=["{key}"], table={"max_turns": 1, "timeout_s": 1})
 
     def flow():
         own("a")
@@ -251,22 +265,22 @@ def test_a_claim_of_the_key_names_each_task_of_one_key_apart(tmp_path):
 
 def test_claims_leave_the_fingerprint_alone(tmp_path):
     def fingerprint(claims):
-        task = agent_task("same", instructions="x", output=Written, claims=claims, max_turns=1, timeout_s=1)
+        task = agent_task("same", instructions="x", output=Written, claims=claims, table={"max_turns": 1, "timeout_s": 1})
         report = run(tmp_path / str(len(claims)), lambda: task("a"), StubAgent({"same": written}))
         return json.loads((report.run_dir / "journal.jsonl").read_text().splitlines()[0])["fingerprint"]
 
     assert fingerprint([]) == fingerprint(["topic:{unit}"])
 
 
-def test_the_config_holds_claim_capacities_and_the_pipeline_outranks_it(tmp_path):
-    config = PipelineConfig({"defaults": {"claim_capacity": {"topic:*": 1, "heavy": 2}}})
-    assert config.claim_capacity() == {"topic:*": 1, "heavy": 2}
-    p = Pipeline(config, runs_dir=tmp_path, backends=StubAgent().backends(), claim_capacity={"heavy": 3})
-    assert p.queue_options["claim_capacity"] == {"topic:*": 1, "heavy": 3}
+def test_the_run_table_holds_claim_capacities(tmp_path):
+    config = PipelineConfig({"run": {"claim_capacity": {"topic:*": 1, "heavy": 2}}})
+    assert config.run_table()["claim_capacity"] == {"topic:*": 1, "heavy": 2}
     with pytest.raises(ConfigError, match="is not a non-negative integer"):
-        PipelineConfig({"defaults": {"claim_capacity": {"topic:*": -1}}}).claim_capacity()
-    bad = PipelineConfig({"defaults": {"claim_capacity": {"topic:*": "one"}}})
-    task = agent_task("t", instructions="x", output=Written, max_turns=1, timeout_s=1)
+        PipelineConfig({"run": {"claim_capacity": {"topic:*": -1}}}).run_table()
+    with pytest.raises(ConfigError, match=r"'claim_capacity' \(moved to the run table, \[run\]\)"):
+        PipelineConfig({"defaults": {"claim_capacity": {"topic:*": 1}}}).defaults()
+    bad = PipelineConfig({"run": {"claim_capacity": {"topic:*": "one"}}})
+    task = agent_task("t", instructions="x", output=Written, table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(RoutingError, match="claim_capacity"):
         Pipeline(bad, runs_dir=tmp_path / "r", backends=StubAgent({"t": written}).backends()).run(lambda: task("a"))
 
@@ -294,13 +308,11 @@ def test_the_claims_example_writes_each_topic_one_task_at_a_time(tmp_path):
         {"style": timed(written), "terms": timed(written), "merge": timed(written), "triage": timed(lambda launch: {"relevant": True})}
     )
     pipe = Pipeline(
-        None,
+        {"run": {"max_concurrent": 8, "claim_capacity": example.CLAIM_CAPACITY}},
         runs_dir=tmp_path / "runs",
         cwd=tmp_path,
         backends=agent.backends(),
-        log=lambda line: None,
-        max_concurrent=8,
-        claim_capacity=example.CLAIM_CAPACITY,
+        progress=lambda line: None,
     )
     report = pipe.run(example.topics, names=["alpha", "beta"])
     assert report.ok, report.failed

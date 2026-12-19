@@ -11,21 +11,31 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Partial, Pipeline, PipelineConfig, RecordingError, agent_task, python_task
+import contraagent
+from contraagent import Partial, Pipeline, RecordingError, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.execution.recording import Recorder, base_key
+from contraagent._internal.runs import layout
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.monitor import Monitor
-from contraagent.testing import StubAgent, fails
+from contraagent.testing import StubAgent, fails, writes
 
 
 class Note(BaseModel):
     title: str
 
 
-write = agent_task("write", instructions="Write a note on the unit.", output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
+write = agent_task(
+    "write", instructions="Write a note on the unit.", output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60}
+)
 summarize = agent_task(
-    "summarize", instructions="Summarize the unit.", output=Note, output_from="message", unwrap=True, max_turns=5, timeout_s=60
+    "summarize",
+    instructions="Summarize the unit.",
+    output=Note,
+    output_from="message",
+    unwrap=True,
+    table={"max_turns": 5, "timeout_s": 60},
 )
 ran: list[str] = []
 
@@ -101,7 +111,7 @@ def test_a_replay_leaves_the_outputs_and_changes_the_recorded_run_left(tmp_path)
     live = record(tmp_path)
     assert live.ok, live.failed
     assert sorted(p.relative_to(tmp_path / "rec").as_posix() for p in (tmp_path / "rec").glob("*/*.json")) == [
-        "count/python_count.json",
+        f"count/{layout.file_name('python:count')}.json",
         "summarize/summarize-alpha.json",
         "write/write-alpha.json",
         "write/write-beta.json",
@@ -155,7 +165,7 @@ def test_a_python_task_plays_each_recorded_call_its_retries_included(tmp_path):
     live = record(tmp_path, flow_=lambda units: flaky(n=3))
     assert live.ok, live.failed
     assert [r["stop"] for r in journal(live)] == ["error", "completed"]
-    body = json.loads((tmp_path / "rec" / "flaky" / "python_flaky.json").read_text())
+    body = json.loads((tmp_path / "rec" / "flaky" / f"{layout.file_name('python:flaky')}.json").read_text())
     assert body["executor"] == "python"
     assert [(a["stop"], a["retry_on"]) for a in body["attempts"]] == [("error", True), ("completed", False)]
     calls.clear()
@@ -206,7 +216,9 @@ def test_a_key_minted_with_a_tilde_takes_the_next_recording_of_its_base(tmp_path
 
 def test_a_recording_of_another_fingerprint_is_played_and_noted(tmp_path):
     record(tmp_path, flow_=lambda units: write(units[0]))
-    other = agent_task("write", instructions="Write a longer note.", output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
+    other = agent_task(
+        "write", instructions="Write a longer note.", output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60}
+    )
     played = replay(tmp_path, flow_=lambda units: other(units[0]))
     assert played.ok
     assert "the recording has another fingerprint" in played.results["write-alpha"].reason
@@ -226,9 +238,13 @@ def test_a_recording_of_the_same_fingerprint_names_it_too(tmp_path):
 
 def test_a_replay_is_not_combined_with_what_would_launch_or_record(tmp_path):
     record(tmp_path, flow_=lambda units: write(units[0]))
-    for given in ({"stub": StubAgent()}, {"backends": StubAgent().backends()}, {"record": tmp_path / "x"}, {"preflight": True}):
+    for given in ({"stub": StubAgent()}, {"backends": StubAgent().backends()}, {"record": tmp_path / "x"}):
         with pytest.raises(TypeError, match=f"not with {next(iter(given))}="):
             Pipeline(replay=tmp_path / "rec", **given)
+    # The run table's preflight probes no route of a replay, which launches nothing.
+    probed = Pipeline({"run": {"preflight": "stop"}}, runs_dir=tmp_path / "probed", cwd=tmp_path / "live", replay=tmp_path / "rec")
+    assert probed.run(lambda units: write(units[0]), units=["alpha"], run_id="r").ok
+    assert json.loads((tmp_path / "probed" / "r" / "run.json").read_text())["preflight"]["policy"] == "off"
     with pytest.raises(RecordingError, match="not a directory"):
         Pipeline(replay=tmp_path / "missing")
     (tmp_path / "empty").mkdir()
@@ -298,14 +314,15 @@ def test_record_missing_runs_a_python_task_with_no_recording_and_records_it(tmp_
     pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, replay=tmp_path / "new", record_missing=True)
     report = pipeline.run(lambda: count(notes=[Note(title="a")]), run_id="fill")
     assert report.ok and ran == ["count"]
-    assert json.loads((tmp_path / "new" / "count" / "python_count.json").read_text())["attempts"][0]["stop"] == "completed"
+    entry = tmp_path / "new" / "count" / f"{layout.file_name('python:count')}.json"
+    assert json.loads(entry.read_text())["attempts"][0]["stop"] == "completed"
 
 
 def test_a_file_over_the_cap_is_kept_by_hash_and_its_task_cannot_be_replayed(tmp_path):
     lines: list[str] = []
     cwd = tree(tmp_path / "live")
     rec = tmp_path / "rec"
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=stub(), record=rec, record_max_file_mb=1e-6, log=lines.append)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=stub(), record=rec, record_max_file_mb=1e-6, progress=lines.append)
     live = pipeline.run(lambda units: [write(units[0]), count(notes=[Note(title="a")] * 10)], units=["alpha"])
     assert live.ok, live.failed
     hashed = [line for line in lines if "stored by hash only" in line]
@@ -381,7 +398,7 @@ def test_a_recording_run_reports_the_changes_no_task_declared(tmp_path):
     lines: list[str] = []
     agent = StubAgent({"write": edit}, execute=["publish"])
     rec = tmp_path / "rec"
-    report = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=agent, record=rec, log=lines.append).run(flow, units=["alpha"])
+    report = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=agent, record=rec, progress=lines.append).run(flow, units=["alpha"])
     assert report.ok, report.failed
     body = json.loads((rec / "undeclared.json").read_text())
     # topics/alpha/** is write's changes=, so its files are declared; .git and __pycache__ are left out.
@@ -436,7 +453,7 @@ def test_a_top_level_directory_with_more_than_20_undeclared_changes_is_one_warni
     stray[:] = [cwd / "build" / f"{n:02}.o" for n in range(21)] + [cwd / "docs" / f"{n:02}.md" for n in range(20)] + [cwd / "z.txt"]
     lines: list[str] = []
     rec = tmp_path / "rec"
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=StubAgent(execute=["publish"]), record=rec, log=lines.append)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=cwd, stub=StubAgent(execute=["publish"]), record=rec, progress=lines.append)
     report = pipeline.run(lambda: publish(title="done"))
     assert report.ok, report.failed
     warned = [line for line in lines if "undeclared" in line]
@@ -552,7 +569,7 @@ def test_a_python_task_logs_and_saves_are_recorded_and_played_back(tmp_path):
     assert tallied == ["beta"]
     rows = [json.loads(line) for line in pipeline_files(filled)["counts.jsonl"].splitlines()]
     assert sorted((r["unit"], r["words"]) for r in rows) == [("alpha", 5), ("alpha", 6), ("beta", 4), ("beta", 5)]
-    body = json.loads((tmp_path / "rec" / "tally" / "python_tally-beta.json").read_text())
+    body = json.loads((tmp_path / "rec" / "tally" / f"{layout.file_name('python:tally-beta')}.json").read_text())
     assert body["attempts"][0]["pipeline"] == {"logs": ["counts"], "documents": ["total"]}
 
 
@@ -560,10 +577,10 @@ def test_a_pipeline_document_over_the_cap_makes_the_attempt_unplayable(tmp_path)
     lines: list[str] = []
     agent = StubAgent(execute=["tally"])
     rec = tmp_path / "rec"
-    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=tmp_path, stub=agent, record=rec, record_max_file_mb=1e-5, log=lines.append)
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", cwd=tmp_path, stub=agent, record=rec, record_max_file_mb=1e-5, progress=lines.append)
     assert pipeline.run(tally_flow, units=["alpha"]).ok
     assert any(line.startswith("[record] python:tally-alpha: pipeline/counts.jsonl") for line in lines), lines
-    body = json.loads((rec / "tally" / "python_tally-alpha.json").read_text())
+    body = json.loads((rec / "tally" / f"{layout.file_name('python:tally-alpha')}.json").read_text())
     assert {k["path"] for k in body["attempts"][0]["by_hash"]} >= {"pipeline/counts.jsonl", "pipeline/total.json"}
     played = replay(tmp_path, flow_=tally_flow, units=["alpha"])
     assert "by hash only: run kind tally with --execute" in played.results["python:tally-alpha"].reason
@@ -582,3 +599,72 @@ def test_an_undeclared_rewrite_at_the_same_size_within_one_mtime_tick_is_seen(tm
     report.write_text("draft 2\n", encoding="utf-8", newline="\n")
     os.utime(report, ns=(tick, tick))  # the same size and mtime, as on a file system with coarse ticks
     assert recorder.finish() == ["report.txt"]
+
+
+# --- the rows a task emits while it runs ----------------------------------------------------------
+
+
+class Finding(BaseModel):
+    id: str
+
+
+class Tally(BaseModel):
+    count: int
+
+
+survey = agent_task("survey", instructions="Survey the unit.", output=Tally, emits=Finding, table={"max_turns": 5, "timeout_s": 60})
+collected: list[int] = []
+
+
+@python_task(emits=Finding, retries=1, retry_on=(RuntimeError,))
+def collect() -> int:
+    """Its first attempt emits one row and fails; the second emits the row the first did not."""
+    collected.append(len(collected))
+    have = {finding.id for finding in contraagent.emitted()}
+    for name in ("x", "y"):
+        if name not in have:
+            contraagent.emit(Finding(id=name))
+            if len(collected) == 1:
+                raise RuntimeError("the index server went away")
+    return len(have) + 1
+
+
+async def emitting_flow():
+    s, c = survey("alpha"), collect()
+    return [f.id async for f in s], [f.id async for f in c], (await s).count, await c
+
+
+def test_a_replay_emits_the_rows_each_recorded_attempt_emitted_in_their_order(tmp_path):
+    collected.clear()
+    agent = StubAgent({"survey": writes(Tally(count=2), emits=[Finding(id="a"), Finding(id="b")])})
+    (tmp_path / "live").mkdir()
+    live = Pipeline(
+        PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path / "live", backends=agent.backends(), record=tmp_path / "rec"
+    )
+    recorded = live.run(emitting_flow)
+    assert recorded.ok, recorded.failed
+    assert recorded.value == (["a", "b"], ["x", "y"], 2, 2) and collected == [0, 1]
+    entry = json.loads((tmp_path / "rec" / "survey" / "survey-alpha.json").read_text())
+    assert [a["emitted"] for a in entry["attempts"]] == [[{"id": "a"}, {"id": "b"}]]
+    entry = json.loads((tmp_path / "rec" / "collect" / f"{layout.file_name('python:collect')}.json").read_text())
+    assert [a["emitted"] for a in entry["attempts"]] == [[{"id": "x"}], [{"id": "y"}]]  # each attempt its own
+
+    def replay_in(name: str):
+        (tmp_path / name).mkdir()
+        return Pipeline(PipelineConfig({}), runs_dir=tmp_path / f"{name}-runs", cwd=tmp_path / name, replay=tmp_path / "rec").run(
+            emitting_flow
+        )
+
+    played = replay_in("replay")
+    assert played.ok, played.failed
+    assert played.value == recorded.value and collected == [0, 1]  # nothing launched or called
+    assert all(r.replayed for r in played.results.values())
+
+    # A recording of an earlier release holds no rows: a replay of it emits none.
+    for entry_file in (tmp_path / "rec").glob("*/*.json"):
+        body = json.loads(entry_file.read_text())
+        for attempt in body["attempts"]:
+            del attempt["emitted"]
+        entry_file.write_text(json.dumps(body))
+    older = replay_in("older")
+    assert older.ok and older.value == ([], [], 2, 2)

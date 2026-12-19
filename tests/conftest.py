@@ -38,31 +38,40 @@ def pytest_unconfigure(config) -> None:
 @pytest.hookimpl(tryfirst=True)  # before xdist reads the groups
 def pytest_collection_modifyitems(config, items) -> None:
     """Live and perf tests run on one worker each under pytest-xdist: the live modules share the
-    `live-demo` directory (one wipes it as it starts) and the coding agents' rate limits; a perf
-    test times itself and needs the machine to itself as far as it can."""
+    coding agents' rate limits (each keeps its runs in a directory of its own under `live-demo`,
+    which it wipes as it starts); a perf test times itself and needs the machine to itself as far
+    as it can."""
     for item in items:
         for name in ("live", "perf"):
             if item.get_closest_marker(name) is not None:
                 item.add_marker(pytest.mark.xdist_group(name))
 
 
-#: What notes the queues of this process, with `CONTRAAGENT_TRACE` (`tests/lean/trace.py`).
+#: What notes the queues and the runs of this process, with `CONTRAAGENT_TRACE`
+#: (`tests/lean/trace.py`, `tests/lean/run_trace.py`): each module with its recorder.
 _traces: list = []
+
+
+def _lean_module(name: str):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(f"lean_{name}", Path(__file__).parent / "lean" / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def pytest_sessionstart(session) -> None:
     """With `CONTRAAGENT_TRACE=<folder>`, note what every `WorkQueue` of this process reports
-    while the tests run, for `tests/lean/trace.py` to check against the Lean specification."""
+    and what every run of `Pipeline.run_async` does while the tests run, for `tests/lean/trace.py`
+    and `tests/lean/run_trace.py` to check against the Lean specification."""
     if os.environ.get("CONTRAAGENT_TRACE"):
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location("lean_trace", Path(__file__).parent / "lean" / "trace.py")
-        assert spec is not None and spec.loader is not None
-        trace = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(trace)
-        recorder = trace.Recorder()
-        recorder.__enter__()
-        _traces.extend([trace, recorder])
+        for name in ("trace", "run_trace"):
+            module = _lean_module(name)
+            recorder = module.Recorder()
+            recorder.__enter__()
+            _traces.append((module, recorder))
 
 
 def pytest_sessionfinish(session) -> None:
@@ -74,10 +83,9 @@ def pytest_sessionfinish(session) -> None:
     stop_all()
     if not hasattr(session.config, "workerinput"):
         stop_shared(os.getpid())
-    if _traces:
-        trace, recorder = _traces
+    for module, recorder in reversed(_traces):
         recorder.__exit__()
-        trace.write(recorder.traces, Path(os.environ["CONTRAAGENT_TRACE"]))
+        module.write(recorder.traces, Path(os.environ["CONTRAAGENT_TRACE"]))
 
 
 #: The home directory of the user running the tests, before any test is given its own.

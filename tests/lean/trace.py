@@ -54,8 +54,10 @@ def _follow(queue: WorkQueue, trace: dict[str, Any]) -> None:
                 _note(trace, queue, "queued", task)
             elif name == "duplicate_key_refused":
                 _note(trace, queue, "refused", task)
-            elif name == "start":
-                _note(trace, queue, "start", task, attempt=fields["attempt"], running=fields["running"], slots=int(fields["slots"]))
+            elif name in ("start", "continued"):
+                _note(trace, queue, name, task, attempt=fields["attempt"], running=fields["running"], slots=int(fields["slots"]))
+            elif name == "asked":
+                _note(trace, queue, "asked", task, question=int(fields.get("question") or 0))
             elif name == "end":
                 _note(trace, queue, "end", task, attempt=int(fields.get("attempt") or 0), stop=str(fields.get("stop") or ""))
             elif name in ("retry", "throttle", "deferred"):
@@ -157,7 +159,8 @@ def write(traces: list[dict[str, Any]], folder: Path) -> Path:
 
 def main(folder: Path) -> int:
     """Check every trace noted under `folder`; print what each breaks. 1 when one breaks."""
-    given = [json.loads(line) for path in sorted(folder.glob("*.jsonl")) for line in path.read_text(encoding="utf-8").splitlines()]
+    paths = [path for path in sorted(folder.glob("*.jsonl")) if not path.name.endswith(".runs.jsonl")]  # runs: run_trace.py
+    given = [json.loads(line) for path in paths for line in path.read_text(encoding="utf-8").splitlines()]
     answers = exe.specified("trace", given) if given else []
     broken = [(answer["test"], answer["breaks"]) for answer in answers if answer["breaks"]]
     starts = sum(1 for trace in given for event in trace["events"] if event["event"] == "start")

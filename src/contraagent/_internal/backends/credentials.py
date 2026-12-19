@@ -118,6 +118,11 @@ class Credential(BaseModel, frozen=True):
     #: On a pool, the cap of each member that sets none.
     max_five_hour_pct: float | None = Field(default=None, gt=0, le=100)
     max_seven_day_pct: float | None = Field(default=None, gt=0, le=100)
+    #: Whether a call on it is charged money: `"metered"` (a key, a gateway, a cloud account) or
+    #: `"flat-rate"` (a subscription's login, whose use the quota caps bound). It wins over what
+    #: the coding agent's backend tells from the host (`Backend.metered`), which decides when it
+    #: is None. Never on a pool: each member says its own.
+    billing: Literal["metered", "flat-rate"] | None = None
     #: The `type = "..."` the config names it by; each subclass pins it to its own literal.
     type: str
 
@@ -247,7 +252,8 @@ class Pool(Credential, frozen=True):
     every launch. A member that answers 429 cools down for the provider's stated
     retry-after, or `cooldown_s`; when every member is cooling, the launch is
     rate limited and the route's own failover takes over. A pool's traits are
-    those every member carries, never declared on the pool itself.
+    those every member carries, never declared on the pool itself; its `billing`
+    is each member's own.
     """
 
     type: Literal["pool"] = "pool"
@@ -273,6 +279,8 @@ def parse_credentials(tables: dict[str, dict[str, Any]]) -> dict[str, Credential
             continue
         if c.traits:
             raise CredentialError(f"[credentials.{name}]: a pool's traits are its members' in common; put them on the members")
+        if c.billing is not None:
+            raise CredentialError(f"[credentials.{name}]: each member of a pool is billed as it is; put billing on the members")
         if not c.members:
             raise CredentialError(f"[credentials.{name}]: a pool needs members")
         members = []

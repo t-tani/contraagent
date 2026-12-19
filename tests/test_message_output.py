@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.contracts.calls import validate_call
 from contraagent.backends import CallFile, Launch, LaunchResult, Stop
+from contraagent.config import PipelineConfig
 from contraagent.engine import OutputContract, run_until_valid
 from contraagent.testing import StubAgent, writes_nothing
 
@@ -17,9 +18,14 @@ class Verdict(BaseModel):
     approved: bool
 
 
-def classify(**config):
+def classify(table=None, **config):
     return agent_task(
-        "classify", instructions="Classify the item.", output=Verdict, output_from="message", max_turns=1, timeout_s=60, **config
+        "classify",
+        instructions="Classify the item.",
+        output=Verdict,
+        output_from="message",
+        table={"max_turns": 1, "timeout_s": 60, **(table or {})},
+        **config,
     )
 
 
@@ -54,7 +60,7 @@ def test_a_message_off_contract_goes_back_to_the_same_session(tmp_path):
 
 
 def test_an_empty_final_message_is_named(tmp_path):
-    task = classify(retries=0)
+    task = classify(table={"retries": 0})
     report = run(tmp_path, StubAgent({"classify": writes_nothing()}), lambda: task("a"), config={"defaults": {"agent": "omp"}})
     result = report.results["classify-a"]
     assert result.stop == "invalid_output"
@@ -62,12 +68,12 @@ def test_an_empty_final_message_is_named(tmp_path):
 
 
 def test_output_from_is_part_of_the_definition():
-    in_file = agent_task("classify", instructions="Classify the item.", output=Verdict, max_turns=1, timeout_s=60)
+    in_file = agent_task("classify", instructions="Classify the item.", output=Verdict, table={"max_turns": 1, "timeout_s": 60})
     assert classify().digest() != in_file.digest()
     with pytest.raises(TypeError, match="needs an output"):
-        agent_task("x", instructions="x", output_from="message", max_turns=1, timeout_s=60)
+        agent_task("x", instructions="x", output_from="message", table={"max_turns": 1, "timeout_s": 60})
     with pytest.raises(TypeError, match="output_from must be"):
-        agent_task("x", instructions="x", output=str, output_from="reply", max_turns=1, timeout_s=60)  # type: ignore[arg-type]
+        agent_task("x", instructions="x", output=str, output_from="reply", table={"max_turns": 1, "timeout_s": 60})  # type: ignore[arg-type]
 
 
 class _Hollow:
@@ -87,6 +93,9 @@ class _Hollow:
 
     def discard_session(self, launch, sid):
         pass
+
+    def metered(self, credential, model=""):
+        return True
 
 
 class Noted(BaseModel):

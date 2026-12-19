@@ -31,6 +31,7 @@ structure Step where
   workspace : String
   ok : Bool
   keepsFailed : Bool
+  confined : Bool
   declared : List String
   changes : List Change
   path : String
@@ -46,6 +47,7 @@ structure Scenario where
 
 def answerJson : WriteBack → Json
   | .written paths ignored => Json.mkObj [("written", Json.arr #[toJson paths, toJson ignored])]
+  | .intoGit paths => Json.mkObj [("intoGit", toJson paths)]
   | .refused path => Json.mkObj [("refused", toJson path)]
   | .dropped => "dropped"
   | .unknown => "unknown"
@@ -67,7 +69,7 @@ def runScenario (text : String) : Json :=
           (s, dir', out.push Json.null)
         | _ =>
           let declared : String → Bool := fun p => step.declared.contains p
-          let (answer, dir', s') := s.finish sameFile declared dir step.workspace step.ok step.keepsFailed step.changes
+          let (answer, dir', s') := s.finish sameFile declared dir step.workspace step.ok step.keepsFailed step.confined step.changes
           (s', dir', out.push (answerJson answer)))
       ({}, start, #[])
     Json.mkObj

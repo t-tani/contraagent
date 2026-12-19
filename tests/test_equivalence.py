@@ -123,12 +123,25 @@ DIFFERENCES: dict[str, list[Allowed]] = {
 
 #: Flows that 0.6.2's examples do not have, and why they were added.
 NEW = {
-    "cancel.review": "the example of cancellable tasks: probes whose answers stop being needed (.options(cancellable=True))",
+    "ask.review_all": "the example of questions: reviews that ask flow code to run tests and wait for the answer (Pending.asks)",
+    "cancel.review": "the example of cancel_unawaited tasks: probes whose findings stop being needed (.options(cancel_unawaited=True))",
     "cancel.review.block": "the same, where the first probe blocks the change and the probes still queued are cancelled",
     "converge.improve": "the example of a loop that stops when it stops improving: a range, a measure that stays flat, a time box",
+    "deadline.review_in_time": "the example of a deadline: a review read with a time box, which it beats (contraagent.time_box)",
+    "emitted.audit": "the example of emitted rows: the first findings of a survey verified as they come, the survey then cancelled",
+    "emitted.steer": "the same survey, told by flow code of each finding that is not real (Pending.notify)",
+    "inbox.release": "the example of input from a person: a Python task that turns its notices into rows the flow reads",
+    "mcp.research_all": "the example of MCP servers built for each task from its params (Pipeline(mcp_servers=))",
+    "orders.run_orders": "the example of a key that names one task: each order of a plan started once (.options(key=))",
     "input_file.reports": "the example of input files: a long text output given to a reviewer by its path and hash (InputFile)",
+    "pages.triage": "the example of a Python task that emits rows and, on a retry, goes on from them (contraagent.emitted)",
+    "quorum.quorum": "the example of arrival order: the findings of several surveys verified as they come (contraagent.arrivals)",
+    "race.fastest.serial": "the example of a race: two attempts at one fix, each in a worktree, the first to end ok taken (arrivals)",
+    "checkpoint.reports": "the example of work a Python task does once: one draft, whatever runs the task again (contraagent.checkpoint)",
+    "restart.build_all": "the example of a service restarted on request: a build asks flow code to restart it (restart_service)",
     "review.publish.approve": "the all-or-nothing example of keep going: one report only when every unit's loop got through (TaskGroup)",
     "worktrees.changes.git": "the example of a working directory of its own: each unit's change in a git worktree (.options(cwd=))",
+    "workers.check_all": "the example of two workers: units held out by a seed a Python task reads, the rest reviewed and exercised",
 }
 
 BASELINED = sorted(p.stem for p in BASELINE.glob("*.json"))

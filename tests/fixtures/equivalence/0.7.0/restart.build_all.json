@@ -1,0 +1,39 @@
+{
+  "call": "examples/restart/flow.py:build_all",
+  "config": false,
+  "flow": "restart.build_all",
+  "kwargs": {
+    "units": [
+      "alpha",
+      "beta"
+    ]
+  },
+  "outputs": {
+    "build/alpha.json": "7becd71e70c9f11efd5dc642a8e5f8de2d258ef7c5a57110ab2fafe6b2f7f361",
+    "build/beta.json": "7becd71e70c9f11efd5dc642a8e5f8de2d258ef7c5a57110ab2fafe6b2f7f361"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "build-alpha": {
+      "kind": "build",
+      "stop": "completed",
+      "unit": "alpha"
+    },
+    "build-beta": {
+      "kind": "build",
+      "stop": "completed",
+      "unit": "beta"
+    }
+  },
+  "value": {
+    "alpha": false,
+    "beta": false
+  }
+}

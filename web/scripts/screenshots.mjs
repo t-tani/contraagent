@@ -62,16 +62,15 @@ const DOCS_LOOP = 'contraagent.docs.examples.demo.tasks.review_loop';
 const SHOTS = [
   // The root README.
   {
-    // The hero, wide: the monitor's header with the run's line; the pipeline graph of the review
-    // loop's layer from summarize to write_note, drawn by the monitor at the zoom that fits the
-    // layer into the frame of a 1108 px page (about 88%, rendered at that size, never scaled
-    // after), with 24 px of the frame on either side; and the first row of the totals. The whole
-    // layer, prepare included, fits 880 px only at about 75%, too small to read.
+    // The hero: the monitor's header with the run's line, wide; under it, at 900 px (the overview
+    // then fills 868 px, 6 px of the page on either side), the overview from the run's state to the
+    // timeline's end: its figures, every task under its kind on one time axis, and the tasks
+    // running at once under them.
     set: 'readme',
     name: 'overview',
-    url: `/?run=docs&tab=overview&layer=${DOCS_LOOP}`,
-    ready: 'ca-pipeline-graph .dag',
-    gap: 0, // three bands: the header, the graph's frame, the row of tiles
+    url: '/?run=docs&tab=overview',
+    ready: 'ca-concurrency .lane',
+    gap: 0, // two bands: the header, the overview
     parts: [
       {
         width: 1300, // the header in one row, the run's line whole
@@ -79,39 +78,12 @@ const SHOTS = [
         clip: async (page) => box(0, 0, 880, (await boxOf(page, 'header')).height),
       },
       {
-        width: 1108,
-        height: 1000,
+        width: 900,
+        height: 1400,
         clip: async (page) => {
-          const frame = await boxOf(page, 'ca-pipeline-graph .gframe');
-          const from = await boxOf(page, 'ca-pipeline-graph .node:has-text("summarize")');
-          const to = await boxOf(page, 'ca-pipeline-graph .node:has-text("write_note")');
-          const left = (from.x + to.x + to.width) / 2 - 440;
-          if (from.x - left < 16) throw new Error('summarize to write_note does not fit the hero with its margins');
-          // Both margins are the frame's own colour: on the left it covers prepare and its edge
-          // into summarize, on the right the frame's end and the card past it.
-          const colour = await page
-            .locator('ca-pipeline-graph .gframe')
-            .first()
-            .evaluate((el) => getComputedStyle(el).backgroundColor);
-          const cover = ([x, y, w, h, c]) =>
-            document.body.append(
-              Object.assign(document.createElement('div'), {
-                style: `position:fixed;left:${x}px;top:${y}px;width:${w}px;height:${h}px;background:${c};z-index:9999`,
-              }),
-            );
-          const end = to.x + to.width;
-          await page.evaluate(cover, [left, frame.y, from.x - left, frame.height, colour]);
-          await page.evaluate(cover, [end, frame.y, left + 880 - end, frame.height, colour]);
-          return box(left, frame.y, 880, frame.height);
-        },
-      },
-      {
-        // At 916 px the totals' card is 880 px wide, four tiles to a row.
-        width: 916,
-        height: 1000,
-        clip: async (page) => {
-          const first = await boxOf(page, 'ca-kpis .tile >> nth=0');
-          return box(18, first.y - 14, 880, first.height + 24); // short of the next row
+          const head = await boxOf(page, 'ca-overview .head');
+          const timeline = await boxOf(page, 'ca-waterfall');
+          return box(head.x - 6, head.y - 12, 880, bottom(timeline) - head.y + 24);
         },
       },
     ],
@@ -183,15 +155,15 @@ const SHOTS = [
   {
     set: 'ui',
     name: 'monitor',
-    url: `/?run=docs&tab=overview&layer=${DOCS_LOOP}`,
+    url: '/?run=docs&tab=overview',
     height: 900,
-    ready: 'ca-pipeline-graph .dag',
+    ready: 'ca-concurrency .lane',
     clip: async (page) => rows(page, 0, 712),
   },
   {
     set: 'ui',
     name: 'pipeline-graph',
-    url: `/?run=docs&tab=overview&layer=${DOCS_LOOP}`,
+    url: `/?run=docs&tab=overview&chart=graph&layer=${DOCS_LOOP}`,
     ready: 'ca-pipeline-graph .dag',
     clip: (page) => element(page, 'ca-pipeline-graph'),
   },
@@ -236,14 +208,24 @@ const SHOTS = [
     ready: 'ca-definitions',
     clip: (page) => element(page, 'ca-definitions', 760),
   },
-  { set: 'ui', name: 'kpis', url: '/?run=docs&tab=overview', height: 1400, ready: 'ca-kpis', clip: (page) => element(page, 'ca-kpis') },
+  // Two views the overview does not show, each mounted alone over the monitor's page and fed the run.
+  {
+    set: 'ui',
+    name: 'kpis',
+    url: '/?run=docs&tab=overview',
+    height: 1400,
+    ready: 'ca-overview',
+    prepare: (page) => mount(page, 'ca-kpis', 'docs'),
+    clip: (page) => element(page, '#shot ca-kpis'),
+  },
   {
     set: 'ui',
     name: 'timeline',
     url: '/?run=docs&tab=overview',
     height: 2400,
-    ready: 'ca-timeline',
-    clip: (page) => element(page, 'ca-timeline'),
+    ready: 'ca-overview',
+    prepare: (page) => mount(page, 'ca-timeline', 'docs'),
+    clip: (page) => element(page, '#shot ca-timeline'),
   },
 
   // @contraagent/elements: one per topic, from its example.
@@ -265,6 +247,25 @@ const SHOTS = [
 ];
 
 const bottom = (b) => b.y + b.height;
+/**
+ * Mounts the view `tag` over the monitor's page, fed with run `run` as the monitor serves it (its
+ * plan, journal and name), in a box of the page's own colour: a view the overview does not show.
+ */
+async function mount(page, tag, run) {
+  await page.evaluate(
+    async ([tag, run]) => {
+      const get = async (part) => (await fetch(`api/runs/${run}/${part}`)).json();
+      const [plan, journal] = await Promise.all([get('plan'), get('journal')]);
+      const el = Object.assign(document.createElement(tag), { plan, journal: journal.entries, run });
+      const shot = Object.assign(document.createElement('div'), { id: 'shot' });
+      shot.style.cssText = 'position:absolute;inset:0;z-index:9999;padding:16px;background:var(--ca-bg, Canvas)';
+      shot.append(el);
+      document.body.append(shot);
+      await el.updateComplete;
+    },
+    [tag, run],
+  );
+}
 const pad = (b, m) => box(b.x - m, b.y - m, b.width + 2 * m, b.height + 2 * m);
 /** A card (a `section`) with a margin, so that its border and its shadow show. */
 const card = async (page, selector) => pad(await boxOf(page, selector), 10);

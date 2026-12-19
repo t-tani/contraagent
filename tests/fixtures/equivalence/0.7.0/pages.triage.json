@@ -1,0 +1,27 @@
+{
+  "call": "examples/pages/flow.py:triage",
+  "config": false,
+  "flow": "pages.triage",
+  "kwargs": {
+    "project": "api"
+  },
+  "outputs": {
+    "fetch_pages/api.json": "aa1c91c943eaefbf949e6e4771ea6d9c9a00621e3173af24e87b743c2b9b64f4"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "python:fetch_pages-api": {
+      "kind": "fetch_pages",
+      "stop": "completed",
+      "unit": "api"
+    }
+  },
+  "value": []
+}

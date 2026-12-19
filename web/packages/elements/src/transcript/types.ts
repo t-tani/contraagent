@@ -1,5 +1,5 @@
 // What `<cae-transcript>` shows: a conversation with an agent in sections (one
-// session each), each a list of items: chat bubbles, reasoning, notices and
+// session each), each a list of items: chat bubbles, reasoning, lines and
 // tool cards.
 import type { Tone } from '../core/tone.js';
 
@@ -22,6 +22,8 @@ export interface ToolCard {
   icon: string;
   /** One line: the command, pattern, path or URL. */
   summary: string;
+  /** The summary in full, its tooltip, when `summary` shortens it (a path relative to the session's working directory). */
+  full?: string;
   /** Why the call was made, beside the summary. */
   intent?: string;
   /** A web search's query: shown above the pages it returned (`links`). */
@@ -46,8 +48,8 @@ export type TranscriptItem =
   | { type: 'reasoning'; id: string; text: string }
   /** Something that happened in the session, as a bubble: a glyph, a title and a detail. */
   | { type: 'event'; id: string; icon: string; title: string; text?: string }
-  /** A line of the agent's own log. */
-  | { type: 'notice'; id: string; text: string }
+  /** A line of the agent's own log, about its session: muted, on one line. */
+  | { type: 'line'; id: string; text: string }
   | ToolCard;
 
 /** A labelled value in a section's head (who ran it). */

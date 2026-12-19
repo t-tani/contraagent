@@ -24,12 +24,12 @@ const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-m
 
 /**
  * A conversation with an agent, in sections (one session each): chat bubbles,
- * reasoning, notices and collapsible tool cards (a web search lists the pages
- * it returned as links). Above two sections, a picker shows one at a time;
- * the latest is followed unless `shown` names another. While the reader is at
- * the bottom, new content scrolls into view; once they scroll up, it stays,
- * and a button counts what arrived below. A new section that starts while
- * they read the latest one keeps the one they read on screen.
+ * reasoning, lines of the agent's log and collapsible tool cards (a web search
+ * lists the pages it returned as links). Above two sections, a picker shows
+ * one at a time; the latest is followed unless `shown` names another. While
+ * the reader is at the bottom, new content scrolls into view; once they scroll
+ * up, it stays, and a button counts what arrived below. A new section that
+ * starts while they read the latest one keeps the one they read on screen.
  *
  * Give it a new element (or set `loading` until the content arrives) for
  * another transcript: what the reader opened and where they were belong to one
@@ -43,7 +43,7 @@ const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-m
  * @csspart section - the section shown
  * @csspart tag - a chip at the head of the section
  * @csspart bubble - a prompt, an answer, reasoning or an event
- * @csspart notice - a line of the agent's log
+ * @csspart line - a line of the agent's log
  * @csspart tool - a tool card
  * @csspart tool-body - an open tool card's body
  * @csspart verdict - the box after the items (`footer`)
@@ -265,7 +265,7 @@ export class CaeTranscript extends LitElement {
         return html`<button type="button" class="stab ${i === shown ? 'sel' : ''}" title=${v?.tip || nothing} aria-pressed=${i === shown}
           @click=${() => this.pick(i)}>
           ${v ? html`<span class="mk ${v.tone === 'done' ? 'ok' : 'bad'}" aria-hidden="true">${v.tone === 'done' ? '✓' : '✕'}</span><span class="sr">${v.text}</span>` : nothing}${sec.title}
-          ${sec.facts?.length ? html` <span class="stab-m">${sec.facts.join(' | ')}</span>` : nothing}
+          ${sec.facts?.length ? html` <span class="stab-m">${sec.facts.join(', ')}</span>` : nothing}
           ${sec.active ? html`<span class="dot" data-tone="running"></span>` : nothing}
         </button>`;
       })}
@@ -356,8 +356,8 @@ export class CaeTranscript extends LitElement {
         return html`<div class="msg" part="bubble"><div class="av av-t" aria-hidden="true">${it.icon}</div><div class="bd"><div class="hd">${it.title}</div>${
           it.text ? html`<div class="tx meta">${it.text}</div>` : nothing
         }</div></div>`;
-      case 'notice':
-        return html`<div class="sysline" part="notice"><span aria-hidden="true">⚙</span><span class="tx">${it.text}</span></div>`;
+      case 'line':
+        return html`<div class="sysline" part="line"><span aria-hidden="true">⚙</span><span class="tx">${it.text}</span></div>`;
       case 'tool':
         return toolCard(cards, it);
     }

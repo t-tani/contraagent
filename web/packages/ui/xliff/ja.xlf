@@ -104,7 +104,7 @@
 </trans-unit>
 <trans-unit id="s77ec32fb8248c021">
   <source><x id="0" equiv-text="${n}"/> not started</source>
-  <target>未実行 <x id="0" equiv-text="${n}"/> 件</target>
+  <target>実行不可 <x id="0" equiv-text="${n}"/> 件</target>
 </trans-unit>
 <trans-unit id="s0b355fde970b0df9">
   <source>passed</source>
@@ -136,7 +136,7 @@
 </trans-unit>
 <trans-unit id="sb5ae7a6b849639af">
   <source>not started</source>
-  <target>未実行</target>
+  <target>実行不可</target>
 </trans-unit>
 <trans-unit id="seac9afef1a00b5e8">
   <source>waiting</source>
@@ -222,10 +222,6 @@
   <source>no</source>
   <target>いいえ</target>
 </trans-unit>
-<trans-unit id="s85e6ce57abc3c81c">
-  <source><x id="0" equiv-text="${name}"/>: model switch</source>
-  <target><x id="0" equiv-text="${name}"/>: モデル切り替え</target>
-</trans-unit>
 <trans-unit id="s45de7528c20a0792">
   <source><x id="0" equiv-text="${p.description}"/> (custom view)</source>
   <target><x id="0" equiv-text="${p.description}"/>（カスタムビュー）</target>
@@ -271,7 +267,7 @@
   <target><x id="0" equiv-text="${Math.floor(h / 24)}"/>d <x id="1" equiv-text="${Math.floor(h % 24)}"/>h</target>
 </trans-unit>
 <trans-unit id="s0382d73823585617">
-  <source><x id="0" equiv-text="${name}"/>: <x id="1" equiv-text="${stopLabel(row.stop)}"/></source>
+  <source><x id="0" equiv-text="${kindUnit(row)}"/>: <x id="1" equiv-text="${outcomeLabel('failed')}"/></source>
   <target><x id="0" equiv-text="${name}"/>: <x id="1" equiv-text="${stopLabel(row.stop)}"/></target>
 </trans-unit>
 <trans-unit id="s55fa598b754cc3cc">
@@ -422,10 +418,6 @@
   <source>No running processes</source>
   <target>実行中のプロセスなし</target>
 </trans-unit>
-<trans-unit id="sca4ca1724004c913">
-  <source>No processes</source>
-  <target>プロセスなし</target>
-</trans-unit>
 <trans-unit id="sed0a4ed4fcf1c063">
   <source>One per task (Backend.run)</source>
   <target>タスクごとに 1 つ（Backend.run）</target>
@@ -516,7 +508,7 @@
 </trans-unit>
 <trans-unit id="s8f5f41272268128f">
   <source>Not started</source>
-  <target>未実行</target>
+  <target>実行不可</target>
 </trans-unit>
 <trans-unit id="sb9c8c7e97598bc93">
   <source>Python tasks: <x id="0" equiv-text="${fmtDur(k.pythonWall)}"/></source>
@@ -545,10 +537,6 @@
 <trans-unit id="s367d079d1aed1358">
   <source>Cost</source>
   <target>料金</target>
-</trans-unit>
-<trans-unit id="s14bd607323778cb3">
-  <source>Reported by the coding agent</source>
-  <target>コーディングエージェントが報告した値</target>
 </trans-unit>
 <trans-unit id="s78fd8c03f8c967f3">
   <source>Tokens</source>
@@ -590,29 +578,9 @@
   <source>Limit: max_concurrent</source>
   <target>上限: max_concurrent</target>
 </trans-unit>
-<trans-unit id="s94f08f46277af7d6">
-  <source>Running tasks</source>
-  <target>実行中のタスク</target>
-</trans-unit>
 <trans-unit id="s6b8a04c7fc4c0cfd">
   <source><x id="0" equiv-text="${busy}"/> of <x id="1" equiv-text="${max}"/> running at once</source>
   <target>同時実行 <x id="0" equiv-text="${busy}"/>/<x id="1" equiv-text="${max}"/></target>
-</trans-unit>
-<trans-unit id="s1dd7ab260efc97bf">
-  <source>No tasks running</source>
-  <target>実行中のタスクなし</target>
-</trans-unit>
-<trans-unit id="s8bbe7f1c618318b1">
-  <source>Counted from every finished attempt (journal.jsonl)</source>
-  <target>終了したすべての試行から集計（journal.jsonl）</target>
-</trans-unit>
-<trans-unit id="sf93c7009f950942a">
-  <source>Totals</source>
-  <target>合計</target>
-</trans-unit>
-<trans-unit id="sb557a3a544242a40">
-  <source>Reported by the coding agents</source>
-  <target>コーディングエージェントが報告した値</target>
 </trans-unit>
 <trans-unit id="s5b91c14a6a040e1e">
   <source>Tokens and cost by kind</source>
@@ -629,10 +597,6 @@
 <trans-unit id="s3b32dd23d086c992">
   <source>Process tree</source>
   <target>プロセスツリー</target>
-</trans-unit>
-<trans-unit id="s478b912874fef59f">
-  <source>Checked files (OutputContract, InputContract)</source>
-  <target>検証対象のファイル（OutputContract、InputContract）</target>
 </trans-unit>
 <trans-unit id="s066d70cf9d5e2915">
   <source>Outputs</source>
@@ -652,23 +616,11 @@
 </trans-unit>
 <trans-unit id="s680fc90489553ed6">
   <source>Timeline</source>
-  <target>タイムライン</target>
+  <target>時間軸</target>
 </trans-unit>
 <trans-unit id="s3aa67b8233b5ecd0">
   <source>No output files</source>
   <target>出力ファイルなし</target>
-</trans-unit>
-<trans-unit id="s1633e83dc53b5d08">
-  <source>No checked files</source>
-  <target>検証対象のファイルなし</target>
-</trans-unit>
-<trans-unit id="sba781480d2e52d6a">
-  <source>1 more output</source>
-  <target>ほかの出力 1 件</target>
-</trans-unit>
-<trans-unit id="s2e3f7c747d87ba60">
-  <source><x id="0" equiv-text="${bad.length - shown.length}"/> more outputs</source>
-  <target>ほかの出力 <x id="0" equiv-text="${bad.length - shown.length}"/> 件</target>
 </trans-unit>
 <trans-unit id="s9340e2a9e1808cbd">
   <source>1 attempt</source>
@@ -690,17 +642,13 @@
   <source>No stage</source>
   <target>ステージなし</target>
 </trans-unit>
-<trans-unit id="s2f3c9db4daa3e192">
-  <source>No problems</source>
-  <target>問題なし</target>
-</trans-unit>
 <trans-unit id="s73d2ca96ea1a1a1f">
   <source>1 later task not started</source>
-  <target>未実行の後続タスク 1 件</target>
+  <target>実行不可の後続タスク 1 件</target>
 </trans-unit>
 <trans-unit id="s605757aea05668c5">
-  <source><x id="0" equiv-text="${stopped.length}"/> later tasks not started</source>
-  <target>未実行の後続タスク <x id="0" equiv-text="${stopped.length}"/> 件</target>
+  <source><x id="0" equiv-text="${p.stopped.length}"/> later tasks not started</source>
+  <target>実行不可の後続タスク <x id="0" equiv-text="${stopped.length}"/> 件</target>
 </trans-unit>
 <trans-unit id="sff660af26c203189">
   <source>No tasks scheduled yet</source>
@@ -712,7 +660,7 @@
 </trans-unit>
 <trans-unit id="sb105a27af3c34dd9">
   <source>Not started: <x id="0" equiv-text="${cause}"/></source>
-  <target>未実行: <x id="0" equiv-text="${cause}"/></target>
+  <target>実行不可: <x id="0" equiv-text="${cause}"/></target>
 </trans-unit>
 <trans-unit id="s94d63573d312fe9b">
   <source>Identity</source>
@@ -779,7 +727,7 @@
   <target>モデル切り替え: <x id="0" equiv-text="${sw}"/></target>
 </trans-unit>
 <trans-unit id="s9246c889a0392130">
-  <source>Model <x id="0" equiv-text="${e.model}"/></source>
+  <source>Model <x id="0" equiv-text="${c.model || '—'}"/></source>
   <target>モデル <x id="0" equiv-text="${e.model}"/></target>
 </trans-unit>
 <trans-unit id="s5ff154de087b8fbf">
@@ -837,10 +785,6 @@
 <trans-unit id="s803ce7e1a2294d50">
   <source>Files</source>
   <target>ファイル</target>
-</trans-unit>
-<trans-unit id="had57861b5eb1998e">
-  <source>No files | defined in Python code (<x id="0" equiv-text="&lt;code&gt;"/>TaskAdapter<x id="1" equiv-text="&lt;/code&gt;"/>)</source>
-  <target>ファイルなし | Python コードで定義（<x id="0" equiv-text="&lt;code&gt;"/>TaskAdapter<x id="1" equiv-text="&lt;/code&gt;"/>）</target>
 </trans-unit>
 <trans-unit id="s5f43af3669b1e098">
   <source>Source</source>
@@ -958,14 +902,6 @@
   <source>Task detail</source>
   <target>タスク詳細</target>
 </trans-unit>
-<trans-unit id="s53c57cf5a0992de1">
-  <source><x id="0" equiv-text="${name}"/>: not started</source>
-  <target><x id="0" equiv-text="${name}"/>: 未実行</target>
-</trans-unit>
-<trans-unit id="sb9855c13b2b8461f">
-  <source><x id="0" equiv-text="${name}"/>: done</source>
-  <target><x id="0" equiv-text="${name}"/>: 完了</target>
-</trans-unit>
 <trans-unit id="sbd4aeb401e751129">
   <source>Switch run (r)</source>
   <target>実行を切り替え（r）</target>
@@ -1067,7 +1003,7 @@
   <target>修正依頼 1 回で完了</target>
 </trans-unit>
 <trans-unit id="s97c3c9984ad4bbbc">
-  <source>Done after <x id="0" equiv-text="${corrections}"/> corrections</source>
+  <source>Done after <x id="0" equiv-text="${n}"/> corrections</source>
   <target>修正依頼 <x id="0" equiv-text="${corrections}"/> 回で完了</target>
 </trans-unit>
 <trans-unit id="s0379fc73608ab971">
@@ -1336,7 +1272,7 @@
 </trans-unit>
 <trans-unit id="s571b714236b36ed9">
   <source>input <x id="0" equiv-text="${path}"/> is missing because <x id="1" equiv-text="${from.name}"/> did not start</source>
-  <target>入力 <x id="0" equiv-text="${path}"/> がありません（<x id="1" equiv-text="${from.name}"/> が未実行）</target>
+  <target>入力 <x id="0" equiv-text="${path}"/> がありません（<x id="1" equiv-text="${from.name}"/> が実行不可）</target>
 </trans-unit>
 <trans-unit id="s892f20ba2aadea33">
   <source>input <x id="0" equiv-text="${path}"/> from <x id="1" equiv-text="${from.name}"/> is missing</source>
@@ -1418,10 +1354,6 @@
   <source>local credentials (ambient)</source>
   <target>ローカルの認証情報（ambient）</target>
 </trans-unit>
-<trans-unit id="s1c76dcdfd0d3326d">
-  <source>Every task the run scheduled, by kind (plan.jsonl)</source>
-  <target>実行に登録されたすべてのタスク（種別ごと、plan.jsonl）</target>
-</trans-unit>
 <trans-unit id="s4efee5b48a4593cb">
   <source>Loop</source>
   <target>ループ</target>
@@ -1480,11 +1412,11 @@
 </trans-unit>
 <trans-unit id="s87aaf1391fb727b7">
   <source>not run</source>
-  <target>実行されず</target>
+  <target>未実行</target>
 </trans-unit>
 <trans-unit id="s1703f5cfa8ed0cc9">
   <source><x id="0" equiv-text="${n}"/> not run</source>
-  <target>実行されず <x id="0" equiv-text="${n}"/> 件</target>
+  <target>未実行 <x id="0" equiv-text="${n}"/> 件</target>
 </trans-unit>
 <trans-unit id="s18d4d02c2e47cf0f">
   <source><x id="0" equiv-text="${x.label}"/> in the loop</source>
@@ -1640,7 +1572,7 @@
 </trans-unit>
 <trans-unit id="s5e30a7b87ccdc74f">
   <source>not written (task not started)</source>
-  <target>書き込みなし（タスクが未実行）</target>
+  <target>書き込みなし（タスクが実行不可）</target>
 </trans-unit>
 <trans-unit id="s9b7d6466c580aa00">
   <source>not written (task failed)</source>
@@ -1680,11 +1612,11 @@
 </trans-unit>
 <trans-unit id="s6aabc9569e449784">
   <source>not started (input missing)</source>
-  <target>未実行（入力ファイルなし）</target>
+  <target>実行不可（入力ファイルなし）</target>
 </trans-unit>
 <trans-unit id="s9e8afbe69b10d822">
   <source>not started (input failed checks)</source>
-  <target>未実行（入力ファイルに検証エラー）</target>
+  <target>実行不可（入力ファイルに検証エラー）</target>
 </trans-unit>
 <trans-unit id="s6c86e2a18e78587f">
   <source>earlier task <x id="0" equiv-text="${kindUnit(c)}"/> failed</source>
@@ -1789,10 +1721,6 @@
 <trans-unit id="s47a6fad95948980d">
   <source><x id="0" equiv-text="${e.read}"/> read by this task</source>
   <target>このタスクの入力 <x id="0" equiv-text="${e.read}"/> 件</target>
-</trans-unit>
-<trans-unit id="se5ad61b61dc5c4f6">
-  <source>model switch</source>
-  <target>モデル切り替え</target>
 </trans-unit>
 <trans-unit id="s8de4c61438ac59f8">
   <source>new agent session in the resumed run</source>
@@ -2174,7 +2102,7 @@
   <note from="lit-localize">The coding agent's tools in a task definition</note>
 </trans-unit>
 <trans-unit id="sd058b78d70eb7f23">
-  <source>Deadline <x id="0" equiv-text="${fmtDur(n.timeBox.deadline_s)}"/></source>
+  <source>Deadline <x id="0" equiv-text="${box.number + 1}"/></source>
   <target>締め切り <x id="0" equiv-text="${fmtDur(n.timeBox.deadline_s)}"/></target>
 </trans-unit>
 <trans-unit id="s479f9f4e24bb9a55">
@@ -2192,18 +2120,6 @@
 <trans-unit id="sa24de5df07476150">
   <source>Cannot finish before the deadline of <x id="0" equiv-text="${own}"/></source>
   <target><x id="0" equiv-text="${own}"/> の締め切りまでに終わらない</target>
-</trans-unit>
-<trans-unit id="s68d5849bad94a91d">
-  <source>finishing time <x id="0" equiv-text="${fmtDur(box.grace_s)}"/></source>
-  <target>仕上げの猶予 <x id="0" equiv-text="${fmtDur(box.grace_s)}"/></target>
-</trans-unit>
-<trans-unit id="s9b1a9a1aec8c5703">
-  <source>finishing kinds: <x id="0" equiv-text="${listText(kinds)}"/></source>
-  <target>仕上げの種別: <x id="0" equiv-text="${listText(kinds)}"/></target>
-</trans-unit>
-<trans-unit id="s5bd56661dc3d893f">
-  <source>A deadline of its own (time_box)</source>
-  <target>フロー呼び出しごとの締め切り（time_box）</target>
 </trans-unit>
 <trans-unit id="se211e3d21bbf3bff">
   <source>Measure</source>
@@ -2337,10 +2253,6 @@
   <target><x id="0" equiv-text="${localTime(e.exported_at, true)}"/> 時点の書き出し</target>
   <note from="lit-localize">The monitor shows files written at this time, not a live server</note>
 </trans-unit>
-<trans-unit id="sd26f6fb3acfd5ca0">
-  <source><x id="0" equiv-text="${busy}"/> running at once</source>
-  <target><x id="0" equiv-text="${busy}"/> 件を同時実行</target>
-</trans-unit>
 <trans-unit id="sdd178845f5450ded">
   <source>No answer from the monitor</source>
   <target>モニターから応答がありません</target>
@@ -2364,10 +2276,6 @@
 <trans-unit id="s38e6a13eab00995b">
   <source>Cost by day</source>
   <target>日ごとの料金</target>
-</trans-unit>
-<trans-unit id="sed053125096b538d">
-  <source>Reported by the coding agent, on the day each attempt ended</source>
-  <target>コーディングエージェントが報告した料金（試行が終わった日に計上）</target>
 </trans-unit>
 <trans-unit id="s535a5e9dfeb308f0">
   <source>Kinds</source>
@@ -2403,7 +2311,7 @@
 </trans-unit>
 <trans-unit id="s02f7b7c4ece3e097">
   <source>Not run</source>
-  <target>実行されず</target>
+  <target>未実行</target>
 </trans-unit>
 <trans-unit id="s76f396a17f89a5e0">
   <source>Cause</source>
@@ -2462,11 +2370,6 @@
   <source>Run starts</source>
   <target>実行の開始時刻</target>
   <note from="lit-localize">How many runs started, by weekday and hour</note>
-</trans-unit>
-<trans-unit id="s868d75732fc45754">
-  <source><x id="0" equiv-text="${dayLabel(from, locale)}"/> to <x id="1" equiv-text="${dayLabel(to, locale)}"/>, <x id="2" equiv-text="${year}"/> | <x id="3" equiv-text="${tz}"/></source>
-  <target><x id="2" equiv-text="${year}"/> 年 <x id="0" equiv-text="${dayLabel(from, locale)}"/>〜<x id="1" equiv-text="${dayLabel(to, locale)}"/> | <x id="3" equiv-text="${tz}"/></target>
-  <note from="lit-localize">The days the trends cover, and the time zone they are counted in</note>
 </trans-unit>
 <trans-unit id="sa6ab5184d6315895">
   <source>From</source>
@@ -2706,13 +2609,9 @@
   <source>Task done on attempt <x id="0" equiv-text="${n}"/></source>
   <target>タスクは <x id="0" equiv-text="${n}"/> 回目で完了</target>
 </trans-unit>
-<trans-unit id="sd173bb96eb4d2577">
-  <source>Input / output | cache read / cache write</source>
-  <target>入力 / 出力 | キャッシュ読み込み / キャッシュ書き込み</target>
-</trans-unit>
 <trans-unit id="s0007e74d64dabdbc">
   <source>Tasks not started in history</source>
-  <target>実行履歴の未実行のタスク</target>
+  <target>実行履歴の実行不可のタスク</target>
 </trans-unit>
 <trans-unit id="sf083efa5793bc94c">
   <source>Summed over agent sessions, including sessions that ran at once</source>
@@ -2758,14 +2657,6 @@
   <source>Show view</source>
   <target>ビューを表示</target>
 </trans-unit>
-<trans-unit id="s165ee7508f443a3e">
-  <source>Done on attempt <x id="0" equiv-text="${n}"/> | 1 failed attempt</source>
-  <target><x id="0" equiv-text="${n}"/> 回目で完了 | 失敗 1 回</target>
-</trans-unit>
-<trans-unit id="s5d4b0dd369b6083e">
-  <source>Done on attempt <x id="0" equiv-text="${n}"/> | <x id="1" equiv-text="${fails}"/> failed attempts</source>
-  <target><x id="0" equiv-text="${n}"/> 回目で完了 | 失敗 <x id="1" equiv-text="${fails}"/> 回</target>
-</trans-unit>
 <trans-unit id="sd58f7e67529b30b0">
   <source>Finished with 1 task failed</source>
   <target>終了（失敗したタスク 1 件）</target>
@@ -2776,11 +2667,11 @@
 </trans-unit>
 <trans-unit id="s31377c5b29515e8b">
   <source>Finished with 1 task not started</source>
-  <target>終了（未実行のタスク 1 件）</target>
+  <target>終了（実行不可のタスク 1 件）</target>
 </trans-unit>
 <trans-unit id="s7df2ff1b6d561ce9">
   <source>Finished with <x id="0" equiv-text="${r.notStarted}"/> tasks not started</source>
-  <target>終了（未実行のタスク <x id="0" equiv-text="${r.notStarted}"/> 件）</target>
+  <target>終了（実行不可のタスク <x id="0" equiv-text="${r.notStarted}"/> 件）</target>
 </trans-unit>
 <trans-unit id="s7b33e5bf54c5ae56">
   <source>No runs match the search</source>
@@ -2828,7 +2719,7 @@
 </trans-unit>
 <trans-unit id="s8fae95c744409229">
   <source>not started (input missing and input failed checks)</source>
-  <target>未実行（入力ファイルなし、入力ファイルに検証エラー）</target>
+  <target>実行不可（入力ファイルなし、入力ファイルに検証エラー）</target>
 </trans-unit>
 <trans-unit id="sdb4bf4d106c14457">
   <source>stalled (no events)</source>
@@ -2873,7 +2764,7 @@
 <trans-unit id="stop-invalid-input">
   <source>not started</source>
   <note from="lit-localize">How an attempt ended: invalid_input, with no input named</note>
-  <target>未実行</target>
+  <target>実行不可</target>
 </trans-unit>
 <trans-unit id="s7718ef97e5fb3426">
   <source>input <x id="0" equiv-text="${path}"/> is the output of failed task <x id="1" equiv-text="${from.name}"/></source>
@@ -2885,7 +2776,7 @@
 </trans-unit>
 <trans-unit id="s567f1fa5829fb0c2">
   <source>not started (earlier task failed)</source>
-  <target>未実行（依存先タスクが失敗）</target>
+  <target>実行不可（依存先タスクが失敗）</target>
 </trans-unit>
 <trans-unit id="s80c0e9fb2bb2e230">
   <source>1 row</source>
@@ -2940,7 +2831,7 @@
 </trans-unit>
 <trans-unit id="s5410888308ba73df">
   <source>did not start</source>
-  <target>開始できず</target>
+  <target>開始失敗</target>
   <note from="lit-localize">A service whose start failed</note>
 </trans-unit>
 <trans-unit id="s8b41b9223ed7838d">
@@ -3021,7 +2912,7 @@
   <target>内容不明</target>
 </trans-unit>
 <trans-unit id="s041489fa7f9e6fe6">
-  <source><x id="0" equiv-text="${stopped.length - STOPPED_SHOWN}"/> more</source>
+  <source><x id="0" equiv-text="${p.stopped.length - STOPPED_SHOWN}"/> more</source>
   <target>ほか <x id="0" equiv-text="${stopped.length - STOPPED_SHOWN}"/> 件</target>
 </trans-unit>
 <trans-unit id="sde7cbc4291a82cc4">
@@ -3029,7 +2920,7 @@
   <target>履歴にほか 1 件</target>
 </trans-unit>
 <trans-unit id="sbdc36a52f3bf5b79">
-  <source><x id="0" equiv-text="${all - shown}"/> more in history</source>
+  <source><x id="0" equiv-text="${n}"/> more in history</source>
   <target>履歴にほか <x id="0" equiv-text="${all - shown}"/> 件</target>
 </trans-unit>
 <trans-unit id="s05fd532bd52adeae">
@@ -3058,12 +2949,12 @@
 </trans-unit>
 <trans-unit id="stop-cancelled">
   <source>cancelled</source>
-  <note from="lit-localize">How an attempt ended: cancelled, because no part of the pipeline waited for its result any longer</note>
+  <note from="lit-localize">How an attempt ended: cancelled, because the flow code cancelled it or no part of the pipeline waited for its result any longer</note>
   <target>取り消し</target>
 </trans-unit>
 <trans-unit id="outcome-cancelled">
   <source>cancelled</source>
-  <note from="lit-localize">The status of a task that was stopped, or never started, because no part of the pipeline waited for its result any longer (cancelled)</note>
+  <note from="lit-localize">The status of a task that was stopped, or never started, because the flow code cancelled it or no part of the pipeline waited for its result any longer (cancelled)</note>
   <target>取り消し</target>
 </trans-unit>
 <trans-unit id="s0a99b40429080168">
@@ -3254,10 +3145,6 @@
   <source><x id="0" equiv-text="${n}"/> correction rounds</source>
   <target>修正ラウンド <x id="0" equiv-text="${n}"/> 回</target>
 </trans-unit>
-<trans-unit id="se5af45314a3a6b0f">
-  <source>correction round <x id="0" equiv-text="${r.fixupNo}"/></source>
-  <target>修正ラウンド <x id="0" equiv-text="${r.fixupNo}"/></target>
-</trans-unit>
 <trans-unit id="s3850111242895c2f">
   <source>Correction round <x id="0" equiv-text="${r.fixupNo}"/></source>
   <target>修正ラウンド <x id="0" equiv-text="${r.fixupNo}"/></target>
@@ -3298,10 +3185,6 @@
   <source>Files each task reads (InputContract)</source>
   <target>各タスクが読み込むファイル（InputContract）</target>
 </trans-unit>
-<trans-unit id="s3b8db9525c909688">
-  <source>Account-wide | first and last reading per account | read at each agent session start</source>
-  <target>アカウント全体の値 | アカウントごとの最初と最後の値 | エージェントのセッション開始時に取得</target>
-</trans-unit>
 <trans-unit id="s53ebfdf5583cbe71">
   <source>Next pass</source>
   <target>次の周</target>
@@ -3309,10 +3192,6 @@
 <trans-unit id="sb7471868c78302d7">
   <source>Has a level below</source>
   <target>下の階層あり</target>
-</trans-unit>
-<trans-unit id="s5d51d4e0b343cf54">
-  <source>Usage: <x id="0" equiv-text="${readingChange(start, next)}"/></source>
-  <target>利用率: <x id="0" equiv-text="${readingChange(start, next)}"/></target>
 </trans-unit>
 <trans-unit id="sb0cc319c72ab8ad8">
   <source>weekly <x id="0" equiv-text="${pct(a.seven_day_pct)}"/> → <x id="1" equiv-text="${pct(b.seven_day_pct)}"/></source>
@@ -3355,10 +3234,6 @@
   <source>First failure: <x id="0" equiv-text="${why}"/></source>
   <target>最初の失敗: <x id="0" equiv-text="${why}"/></target>
 </trans-unit>
-<trans-unit id="s5c523ca29a31127a">
-  <source>First failed check: <x id="0" equiv-text="${first}"/></source>
-  <target>最初の検証エラー: <x id="0" equiv-text="${first}"/></target>
-</trans-unit>
 <trans-unit id="s1be67f9f8eed1f67">
   <source>Done after a model switch</source>
   <target>モデル切り替え後に完了</target>
@@ -3386,8 +3261,203 @@
 </trans-unit>
 <trans-unit id="verdict-cancelled">
   <source>Cancelled</source>
-  <note from="lit-localize">A task stopped because no part of the pipeline waited for its result any longer</note>
+  <note from="lit-localize">A task stopped, or never started, because the flow code cancelled it or no part of the pipeline waited for its result any longer</note>
   <target>取り消し</target>
+</trans-unit>
+<trans-unit id="s29e71ac73037ef97">
+  <source>No emitted rows</source>
+  <target>逐次出力なし</target>
+</trans-unit>
+<trans-unit id="sbc38a82aee466c97">
+  <source>Resumed run</source>
+  <target>再開後</target>
+</trans-unit>
+<trans-unit id="s1ba87e74ee12f576">
+  <source>The run stopped before this task ended</source>
+  <target>タスクの終了前に実行が停止</target>
+</trans-unit>
+<trans-unit id="s4d3981795db50c60">
+  <source>1 notice</source>
+  <target>通知 1 件</target>
+</trans-unit>
+<trans-unit id="s025d1004bc70af98">
+  <source><x id="0" equiv-text="${n}"/> notices</source>
+  <target>通知 <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="sf6c1492e3e66c2ef">
+  <source>handed with the next round's prompt</source>
+  <target>次のラウンドのプロンプトで配信</target>
+</trans-unit>
+<trans-unit id="s895a05caf693de9e">
+  <source>handed as the agent was about to stop</source>
+  <target>停止直前に配信</target>
+</trans-unit>
+<trans-unit id="s41a122560e1c34e4">
+  <source>handed at <x id="0" equiv-text="${point}"/></source>
+  <target><x id="0" equiv-text="${point}"/> で配信</target>
+</trans-unit>
+<trans-unit id="sa944558b102ad424">
+  <source>not handed yet</source>
+  <target>配信待ち</target>
+</trans-unit>
+<trans-unit id="s087ef208bdb1fe02">
+  <source>not handed</source>
+  <target>未配信</target>
+</trans-unit>
+<trans-unit id="s0a50f73d01d0e696">
+  <source>handed with the prompt</source>
+  <target>最初のプロンプトで配信</target>
+  <note from="lit-localize">A notice given to an agent session with the prompt of its first round</note>
+</trans-unit>
+<trans-unit id="s599ec26a414d76aa">
+  <source>handed after tool calls</source>
+  <target>ツール呼び出し後に配信</target>
+  <note from="lit-localize">A notice given to the agent after its turn's tool calls, before its next model call</note>
+</trans-unit>
+<trans-unit id="sbbb97b1c63507dc0">
+  <source>Number</source>
+  <target>番号</target>
+  <note from="lit-localize">Column: a row's number, in the order the task emitted it</note>
+</trans-unit>
+<trans-unit id="emitted-attempt">
+  <source>Attempt</source>
+  <target>試行</target>
+  <note from="lit-localize">Column: the attempt that emitted a row</note>
+</trans-unit>
+<trans-unit id="s41f7dca46d3f1b4a">
+  <source>Value</source>
+  <target>値</target>
+  <note from="lit-localize">Column: the whole value of an emitted row that is not an object</note>
+</trans-unit>
+<trans-unit id="s73d2476ab1774c54">
+  <source>First run</source>
+  <target>初回</target>
+  <note from="lit-localize">The rows, questions and notices of the first start of the run that ran the task</note>
+</trans-unit>
+<trans-unit id="sd73bf4998ce1b5fc">
+  <source><x id="0" equiv-text="${usd(r.spent_usd)}"/> of the <x id="1" equiv-text="${usd(r.max_run_spend_usd)}"/> run cost limit</source>
+  <target><x id="0" equiv-text="${usd(r.spent_usd)}"/> / 上限 <x id="1" equiv-text="${usd(r.max_run_spend_usd)}"/></target>
+</trans-unit>
+<trans-unit id="s39141a84b040038e">
+  <source>Run cost limit reached</source>
+  <target>実行全体の料金上限に達した</target>
+</trans-unit>
+<trans-unit id="s1a46115dea3d129c">
+  <source>Arrival order <x id="0" equiv-text="${number + 1}"/></source>
+  <target>受け取った順 <x id="0" equiv-text="${number + 1}"/></target>
+</trans-unit>
+<trans-unit id="sd9cd8ba800a44719">
+  <source>emitted row <x id="0" equiv-text="${row + 1}"/></source>
+  <target>逐次出力 #<x id="0" equiv-text="${row + 1}"/></target>
+</trans-unit>
+<trans-unit id="s9b51cd7cd76778c4">
+  <source>result</source>
+  <target>終了</target>
+  <note from="lit-localize">An item of an arrival order: the result of a task</note>
+</trans-unit>
+<trans-unit id="s3fef9d6b09c6f64e">
+  <source>Arrival order</source>
+  <target>受け取った順</target>
+  <note from="lit-localize">The order in which the rows and results of several tasks reached a flow call</note>
+</trans-unit>
+<trans-unit id="s928e547a8cbad558">
+  <source>From flow code</source>
+  <target>フロー</target>
+</trans-unit>
+<trans-unit id="s4ad70e189f06a763">
+  <source>From a person</source>
+  <target>手動</target>
+</trans-unit>
+<trans-unit id="s4e91e09798bf123f">
+  <source><x id="0" equiv-text="${what}"/> not reported</source>
+  <target>未報告 <x id="0" equiv-text="${what}"/></target>
+</trans-unit>
+<trans-unit id="sda0907b5adc41240">
+  <source>Not reported: agent sessions that ended with no cost reported, each counted at the limit it was given</source>
+  <target>未報告: 料金の報告がないまま終わったセッション、割り当てた上限で計上</target>
+</trans-unit>
+<trans-unit id="s1682e517a6965054">
+  <source>not sent</source>
+  <target>未送信</target>
+  <note from="lit-localize">A notice of flow code that was refused</note>
+</trans-unit>
+<trans-unit id="s506d3d0945fc0ada">
+  <source>length limit</source>
+  <target>長さの上限</target>
+  <note from="lit-localize">Why a notice was not sent: it was longer than its kind allows</note>
+</trans-unit>
+<trans-unit id="s1796b8aae465c8b0">
+  <source>task ended</source>
+  <target>タスク終了済み</target>
+  <note from="lit-localize">Why a notice was not sent: its task had ended</note>
+</trans-unit>
+<trans-unit id="sa1f15177f57bd8be">
+  <source>notice limit</source>
+  <target>件数の上限</target>
+  <note from="lit-localize">Why a notice was not sent: the task had as many notices as its kind allows</note>
+</trans-unit>
+<trans-unit id="s406d5cbcc1423304">
+  <source>Waiting for an answer</source>
+  <target>回答待ち</target>
+</trans-unit>
+<trans-unit id="s0291df21479c8a3e">
+  <source>Question #<x id="0" equiv-text="${n}"/></source>
+  <target>質問 #<x id="0" equiv-text="${n}"/></target>
+</trans-unit>
+<trans-unit id="se08af661593eb9c2">
+  <source><x id="0" equiv-text="${n}"/> waiting for an answer</source>
+  <target>回答待ち <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="s81b5ce1e7e4697f1">
+  <source>no reader</source>
+  <note from="lit-localize">An answer with no value: no part of the flow code read the questions of the task</note>
+  <target>読むフローなし</target>
+</trans-unit>
+<trans-unit id="s366d0aec3ed672b8">
+  <source>no answer</source>
+  <note from="lit-localize">An answer with no value: nothing else in the run would answer the question</note>
+  <target>回答なし</target>
+</trans-unit>
+<trans-unit id="sa6a92648588602bf">
+  <source>Answer</source>
+  <note from="lit-localize">The label before the answer to a question</note>
+  <target>回答</target>
+</trans-unit>
+<trans-unit id="outcome-asked">
+  <source>waiting for an answer</source>
+  <note from="lit-localize">The status of a task that stopped and waits, queued, for the answer to a question it asked the flow code</note>
+  <target>回答待ち</target>
+</trans-unit>
+<trans-unit id="s2fbdac8f91a4c4f5">
+  <source>Answer round <x id="0" equiv-text="${r.answerNo}"/></source>
+  <target>回答ラウンド <x id="0" equiv-text="${r.answerNo}"/></target>
+</trans-unit>
+<trans-unit id="sb769651cca05c863">
+  <source>same agent session, after an answer</source>
+  <target>回答後の、同じエージェントのセッション</target>
+</trans-unit>
+<trans-unit id="sc1b83eaeff7ea52f">
+  <source>Not reported: agent sessions that ended with no cost reported; the cost is the sum of the others</source>
+  <target>未報告: 料金の報告がないまま終わったセッション、料金は報告があったセッションの合計</target>
+</trans-unit>
+<trans-unit id="s46ba2940b0dfde39">
+  <source>Not reported: agent sessions that ended with no cost reported</source>
+  <target>未報告: 料金の報告がないまま終わったセッション</target>
+</trans-unit>
+<trans-unit id="s43ac4bc6c64ff9fd">
+  <source>not reported</source>
+  <note from="lit-localize">A cost: no agent session reported one</note>
+  <target>未報告</target>
+</trans-unit>
+<trans-unit id="s9f4bfdc549ba40da">
+  <source>id <x id="0" equiv-text="${id}"/></source>
+  <note from="lit-localize">The id flow code gave a notice (Pending.notify(id=))</note>
+  <target>ID <x id="0" equiv-text="${id}"/></target>
+</trans-unit>
+<trans-unit id="s1b12c98edbb0a4cc">
+  <source>id reused</source>
+  <note from="lit-localize">Why a notice was not sent: in the same run of the task, flow code had sent a notice of the same id with another text</note>
+  <target>ID の重複</target>
 </trans-unit>
 <trans-unit id="sd3b3eeecfb710611">
   <source>Worker <x id="0" equiv-text="${l.worker}"/></source>
@@ -3396,6 +3466,389 @@
 <trans-unit id="s8d833a9135946757">
   <source>Worker</source>
   <target>ワーカー</target>
+</trans-unit>
+<trans-unit id="s9941de673762117f">
+  <source>Confinement</source>
+  <target>隔離</target>
+</trans-unit>
+<trans-unit id="s3e6d3c72546a9ca0">
+  <source><x id="0" equiv-text="${r.name}"/>:<x id="1" equiv-text="${r.port}"/> (<x id="2" equiv-text="${refusedWhy(r.why)}"/>)</source>
+  <target><x id="0" equiv-text="${r.name}"/>:<x id="1" equiv-text="${r.port}"/>（<x id="2" equiv-text="${refusedWhy(r.why)}"/>）</target>
+</trans-unit>
+<trans-unit id="s50dceb89497f2858">
+  <source>Did not hold</source>
+  <target>隔離失敗</target>
+  <note from="lit-localize">A confinement that did not hold</note>
+</trans-unit>
+<trans-unit id="sb37fd354c5fd38fd">
+  <source>name not resolved</source>
+  <target>名前解決不可</target>
+  <note from="lit-localize">A host name that resolves to no address</note>
+</trans-unit>
+<trans-unit id="s4eede08e56807850">
+  <source>name not listed</source>
+  <target>許可外の名前</target>
+  <note from="lit-localize">A host name the confinement does not list</note>
+</trans-unit>
+<trans-unit id="s691f686ad47d9cc4">
+  <source>request not accepted</source>
+  <target>受け付けない要求</target>
+  <note from="lit-localize">A request of a kind the egress does not take</note>
+</trans-unit>
+<trans-unit id="sf6bf2b322fc55667">
+  <source>address refused</source>
+  <target>拒否対象のアドレス</target>
+  <note from="lit-localize">An address of the worker host, loopback or link-local</note>
+</trans-unit>
+<trans-unit id="s6af40bbbf6e1a2a5">
+  <source><x id="0" equiv-text="${Math.max(c.requests - c.refused, 0)}"/> allowed</source>
+  <target>許可 <x id="0" equiv-text="${Math.max(c.requests - c.refused, 0)}"/> 件</target>
+  <note from="lit-localize">Requests the egress let through</note>
+</trans-unit>
+<trans-unit id="s4e6f20a222d13219">
+  <source><x id="0" equiv-text="${c.refused}"/> refused</source>
+  <target>拒否 <x id="0" equiv-text="${c.refused}"/> 件</target>
+  <note from="lit-localize">Requests the egress refused</note>
+</trans-unit>
+<trans-unit id="cancel-unawaited">
+  <source>No flow call waited for it</source>
+  <note from="lit-localize">Why the run cancelled a task: it was called with cancel_unawaited=True, and no flow call waited for its result any longer</note>
+  <target>待つフロー呼び出しなし</target>
+</trans-unit>
+<trans-unit id="s19c827256eba2f9e">
+  <source>question #<x id="0" equiv-text="${ask + 1}"/></source>
+  <target>質問 #<x id="0" equiv-text="${ask + 1}"/></target>
+</trans-unit>
+<trans-unit id="s4abbaca40bb6fe75">
+  <source>deadline</source>
+  <note from="lit-localize">An item of an arrival order: the deadline of a time box of flow code (contraagent.time_box), which arrived</note>
+  <target>締め切り</target>
+</trans-unit>
+<trans-unit id="s60f62a3bd55e9741">
+  <source>carried</source>
+  <target>引き継ぎ</target>
+  <note from="lit-localize">A mark on an emitted row: a resumed run of the task kept it from the run of the task that the run stopped in</note>
+</trans-unit>
+<trans-unit id="sfa69083a04731b5a">
+  <source>Emitted in <x id="0" equiv-text="${heading}"/> (carried_from)</source>
+  <target><x id="0" equiv-text="${heading}"/>の逐次出力（carried_from）</target>
+  <note from="lit-localize">The tooltip of a carried row: the run of the task in which a session emitted it</note>
+</trans-unit>
+<trans-unit id="sd63bed2b516b99bb">
+  <source>handed as the task read them</source>
+  <target>タスクの読み取りで配信</target>
+  <note from="lit-localize">A notice a Python task read (contraagent.notices())</note>
+</trans-unit>
+<trans-unit id="s7bde03b45720e187">
+  <source>At list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost</source>
+  <target>定価換算: サブスクリプションで動いたセッションをコーディングエージェントの定価で換算した額、料金には含まない</target>
+</trans-unit>
+<trans-unit id="s1b2fc0eb7271fc6b">
+  <source><x id="0" equiv-text="${usd(v)}"/> at list price</source>
+  <note from="lit-localize">A list-price estimate: what agent sessions on a subscription would cost at list prices, not a cost</note>
+  <target>定価換算 <x id="0" equiv-text="${usd(v)}"/></target>
+</trans-unit>
+<trans-unit id="s2a36044e7a4712a9">
+  <source>As the coding agents report them; a session on a subscription costs 0</source>
+  <target>コーディングエージェントが報告した値、サブスクリプションのセッションの料金は 0</target>
+</trans-unit>
+<trans-unit id="s32947e23014d61d6">
+  <source>Money charged to the identity: what the coding agent reports on an API key, 0 on a subscription</source>
+  <target>認証情報に課金された額: API キーではコーディングエージェントが報告した値、サブスクリプションでは 0</target>
+</trans-unit>
+<trans-unit id="sd034e62cbe267a74">
+  <source>Money charged to the identity, on the day each attempt ended: what the coding agent reports on an API key, 0 on a subscription</source>
+  <target>認証情報に課金された額（試行が終わった日に計上）: API キーではコーディングエージェントが報告した値、サブスクリプションでは 0</target>
+</trans-unit>
+<trans-unit id="s01e23f10efb1ccc7">
+  <source>Flat rate: a subscription, charged no money for each call, as declared in the config</source>
+  <target>定額: サブスクリプションのため呼び出しごとの課金なし。設定ファイルで指定</target>
+</trans-unit>
+<trans-unit id="s2ed2f2b1899c1e02">
+  <source>Flat rate: a subscription, charged no money for each call, as the coding agent judged from its host</source>
+  <target>定額: サブスクリプションのため呼び出しごとの課金なし。コーディングエージェントがホストの状態から判定</target>
+</trans-unit>
+<trans-unit id="s01f8a5285370d52c">
+  <source>flat rate</source>
+  <note from="lit-localize">A cost: the agent sessions ran on a subscription, charged no money for each call</note>
+  <target>定額</target>
+</trans-unit>
+<trans-unit id="sf9f99bf0fcdf28df">
+  <source>Run cost limit: the most every agent session of the run may cost together, its resumes and the runs it resumes from included (max_run_spend_usd)</source>
+  <target>上限: 再開分と再開元の実行を含む実行全体の料金（max_run_spend_usd）</target>
+</trans-unit>
+<trans-unit id="sd25e7c5357955e82">
+  <source>A Python task restarted it</source>
+  <target>Python タスクが再起動した</target>
+</trans-unit>
+<trans-unit id="cancel-cause-redone">
+  <source>Runs again on a resume</source>
+  <note from="lit-localize">The cause of a cancel: the flow call that cancelled the task had received a result that a resume redoes, a task not run, failed or partly done; so the cancel holds only in the invocation of the run that made it, and a resume runs the cancelled task again</note>
+  <target>再開で再実行</target>
+</trans-unit>
+<trans-unit id="s2942c141f93cc59f">
+  <source>Tasks drawn as</source>
+  <target>タスクの表示</target>
+</trans-unit>
+<trans-unit id="sef467f8fe7307be7">
+  <source>Graph</source>
+  <target>グラフ</target>
+</trans-unit>
+<trans-unit id="sa557ae6bee9148a6">
+  <source>Progress</source>
+  <target>進捗</target>
+</trans-unit>
+<trans-unit id="sceb3a1f250dd2186">
+  <source>Running at once</source>
+  <target>同時実行</target>
+</trans-unit>
+<trans-unit id="scf4c472d57de6b3d">
+  <source>Copy command line</source>
+  <target>コマンドラインをコピー</target>
+</trans-unit>
+<trans-unit id="s591755ec262612b2">
+  <source>Show in timeline</source>
+  <target>時間軸で表示</target>
+</trans-unit>
+<trans-unit id="s706d1abeed0638a7">
+  <source>Problem <x id="0" equiv-text="${p.n}"/>: show in timeline</source>
+  <target>問題 <x id="0" equiv-text="${p.n}"/>: 時間軸で表示</target>
+</trans-unit>
+<trans-unit id="s9109e65d9b3ce75e">
+  <source>Last message of the transcript</source>
+  <target>トランスクリプトの最後のメッセージ</target>
+</trans-unit>
+<trans-unit id="sf6bc3fd825c1c771">
+  <source>Now <x id="0" equiv-text="${time(now)}"/></source>
+  <target>現在 <x id="0" equiv-text="${time(now)}"/></target>
+</trans-unit>
+<trans-unit id="s908597ab6dd29bfe">
+  <source>Problem <x id="0" equiv-text="${mark.n}"/></source>
+  <target>問題 <x id="0" equiv-text="${mark.n}"/></target>
+</trans-unit>
+<trans-unit id="s4e6ca706ca857a94">
+  <source>Model switch <x id="0" equiv-text="${modelSwitch(r.hops, null, r.skipped_hops)}"/></source>
+  <target>モデル切り替え <x id="0" equiv-text="${modelSwitch(r.hops, null, r.skipped_hops)}"/></target>
+</trans-unit>
+<trans-unit id="s3360b6ebd1cfed64">
+  <source>1 failed attempt: <x id="0" equiv-text="${why}"/></source>
+  <target>失敗 1 回: <x id="0" equiv-text="${why}"/></target>
+</trans-unit>
+<trans-unit id="s1e12aac5ec3b2ad8">
+  <source><x id="0" equiv-text="${n}"/> failed attempts: <x id="1" equiv-text="${why}"/></source>
+  <target>失敗 <x id="0" equiv-text="${n}"/> 回: <x id="1" equiv-text="${why}"/></target>
+</trans-unit>
+<trans-unit id="se151a6edb359e64c">
+  <source>Hide tasks done with no retry, correction or model switch</source>
+  <target>リトライ、修正依頼、モデル切り替えなしで完了したタスクを非表示</target>
+</trans-unit>
+<trans-unit id="s5344c7b7070c2f11">
+  <source>Show <x id="0" equiv-text="${quiet.length}"/> tasks done with no retry, correction or model switch</source>
+  <target>リトライ、修正依頼、モデル切り替えなしで完了したタスク <x id="0" equiv-text="${quiet.length}"/> 件を表示</target>
+</trans-unit>
+<trans-unit id="sedf33cff8cbdde9f">
+  <source>Peak <x id="0" equiv-text="${l.peak}"/> of <x id="1" equiv-text="${l.limit}"/></source>
+  <target>最大 <x id="0" equiv-text="${l.peak}"/>/<x id="1" equiv-text="${l.limit}"/></target>
+</trans-unit>
+<trans-unit id="s959b17bfad3303f8">
+  <source>Peak <x id="0" equiv-text="${l.peak}"/></source>
+  <target>最大 <x id="0" equiv-text="${l.peak}"/></target>
+</trans-unit>
+<trans-unit id="s5328ac954962eaab">
+  <source><x id="0" equiv-text="${n}"/> of <x id="1" equiv-text="${l.limit}"/> running</source>
+  <target>実行中 <x id="0" equiv-text="${n}"/>/<x id="1" equiv-text="${l.limit}"/></target>
+</trans-unit>
+<trans-unit id="s669af8e8bfec71f8">
+  <source><x id="0" equiv-text="${w.slots}"/> waiting at the run's limit</source>
+  <target>同時実行の上限で待機 <x id="0" equiv-text="${w.slots}"/></target>
+</trans-unit>
+<trans-unit id="s677c82d03717c0a2">
+  <source><x id="0" equiv-text="${w.kind}"/> waiting at their kind's limit</source>
+  <target>種別の上限で待機 <x id="0" equiv-text="${w.kind}"/></target>
+</trans-unit>
+<trans-unit id="s63c5686b84196c2f">
+  <source><x id="0" equiv-text="${k}"/> not run: <x id="1" equiv-text="${cause}"/></source>
+  <target>未実行 <x id="0" equiv-text="${k}"/>: <x id="1" equiv-text="${cause}"/></target>
+</trans-unit>
+<trans-unit id="s2a476dc477081455">
+  <source>Breakdowns</source>
+  <target>内訳</target>
+</trans-unit>
+<trans-unit id="scb89bad0a81d37ea">
+  <source>Show the lines around it</source>
+  <target>前後の行だけ表示</target>
+</trans-unit>
+<trans-unit id="s88661ad2a88feb46">
+  <source>Show all <x id="0" equiv-text="${lines.length}"/> lines</source>
+  <target>全 <x id="0" equiv-text="${lines.length}"/> 行を表示</target>
+</trans-unit>
+<trans-unit id="s2532de6edfdf8270">
+  <source>1 task done after a retry, a correction or a model switch</source>
+  <target>再試行・修正・モデル切替のあと完了 1 件</target>
+</trans-unit>
+<trans-unit id="se1c3e002796a7312">
+  <source><x id="0" equiv-text="${tasks.length}"/> tasks done after a retry, a correction or a model switch</source>
+  <target>再試行・修正・モデル切替のあと完了 <x id="0" equiv-text="${tasks.length}"/> 件</target>
+</trans-unit>
+<trans-unit id="s558e78b682977aec">
+  <source>Started <x id="0" equiv-text="${localTime(p.started_at, true)}"/></source>
+  <target>開始 <x id="0" equiv-text="${localTime(p.started_at, true)}"/></target>
+</trans-unit>
+<trans-unit id="sc77ec1307e0df9f0">
+  <source>Failed <x id="0" equiv-text="${n}"/> → done</source>
+  <target>失敗 <x id="0" equiv-text="${n}"/> → 完了</target>
+</trans-unit>
+<trans-unit id="sd77d517cfba460e6">
+  <source>Failed <x id="0" equiv-text="${n}"/></source>
+  <target>失敗 <x id="0" equiv-text="${n}"/></target>
+</trans-unit>
+<trans-unit id="s4d88ff06c9c417d7">
+  <source>Model switched</source>
+  <target>モデル切替</target>
+</trans-unit>
+<trans-unit id="sac3e5ca7ffee57c4">
+  <source>Corrections <x id="0" equiv-text="${t.corrections}"/></source>
+  <target>修正 <x id="0" equiv-text="${t.corrections}"/></target>
+</trans-unit>
+<trans-unit id="run-state-ended">
+  <source>ended</source>
+  <target>終了</target>
+  <note from="lit-localize">The run in the header: it is not running</note>
+</trans-unit>
+<trans-unit id="s69ba64103db9c182">
+  <source>Tasks failed</source>
+  <target>失敗したタスクあり</target>
+</trans-unit>
+<trans-unit id="sef75a43ff3cbceb8">
+  <source>Tasks not done</source>
+  <target>未完了のタスクあり</target>
+</trans-unit>
+<trans-unit id="sd931f37d13500da5">
+  <source>Tasks not started</source>
+  <target>実行不可のタスクあり</target>
+</trans-unit>
+<trans-unit id="s72c1e4f8d28bd422">
+  <source>All tasks done</source>
+  <target>すべて完了</target>
+</trans-unit>
+<trans-unit id="saa426292f53273cd">
+  <source>Input <x id="0" equiv-text="${tokenCount(u.input)}"/></source>
+  <target>入力 <x id="0" equiv-text="${tokenCount(u.input)}"/></target>
+</trans-unit>
+<trans-unit id="s4ab8b9c86781c716">
+  <source>Output <x id="0" equiv-text="${tokenCount(u.output)}"/></source>
+  <target>出力 <x id="0" equiv-text="${tokenCount(u.output)}"/></target>
+</trans-unit>
+<trans-unit id="sb2b3d35e5afcf6df">
+  <source>Account-wide, the first and last reading per account, read at each agent session start</source>
+  <target>アカウント全体の値。アカウントごとに最初と最後の値を、エージェントのセッション開始時に取得</target>
+</trans-unit>
+<trans-unit id="hf5303c7e58511c62">
+  <source>No files: defined in Python code (<x id="0" equiv-text="&lt;code&gt;"/>TaskAdapter<x id="1" equiv-text="&lt;/code&gt;"/>)</source>
+  <target>ファイルなし: Python コードで定義（<x id="0" equiv-text="&lt;code&gt;"/>TaskAdapter<x id="1" equiv-text="&lt;/code&gt;"/>）</target>
+</trans-unit>
+<trans-unit id="s5abc6bdace3d22fd">
+  <source>Tokens: <x id="0" equiv-text="${tokenCount(totalTokens(s))}"/></source>
+  <target>トークン: <x id="0" equiv-text="${tokenCount(totalTokens(s))}"/></target>
+</trans-unit>
+<trans-unit id="sba2d9efd9cc89805">
+  <source><x id="0" equiv-text="${name}"/>, answer round <x id="1" equiv-text="${r.answerNo}"/></source>
+  <target><x id="0" equiv-text="${name}"/>の回答ラウンド <x id="1" equiv-text="${r.answerNo}"/></target>
+</trans-unit>
+<trans-unit id="sa03456971cc50d3f">
+  <source><x id="0" equiv-text="${name}"/>, correction round <x id="1" equiv-text="${r.fixupNo}"/></source>
+  <target><x id="0" equiv-text="${name}"/>の修正ラウンド <x id="1" equiv-text="${r.fixupNo}"/></target>
+</trans-unit>
+<trans-unit id="s2ee669635912d286">
+  <source><x id="0" equiv-text="${name}"/>, model switch</source>
+  <target><x id="0" equiv-text="${name}"/>のモデル切り替え</target>
+</trans-unit>
+<trans-unit id="s1b1f73a1cbf1ac29">
+  <source><x id="0" equiv-text="${name}"/>, first round</source>
+  <target><x id="0" equiv-text="${name}"/>の最初のラウンド</target>
+</trans-unit>
+<trans-unit id="seca7d819e1886559">
+  <source>First round</source>
+  <target>最初のラウンド</target>
+</trans-unit>
+<trans-unit id="s48795c742e767377">
+  <source><x id="0" equiv-text="${dayLabel(from, locale)}"/> to <x id="1" equiv-text="${dayLabel(to, locale)}"/>, <x id="2" equiv-text="${year}"/> (<x id="3" equiv-text="${tz}"/>)</source>
+  <target><x id="2" equiv-text="${year}"/> 年 <x id="0" equiv-text="${dayLabel(from, locale)}"/>〜<x id="1" equiv-text="${dayLabel(to, locale)}"/>（<x id="3" equiv-text="${tz}"/>）</target>
+  <note from="lit-localize">The days the trends cover, and the time zone they are counted in</note>
+</trans-unit>
+<trans-unit id="s780a0955466203e8">
+  <source>1 question</source>
+  <target>質問 1 件</target>
+</trans-unit>
+<trans-unit id="sbb5072d0fcdab9fc">
+  <source><x id="0" equiv-text="${n}"/> questions</source>
+  <target>質問 <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="s3707cd720b6bc574">
+  <source>1 emitted row</source>
+  <target>逐次出力 1 件</target>
+</trans-unit>
+<trans-unit id="s7969e0699f23e4aa">
+  <source><x id="0" equiv-text="${n}"/> emitted rows</source>
+  <target>逐次出力 <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="se9cb9dc666902f93">
+  <source>Rows the task emitted, its questions with their answers, and the notices sent to it (emits, asks, notices)</source>
+  <target>タスクの逐次出力、質問とその回答、タスクに送られた通知（emits、asks、notices）</target>
+</trans-unit>
+<trans-unit id="sb443a1bd15e24561">
+  <source>handed</source>
+  <target>配信済み</target>
+  <note from="lit-localize">An answer given to an agent session of the task that asked, as its ask tool read it</note>
+</trans-unit>
+<trans-unit id="s9151d07033f8bc10">
+  <source>Sent at</source>
+  <target>時刻</target>
+  <note from="lit-localize">Column: when a row was emitted, a question asked, or a notice sent</note>
+</trans-unit>
+<trans-unit id="view-life">
+  <source>Sent and received</source>
+  <target>送受信</target>
+  <note from="lit-localize">Tab: what a task sent while it ran (emitted rows, questions) and what it was sent (notices, answers)</note>
+</trans-unit>
+<trans-unit id="s6dc01858193f04ee">
+  <source>Start of the run</source>
+  <target>実行の回</target>
+  <note from="lit-localize">The buttons that choose the start of the run (the first, or a resumed one) whose rows, questions and notices are shown</note>
+</trans-unit>
+<trans-unit id="s9117fb5195e75151">
+  <source>Notice</source>
+  <target>通知</target>
+  <note from="lit-localize">The label before the text of a notice sent to a task</note>
+</trans-unit>
+<trans-unit id="s07fcbcb5751b9d51">
+  <source>Resumed run <x id="0" equiv-text="${life}"/></source>
+  <target><x id="0" equiv-text="${life}"/> 回目の再開後</target>
+  <note from="lit-localize">The rows, questions and notices of a task in the start of the run after its Nth resume</note>
+</trans-unit>
+<trans-unit id="s8d2e82afe745d590">
+  <source>Past deadline <x id="0" equiv-text="${box}"/> of <x id="1" equiv-text="${own}"/></source>
+  <target><x id="1" equiv-text="${own}"/> の締め切り <x id="0" equiv-text="${box}"/> を過ぎた</target>
+</trans-unit>
+<trans-unit id="sa1cf65d533d85333">
+  <source>Past deadline <x id="0" equiv-text="${box}"/> of <x id="1" equiv-text="${own}"/> and its finishing time</source>
+  <target><x id="1" equiv-text="${own}"/> の締め切り <x id="0" equiv-text="${box}"/> と仕上げの猶予を過ぎた</target>
+</trans-unit>
+<trans-unit id="s9afcca34de549879">
+  <source>Cannot finish before deadline <x id="0" equiv-text="${box}"/> of <x id="1" equiv-text="${own}"/></source>
+  <target><x id="1" equiv-text="${own}"/> の締め切り <x id="0" equiv-text="${box}"/> までに終わらない</target>
+</trans-unit>
+<trans-unit id="s0c34e72dcd4ecba6">
+  <source>A deadline over a block of flow code (time_box)</source>
+  <target>フローのコードの一部にかかる締め切り（time_box）</target>
+</trans-unit>
+<trans-unit id="s52543d4047f9f34c">
+  <source>clean-up</source>
+  <target>後始末</target>
+</trans-unit>
+<trans-unit id="s606d9eaf6a2c72b0">
+  <source>Stopped at the deadline</source>
+  <target>締め切りで打ち切り</target>
 </trans-unit>
 </body>
 </file>

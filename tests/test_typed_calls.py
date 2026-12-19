@@ -46,13 +46,15 @@ class Opaque:
     """A class pydantic has no JSON Schema for."""
 
 
-findings = agent_task("findings", params=FindingsParams, output=Findings, instructions="List the findings.", max_turns=5, timeout_s=60)
-tidy = agent_task("tidy", instructions="Remove the trailing spaces.", max_turns=5, timeout_s=60)
+findings = agent_task(
+    "findings", params=FindingsParams, output=Findings, instructions="List the findings.", table={"max_turns": 5, "timeout_s": 60}
+)
+tidy = agent_task("tidy", instructions="Remove the trailing spaces.", table={"max_turns": 5, "timeout_s": 60})
 
 
 def run(tmp_path, flow, *, run_id: str | None = None):
     stub = StubAgent(default=writes_example())
-    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, log=lambda line: None)
+    pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=tmp_path, progress=lambda line: None)
     report = pipeline.run(flow, run_id=run_id)
     return report, stub
 
@@ -104,7 +106,13 @@ def test_the_call_prompt_says_where_each_parameter_is_described(tmp_path):
 
 def test_a_light_launch_has_the_params_json_schema_in_its_prompt(tmp_path):
     judge = agent_task(
-        "judge", params=FindingsParams, output=Findings, instructions="Judge.", output_from="message", tools=(), max_turns=2, timeout_s=60
+        "judge",
+        params=FindingsParams,
+        output=Findings,
+        instructions="Judge.",
+        output_from="message",
+        tools=(),
+        table={"max_turns": 2, "timeout_s": 60},
     )
     _, stub = run(tmp_path, lambda: judge("alpha", FindingsParams(triage=Triage(severity=2))))
     [launch] = stub.launches
@@ -147,10 +155,12 @@ def test_a_value_set_after_the_instance_was_made_is_checked_again(tmp_path):
 
 
 def test_an_annotated_output_is_a_text_output_only():
-    note = agent_task("note", output=Annotated[str, Field(examples=["# a\n"])], instructions="Write.", max_turns=2, timeout_s=60)
+    note = agent_task(
+        "note", output=Annotated[str, Field(examples=["# a\n"])], instructions="Write.", table={"max_turns": 2, "timeout_s": 60}
+    )
     assert note.output_format == "text"
     with pytest.raises(TypeError, match=r"an Annotated output is a text output with an example, Annotated\[str"):
-        agent_task("count", output=Annotated[int, Field(examples=[3])], instructions="Count.", max_turns=2, timeout_s=60)
+        agent_task("count", output=Annotated[int, Field(examples=[3])], instructions="Count.", table={"max_turns": 2, "timeout_s": 60})
 
 
 def test_a_claim_names_a_field_of_the_params_model_or_a_parameter_of_the_function():
@@ -256,8 +266,7 @@ def test_each_implementation_takes_the_steps_params_model(tmp_path):
         params=FindingsParams,
         output=Findings,
         implementations={"fast": root / "fast", "deep": root / "deep"},
-        max_turns=2,
-        timeout_s=60,
+        table={"max_turns": 2, "timeout_s": 60},
     )
     report, _ = run(tmp_path, lambda: review["deep"]("alpha", FindingsParams(triage=Triage(severity=3))))
     assert report.ok, report.failed

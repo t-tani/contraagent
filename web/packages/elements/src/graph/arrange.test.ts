@@ -24,23 +24,41 @@ function randomShape(seed: number): GraphShape {
   return { nodes, clusters, edges, stubs };
 }
 
+/**
+ * How many random graphs the comparisons with the first arrangement and the first layout draw.
+ * Each change to `arrange` or `layoutGraph` tried while choosing it (fewer sweeps, the order of
+ * ties, a point placed after a kept id, the edges that set the layers, the stubs' layer, the kept
+ * order, the cycle flag, the sizes and bands of the layout) made one of the first eleven graphs
+ * differ, and each made a sixth of the graphs or more differ. Four hundred graphs, compared value
+ * by value, took seconds on a busy machine.
+ */
+const GRAPHS = 40;
+
+/**
+ * `got` is `want`: both are JSON data, so their JSON texts are compared, which costs a fraction
+ * of a comparison value by value; only when the texts differ does `toEqual` say where.
+ */
+function same(got: unknown, want: unknown, what: string): void {
+  if (JSON.stringify(got) !== JSON.stringify(want)) expect(got, what).toEqual(want);
+}
+
 /** The same structure, as other objects. */
 const copy = (g: GraphShape): GraphShape => JSON.parse(JSON.stringify(g)) as GraphShape;
 
 describe('arrange', () => {
   it('gives what the first arrangement gave, on random compound graphs', () => {
-    for (let s = 1; s <= 400; s++) {
+    for (let s = 1; s <= GRAPHS; s++) {
       const g = randomShape(s);
       for (const down of [false, true]) {
         const a = arrange(g, undefined, down);
-        expect(a, `seed ${s}`).toEqual(arrangeBefore(g, undefined, down));
+        same(a, arrangeBefore(g, undefined, down), `seed ${s}`);
         // The graph grown by a node: the order of the last drawing is kept.
         const more = {
           ...g,
           nodes: [...g.nodes, { id: 'late', cluster: g.nodes[0]?.cluster ?? null }],
           edges: [...g.edges, { from: g.nodes[0]?.id ?? 'late', to: 'late', style: 'solid' as const, ranks: true }],
         };
-        expect(arrange(more, a.order, down), `seed ${s}, grown`).toEqual(arrangeBefore(more, a.order, down));
+        same(arrange(more, a.order, down), arrangeBefore(more, a.order, down), `seed ${s}, grown`);
       }
     }
   });
@@ -62,7 +80,7 @@ describe('arrange', () => {
 
 describe('layoutGraph', () => {
   it('draws what the first layout drew, on random compound graphs and sizes', () => {
-    for (let s = 1; s <= 200; s++) {
+    for (let s = 1; s <= GRAPHS; s++) {
       const g = randomShape(s);
       const r = random(s + 1000);
       for (const down of [false, true]) {
@@ -73,7 +91,7 @@ describe('layoutGraph', () => {
             { w: 20 + Math.floor(r() * 200), h: 10 + Math.floor(r() * 80) },
           ]),
         );
-        expect(layoutGraph(a, sizes, down), `seed ${s}`).toEqual(layoutBefore(a, sizes, down));
+        same(layoutGraph(a, sizes, down), layoutBefore(a, sizes, down), `seed ${s}`);
       }
     }
   });

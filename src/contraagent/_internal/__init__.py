@@ -9,6 +9,7 @@ Layers, bottom up (each imports only the ones above it in this list):
 * `platform/`   the host, on Linux, macOS and Windows alike: its processes (`processes`),
                 a child in a group of its own (`groups`), a file lock (`locks`), a file
                 replaced while others read it (`sharing`), a file put on disk (`flushing`),
+                a file beneath a directory another process writes (`beneath`),
                 and the line and variables that name a live agent process's run and task
                 (`telemetry`, `envvars`); leaf modules, importing nothing else of the package
 * `commandline` the parts every command's arguments share; a leaf module
@@ -23,20 +24,24 @@ Layers, bottom up (each imports only the ones above it in this list):
                 `WorkQueue` (claims, caps, retry, throttle, deadline, bottom level, priority)
                 and `FlowDriver` (async flows over it, on its `FlowLoop`); `make_python_task`;
                 `records`: the facts a run records (hops, rests, deferral causes, flow
-                paths), one type each
+                paths), one type each; `steps`: the points where the code makes the steps
+                of a run that flow code observes, which whoever watches wraps
 * `backends/`   one coding-agent CLI behind `Backend`: one `Launch` in, one `LaunchResult` out
 * `contracts/`  `OutputContract`/`InputContract` (`contract`): files checked by pydantic and
                 `validators`; `run_until_valid` resumes the session until they hold;
-                `calls`: the call file an agent task is handed; `pointers`: the parts of a
-                JSON output a task keeps (`agent_task(preserve=)`); `input_file`:
-                `InputFile`, a file a task is given by its path and the hash of its content
+                `calls`: the call file an agent task is handed; `mcp_server`: contraagent's
+                own MCP server, whose `emit` tool takes the rows a task emits; `pointers`:
+                the parts of a JSON output a task keeps (`agent_task(preserve=)`);
+                `input_file`: `InputFile`, a file a task is given by its path and the hash
+                of its content
 * `routing/`    `PipelineConfig` (one TOML file) -> `RoutingPlan`: per-kind
                 `KindConfig` and failover `Router`, with a preflight
 * `execution/`  `AgentRunner` (one task, with failover), `RetryingRunner`, `PythonTaskRunner`,
                 `TaskAdapter`, `Run` (journal, lock, plan, resume), `CursorStore`
 * `remote/`     coding agents run by a worker on another host or in a container: the
                 connection to it (`Connection`), what comes back from its copy of a working
-                directory (`Mirror`) and its decisions on its host (`WorkerFile`)
+                directory (`Mirror`), its decisions on its host (`WorkerFile`), and a kind's
+                confinement (`confine`): what a launch may read, write and connect to
 * `plugins/`    an agent task's implementation, as the coding agent loads it;
                 hooks declared once and rendered into each agent's own hook system
 * `pipeline/`   `agent_task`, `@python_task`, `Pipeline`: the API a pipeline is written in
@@ -45,6 +50,8 @@ Layers, bottom up (each imports only the ones above it in this list):
 * `hub/`        the runs of many hosts in one monitor: `contraagent relay` ships a host's runs,
                 `contraagent hub` stores them and serves their monitor; only `hub/server.py`,
                 which serves the monitor's app, imports `monitor/`
-* `testing`     `StubAgent`: a coding agent that plays scripted replies, for tests
+* `testing/`    coding agents for tests: `StubAgent`, which plays scripted replies, and
+                `ProcessAgent`, which runs as a process group of its own on a real launch path;
+                `RunSteps`, which notes the steps of a run that flow code observes
 * `cli`         `contraagent ...`: one argument tree over every command
 """

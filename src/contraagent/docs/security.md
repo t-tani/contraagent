@@ -145,22 +145,38 @@ The coding agents' CLIs do not enforce the same things. The table in
 - `max_budget_usd`: Codex and agy report no cost, so the cap does not hold there.
 - `max_spend_usd`: a kind with one is refused before anything launches on a hop of
   Codex or agy, which report no cost.
+- `max_run_spend_usd`: in a run with one, a hop of Codex or agy is refused for every kind
+  before anything launches.
 - `context_budget`: only Claude Code, opencode and agy launches are stopped by it.
 
-`timeout_s` and `max_turns` are required for every kind. `max_budget_usd`,
-`max_spend_usd`, `stall_s` and `context_budget` apply only when the config or the task
-sets them.
+`timeout_s` and `max_turns` bound every kind: 600 seconds and 50 turns a launch when no task
+table gives them. `max_budget_usd`, `max_spend_usd`, `stall_s` and `context_budget` apply
+only when the config or the task sets them, and `max_run_spend_usd` only when the run table
+sets it.
 
 ## Processes and files
 
 - Each launch runs in a process group of its own (on Windows, also in a Job Object).
-  contraagent ends the group when the pipeline ends or is interrupted (SIGTERM,
-  Ctrl-C).
+  A launch ends only once no process of its group is alive: contraagent stops what
+  the agent left running when the agent exits, and ends the group when the pipeline
+  ends or is interrupted (SIGTERM, Ctrl-C).
+- On Linux each launch also runs under a subreaper of its own, so a process that
+  leaves the group (a session of its own, as a daemon starts) stays below the
+  subreaper and is stopped with the launch. macOS has no subreaper: there such a
+  process outlives its launch, a limit of local runs. A worker that confines a
+  launch holds it in a PID namespace of its own. A helper that must outlive the
+  launch is a [service](tasks.md#a-helper-that-outlives-each-launch-restarted-on-request),
+  which the run starts in its own process and stops as the run ends.
 - When the pipeline's process is killed outright (SIGKILL, the out-of-memory
   killer), a watchdog process stops the agent groups that are still running; on
   Windows the OS ends each launch's job. The watchdog compares the start time of
   each group's first process with the one it recorded, so it does not signal an
-  unrelated process that the OS later gave the same process id.
+  unrelated process that the OS later gave the same process id. On Linux a
+  launch's subreaper starts the agent only once the watchdog knows its group. On
+  macOS and Windows the agent starts a moment before the watchdog or the job holds
+  it, and a kill in that moment leaves the agent running. A resume of the run
+  stops the groups that the run's in-flight markers name, and waits until none is
+  alive, before it starts a task.
 - Codex runs in its `workspace-write` sandbox (the OS's own: bubblewrap on Linux,
   Seatbelt on macOS, Codex's Windows sandbox), with the network on, and with a
   temporary directory of its own for each launch. Claude Code takes its permissions
@@ -195,11 +211,113 @@ there when the run directory is under it.
 A run's records rest on the agents leaving them as the pipeline wrote them. A resume
 skips a task by its journal row and by the output file it reads, and it reads a row or a
 file that an agent wrote as the pipeline's own. An agent that stops the pipeline's
-process and the watchdog leaves its own processes running, and a process that leaves its
-process group is not stopped with the group.
+process and the watchdog leaves its own processes running, and on macOS a process that
+leaves its process group is not stopped with the group.
 
 To keep a task's coding agent apart from this host, run its kind on a
 [worker](workers.md#what-keeps-this-host-apart), on another host or in a container.
+
+## What a confinement promises
+
+A kind's [confinement](workers.md#confine-a-kind) narrows what its coding agent reaches on
+its worker. The promises hold for the agent and for every process it starts: a subagent, a
+shell command, a stdio MCP server, a hook and contraagent's own stop hook.
+
+- A file of the working directory that the confinement does not show is not sent to the
+  worker, and never leaves this host.
+- Of the worker's host, a launch sees the system directories, the coding agent's install,
+  the worker's `read`, the paths its kind's `read` and `mount` name, which the worker offers,
+  the coding agent's [add-ons](workers.md#a-coding-agents-add-ons) when its kind asks for them,
+  and its own copy and state directory. It writes none of them but its copy's `write`
+  directories, its output and its state directory. It sees no home directory, no
+  credential file, no file its coding agent keeps a secret in (its login, settings or
+  config), and no variable of the worker's but its route's credential. It sees no
+  other launch's copy and nothing of the worker: its records, its processes and its
+  connection.
+- A path of the host that its kind hides (`hide`) does not exist for a launch: the mounts show
+  nothing of it, and the Landlock rules alone let the launch read no file in it. Its names are
+  kept from a listing by the mounts: a Landlock rule that lets the launch list a directory above
+  it lets the launch list beneath it, and only bubblewrap's directories keep a hidden name out.
+  A value of the task call never decides whether a hidden path is shown. A path that names
+  `{unit}`, `{key}` or `{kind}` lies under the part before its first field for every task call,
+  and passes through no symbolic link below what the worker offers, so a link in one task's
+  directory cannot lead to another's. No path a value fills in names a git directory, and the
+  run sends no file of one to a worker.
+- A file shown read-only stays as the run sent it. The worker compares each one at its path
+  after the launch. A launch that changed the content of one fails, and the worker confines
+  no other. A launch that moved or removed one, by renaming a directory above it, broke
+  only its own copy: it fails, and the worker goes on confining.
+- The worker reads and writes what a launch wrote (its state directory, its `write`
+  directories and its output) through no symbolic link the launch left there, opens no FIFO
+  or device there, and reads at most a bounded size. This holds for the output it returns,
+  the walk that finds the launch's changes (which enters no link and no mount), the coding
+  agent's own files there, and the copy that a later round of the same session reuses: the
+  files the run sends it and the directories a plan mounts writable. A launch that left a
+  link where the worker reads or writes fails, and no file of the worker changes.
+- A launch on a login gets a copy of the login's file. The worker writes the copy back over
+  its own login only when the copy is a login of the same account, newer than the worker's,
+  as a refresh makes it. It keeps its own login, byte for byte, in any other case, and the
+  launch's record says why.
+- A launch's record says that its confinement held only when its coding agent started under
+  the plan, each of its processes got past the plan's start, and each read-only file is as
+  the run sent it.
+- A launch connects only through its egress, and only to the names that the confinement,
+  the worker and its route list, at port 443 for HTTPS and 80 for HTTP unless an entry
+  names its port (`name:port`). It never reaches an address that is not global, whatever
+  name leads there: an address of the worker's host, a private, shared, loopback,
+  link-local, unique-local, multicast or reserved one (a cloud's metadata among them), nor
+  an IPv6 address that carries one of these IPv4 addresses (IPv4-mapped, NAT64). The
+  IPv4-compatible, 6to4, Teredo and local NAT64 forms are refused whole.
+- A change comes back only under the kind's `changes` patterns, inside a `write` directory,
+  and never into a git directory, at any depth, whose hooks and config would later run
+  outside the confinement on this host. A git directory is `.git` in every form some host
+  reads as `.git`, by git's own rules for NTFS and HFS+: any case, dots and spaces at its
+  end, the short name `GIT~1`, and the code points HFS+ leaves out. Such a change fails the
+  hop, and nothing of the attempt is written back.
+
+The proofs of `lean/README.md` state these promises over the plan a worker runs. They rest on
+the kernel, bubblewrap and the egress doing what they are given, which each worker's canary
+and the tests check, and on the worker's install being as it was installed: a container
+started for the run, or an SSH user that never ran an unconfined coding agent and cannot
+write the install. A launch runs as the worker's user, so the worker runs as a user other
+than root: a worker that runs as root does not confine.
+
+A confinement does not promise the rest:
+
+- What a launch can read, it can send to its model's provider and to any name the
+  confinement lists. Only what it does not see stays secret.
+- The credential a launch uses can be read inside the launch, a copy of a login among them.
+  Use a key that can be revoked, or a gateway with a short-lived token.
+- The worker judges a copy of a login by the account its file names, and does not ask the
+  provider. A refresh inside a launch whose copy the worker does not write back can leave the
+  worker's login signed out; sign in on the worker again.
+- A fault of the kernel breaks every namespace. For a stronger boundary, run the worker in a
+  virtual machine; the confinement still applies inside it.
+- A launch may use all the processor time, memory and disk of the worker's host.
+- What it writes in its `write` directories and its output is the contract's and the
+  write-back's to check, not the confinement's.
+- What goes through a listed name is beyond the egress: data sent through DNS or by domain
+  fronting, an API call such as a push, and what a remote MCP server or a provider's own
+  agent does.
+- A run's own host gets nothing from a confinement: a confined kind never runs there.
+- A launch sees the names of the directories above each path it is shown, and can list such a
+  directory up to the path of the worker's `read` or `offer` that holds the path: the listing
+  names only what lies on the way to what it is shown.
+- The worker compares each path a launch is shown, and each directory above it, with the hidden
+  paths themselves by device and inode, and shows no file with another name and no mount's root
+  in a directory it walks; an alias the host made of something in a hidden path outside every
+  directory the worker walks (a bind mount, or a hard link, at a path `read` names or in a
+  directory shown whole) shows its content again.
+- A value of the task call keeps a path in its place, not its owner: when a template keeps the
+  work of different owners apart, the units come from the pipeline's own records, never from
+  what an agent wrote.
+- A worker checks the paths it shows against the files every worker keeps under its own cache
+  directory, and does not know where a worker with another cache directory keeps its files. In `/proc/self/mountinfo`, it sees the
+  device and the directory of the worker's file system that each of its mounts comes from.
+- A socket under a path a launch is shown lets the launch connect to the process outside
+  that listens there. The worker refuses a launch when it finds a socket under a path of the
+  host the kind shows or under the worker's `read`, but a socket made there while the launch
+  runs is reachable. Show only paths whose content does not change while launches run.
 
 ## What a run records
 
@@ -208,11 +326,13 @@ To keep a task's coding agent apart from this host, run its kind on a
 | Tools a kind may not use | `disallowed_tools` in the config. A route whose coding agent cannot deny the tools is refused before anything launches. |
 | Limits of a launch | `timeout_s` and `max_turns` for every kind; `max_budget_usd`, `stall_s` and `context_budget` when they are set. |
 | The processes of a launch | A process group of its own, and the watchdog after a SIGKILL; on Windows a Job Object the OS ends with the pipeline. |
-| Codex's sandbox | `workspace-write`, with the network on. |
+| Codex's sandbox | `workspace-write`, with the network on; `danger-full-access` in a confined launch, which the confinement holds instead. |
 | Scratch directories | `<temp dir>/contraagent-<uid>/`, owner-only. |
 | Each attempt | `journal.jsonl`: the coding agent, model, credential name, hops, tokens, cost, web searches, and the changed files among those the task declares with `changes=`. |
 | Each service | `services.jsonl`: each start, with the task that started it and its address, and each stop. |
 | Each launch | `launches.jsonl`: the command line, with the prompt cut to 200 characters, and the refused tool calls. |
+| A confined launch | `launches.jsonl` `confinement`: a digest of what its worker enforced, whether it held, and the requests its egress refused; `journal.jsonl` `Hop.confinement`: the counts and the first refused requests. |
+| Each worker | `workers.jsonl`: its hello on each connection, with its host's kernel, bubblewrap, Landlock ABI and settings of user namespaces, and each item of its canary. |
 | What each agent was given, and what it did | The run directory: the call file of each task (`calls/`) and the transcript of each task (`streams/`). |
 
 The journal and the transcripts hold what each coding agent reports in its own

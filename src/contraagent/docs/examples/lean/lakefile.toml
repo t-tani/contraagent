@@ -1,0 +1,13 @@
+# A Lake project whose theorems rest on what a run of contraagent promises flow code.
+name = "downstream"
+defaultTargets = ["Downstream"]
+
+# The Lean specification of the contraagent release the pipeline runs on: the tag is its version.
+[[require]]
+name = "contraagent"
+git = "https://github.com/t-tani/contraagent"
+rev = "0.15.0"
+subDir = "lean"
+
+[[lean_lib]]
+name = "Downstream"

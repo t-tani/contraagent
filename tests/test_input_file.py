@@ -27,12 +27,12 @@ class ReviewParams(BaseModel):
     note: InputFile = Field(description="the note to review")
 
 
-review = agent_task("review", params=ReviewParams, output=Review, instructions="Review the note.", max_turns=3, timeout_s=30)
+review = agent_task("review", params=ReviewParams, output=Review, instructions="Review the note.", table={"max_turns": 3, "timeout_s": 30})
 
 
 def pipeline(tmp_path: Path, agent: StubAgent | None = None) -> Pipeline:
     agent = agent or StubAgent({"review": {"approved": True}})
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def sha256(text: str) -> str:
@@ -73,7 +73,7 @@ def test_the_call_file_holds_the_path_and_hash_and_the_schema_says_to_read_the_f
 
 
 def test_a_text_output_passed_on_by_its_path_is_given_from_its_writer(tmp_path):
-    note = agent_task("note", output=str, instructions="Write a note.", max_turns=3, timeout_s=30)
+    note = agent_task("note", output=str, instructions="Write a note.", table={"max_turns": 3, "timeout_s": 30})
     agent = StubAgent({"note": "line\n" * 2000, "review": {"approved": True}})
 
     async def flow():
@@ -93,8 +93,8 @@ def test_a_text_output_passed_on_by_its_path_is_given_from_its_writer(tmp_path):
 
 
 def test_an_output_file_whose_task_never_reached_the_flow_call_gives_no_edge(tmp_path):
-    note = agent_task("note", output=str, instructions="Write a note.", max_turns=3, timeout_s=30)
-    mark = agent_task("mark", output=str, instructions="Mark.", max_turns=3, timeout_s=30)
+    note = agent_task("note", output=str, instructions="Write a note.", table={"max_turns": 3, "timeout_s": 30})
+    mark = agent_task("mark", output=str, instructions="Mark.", table={"max_turns": 3, "timeout_s": 30})
     agent = StubAgent({"note": "line\n", "mark": "marked\n", "review": {"approved": True}})
 
     async def flow():
@@ -280,8 +280,8 @@ def test_the_example_gives_the_reviewer_the_draft_s_file_and_resumes_with_nothin
 def test_a_task_s_output_file_is_an_input_file_only_once_it_succeeded(tmp_path):
     from contraagent.testing import fails
 
-    tidy = agent_task("tidy", instructions="Tidy.", max_turns=3, timeout_s=30)
-    note = agent_task("note", output=str, instructions="Write a note.", max_turns=3, timeout_s=30)
+    tidy = agent_task("tidy", instructions="Tidy.", table={"max_turns": 3, "timeout_s": 30})
+    note = agent_task("note", output=str, instructions="Write a note.", table={"max_turns": 3, "timeout_s": 30})
     agent = StubAgent({"note": fails(), "tidy": None, "review": {"approved": True}})
     raised: list[str] = []
 

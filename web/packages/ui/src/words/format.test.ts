@@ -47,7 +47,7 @@ describe('format', () => {
   });
 
   it('joins the facts of a row with a bar, leaving out empty ones', () => {
-    expect(facts('Attempt 1', 'done', '', null, '0.2s')).toBe('Attempt 1 | done | 0.2s');
+    expect(facts('Attempt 1', 'done', '', null, '0.2s')).toBe('Attempt 1, done, 0.2s');
   });
 });
 
@@ -81,7 +81,7 @@ describe('sentence', () => {
 describe('factList and listText', () => {
   it('keeps the facts that are not empty, in order', () => {
     expect(factList('attempt 1', '', null, 'done', undefined, false, '0.2s')).toEqual(['attempt 1', 'done', '0.2s']);
-    expect(facts('attempt 1', '', 'done')).toBe('attempt 1 | done');
+    expect(facts('attempt 1', '', 'done')).toBe('attempt 1, done');
   });
 
   it('writes a list as the locale does', () => {

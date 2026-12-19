@@ -1,14 +1,15 @@
 """Declaring tasks: what a pipeline's flow function calls.
 
-* `agent_task(...)` declares an agent task's *interface*: its params model, its
-  output, its budget. Its implementation is a plugin (`contraagent.plugins`).
+* `agent_task(...)` declares an agent task's *interface*: its params model and its
+  output, and its kind's defaults for where it runs and what it may spend (`table=`). Its
+  implementation is a plugin (`contraagent.plugins`).
 * `@python_task` turns a Python function into a Python task.
 
 Both are called inside a flow run by `Pipeline.run`: an agent task with its unit and an
 instance of its params model (`summarize(unit, SummarizeParams(...))`), a Python task as
 its function. A call queues a task and returns a `Pending` reference to its future
 output, which an async flow awaits for the output. A task's call options (`key`,
-`after`, `priority`, an agent task's `credential` and `cwd`, `cancellable`) are not
+`after`, `priority`, an agent task's `credential` and `cwd`, `cancel_unawaited`) are not
 arguments of the call: `task.options(...)` returns the same task with them, and calling
 that is the task call.
 """
@@ -35,18 +36,23 @@ from typing import Any, Literal, ParamSpec, Protocol, Self, overload
 from pydantic import BaseModel, RootModel, TypeAdapter, ValidationError
 from typing_extensions import TypeVar  # a default (PEP 696) before Python 3.13
 
+from contraagent._internal.backends.launch import Confinement, field_problem
 from contraagent._internal.contracts.input_file import ROOTS
+from contraagent._internal.contracts.mcp_server import ASK_TOOL, EMIT_TOOL
+from contraagent._internal.contracts.mcp_server import SERVER as MCP_SERVER
 from contraagent._internal.contracts.pointers import schema_error, syntax_error
 from contraagent._internal.contracts.rows import is_rows, rows_file, rows_model
 from contraagent._internal.contracts.validators import Validator, validator_name
 from contraagent._internal.dispatch.code import flow_code
 from contraagent._internal.dispatch.python_task import InvalidInput, checked_retries
-from contraagent._internal.dispatch.task import GLOB_CHARACTERS, Partial
+from contraagent._internal.dispatch.task import GLOB_CHARACTERS, OnResume, Partial
 from contraagent._internal.dispatch.templates import PARAM_FIELD
+from contraagent._internal.errors import did_you_mean
 from contraagent._internal.pipeline.graph import Pending, current_graph
 from contraagent._internal.plugins import Plugin, PluginError
 from contraagent._internal.plugins.plugin import body
-from contraagent._internal.routing.config import TASK_KEYS, ConfigError, PipelineConfig
+from contraagent._internal.routing.config import TASK_KEYS, ConfigError, PipelineConfig, TaskTable
+from contraagent._internal.routing.kind_config import PARTIAL_STOPS
 
 #: An agent task's params model, None when `agent_task` is given none.
 ParamsT = TypeVar("ParamsT", bound=BaseModel | None, default=None)
@@ -66,8 +72,21 @@ class OutsideState(Protocol):
     the files the task reads, a version, a list or a dict of them, a pydantic model. The
     task's fingerprint covers the value, so a resume runs the task again when it returns
     another. It is called when the task is about to start, once
-    every task it waits for finished; one that raises, or returns what is not JSON, refuses
-    the task (`invalid_input`)."""
+    every task it waits for finished, so it sees what they wrote; a relative path is relative
+    to the pipeline's process, as in the task itself. One that raises, or returns what is not
+    JSON, refuses the task (`invalid_input`, its reason the exception), and the tasks that wait
+    for it do not start.
+
+    A digest stands for a file of any size (`hashlib.file_digest` reads it in blocks). A file
+    that is missing is a state too: return a value for it (an empty string), so the task runs
+    again once the file appears. A file the task itself writes is no outside state, as its
+    digest changes with every run; so `on_resume="run_again"` and `outside_state` do not go
+    together, and the declaration raises. A task given the output of a task with outside
+    state runs again when that output changed, as for any output; one that only waits for it
+    (`after=`) does not, unless it declares outside state of its own. A recording keeps the
+    digest, not the state: a replay calls the function in its own working directory, and plays
+    a recording made with another outside state all the same, its result's reason saying
+    so."""
 
     def __call__(self, unit: str, params: dict[str, Any], /) -> Any: ...
 
@@ -115,7 +134,7 @@ class _CallOptions:
     priority: float = 0.0
     #: An agent task's credential; empty: its kind's.
     credential: str = ""
-    cancellable: bool = False
+    cancel_unawaited: bool = False
     #: An agent task's working directory, as given (relative to the run's or absolute); None: the run's.
     cwd: str | None = None
 
@@ -127,19 +146,19 @@ class _CallOptions:
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP],
         priority: float | Literal[_Keep.KEEP],
         credential: str | None | Literal[_Keep.KEEP],
-        cancellable: bool | Literal[_Keep.KEEP],
+        cancel_unawaited: bool | Literal[_Keep.KEEP],
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> _CallOptions:
         """These options with each one given (not `_Keep.KEEP`) replaced, checked; `where` names
         the call in an error."""
-        if cancellable is not _Keep.KEEP and not isinstance(cancellable, bool):
-            raise TypeError(f"{where}(...): cancellable must be True or False, not {cancellable!r}")
+        if cancel_unawaited is not _Keep.KEEP and not isinstance(cancel_unawaited, bool):
+            raise TypeError(f"{where}(...): cancel_unawaited must be True or False, not {cancel_unawaited!r}")
         return _CallOptions(
             key=self.key if key is _Keep.KEEP else _checked_key(where, key),
             after=self.after if after is _Keep.KEEP else _checked_after(where, after),
             priority=self.priority if priority is _Keep.KEEP else _checked_priority(where, priority),
             credential=self.credential if credential is _Keep.KEEP else _checked_credential(where, credential),
-            cancellable=self.cancellable if cancellable is _Keep.KEEP else cancellable,
+            cancel_unawaited=self.cancel_unawaited if cancel_unawaited is _Keep.KEEP else cancel_unawaited,
             cwd=self.cwd if cwd is _Keep.KEEP else _checked_cwd(where, cwd),
         )
 
@@ -150,7 +169,16 @@ _NO_OPTIONS = _CallOptions()
 @dataclass(frozen=True, eq=False)
 class AgentTask[ParamsT: BaseModel | None, Out]:
     """An agent task's interface. Build one with `agent_task`. `ParamsT` is its params
-    model (None for a task declared without one), `Out` its output (None for none)."""
+    model (None for a task declared without one), `Out` its output (None for none).
+
+    A task call is typed: `task(unit, params)` takes a `ParamsT` and returns `Pending[Out]`,
+    whose `await` gives an `Out`. So mypy and pyright find a misspelled field, a value of
+    another type, a required field left out and the model of another task before anything
+    runs, and a function that takes any task with its params
+    (`async def attempt[P: BaseModel, Out](task: AgentTask[P, Out], unit: str, params: P) -> Out`)
+    keeps both types. ty finds the same, except where it reads the model as pydantic's lax
+    mode does: a `str` for an `int` field passes, and so does any value for a field whose type
+    is a class, such as `InputFile`."""
 
     kind: str
     output: type | None
@@ -159,6 +187,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     plugin: Plugin | None
     role: str | None
     instructions: str | None
+    #: Its kind's settings as declared (`RoutingPlan.build(declared=)`): its task table
+    #: (`agent_task(table=)`), and its `partial_on` and `keep_failed_changes` when given.
     config: dict[str, Any]
     validators: tuple[Validator, ...]
     output_name: str
@@ -173,8 +203,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     unwrap: bool = False
     #: The agent's tools: None, those its role and settings allow; `()`, none (a light launch).
     tools: tuple[str, ...] | None = None
-    #: A resume runs its tasks again even when an earlier attempt finished them.
-    rerun_on_resume: bool = False
+    #: What a resume does with its tasks (`agent_task(on_resume=)`).
+    on_resume: OnResume = "keep"
     #: JSON pointers to the parts of the output file a launch must keep (`agent_task(preserve=)`).
     preserve: tuple[str, ...] = ()
     #: The task declaration whose output file this kind writes (`agent_task(output_of=)`).
@@ -183,6 +213,12 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
     base_kind: str = ""
     #: The function that returns its outside state, which its fingerprint covers (`agent_task(outside_state=)`).
     outside_state: OutsideState | None = None
+    #: The model of the rows it emits while it runs (`agent_task(emits=)`); None: it emits none.
+    emits: type[BaseModel] | None = None
+    #: The model of the questions its coding agent asks flow code (`agent_task(asks=)`), and that
+    #: of their answers (`agent_task(answers=)`); None: it asks none.
+    asks: type[BaseModel] | None = None
+    answers: type[BaseModel] | None = None
     #: Its call options (`options`); none for a declaration.
     _options: _CallOptions = dataclasses.field(default=_NO_OPTIONS, init=False, repr=False)
     #: The declaration `options` made it from; None for a declaration itself.
@@ -258,13 +294,15 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         instructions, its role file's content, the skills of its plugins, its output schema,
         its validators, its params schema, its `changes` patterns, where its output arrives,
         whose output file it writes (`output_of`), the parts of it to keep (`preserve`), the name of
-        its `outside_state` function and, for a light launch, that it has no tools."""
+        its `outside_state` function, the schema of the rows it emits (`emits`), those of its
+        questions and their answers (`asks`, `answers`) and, for a light launch, that it has no
+        tools."""
         return _digest(self._defined())
 
     def differences(self, other: AgentTask[Any, Any]) -> list[str]:
         """What `other`, a declaration of the same kind, declares otherwise: the parts of the
         digest, the plugin, `skills_from`, `config`, `requires`, `claims`, `output_name`,
-        `rerun_on_resume` and `base_kind`. None:
+        `on_resume` and `base_kind`. None:
         one kind, declared twice the same way."""
         if other is self:
             return []
@@ -276,7 +314,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             parts.append("skills_from")
         return parts + [
             name
-            for name in ("config", "requires", "claims", "output_name", "rerun_on_resume", "base_kind")
+            for name in ("config", "requires", "claims", "output_name", "on_resume", "base_kind")
             if getattr(self, name) != getattr(other, name)
         ]
 
@@ -301,6 +339,9 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             **({"output_of": self.output_of.kind} if self.output_of is not None else {}),
             **({"tools": list(self.tools)} if self.tools is not None else {}),
             **({"outside_state": _function_name(self.outside_state)} if self.outside_state is not None else {}),
+            **({"emits": _schema(self.emits)} if self.emits is not None else {}),
+            **({"asks": _schema(self.asks)} if self.asks is not None else {}),
+            **({"answers": _schema(self.answers)} if self.answers is not None else {}),
         }
 
     @overload
@@ -331,7 +372,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             after=o.after,
             priority=o.priority,
             credential=o.credential,
-            cancellable=o.cancellable,
+            cancel_unawaited=o.cancel_unawaited,
             cwd=o.cwd,
         )
 
@@ -389,17 +430,31 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
         credential: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
-        cancellable: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
+        cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
         cwd: str | os.PathLike[str] | None | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self:
         """This task with call options: calling what it returns is a task call of this task,
         its declaration the same (one kind, one digest), so `summarize.options(key="k")(unit)`
         is `summarize(unit)` under key `k`. An option not given keeps the value it had
-        (none at first); the task itself is not changed.
+        (none at first); the task itself is not changed, and the type is the task's own
+        (`AgentTask[P, Out]`), so a function that takes a task and calls it with a key keeps
+        both types. Each option is checked here, and one that is wrong raises TypeError. A
+        call option given as a keyword of the task call raises TypeError that names `options`;
+        a params field named as an option (`key`, `priority`) is a param like any other.
 
         `key`: the task's key in place of `<kind>-<unit>`; it names its output file in place of
-        the unit too (`{unit}` of `output_name`), so two keys on one unit write two files.
-        None clears it: the key is `<kind>-<unit>` again.
+        the unit too (`{unit}` of `output_name`), so two keys on one unit write two files. A key
+        names one task in an invocation: the first call with it creates the task under the key
+        itself, and a later call with it, from any flow call, gives that task's `Pending` when
+        it is the same call (the same declaration and unit, the same params compared as the JSON
+        the fingerprint holds, so a Python task's default given or left out is the same, and the
+        same call options) and creates no task, else raises `ValueError`, which names what
+        differs; so does a call whose key is that of a task a call with no key created. A
+        resume runs the flow from its start, so the first call of the key in it creates the
+        task again, which the resume skips when it finished. None clears it: the key is
+        `<kind>-<unit>` again, and the n-th task a flow call creates under it is
+        `<kind>-<unit>~n`; two flow calls that create one such key raise `ValueError` at the
+        second.
         `after`: tasks this one starts after, each a task call's `Pending` or a task's key,
         for an order with no output passed on. `priority`: breaks ties in the queue, higher
         first (`WorkQueue`). `credential` names a `[credentials.<name>]` this task runs as on
@@ -407,23 +462,29 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         the kind's `[tasks.<kind>]` table and its declaration; a run-wide override
         (`Overrides(credential=)`) outranks it; None clears it, so the kind's credential is
         used. A credential that does not exist or does not carry the traits the task
-        `requires` is refused before the task launches. `cancellable`: True cancels the task (stop `cancelled`) once the flow call that
-        created it and every flow call that waited for it were closed and no flow call waits
-        for it: a queued one is not launched, a running one's launch is stopped. False, the
+        `requires` is refused before the task launches. `cancel_unawaited`: True cancels the task (stop `cancelled`) once the flow call that
+        created it returned or was closed and no flow call waits for it: a queued one is not
+        launched, a running one's launch is stopped. A flow call that raised cancels nothing it
+        created. A resume runs it again when the flow call that made the cancel had received a
+        result that a resume redoes, such as a deferral or a failure (`cancels.jsonl` cause
+        `redone`). False, the
         default: it runs to its end whatever happens to its flow calls. `cwd`: the task's
         working directory in place of the run's (`Pipeline(cwd=)`), relative to the run's or
         absolute: the coding agent runs in it, and its call file's `cwd`, its validators'
         `cwd`, its `changes` patterns and the relative paths of its input files are of it; an
-        input file is a file of it or of the run's `out/`. It must be a directory when the
-        task starts, or the task is refused (`invalid_input`); None clears it. None of them is
-        part of the task's fingerprint but `key`."""
+        input file is a file of it or of the run's `out/`. It need not exist at the task call,
+        and the plan records its absolute path (`plan.jsonl` `cwd`); it must be a directory when
+        the task starts, or the task is refused (`invalid_input`); None clears it. A coding agent
+        that writes only in its working directory may write in the run's `out/` too when that is
+        outside it (Codex, Claude Code and agy through an added directory, opencode through
+        `external_directory`). None of them is part of the task's fingerprint but `key`."""
         made = self._options.given(
             f"{self.kind}.options",
             key=key,
             after=after,
             priority=priority,
             credential=credential,
-            cancellable=cancellable,
+            cancel_unawaited=cancel_unawaited,
             cwd=cwd,
         )
         return _with_options(self, made)
@@ -435,6 +496,9 @@ def agent_task(
     *,
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -447,36 +511,14 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
+    table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, OutT]: ...
 
 
@@ -486,6 +528,9 @@ def agent_task(
     *,
     output: Any,  # a text output, `Annotated[str, Field(examples=[...])]`, is not a type
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -498,36 +543,14 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
+    table: TaskTable | None = None,
 ) -> AgentTask[ParamsT, str]: ...
 
 
@@ -537,6 +560,9 @@ def agent_task(
     *,
     output: type[OutT] | None = None,
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -549,36 +575,14 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
+    table: TaskTable | None = None,
 ) -> Implementations[ParamsT, OutT]: ...
 
 
@@ -588,6 +592,9 @@ def agent_task(
     *,
     output: Any,  # a text output, `Annotated[str, Field(examples=[...])]`, is not a type
     params: type[ParamsT] | None = None,
+    emits: type[BaseModel] | None = None,
+    asks: type[BaseModel] | None = None,
+    answers: type[BaseModel] | None = None,
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -600,36 +607,14 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path],
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
+    table: TaskTable | None = None,
 ) -> Implementations[ParamsT, str]: ...
 
 
@@ -638,6 +623,9 @@ def agent_task(
     *,
     output: Any = None,  # a type, or `Annotated[str, Field(examples=[...])]`, which is not one
     params: Any = None,  # a pydantic model, checked here
+    emits: Any = None,  # a pydantic model, checked here
+    asks: Any = None,  # a pydantic model, checked here
+    answers: Any = None,  # a pydantic model, checked here
     plugin: str | Path | None = None,
     skills_from: Sequence[str | Path] = (),
     role: str | None = None,
@@ -650,36 +638,14 @@ def agent_task(
     claims: Sequence[str] = (),
     changes: Sequence[str] = (),
     tools: Sequence[str] | None = None,
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     preserve: Sequence[str] = (),
     output_of: AgentTask[Any, Any] | PythonTask[..., Any] | None = None,
     implementations: Mapping[str, str | Path] | None = None,
     outside_state: OutsideState | None = None,
-    agent: str | None = None,
-    model: str | None = None,
-    effort: str | None = None,
-    credential: str | None = None,
-    worker: str | None = None,
-    model_failover: bool | None = None,
-    fallbacks: Sequence[Mapping[str, Any]] | None = None,
-    safety_stop_failover: Sequence[Literal["response", "tool"]] | None = None,
-    disallowed_tools: Sequence[str] | None = None,
-    max_turns: int | None = None,
-    timeout_s: float | None = None,
-    max_budget_usd: float | None = None,
-    max_spend_usd: float | None = None,
-    stall_s: float | None = None,
-    context_budget: int | None = None,
-    context_warn_pct: int | None = None,
-    max_denials: int | None = None,
-    max_concurrent: int | None = None,
-    retries: int | None = None,
-    retry_backoff_base: float | None = None,
-    partial_on: Sequence[Literal["timeout", "stalled"]] | None = None,
-    keep_failed_changes: bool | None = None,
-    max_corrections: int | None = None,
-    max_continuations: int | None = None,
-    max_turns_growth: float | None = None,
+    partial_on: Sequence[Literal["timeout", "stalled"]] = (),
+    keep_failed_changes: bool = False,
+    table: TaskTable | None = None,
 ) -> AgentTask[Any, Any] | Implementations[Any, Any]:
     """Declare an agent task.
 
@@ -707,16 +673,44 @@ def agent_task(
     (`contraagent.testing.writes_example`). `validators` add checks the file must pass beyond its schema
     (`contraagent.Validator`: a Python function, `CommandValidator(["textlint", ...])`); a
     Python validator of rows is given the `Rows`.
+    `emits`: a pydantic model, that of a row the task emits while it runs, before its output
+    is done, so the flow has each row as soon as it is emitted. The agent emits each row
+    through the `emit` tool of contraagent's own MCP server, which every launch of the kind
+    has (`contraagent docs agents`), with the row's fields as the tool's arguments; the tool
+    checks the row against the model and refuses one that does not pass, saying what is wrong.
+    A row is final once emitted. Define the model at the top level of an importable module, as
+    an output model (`contraagent check` says when it is not). A role that names its tools
+    (`tools:`) names `mcp__contraagent__emit` among them, or this raises; a light launch
+    (`tools=()`) has no MCP server, so it cannot emit rows. The model's schema is part of the
+    kind's digest. A fresh hop or attempt is a new session, told after its prompt the rows its
+    life emitted before it, so that it does not emit them again: the latest rows that fit in
+    16,000 characters, and, when some do not fit, how many the life holds and that the log the
+    call file names (`emits.log`) holds them all.
+    `asks`, `answers`: pydantic models, those of a question the task asks the flow while it runs
+    and of the flow's answer to it, given together. The coding agent asks through the `ask` tool
+    of contraagent's own MCP server, which returns at once; when the answer has not come, the
+    agent ends its turn, the task waits for the answer, which flow code sends (`async for` over the
+    task's `Pending`, `Ask.answer`), and then its session resumes in an answer round (`contraagent docs tasks`,
+    questions); the stub agent asks with `contraagent.testing.asks`. Define the models at the
+    top level of an importable module, as an output model. A role that names its tools
+    (`tools:`) names `mcp__contraagent__ask` among them, or this raises; a light launch
+    (`tools=()`) cannot ask. Their schemas are part of the kind's digest. A stop hook that checks
+    the output lets the agent end its turn while its life holds a question no session was handed
+    the answer to: the output is checked once a session ends its work. A resumed session reads
+    its whole conversation again, so each answer round costs the input tokens of the
+    conversation so far; an agent that asks every question it has before it ends its turn pays
+    that once.
     `requires`: traits the credential it runs under must carry (`["zdr"]` for a
     task whose data may only go to a zero-data-retention organization). Which
     credential that is, is the config's to say; a route that does not satisfy
     it, failover hops included, is refused before anything launches.
     `claims`: the names each of its tasks holds while it runs; one task holds a name at
-    a time, unless `claim_capacity` (`Pipeline(claim_capacity=)`, `[defaults.claim_capacity]`)
+    a time, unless the run table's `claim_capacity` (`[run.claim_capacity]`)
     allows more. A claim is a template: `{unit}`, `{kind}`, `{key}` (the task's key, `~n`
     included) and `{params.<name>}`, a field of the params model, which raises here when
     the model has no such field (a list gives one name per element; an empty list raises at
-    the call). So
+    the call, and so do `{unit}` on a task with no unit and a parameter the call does not give).
+    Claims are not part of the fingerprint. So
     `["topic:{unit}"]` runs one task at a time on each topic, whatever its kind, and
     `["topic:{params.topics}"]` holds every topic a task names. A task that claims nothing
     runs beside any other.
@@ -725,8 +719,16 @@ def agent_task(
     `{kind}` as in `output_name`; a pattern that matches a directory covers everything
     under it; one that starts with `!` leaves out what it matches and everything under it,
     `["**", "!.git/**"]`). Each attempt's changes under them are recorded in its journal row, and
-    the files a failed attempt created are removed (but with `keep_failed_changes`, below).
-    Tasks that run at once under one pattern cannot be told apart: put `{unit}` in it.
+    the files a failed attempt created are removed (but with `keep_failed_changes`, below), with
+    the directories it created for them (`removed`); a file it modified is not restored. A file
+    is the change of the attempt that ran when it changed, so two tasks whose patterns may cover
+    one file conflict and never run at once (`contraagent docs concepts`, conflict;
+    `contraagent check` warns of the tasks that run one at a time for it): put `{unit}` in the
+    pattern. The scan does not enter a directory a `!` pattern leaves out, so a large one costs
+    nothing; `!` patterns alone cover nothing and raise here. `.gitignore` is not read: the
+    files a task writes are often ones it lists. A file that two patterns reach by two names (a
+    symbolic link inside the working directory) is seen as two: keep the patterns to one name of
+    each directory.
     `instructions`: a text put before the call protocol, for a task with no plugin. Such a
     task runs with the permissions of the plugin template's `settings.json` (Claude Code).
     `output_name`: the output file's path relative to `<run>/out/`, a template:
@@ -766,16 +768,23 @@ def agent_task(
     created so far that writes that file, of any kind, so two never write it at once; one
     created later is not waited for. `output` is the schema of the whole file after this
     task, JSON or text as the other kind's; `output_name` is not taken with it.
-    `rerun_on_resume`: a resume (`Pipeline.run(resume=True)`) runs its tasks again even when
-    an earlier attempt of the run finished them, for a final step that reports or publishes
-    the state of the work. A task that takes the output of a task that ran again already
-    runs again, through its fingerprint.
+    `on_resume`: what a resume (`Pipeline.run(resume=True)`) does with its tasks. `"keep"`
+    (default): a task that an earlier attempt of the run finished is skipped, and a task that the
+    run's end cut goes on from the rows it emitted (`emits`) when it starts again with the same
+    fingerprint: its new life begins with copies of them, under `max_emitted`, which its sessions
+    are told and the flow is given again. A kind with `changes` starts such a task over, as its
+    rows may rest on files the cut attempt left. `"start_over"`: a finished task is skipped as
+    with `"keep"`, and a cut task starts over, so the flow gets none of the rows of the cut life:
+    for a kind whose later rows correct or rank its earlier ones. It takes `emits`. `"run_again"`:
+    a resume runs its tasks again even when an earlier attempt finished them, for a final step
+    that reports or publishes the state of the work. A task that takes the output of a task that
+    ran again already runs again, through its fingerprint.
     `outside_state`: a function of the task's unit and params (`OutsideState`) that returns
     what its work depends on beside its params and inputs, as a JSON value: a digest of a file
     its instructions or role tell the agent to read, a version of a state another process
     keeps. Its fingerprint covers the value, so a resume runs the task again when it returns
     another. It is called when the task is about to start, so it sees what the tasks it waits
-    for wrote; `contraagent docs tasks` tells more.
+    for wrote; `OutsideState` gives its rules.
     `implementations`: one step done in several ways, by name: `{"python": "plugins/review-python",
     "go": "plugins/review-go"}` (plugin directories, relative as `plugin` is; it takes the place
     of `plugin`). Each is a kind of its own, `<kind>-<name>` (`review-go`), with that plugin
@@ -784,37 +793,6 @@ def agent_task(
     Each implementation kind takes the `[tasks.<kind>]` table of the base kind, then its own
     `[tasks.<kind>-<name>]` table key by key (its `fallbacks` replace the base kind's); the
     monitor draws its tasks in the base kind's group, unless `Monitor(groups=)` lists the kind.
-
-    The rest are the kind's defaults for its task table: each is a key of `[tasks.<kind>]`,
-    and the config file outranks it there (None: not given here). Every kind needs
-    `max_turns` and `timeout_s`, here or in the config; `contraagent docs routing` tells more.
-    `agent`: the coding agent it runs on, a registered `Backend` name (`"claude"`, `"omp"`).
-    `model`: the model, in its coding agent's own name; empty, the agent's default.
-    `effort`: the reasoning effort, one of the agent's own levels (`Backend.effort_levels`).
-    `credential`: the `[credentials.<name>]` it launches with; `"ambient"`, the host's own setup.
-    `worker`: the `[workers.<name>]` its launches run on, on another host or in a container
-    (contraagent docs workers, Run a kind on a worker); none: this host.
-    `model_failover`: hand the same-agent models of its failover chain to the coding agent's own
-    flag, so it may change model inside one launch.
-    `fallbacks`: its failover chain, hop by hop, each a table as `[[tasks.<kind>.fallbacks]]`
-    writes one (`{"agent": "omp", "model": "..."}`); it replaces `[[defaults.fallbacks]]`.
-    `safety_stop_failover`: the parts of a launch (`"response"`, `"tool"`) whose safety stop
-    (`SafetyStop`) moves a launch that ended well to the next hop of its failover chain,
-    which starts it again; the last hop's result stands. A launch that failed fails over anyway.
-    `disallowed_tools`: tools its launches may not use, in Claude Code's names and patterns
-    (`["WebFetch", "Bash(git push:*)"]`).
-    `max_turns`: turns per launch, a turn being one response of the model (`contraagent docs
-    routing`). `timeout_s`: seconds per launch, above 0. `max_budget_usd`: cost per launch, as
-    the coding agent reports it. `max_spend_usd`: cost per task, every round of every hop of
-    every attempt together: once its launches spent it, none launches again, and the task
-    ends on its last launch's result. `stall_s`: stop a launch whose transcript is silent
-    this many seconds. `context_budget`: stop a launch once one call's input passes this many
-    tokens. `context_warn_pct`: warn once a launch's peak context passes this percent of
-    `context_budget` (1 to 99); the launch goes on. `max_denials`: stop a launch after this
-    many permission denials.
-    `max_concurrent`: tasks of this kind running at once (`Pipeline(max_concurrent=)` caps the run).
-    `retries`: fresh-session attempts after the first, each after one that made no progress;
-    `retry_backoff_base`: the seconds before the first of them, doubled per attempt.
     `partial_on`: stops of a launch (`"timeout"`, `"stalled"`: the runner ended it for its
     `timeout_s` or its `stall_s`) after which the output the agent wrote is kept: when it
     exists, was written by this attempt and passes every check, the task finishes ok with
@@ -824,22 +802,20 @@ def agent_task(
     any other. It takes an output the agent writes to a file.
     `keep_failed_changes`: leave the files a failed attempt created under `changes` in place,
     as the evidence of why it failed, instead of removing them; its journal row lists them
-    as `changes.kept`. The next attempt, and a resume, start from the tree with them in it.
-    `max_corrections`: the corrections, 0 to 20 (default 3): how many times in all an output
-    that fails its checks goes back to the same session with the errors, by the plugin's
-    stop hook within a round or by a resume, before the task ends `invalid_output`; 0
-    sends none back.
-    `max_continuations`: 0 to 10 (default 0): how many times a round of a launch that stopped on
-    its `max_turns` goes on in the same session, with the whole budget again, before the
-    launch ends on `max_turns` and moves to the next hop.
-    `max_turns_growth`: 1 to 10 (default 1): what each fresh attempt multiplies `max_turns` by
-    (the n-th has `max_turns * max_turns_growth ** n`, rounded up). At 1 a task whose attempt
-    ended on `max_turns` gets no fresh attempt, as the same budget would stop it again.
+    as `changes.kept`. The next attempt, and a resume, start from the tree with them in it, so
+    what it writes over them is `modified`. Nothing tells the agent about them: a role that must
+    start from a clean directory removes them itself. It takes `changes` patterns, or this
+    raises; a task table refuses it as a key, since it changes the tree the next attempt starts
+    from.
+    `table`: the kind's defaults for its task table (`TaskTable`): its routing, its budgets and
+    its caps, under the keys of a `[tasks.<kind>]` table of the config file, which outranks it
+    key by key (`{"max_turns": 3, "timeout_s": 300, "max_corrections": 1}`). Without it, or
+    for a key it leaves out, the config file says. A kind that neither gives a `max_turns` or a
+    `timeout_s` runs on the default, 50 turns and 600 seconds a launch, and `contraagent
+    check` names it. `contraagent docs routing` tells more.
     """
-    # The task table keys, as given (`TASK_KEYS`: a test holds them equal to these parameters).
-    given = locals()
     _check_kind(f"agent_task({kind!r})", kind)
-    table = {key: _table_value(given[key]) for key in TASK_KEYS if given[key] is not None}
+    settings = _checked_table(kind, table)
     base = _caller_dir()
     if implementations is not None:
         plugins = _checked_implementations(kind, implementations, plugin, instructions)
@@ -852,6 +828,9 @@ def agent_task(
                         f"{kind}-{name}",
                         output=output,
                         params=params,
+                        emits=emits,
+                        asks=asks,
+                        answers=answers,
                         plugin=_relative_to(base, path),
                         skills_from=shared_dirs,
                         role=role,
@@ -863,11 +842,13 @@ def agent_task(
                         claims=claims,
                         changes=changes,
                         tools=tools,
-                        rerun_on_resume=rerun_on_resume,
+                        on_resume=on_resume,
                         preserve=preserve,
                         output_of=output_of,
                         outside_state=outside_state,
-                        **table,
+                        partial_on=partial_on,
+                        keep_failed_changes=keep_failed_changes,
+                        table=table,
                     ),
                     base_kind=kind,
                 )
@@ -897,7 +878,8 @@ def agent_task(
         raise TypeError(
             f'agent_task({kind!r}): unwrap takes a JSON output out of the final message: give output_from="message" and a pydantic model'
         )
-    if partial_on is not None and (output is None or output_from != "file"):
+    stops = _checked_partial_on(kind, partial_on)
+    if stops and (output is None or output_from != "file"):
         raise TypeError(
             f"agent_task({kind!r}): partial_on keeps the output file a stopped launch wrote; "
             'give an output the agent writes (output_from="file")'
@@ -911,12 +893,10 @@ def agent_task(
         raise TypeError(f'agent_task({kind!r}): tools=() (a light launch) writes no file: give output_from="message" and an output')
     if checked_tools == () and skills_from:
         raise TypeError(f"agent_task({kind!r}): tools=() loads no skill: drop skills_from, or the tools=()")
-    if table:
-        # The same checks a [tasks.<kind>] table gets, so a wrong value is an error here too.
-        try:
-            PipelineConfig({"tasks": {kind: dict(table)}}).task_tables()
-        except ConfigError as exc:
-            raise ConfigError(str(exc).replace("<config>: [tasks.", "agent_task: [", 1)) from None
+    _check_emits(f"agent_task({kind!r})", emits, checked_tools, settings.get("max_emitted") if asks is None else None)
+    _check_asks(f"agent_task({kind!r})", asks, answers, checked_tools)
+    if not isinstance(keep_failed_changes, bool):
+        raise TypeError(f"agent_task({kind!r}): keep_failed_changes must be True or False, not {keep_failed_changes!r}")
     changes = tuple(changes)
     for pattern in changes:
         _check_changes_pattern(kind, pattern)
@@ -924,8 +904,14 @@ def agent_task(
         raise TypeError(f"agent_task({kind!r}): changes holds only patterns that leave paths out (`!`); give one that covers paths")
     if keep_failed_changes and not changes:
         raise TypeError(f"agent_task({kind!r}): keep_failed_changes keeps the files under changes=; give the patterns, or drop it")
+    _check_on_resume(f"agent_task({kind!r})", on_resume, emits)
+    # Its settings as declared: the table, then what only the declaration gives.
+    if stops:
+        settings["partial_on"] = list(stops)
+    if keep_failed_changes:
+        settings["keep_failed_changes"] = True
     checked_claims = _checked_claims(f"agent_task({kind!r})", claims, _model_fields(params))
-    _check_outside_state(f"agent_task({kind!r})", outside_state, rerun_on_resume)
+    _check_outside_state(f"agent_task({kind!r})", outside_state, on_resume)
     loaded = Plugin.load(_relative_to(base, plugin)) if plugin is not None else None
     shared = tuple(Plugin.load(_relative_to(base, p)) for p in ([skills_from] if isinstance(skills_from, (str, Path)) else skills_from))
     for p in shared:
@@ -935,6 +921,10 @@ def agent_task(
     resolved_role = loaded.resolve_role(role) if loaded is not None else role
     if checked_tools == () and loaded is not None and resolved_role is None:
         raise TypeError(f"agent_task({kind!r}): tools=() takes its system prompt from the role, and {loaded.root} defines none")
+    if loaded is not None and resolved_role is not None:
+        problem = role_tools_problem(loaded, resolved_role, emits=emits is not None, asks=asks is not None)
+        if problem:
+            raise PluginError(f"agent_task({kind!r}): {problem}")
     return AgentTask(
         kind=kind,
         output=output,
@@ -942,7 +932,7 @@ def agent_task(
         plugin=loaded,
         role=resolved_role,
         instructions=instructions,
-        config=table,
+        config=settings,
         validators=tuple(validators),
         requires=tuple(requires),
         claims=checked_claims,
@@ -952,16 +942,164 @@ def agent_task(
         output_from=output_from,
         unwrap=bool(unwrap),
         tools=checked_tools,
-        rerun_on_resume=bool(rerun_on_resume),
+        on_resume=on_resume,
         preserve=checked_preserve,
         output_of=output_of,
         outside_state=outside_state,
+        emits=emits,
+        asks=asks,
+        answers=answers,
     )
+
+
+def _check_emits(where: str, emits: Any, tools: tuple[str, ...] | None, max_emitted: int | None) -> None:
+    """`emits` as the declaration `where` gives it: a pydantic model whose JSON Schema is an
+    object (a row is one JSON object: an agent task's, the `emit` tool's arguments), on a launch
+    with tools (a light launch has no MCP server); `max_emitted` only with it, or with questions
+    (the caller passes None for a kind that asks them)."""
+    if emits is None:
+        if max_emitted is not None:
+            raise TypeError(f"{where}: max_emitted caps the rows and questions a task sends: give emits= or asks=, or drop max_emitted")
+        return
+    if not (isinstance(emits, type) and issubclass(emits, BaseModel)) or issubclass(emits, RootModel):
+        raise TypeError(f"{where}: emits must be a pydantic model with fields (each row is one JSON object), not {emits!r}")
+    if tools == ():
+        raise TypeError(
+            f"{where}: tools=() (a light launch) has no MCP server, so it has no emit tool to emit rows through: "
+            "drop emits, or the tools=()"
+        )
+
+
+def _check_on_resume(where: str, on_resume: Any, emits: Any) -> None:
+    """`on_resume`: one of `OnResume`; `start_over` only with `emits`, as it drops the rows a cut
+    task emitted, and a task that emits none starts over anyway."""
+    if on_resume not in typing.get_args(OnResume):
+        raise TypeError(f'{where}: on_resume must be "keep", "start_over" or "run_again", not {on_resume!r}')
+    if on_resume == "start_over" and emits is None:
+        raise TypeError(
+            f'{where}: on_resume="start_over" drops the rows a cut task emitted, and the kind emits none (emits=), so a '
+            'resume starts a cut task over anyway; drop on_resume, or give on_resume="run_again" to run a finished task again'
+        )
+
+
+def _check_asks(where: str, asks: Any, answers: Any, tools: tuple[str, ...] | None) -> None:
+    """`asks` and `answers` as the declaration `where` gives them: both or neither, each a
+    pydantic model whose JSON Schema is an object (a question and an answer are each one JSON
+    object), on a launch with tools (a light launch has no MCP server)."""
+    if asks is None and answers is None:
+        return
+    if asks is None or answers is None:
+        given, missing = ("asks", "answers") if answers is None else ("answers", "asks")
+        raise TypeError(f"{where}: {given}= is given without {missing}=: a kind that asks questions declares both models")
+    for name, model in (("asks", asks), ("answers", answers)):
+        if not (isinstance(model, type) and issubclass(model, BaseModel)) or issubclass(model, RootModel):
+            raise TypeError(f"{where}: {name} must be a pydantic model with fields (each is one JSON object), not {model!r}")
+    if tools == ():
+        raise TypeError(
+            f"{where}: tools=() (a light launch) has no MCP server, so it cannot ask questions: drop asks and answers, or the tools=()"
+        )
+
+
+#: The names in a role's `tools:` that allow every tool of contraagent's MCP server: the
+#: server, and a pattern of all its tools. A role that names neither names each tool it uses.
+SERVER_ALLOWED = (f"mcp__{MCP_SERVER}", f"mcp__{MCP_SERVER}__*")
+
+
+def role_tools(text: str) -> list[str] | None:
+    """The tools that the frontmatter of the role file `text` names (`tools:`), on one line
+    (`tools: Read, Write`, `tools: [Read, Write]`) or as a YAML block list, one `- Read` line
+    under `tools:` for each; None when it names none."""
+    m = re.match(r"^---\n(.*?)\n---", text, re.S)
+    lines = m.group(1).splitlines() if m else []
+    for at, line in enumerate(lines):
+        key, colon, value = line.partition(":")
+        if not colon or key.rstrip() != "tools":
+            continue
+        if value.strip():
+            return [t.strip().strip("\"'") for t in value.strip().strip("\"'").strip("[]").split(",") if t.strip().strip("\"'")]
+        items: list[str] = []
+        for item in lines[at + 1 :]:
+            listed = item.strip()
+            if listed.startswith("-"):
+                items.append(listed[1:].strip().strip("\"'"))
+            elif listed and not listed.startswith("#"):
+                break
+        return [t for t in items if t] or None
+    return None
+
+
+def role_tools_problem(plugin: Plugin, role: str, *, emits: bool, asks: bool) -> str:
+    """Why the role `role` of `plugin` cannot use the tools of contraagent's MCP server its kind
+    needs, the `emit` tool when it emits rows (`emits`) and the `ask` tool when it asks
+    questions (`asks`), or ''. A role whose frontmatter names its tools (`role_tools`) has those
+    alone on Claude Code (opencode allows the server's tools itself), so it names each such
+    tool too, or a name that allows them all (`SERVER_ALLOWED`)."""
+    needed = [(tool, what) for tool, what, wanted in ((EMIT_TOOL, "emits rows", emits), (ASK_TOOL, "asks questions", asks)) if wanted]
+    if not needed:
+        return ""
+    try:
+        tools = role_tools(plugin.role_file(role).read_text(encoding="utf-8"))
+    except OSError:
+        return ""
+    if not tools or any(t in SERVER_ALLOWED for t in tools):
+        return ""
+    missing = [(tool, what) for tool, what in needed if tool not in tools]
+    if not missing:
+        return ""
+    through = " and ".join(f"{what} through the tool {tool}" for tool, what in missing)
+    names = ", ".join(tool for tool, _ in missing)
+    return (
+        f"{through}, and its role {plugin.role_file(role).as_posix()} names its tools "
+        f"without {'it' if len(missing) == 1 else 'them'} (tools: {', '.join(tools)}): add {names} to that list"
+    )
+
+
+#: The keys `agent_task(table=)` takes: those of a `[tasks.<kind>]` table but the ones that are
+#: an argument of `agent_task` itself.
+_TABLE_KEYS = tuple(key for key in TASK_KEYS if key in TaskTable.__optional_keys__)
+
+
+def _checked_table(kind: str, table: Any) -> dict[str, Any]:
+    """`agent_task(table=)` as a task table holds it (`_table_value`), checked as the config
+    file's `[tasks.<kind>]` is, so a wrong value is an error here too; empty for None. A key
+    that is an argument of `agent_task`, or no key of a task table, raises TypeError."""
+    where = f"agent_task({kind!r})"
+    if table is None:
+        return {}
+    if not isinstance(table, Mapping):
+        raise TypeError(f"{where}: table must be a mapping of [tasks.<kind>] keys to values (TaskTable), not {table!r}")
+    for key in table:
+        if key not in _TABLE_KEYS:
+            hint = (
+                f"; give it as agent_task({kind!r}, {key}=...)"
+                if key in ("partial_on", "keep_failed_changes")
+                else did_you_mean(str(key), _TABLE_KEYS)
+            )
+            raise TypeError(f"{where}: table takes the keys of a [tasks.<kind>] table, and {key!r} is not one{hint}")
+    given = {key: _table_value(value) for key, value in table.items() if value is not None}
+    try:
+        PipelineConfig({"tasks": {kind: dict(given)}}).task_tables()
+    except ConfigError as exc:
+        raise ConfigError(str(exc).replace("<config>: [tasks.", "agent_task: [", 1)) from None
+    return given
+
+
+def _checked_partial_on(kind: str, partial_on: Any) -> tuple[str, ...]:
+    """`agent_task(partial_on=)` as declared: some of `PARTIAL_STOPS`, each once."""
+    stops = [partial_on] if isinstance(partial_on, str) or not isinstance(partial_on, Sequence) else list(partial_on)
+    if bad := [p for p in stops if p not in PARTIAL_STOPS]:
+        raise TypeError(
+            f"agent_task({kind!r}): partial_on takes {' and '.join(repr(p) for p in PARTIAL_STOPS)}, not {', '.join(repr(b) for b in bad)}"
+        )
+    return tuple(dict.fromkeys(stops))
 
 
 def _table_value(value: Any) -> Any:
     """An argument as a task table holds it: a list for a sequence (`fallbacks` a list of
-    tables). A string stays a string, so the table's check refuses it."""
+    tables), a table for a `Confinement`. A string stays a string, so the table's check refuses it."""
+    if isinstance(value, Confinement):
+        lists = {key: list(getattr(value, key)) for key in ("read", "write", "network", "hide")}
+        return {**lists, "mount": dict(value.mount), "add_ons": value.add_ons}
     if isinstance(value, Sequence) and not isinstance(value, str):
         return [dict(v) if isinstance(v, Mapping) else v for v in value]
     return value
@@ -1091,8 +1229,8 @@ class PythonTask[**P, Out]:
     output_schema: type[BaseModel] | None
     validators: tuple[Validator, ...]
     claims: tuple[str, ...] = ()
-    #: A resume runs its tasks again even when an earlier attempt finished them.
-    rerun_on_resume: bool = False
+    #: What a resume does with its tasks (`python_task(on_resume=)`).
+    on_resume: OnResume = "keep"
     #: Fresh attempts after the first, each after an exception of `retry_on`.
     retries: int = 0
     #: The exception classes that give an attempt a fresh one; any other fails the task.
@@ -1101,6 +1239,8 @@ class PythonTask[**P, Out]:
     output_name: str = DEFAULT_OUTPUT_NAME
     #: The function that returns its outside state, which its fingerprint covers (`python_task(outside_state=)`).
     outside_state: OutsideState | None = None
+    #: The model of the rows its function emits while it runs (`python_task(emits=)`); None: it emits none.
+    emits: type[BaseModel] | None = None
     #: What checks and converts its arguments against the function's annotations.
     _param_types: _ParamTypes = dataclasses.field(init=False, repr=False)
     #: Its call options (`options`); none for a declaration.
@@ -1141,7 +1281,7 @@ class PythonTask[**P, Out]:
             key=o.key,
             after=o.after,
             priority=o.priority,
-            cancellable=o.cancellable,
+            cancel_unawaited=o.cancel_unawaited,
         )
 
     def options(
@@ -1150,15 +1290,21 @@ class PythonTask[**P, Out]:
         key: str | None | Literal[_Keep.KEEP] = _Keep.KEEP,
         after: Sequence[Pending[Any] | str] | Literal[_Keep.KEEP] = _Keep.KEEP,
         priority: float | Literal[_Keep.KEEP] = _Keep.KEEP,
-        cancellable: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
+        cancel_unawaited: bool | Literal[_Keep.KEEP] = _Keep.KEEP,
     ) -> Self:
-        """This task with call options, as `AgentTask.options`: `key`, `after`, `priority`
-        and `cancellable`. A Python task runs no coding agent, so it has no credential; it
+        """This task with call options, as `AgentTask.options`: `key`, `after`, `priority` and
+        `cancel_unawaited`. A Python task runs no coding agent, so it has no credential; it
         runs in this process, whose current directory every task shares, so it has no `cwd`:
         a function that works in a directory takes it as a parameter. A
-        cancelled Python task that is running runs to its end: a thread cannot be stopped."""
+        cancelled Python task that is running runs to its end, as a thread cannot be stopped;
+        its notices close, so its reading of them (`contraagent.notices()`) ends."""
         made = self._options.given(
-            f"{self.kind}.options", key=key, after=after, priority=priority, credential=_Keep.KEEP, cancellable=cancellable
+            f"{self.kind}.options",
+            key=key,
+            after=after,
+            priority=priority,
+            credential=_Keep.KEEP,
+            cancel_unawaited=cancel_unawaited,
         )
         return _with_options(self, made)
 
@@ -1190,7 +1336,8 @@ class PythonTask[**P, Out]:
     def digest(self) -> str:
         """A digest of what defines this kind of task, part of each task's fingerprint: the
         function's source (its bytecode when it has none), its output schema, its
-        validators and the name of its `outside_state` function."""
+        validators, the name of its `outside_state` function and the schema of the rows it
+        emits (`emits`)."""
         fn = inspect.unwrap(self.fn)
         try:
             source = inspect.getsource(fn)
@@ -1203,6 +1350,7 @@ class PythonTask[**P, Out]:
                 "output": _schema(self.output_schema) if self.output_schema is not None else None,
                 "validators": [_validator_identity(v) for v in self.validators],
                 **({"outside_state": _function_name(self.outside_state)} if self.outside_state is not None else {}),
+                **({"emits": _schema(self.emits)} if self.emits is not None else {}),
             }
         )
 
@@ -1221,6 +1369,10 @@ class PythonTask[**P, Out]:
             body["retry_on"] = [_class_name(c) for c in self.retry_on]
         if self.outside_state is not None:
             body["outside_state"] = _function_name(self.outside_state)
+        if self.on_resume != "keep":
+            body["on_resume"] = self.on_resume
+        if self.emits is not None:
+            body["emits"] = _type_name(self.emits)
         try:
             try:  # annotations as written (`str`, not `'str'` under `from __future__ import annotations`)
                 sig = inspect.signature(fn, eval_str=True)
@@ -1249,7 +1401,7 @@ class PythonTask[**P, Out]:
         self, unit: str, kwargs: dict[str, Any], *, cwd: Path | None = None, roots: Mapping[str, Path] | None = None
     ) -> dict[str, Any]:
         """The function's arguments: `kwargs` and the unit for a `unit` parameter, each
-        checked and converted against its parameter's annotation (`_ParamTypes`); an input
+        checked and converted against its parameter's annotation; an input
         file's relative path is made absolute under `cwd`, the working directory, or, for a
         file of an input root, under the root's directory in `roots` (by name, `out` among
         them). `InvalidInput` when one does not match, or names a root not in `roots`."""
@@ -1380,11 +1532,12 @@ def python_task(
     kind: str | None = None,
     validators: Sequence[Validator] = (),
     claims: Sequence[str] = (),
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     retries: int = 0,
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
+    emits: type[BaseModel] | None = None,
 ) -> Callable[[Callable[_P, _Out | Partial[_Out]]], PythonTask[_P, _Out]]: ...
 
 
@@ -1395,11 +1548,12 @@ def python_task(
     kind: str | None = None,
     validators: Sequence[Validator] = (),
     claims: Sequence[str] = (),
-    rerun_on_resume: bool = False,
+    on_resume: Literal["keep", "start_over", "run_again"] = "keep",
     retries: int = 0,
     retry_on: tuple[type[Exception], ...] = (),
     output_name: str | None = None,
     outside_state: OutsideState | None = None,
+    emits: Any = None,  # a pydantic model, checked here
 ) -> PythonTask[..., Any] | Callable[[Callable[..., Any]], PythonTask[..., Any]]:
     """Turn a function into a Python task of kind `kind` (default: the function's
     name; no `*`, `?` or `[`, as for `agent_task`). A task call calls it as the function is
@@ -1409,13 +1563,30 @@ def python_task(
     pydantic has a JSON Schema for, since a task is given JSON
     (`Annotated[T, Field(description=...)]` documents one); a parameter annotated
     `InputFile` is given a file by its path, checked against the hash its task call took.
+    A function with no `unit` parameter makes tasks with no unit (key `python:<kind>`).
+    Its arguments are JSON values, copied at the task call, and each is converted to its
+    parameter's annotation before the function is called, as pydantic's lax mode does: a model
+    given to a model parameter arrives as the model, a list of dicts given to `list[Model]` as
+    a list of models, `"3"` given to `int` as 3. An argument that does not convert refuses the
+    task (`invalid_input`, the parameter named in its reason), and the function is not
+    called; an unannotated parameter takes the JSON as it is (a model as a dict, a tuple as a
+    list).
     Its return annotation is its output: a pydantic model (the schema),
     any JSON-able type (kept as a JSON file), or None (no output). A function that could do
     only part of its work returns `Partial(value, reason=)` (annotated `-> Out | Partial[Out]`):
-    `value` is its output as usual, the task finishes ok with stop `partial`, and a resume
-    runs it again. `claims` (templates), as for
-    `agent_task`: the names each of its tasks holds while it runs. `rerun_on_resume`, as for
-    `agent_task`: a resume runs its tasks again (a step that publishes the work's state).
+    `value` is its output as usual, checked and written to its output file, the task finishes
+    ok with stop `partial` and `reason` as its result's reason (`RunReport.partial` lists such
+    results), and a resume runs it again, with every task that waits for it, directly or
+    through others, since their outputs were made from the placeholder.
+
+    The function runs in this process, on a thread of the run, in the process's current
+    directory: a relative path it opens resolves there, not against `Pipeline(cwd=)`. So a
+    Python task has no `cwd` call option; a function that works in a directory of its own
+    takes the directory as a parameter. It has no budget, as budgets cap coding-agent
+    launches. `claims` (templates), as for
+    `agent_task`: the names each of its tasks holds while it runs. `on_resume`, as for
+    `agent_task`: what a resume does with its tasks (`"run_again"`, for a step that publishes the
+    work's state).
     `output_name`, as for `agent_task`: the output file's path relative to `<run>/out/`
     (default `{kind}/{unit}.json`). `outside_state`, as for `agent_task`: a function that
     returns the state the function reads beside its arguments (a digest of a state file the
@@ -1427,8 +1598,29 @@ def python_task(
     `(ConnectionError, TimeoutError)`); any other exception fails the task at once, and so
     do an off-contract input (`invalid_input`) and output (`invalid_output`). Each attempt is
     a journal row of its own. The two go together: `retries` above 0 with no `retry_on`, or
-    `retry_on` with `retries=0`, raises here. A function that needs a server restores it
-    itself at its start, so a fresh attempt finds it running."""
+    `retry_on` with `retries=0`, raises here. Each attempt waits `RetryingRunner`'s backoff
+    first. A function that needs a server restores it itself at its start, so a fresh attempt
+    finds it running. `retries` and `retry_on` say how a task runs, not what it produces: they
+    are not part of the kind's digest, so changing them runs no finished task again on a
+    resume. A retry is not a partial result: to end with a placeholder once the attempts run
+    out, catch the exception and return `Partial`.
+
+    `emits`: a pydantic model, that of a row the function emits while it runs, before it
+    returns, so the flow has each row as soon as it is emitted (`async for` over its `Pending`): the
+    function calls `contraagent.emit(row)` for each one, which checks it against the model. A
+    row is final once emitted. A task that a run's end cut goes on, on a resume, from the rows
+    it emitted before the cut, which `contraagent.emitted()` then gives its function, unless its
+    `on_resume` is `"start_over"` or `"run_again"`. The model's schema is part of the kind's digest. A
+    Python task reads the notices sent to it with `contraagent.notices()`, whether or not it
+    emits rows: a task that turns each notice into a row is how input from outside the run
+    reaches the flow (`contraagent docs tasks`).
+
+    The kind's task table in the config file, `[tasks.<kind>]`, caps its rows and its notices:
+    `max_emitted`, the most rows a task may emit, its attempts in one invocation of the run
+    together, past which `contraagent.emit` raises `EmitRefused` (none: no cap); `max_notices`
+    and `max_notice_length`, as for an agent task. It reads no other key, as a Python task runs
+    no coding agent, and `contraagent check` warns about a table of a Python task kind that
+    gives one (`max_concurrent` among them): it would bound nothing."""
 
     def wrap(f: Callable[..., Any]) -> PythonTask[..., Any]:
         if not (inspect.isfunction(f) or inspect.ismethod(f)):  # its type hints are read
@@ -1439,7 +1631,9 @@ def python_task(
         signature = _checked_signature(owner, f)
         checked = _checked_claims(owner, claims, set(signature.parameters) - {"unit"})
         tries, on = checked_retries(owner, retries, retry_on)
-        _check_outside_state(owner, outside_state, rerun_on_resume)
+        _check_outside_state(owner, outside_state, on_resume)
+        _check_emits(owner, emits, None, None)
+        _check_on_resume(owner, on_resume, emits)
         if output_name is not None:
             _check_output_name(owner, output_name)
         schema = _output_schema_of(f)
@@ -1449,11 +1643,12 @@ def python_task(
             output_schema=schema,
             validators=tuple(validators),
             claims=checked,
-            rerun_on_resume=bool(rerun_on_resume),
+            on_resume=on_resume,
             retries=tries,
             retry_on=on,
             output_name=output_name or ("{kind}/{unit}.jsonl" if is_rows(schema) else DEFAULT_OUTPUT_NAME),
             outside_state=outside_state,
+            emits=emits,
         )
 
     return wrap(fn) if fn is not None else wrap
@@ -1528,7 +1723,7 @@ def _type_name(t: type) -> str:
 #: The keywords a task call takes itself, so never a parameter of the task.
 #: The call options (`options`): a task call given one of them as a keyword that is no
 #: parameter of its task raises TypeError.
-CALL_OPTIONS = ("key", "after", "priority", "credential", "cancellable", "cwd")
+CALL_OPTIONS = ("key", "after", "priority", "credential", "cancel_unawaited", "cwd")
 
 
 def declaration_of[T: AgentTask[Any, Any] | PythonTask[..., Any]](task: T) -> T:
@@ -1693,16 +1888,16 @@ def _function_name(fn: Callable[..., Any]) -> str:
     return f"{getattr(fn, '__module__', '') or ''}.{name}".lstrip(".")
 
 
-def _check_outside_state(owner: str, outside_state: Any, rerun_on_resume: bool) -> None:
-    """`outside_state`: None, or a function; not beside `rerun_on_resume`, which runs every
-    task of the kind again on a resume whatever it returns."""
+def _check_outside_state(owner: str, outside_state: Any, on_resume: Any) -> None:
+    """`outside_state`: None, or a function; not beside `on_resume="run_again"`, which runs
+    every task of the kind again on a resume whatever it returns."""
     if outside_state is None:
         return
     if not callable(outside_state):
         raise TypeError(f"{owner}: outside_state must be a function of (unit, params), not {outside_state!r}")
-    if rerun_on_resume:
+    if on_resume == "run_again":
         raise TypeError(
-            f"{owner}: rerun_on_resume runs every task of it again on a resume, so outside_state changes nothing; drop one of them"
+            f'{owner}: on_resume="run_again" runs every task of it again on a resume, so outside_state changes nothing; drop one of them'
         )
 
 
@@ -1712,13 +1907,8 @@ def _check_changes_pattern(kind: str, pattern: str) -> None:
     if not isinstance(pattern, str) or not pattern.removeprefix("!"):
         raise TypeError(f"agent_task({kind!r}): changes holds {pattern!r}, not a pattern")
     pattern = pattern.removeprefix("!")  # one that leaves paths out follows the same rules
-    try:
-        fields = {f for _, f, _, _ in string.Formatter().parse(pattern) if f is not None}
-    except ValueError as exc:
-        raise ValueError(f"agent_task({kind!r}): changes pattern {pattern!r}: {exc}") from None
-    unknown = sorted(fields - {"unit", "key", "kind"})
-    if unknown:
-        raise ValueError(f"agent_task({kind!r}): changes pattern {pattern!r} names {', '.join(unknown)}; it may name unit, key and kind")
+    if problem := field_problem(pattern):
+        raise ValueError(f"agent_task({kind!r}): changes pattern {pattern!r}: {problem}")
     if _rooted(pattern) or ".." in PureWindowsPath(pattern).parts:
         raise ValueError(f"agent_task({kind!r}): changes pattern {pattern!r} is not inside the working directory")
 

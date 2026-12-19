@@ -10,9 +10,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Overrides, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import Pipeline, RoutingError, agent_task
 from contraagent.backends import Stop
-from contraagent.config import Route
+from contraagent.config import Overrides, PipelineConfig, Route
 from contraagent.engine import Router
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent, fails, rate_limited
@@ -22,8 +22,8 @@ class Note(BaseModel):
     text: str
 
 
-note = agent_task("note", instructions="n", output=Note, max_turns=1, timeout_s=10)
-needs_zdr = agent_task("private", instructions="n", output=Note, requires=["zdr"], max_turns=1, timeout_s=10)
+note = agent_task("note", instructions="n", output=Note, table={"max_turns": 1, "timeout_s": 10})
+needs_zdr = agent_task("private", instructions="n", output=Note, requires=["zdr"], table={"max_turns": 1, "timeout_s": 10})
 
 CONFIG = """
 [tasks.note]
@@ -68,7 +68,8 @@ def written(launch):
 
 
 def pipeline(tmp_path, agent, **options) -> Pipeline:
-    return Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **options)
+    options.setdefault("config", config(tmp_path))
+    return Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options)
 
 
 def lines(report, name: str) -> list[dict]:
@@ -109,7 +110,7 @@ def test_a_429_on_the_call_s_credential_moves_its_own_breaker_not_the_kind_s(tmp
         note.options(credential="company", priority=2)("c")
         note.options(priority=1)("a")
 
-    report = pipeline(tmp_path, agent, max_concurrent=1).run(flow)
+    report = pipeline(tmp_path, agent, config=config(tmp_path, CONFIG + "\n[run]\nmax_concurrent = 1\n")).run(flow)
     assert report.ok, report.failed
     assert [launch.model for launch in agent.launches_of("note-b")] == ["m1", "m2"]
     assert [launch.model for launch in agent.launches_of("note-c")] == ["m2"]
@@ -117,7 +118,7 @@ def test_a_429_on_the_call_s_credential_moves_its_own_breaker_not_the_kind_s(tmp
 
 
 def test_the_call_outranks_the_kind_s_table_and_declaration(tmp_path):
-    declared = agent_task("declared", instructions="n", output=Note, credential="other", max_turns=1, timeout_s=10)
+    declared = agent_task("declared", instructions="n", output=Note, table={"credential": "other", "max_turns": 1, "timeout_s": 10})
     text = CONFIG + '\n[tasks.declared]\ncredential = "team"\n'
     agent = StubAgent({"declared": written})
 
@@ -276,7 +277,7 @@ def test_the_check_s_routes_and_the_run_s_progress_name_the_call_s_credential(tm
     assert "by their task calls" not in overridden.routes["note"]  # the override outranks them
 
     progress: list[str] = []
-    p = Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=progress.append)
+    p = Pipeline(config(tmp_path), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=progress.append)
     assert p.run(flow).ok
     assert {"[start] note-a", "[start] note-b credential=company", "[start] note-c credential=company"} <= set(progress)
 
@@ -293,7 +294,7 @@ def test_a_params_field_named_credential_is_a_param_and_the_option_is_given_by_o
     class Params(BaseModel):
         credential: str
 
-    holder = agent_task("holder", instructions="x", params=Params, output=Note, max_turns=1, timeout_s=1)
+    holder = agent_task("holder", instructions="x", params=Params, output=Note, table={"max_turns": 1, "timeout_s": 1})
     report = pipeline(tmp_path, StubAgent({"holder": written})).run(lambda: holder("a", Params(credential="vault")))
     assert report.ok, report.failed
     assert report.results["holder-a"].task.params == {"credential": "vault"}

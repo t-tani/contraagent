@@ -6,9 +6,9 @@ import threading
 
 import pytest
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, Task, agent_task
+from contraagent import ConfigError, Pipeline, Task, agent_task
 from contraagent.backends import Backend, LaunchResult, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, PipelineConfig, Route
 from contraagent.engine import AgentRunner, RetryingRunner, Router, TaskAdapter
 from contraagent.testing import StubAgent
 
@@ -118,13 +118,15 @@ def test_a_continuation_is_no_correction(tmp_path):
 )
 def test_a_value_out_of_range_is_refused(key, value):
     with pytest.raises(ConfigError, match=key):
-        agent_task("k", instructions="Count.", output=str, max_turns=2, timeout_s=10, **{key: value})
+        agent_task("k", instructions="Count.", output=str, table={"max_turns": 2, "timeout_s": 10, key: value})
     errors: list[str] = []
     PipelineConfig({"tasks": {"k": {key: value}}}).task_tables(errors)
     assert len(errors) == 1 and key in errors[0]
 
 
 def test_check_shows_the_kind_s_continuations_and_growth(tmp_path):
-    task = agent_task("k", instructions="Count.", output=str, max_turns=2, timeout_s=10, max_continuations=1, max_turns_growth=2)
+    task = agent_task(
+        "k", instructions="Count.", output=str, table={"max_turns": 2, "timeout_s": 10, "max_continuations": 1, "max_turns_growth": 2}
+    )
     report = Pipeline(PipelineConfig({}), backends=StubAgent().backends(), cwd=tmp_path).check(lambda: task("a"))
     assert report.ok and " max_turns=2 timeout_s=10 max_continuations=1 max_turns_growth=2" in report.routes["k"]

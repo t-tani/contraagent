@@ -3,6 +3,7 @@
 // contracts, tokens and cost, later tasks).
 import {
   isLaunched,
+  rowSpend,
   isPython,
   runReadings,
   runRelative,
@@ -20,7 +21,8 @@ import { msg, str } from '@lit/localize';
 import { html, nothing, type TemplateResult } from 'lit';
 import { pill, type PillSpec } from '@contraagent/elements/primitives';
 import '@contraagent/elements/json-tree/define';
-import { facts, kindUnit, tokenCount, usd } from '../../../words/format.js';
+import { facts, kindUnit, tokenCount } from '../../../words/format.js';
+import { billedWords, costMeaning, type CostWords } from '../../../words/cost.js';
 import {
   anyWorker,
   attemptLabel,
@@ -32,6 +34,7 @@ import {
   workerLabel,
 } from '../../../words/index.js';
 import { accountReading, readingShort, readingTip } from '../../../words/quota.js';
+import { confinementFacts, refusedRequest } from '../../../words/confinement.js';
 import { outcomeMark, outcomeTone } from '../../../lib/tone.js';
 import { executorIcon } from '../../../words/executor.js';
 import { promptText } from '../../shared/prompt-text.js';
@@ -118,7 +121,7 @@ function inputFileCard(c: TaskContext, f: TaskInputFile) {
   return html`<div class="io-card one infile">
     <div class="io-hd">${pill({ text: inputFileCheckWord(f.check), ...CHECK_LOOK[f.check] })}<span class="jmono ct-path" title=${tip}>${rooted ?? runRelative(f.path, c.run)}</span></div>
     <div class="meta io-from"><span title=${f.sha256}>${facts(msg(str`Param ${f.param}`), `sha256 ${f.sha256.slice(0, 12)}`)}</span>${
-      f.writer ? html` | ${origin}` : nothing
+      f.writer ? html`, ${origin}` : nothing
     }</div>
     ${f.reason ? html`<div class="meta err">${f.reason}</div>` : nothing}
   </div>`;
@@ -197,7 +200,8 @@ function noPrompt(c: TaskContext): string {
 
 /** Per attempt that reported any: tokens, API calls, cost and identity; per hop under a model switch. */
 function usageTable(c: TaskContext, rows: JournalRow[]) {
-  const spent = rows.filter((r) => isLaunched(r) && (r.usage || (r.cost_usd !== null && r.cost_usd !== undefined)));
+  // An attempt that reported tokens, a cost, or sessions of no cost (`rowSpend`).
+  const spent = rows.filter((r) => isLaunched(r) && rowSpend(r));
   if (!spent.length) return nothing;
   const dash = html`<td class="jdim">—</td>`;
   const readings: SourcedReading[] = runReadings(c.journal.length ? c.journal : rows);
@@ -213,7 +217,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
     <div class="usage-wrap" data-scroll="x"><table class="usage">
       <tr>
         <th class="l"></th><th>${msg('Input')}</th><th>${msg('Output', { id: 'tokens-output', desc: 'Column: output tokens' })}</th><th>${msg('Cache read')}</th><th>${msg('Cache write')}</th>
-        <th>${msg('API calls')}</th><th title=${msg('Reported by the coding agent')}>${msg('Cost')}</th><th class="l">${msg('Identity')}</th>
+        <th>${msg('API calls')}</th><th title=${costMeaning()}>${msg('Cost')}</th><th class="l">${msg('Identity')}</th>
         ${placed ? html`<th class="l">${msg('Worker')}</th>` : nothing}
         ${
           quota
@@ -232,7 +236,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                 ? html`<td>${tokenCount(u.input)}</td><td>${tokenCount(u.output)}</td><td>${tokenCount(u.cache_read)}</td><td>${tokenCount(u.cache_creation)}</td><td>${u.calls}</td>`
                 : html`${dash}${dash}${dash}${dash}${dash}`
             }
-            <td>${usd(r.cost_usd)}</td><td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
+            ${costCell(billedWords(hops, r.cost_usd, r.cost_unknown))}<td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
             ${placed ? html`<td class="l">${workerLabel(r.worker)}</td>` : nothing}
             ${quota ? html`${reading(tryQuota(r, readings).start, r.credential)}${reading(tryQuota(r, readings).next, r.credential)}` : nothing}
           </tr>
@@ -242,7 +246,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                   (h) => html`<tr class="hop">
                   <td class="l">${facts(h.model || h.route || '—', stopLabel(h.stop))}</td>
                   <td></td><td></td><td></td><td></td><td></td>
-                  <td>${usd(h.cost_usd)}</td><td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
+                  ${costCell(billedWords([h], h.cost_usd, h.cost_unknown))}<td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
                   ${placed ? html`<td class="l">${workerLabel(h.worker)}</td>` : nothing}
                   ${quota ? html`<td></td><td></td>` : nothing}
                 </tr>`,
@@ -251,6 +255,22 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
           }`;
       })}
     </table></div>`;
+}
+
+/** A cost's cell: the cost in one line (`flat rate` on a subscription), and what it means in its tooltip. */
+const costCell = (w: CostWords) => html`<td title=${w.tip || nothing}>${facts(w.value, w.rest)}</td>`;
+
+/** Per launch a worker confined: its egress's counts, and the first requests it refused, one per line. */
+function confinementList(rows: JournalRow[]) {
+  const confined = rows.flatMap((r) => (r.hops ?? []).flatMap((h) => (h.confinement ? [{ r, h, c: h.confinement }] : [])));
+  if (!confined.length) return nothing;
+  return html`<h4 class="sect-h">${msg('Confinement')}</h4>
+    ${confined.map(
+      ({ r, h, c }) => html`<div class="confined">
+        <div>${facts(attemptLabel(r.attempt), workerLabel(h.worker), confinementFacts(c))}</div>
+        ${(c.first_refused ?? []).map((q) => html`<div class="meta">${refusedRequest(q)}</div>`)}
+      </div>`,
+    )}`;
 }
 
 /** What the task wrote: its output files, tokens and cost, and the later tasks. */
@@ -264,6 +284,7 @@ export function outputPane(c: TaskContext): TemplateResult {
       : html`<div class="meta">${msg('No output files')}</div>`
   }
     ${usageTable(c, d.rows)}
+    ${confinementList(d.rows)}
     <h4 class="sect-h">${msg('Later tasks')}</h4>
     ${io.downstream.length ? laterTasks(c, io.downstream) : html`<div class="meta">${msg('No later tasks')}</div>`}`;
 }

@@ -4,7 +4,8 @@ import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { emit } from '../../core/events.js';
-import { facts, kindUnit, tokenCount, usd } from '../../words/format.js';
+import { facts, kindUnit, tokenCount } from '../../words/format.js';
+import { costText, costTip } from '../../words/cost.js';
 import { base } from '@contraagent/elements/styles';
 import { legend, legendStyles } from '@contraagent/elements/primitives';
 
@@ -27,9 +28,9 @@ export class CaSpendBreakdown extends LitElement {
     css`
       :host { display: block; container-type: inline-size; }
       /* the bar's track is bounded, so its figures stay beside it on a wide card */
-      .kinds { display: grid; grid-template-columns: minmax(70px, max-content) minmax(0, 420px) max-content max-content; justify-content: start; gap: 8px 14px; align-items: center; }
+      .kinds { display: grid; grid-template-columns: minmax(70px, max-content) minmax(0, 420px) max-content max-content; justify-content: start; gap: 6px 14px; align-items: center; }
       .kind { font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .bar { display: flex; height: 12px; border-radius: var(--radius-sm); overflow: hidden; background: var(--track); }
+      .bar { display: flex; height: 8px; border-radius: var(--radius-sm); overflow: hidden; background: var(--track); }
       .bar i { display: block; height: 100%; }
       .num { font-variant-numeric: tabular-nums; text-align: right; font-size: var(--font-size-xs); white-space: nowrap; }
       .share { color: var(--text-muted); min-width: 3.5em; }
@@ -37,9 +38,9 @@ export class CaSpendBreakdown extends LitElement {
       .seg-cache_read { background: var(--tok-cache-read); }
       .seg-cache_creation { background: var(--tok-cache-write); }
       .seg-output { background: var(--tok-output); }
-      .legend { margin-top: 10px; }
-      h4 { margin: 16px 0 6px; font-size: var(--font-size-xs); color: var(--text-2); font-weight: 600; }
-      .top { display: grid; grid-template-columns: minmax(0, max-content) 64px 64px max-content; column-gap: 20px; row-gap: 4px; align-items: baseline; }
+      .legend { margin-top: 8px; }
+      h4 { margin: 12px 0 4px; font-size: var(--font-size-xs); color: var(--text-2); font-weight: 600; }
+      .top { display: grid; grid-template-columns: minmax(0, max-content) 64px minmax(64px, max-content) max-content; column-gap: 20px; row-gap: 2px; align-items: baseline; }
       .top a { font-family: var(--mono); font-size: var(--font-size-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       /* a phone: a task's name takes the row, its figures go under it */
       @container (max-width: 420px) {
@@ -85,7 +86,9 @@ export class CaSpendBreakdown extends LitElement {
           kinds,
           (k) => k.id,
           (k) => html`<span class="kind" title=${k.id}>${k.id}</span>${this.bar(k.spend, max)}
-            <span class="num">${facts(tokenCount(totalTokens(k.spend)), usd(k.spend.cost))}</span>
+            <span class="num" title=${costTip(k.spend.cost, k.spend.unknown) || nothing}
+              >${facts(tokenCount(totalTokens(k.spend)), costText(k.spend.cost, k.spend.unknown))}</span
+            >
             <span class="num share">${k.share !== null ? `${Math.round(k.share * 100)}%` : ''}</span>`,
         )}
       </div>
@@ -98,7 +101,7 @@ export class CaSpendBreakdown extends LitElement {
             emit(this, 'ca-open-task', { key: t.id });
           }}>${kindUnit(t)}</a>
             <span class="num">${tokenCount(totalTokens(t.spend))}</span>
-            <span class="num">${usd(t.spend.cost)}</span>
+            <span class="num" title=${costTip(t.spend.cost, t.spend.unknown) || nothing}>${costText(t.spend.cost, t.spend.unknown)}</span>
             <span class="num share">${t.share !== null ? msg(str`${Math.round(t.share * 100)}%`) : ''}</span>`,
         )}
       </div>`;

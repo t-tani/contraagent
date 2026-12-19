@@ -11,6 +11,8 @@ standard library and pydantic.
 * `Executor`: who executes a task.
 * `Loop`, `Frame`: a flow path (`Origin.flow`, plan and flow call `flow`).
 * `Changes`: the files one attempt changed.
+* `Raised`: the exception a Python task's function raised, and the line of its source it
+  passed through last.
 * `TokenUsage`, `OtherModel`, `Hop`: one launch of an attempt on one route.
 * `SafetyStop`: a safety classifier that stopped part of a launch, which went on.
 * `Window`, `WINDOWS`, `QuotaWindow`, `QuotaReading`: a subscription's utilization, as a
@@ -18,7 +20,7 @@ standard library and pydantic.
 * `Rest`, `SkippedHop`, `RestEvent`: a credential that rests on its quota, a hop an
   attempt passed over because of it, and a line of `rests.jsonl`.
 * `DeferralCause`: why a task was deferred, as data.
-* `TimeBoxRecord`: a flow call's time box as `flow_calls.jsonl` records it.
+* `TimeBoxRecord`: a time box a flow call entered, as `flow_calls.jsonl` records it.
 * `ServiceEvent`: a service's start or stop, a line of `services.jsonl`.
 """
 
@@ -100,6 +102,22 @@ class Changes(RecordModel):
     kept: tuple[str, ...] = ()
 
 
+class Raised(RecordModel):
+    """The exception a Python task's function raised in one attempt: its class (`type`, with
+    its module unless a builtin) and message, and the last line of the function's own body
+    the exception passed through (`file`, `line`): the line that raised it, or the call that
+    led to the line that did. `file` is the function's source file as its kind's definition
+    names it (relative to the run's working directory when under it); empty, with `line`
+    None, when no frame of the function is known (a function without source)."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow", frozen=True)
+
+    type: str
+    message: str = ""
+    file: str = ""
+    line: int | None = None
+
+
 class Played(RecordModel):
     """The recording a replayed attempt played: the `key` it was recorded for, and the
     `fingerprint` and `outside` state digest it was recorded with (empty when the recording
@@ -154,15 +172,36 @@ class OtherModel(RecordModel):
     cache_creation: int = 0
 
     def plus(self, other: OtherModel) -> OtherModel:
-        """This spend and `other`'s, summed: the cost None only when neither reported one."""
-        both = self.cost_usd is None and other.cost_usd is None
+        """This spend and `other`'s, summed: the costs reported, None when neither reported one."""
+        known = [c for c in (self.cost_usd, other.cost_usd) if c is not None]
         return OtherModel(
-            cost_usd=None if both else (self.cost_usd or 0.0) + (other.cost_usd or 0.0),
+            cost_usd=sum(known) if known else None,
             input=self.input + other.input,
             output=self.output + other.output,
             cache_read=self.cache_read + other.cache_read,
             cache_creation=self.cache_creation + other.cache_creation,
         )
+
+
+class RefusedRequest(RecordModel):
+    """A request a confined launch's egress refused (`403`)."""
+
+    name: str
+    port: int
+    why: Literal["method", "name", "unresolved", "address"] = Field(
+        description="not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses"
+    )
+
+
+class HopConfinement(RecordModel):
+    """How its worker confined a hop's launch: whether the confinement held, the requests its
+    egress answered and refused, and the first of those it refused (`launches.jsonl` holds the
+    rest of the record, `LaunchConfinement`)."""
+
+    held: bool
+    requests: int
+    refused: int
+    first_refused: list[RefusedRequest] = Field(default_factory=list)
 
 
 class Hop(RecordModel):
@@ -180,6 +219,8 @@ class Hop(RecordModel):
     credential: str = ""
     #: The worker it ran on (`[workers.<name>]`); "" for this host.
     worker: str = ""
+    #: How its worker confined it; None for a launch not confined.
+    confinement: HopConfinement | None = None
     stop: str = ""
     wall_s: float = 0.0
     #: The turns the hop's launch made (its rounds' summed); None when its reader could not count them.
@@ -187,8 +228,22 @@ class Hop(RecordModel):
     #: The budget the hop's launch ran under, each round of it: its turn cap and its deadline.
     max_turns: int | None = None
     timeout_s: float | None = None
-    #: What the coding agent reported this hop cost, in USD; None when it reports none.
+    #: What the coding agent reported this hop cost, in USD (its rounds summed); None when no
+    #: round reported a cost. With `cost_unknown`, the hop cost at least this.
     cost_usd: float | None = None
+    #: How many of the hop's launch rounds reported no cost (an unknown cost); 0 when `cost_usd`
+    #: is what the hop cost.
+    cost_unknown: int = 0
+    #: What the coding agent reported the hop's launch would cost at its list prices, in USD,
+    #: on a flat-rate login (its rounds summed): its list-price estimate, never a cost
+    #: (`LaunchResult.list_price_usd`). None on a metered credential, or when none was reported.
+    list_price_usd: float | None = None
+    #: How the hop's credential is billed: `metered`, or `flat-rate`, a login whose `cost_usd` is
+    #: 0 (`LaunchResult.billing`); None when no backend judged it.
+    billing: Literal["metered", "flat-rate"] | None = None
+    #: Where `billing` came from: `declared`, the credential's table, or `agent`, what the coding
+    #: agent tells from the host (`LaunchResult.billing_from`).
+    billing_from: Literal["declared", "agent"] | None = None
     #: This hop's tokens (its rounds, and pool members tried on it, summed); None when it
     #: reported no API call. The attempt's `usage` is every hop's.
     usage: TokenUsage | None = None
@@ -428,22 +483,24 @@ class RestEvent(Rest):
 
 class DeferralCause(RecordModel):
     """Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,
-    `grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),
+    `grace_window` (a task of a shield box past the run's grace window), `cannot_finish` (`need_s`, `left_s`),
     `dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim
     capacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for
     each other, or for it), `dependency_deferred` (written by releases before 0.7: a task
     whose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:
-    `rests`), or a runner's own name. A field a cause does not have is left unset, and
-    `deferred.jsonl` records only the fields set."""
+    `rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's
+    own name. A field a cause does not have is left unset, and `deferred.jsonl` records only
+    the fields set."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
     cause: str
     need_s: float | None = Field(default=None, description="`cannot_finish`: the work it needed, in seconds")
     left_s: float | None = Field(default=None, description="`cannot_finish`: the time left before the deadline, in seconds")
-    flow_call: str | None = Field(
+    time_box: str | None = Field(
         default=None,
-        description="`deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline",
+        description="`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` "
+        "(`TimeBox.name`), which catches the deferral; null for the run's",
     )
     rests: tuple[SkippedHop, ...] = Field(default=(), description="`rest`: each hop passed over and why its credential rests")
     dependency: str | None = Field(
@@ -459,22 +516,30 @@ class DeferralCause(RecordModel):
 
 
 class TimeBoxRecord(RecordModel):
-    """A flow call's own deadline (`time_box`, `TimeBox`), as `flow_calls.jsonl` records it."""
+    """A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as
+    `flow_calls.jsonl` records it."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(frozen=True)
 
-    started_at: str = Field(description="when the flow call started, where its deadline counts from (UTC ISO 8601)")
-    deadline_s: float = Field(description="seconds from `started_at` to the deadline")
-    grace_s: float = Field(description="seconds past the deadline its `finishing_kinds` still launch")
-    slack_s: float = Field(description="seconds before the deadline from which its tasks are ordered for it")
-    finishing_kinds: tuple[str, ...] = Field(default=(), description="the kinds that still launch past the deadline")
+    number: int = Field(ge=0, description="its number among the time boxes of its flow call, from 0")
+    deadline: str = Field(description="when it passes, fixed as the flow call entered it (UTC ISO 8601)")
+    deadline_s: float = Field(description="the seconds it was made with")
+    shield: bool = Field(
+        default=False,
+        description="a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes "
+        "outside it, up to its own and the end of the run's grace window",
+    )
+    expired: bool = Field(
+        default=False,
+        description="it caught the deferral of a task it deferred, which ended its block; the box's row is written again then",
+    )
 
 
 # --- service -----------------------------------------------------------------
 
-#: Why a service stopped: the run ended (`run_end`), or the run was stopped by a signal
-#: (`interrupted`).
-ServiceStopCause = Literal["run_end", "interrupted"]
+#: Why a service stopped: the run ended (`run_end`), the run was stopped by a signal
+#: (`interrupted`), or a Python task restarted it (`restart`), which starts it again.
+ServiceStopCause = Literal["run_end", "interrupted", "restart"]
 
 
 class ServiceEvent(RecordModel):
@@ -487,7 +552,7 @@ class ServiceEvent(RecordModel):
     ts: str = Field(description="when the start or the stop ended (UTC ISO 8601)")
     event: Literal["start", "stop"]
     name: str = Field(description="the claim name the service stands for")
-    key: str | None = Field(default=None, description="`start`: the task whose claim started it")
+    key: str | None = Field(default=None, description="`start`: the task whose claim started it, or the Python task that restarted it")
     address: str | None = Field(default=None, description="`start`: what the service gave its tasks to reach it; null for none")
     cause: ServiceStopCause | None = Field(default=None, description="`stop`: why it stopped")
     error: str | None = Field(

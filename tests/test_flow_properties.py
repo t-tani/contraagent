@@ -1,5 +1,5 @@
 """`FlowDriver`'s laws on random flows: each flow call ends once, the run ends when every flow
-call has ended, each task finishes once, a cancellable task that is cancelled has no flow call
+call has ended, each task finishes once, a `cancel_unawaited` task that is cancelled has no flow call
 waiting for it then, and a flow whose code does not depend on the order its tasks finish in
 creates the same tasks, from the same results, whatever that order is.
 
@@ -78,11 +78,13 @@ def play(flow: list[Any], sleeps: random.Random, slots: int) -> SimpleNamespace:
     driver = FlowDriver(answer=result_or_raise, on_flow_call=lambda event, call: events.append((event, call.id)))
     finished: Counter[str] = Counter()
 
-    def task(key: str, stop: str, cancellable: bool) -> Task:
+    def task(key: str, stop: str, cancel_unawaited: bool) -> Task:
         call = driver.current
         assert call is not None
         created[key] = (call.id, call.frontier)
-        return Task("step", key=key, params={"stop": stop, "sleep": sleeps.choice([0.0, 0.001, 0.004, 0.02])}, cancellable=cancellable)
+        return Task(
+            "step", key=key, params={"stop": stop, "sleep": sleeps.choice([0.0, 0.001, 0.004, 0.02])}, cancel_unawaited=cancel_unawaited
+        )
 
     async def run(todo: list[Any]) -> None:
         waiting: list[asyncio.Task[None]] = []

@@ -7,9 +7,8 @@ What `CredentialRests` of `src/contraagent/_internal/routing/quota.py` decides: 
 credentials a run does not launch on now, because of a quota reading (a cap, or the quota
 rule) or because a launch as them was refused.
 
-A function here is one method of the code. It takes the two clocks the code reads: the
-time of day (`now`), which readings and resets are in, and the clock that only moves
-forward (`clock`), which the grace window is measured on. The quota rule and the account a
+A function here is one method of the code. It takes the clock the code reads: the time of
+day (`now`), which readings and resets are in. The quota rule and the account a
 launch bills are answers of the surroundings (`RestsEnv`). What `on_change` is told is part
 of the state (`log`). Left out: the locks, the reading a rule's rest records, and the text
 of a rest.
@@ -20,14 +19,12 @@ namespace Contraagent
 /-- What `CredentialRests` is built with. `windows`: the windows a cap may name, in order,
 each with how long a reading of it stands when it names no reset (`WINDOWS`). `caps`: the
 cap of a credential or a pool for a window (`max_<window>_pct`). `members`: a pool's
-members, `none` for a credential that is no pool. `finishingKinds`, `graceS`: the
-queue's. `hasRule`: whether the pipeline has a quota rule. -/
+members, `none` for a credential that is no pool. `hasRule`: whether the pipeline has a quota
+rule. -/
 structure RestsConfig where
   windows : List (String × Duration)
   caps : String → String → Option Int
   members : String → Option (List String)
-  finishingKinds : List String := []
-  graceS : Duration := 0
   hasRule : Bool := false
 
 /-- What `CredentialRests` asks of its surroundings: what the quota rule says of a
@@ -41,13 +38,11 @@ structure RestsEnv where
 abbrev RestKey := String × String
 
 /-- The rests of one run (`CredentialRests`). `latest`: the newest reading of each
-credential and account. `since`: when each was first found resting, on the clock that only
-moves forward. `resting`: the rest each began with. `ruled`: the rests the rule gave an
+credential and account. `resting`: the rest each began with. `ruled`: the rests the rule gave an
 end, with that end. `refused`: the rests of refused credentials, by credential, coding
 agent and model. `log`: what `on_change` was told, the latest first. -/
 structure RestsState where
   latest : List (RestKey × QuotaReading) := []
-  since : List (RestKey × Time) := []
   resting : List (RestKey × Rest) := []
   ruled : List (RestKey × (Rest × Time)) := []
   refused : List ((String × String × String) × Rest) := []
@@ -193,11 +188,11 @@ def ruledRest (now : Time) (name : String) (reading : QuotaReading) (ends : Opti
       | none => some ({ credential := name, rule := said, «until» := ends, account := reading.account }, none)
 
 /-- Whether a credential rests for an account now (`_judge`), recorded and told when that
-begins or ends: the state after, the rest, and when the account was first found resting.
+begins or ends: the state after, and the rest.
 A rest the rule gave an end holds to that end, and the rule is not asked before it. Else
 the newest reading decides: past a cap, or by the rule while the reading stands. -/
-def judge (cfg : RestsConfig) (env : RestsEnv) (now clock : Time) (s : RestsState) (name : String)
-    (pool : Option String) (key : RestKey) : RestsState × Option Rest × Time :=
+def judge (cfg : RestsConfig) (env : RestsEnv) (now : Time) (s : RestsState) (name : String)
+    (pool : Option String) (key : RestKey) : RestsState × Option Rest :=
   let reading := s.latestOf name key.2
   let held := (s.ruled.lookup key).filter fun entry => decide (now < entry.2)
   let s := if held.isSome then s else { s with ruled := s.ruled.filter (·.1 != key) }
@@ -221,61 +216,53 @@ def judge (cfg : RestsConfig) (env : RestsEnv) (now clock : Time) (s : RestsStat
         else (s, none)
   match rest with
   | none =>
-    let s := { s with since := s.since.filter (·.1 != key) }
     match s.resting.lookup key with
-    | some ended => ({ s with resting := s.resting.filter (·.1 != key), log := ("end", ended) :: s.log }, none, 0)
-    | none => (s, none, 0)
+    | some ended => ({ s with resting := s.resting.filter (·.1 != key), log := ("end", ended) :: s.log }, none)
+    | none => (s, none)
   | some rest =>
-    let first := (s.since.lookup key).getD clock
-    let s := { s with since := putEntry s.since key first }
-    if s.resting.any (·.1 == key) then (s, some rest, first)
-    else ({ s with resting := putEntry s.resting key rest, log := ("start", rest) :: s.log }, some rest, first)
+    if s.resting.any (·.1 == key) then (s, some rest)
+    else ({ s with resting := putEntry s.resting key rest, log := ("start", rest) :: s.log }, some rest)
 
-/-- Why one credential rests for a task of `kind` on a coding agent and a model now
-(`_member_rest`), `none` when it does not. A refused credential rests at once. A task of a
-finishing kind still launches for the grace window after the credential was first found
-resting on its quota. The account is asked only of a credential that has a reading. -/
-def memberRest (cfg : RestsConfig) (env : RestsEnv) (now clock : Time) (s : RestsState) (name : String)
-    (pool : Option String) (kind agent model : String) : RestsState × Option Rest :=
+/-- Why one credential rests on a coding agent and a model now (`_member_rest`), `none` when it
+does not. A refused credential rests at once. The account is asked only of a credential that has a
+reading. -/
+def memberRest (cfg : RestsConfig) (env : RestsEnv) (now : Time) (s : RestsState) (name : String)
+    (pool : Option String) (agent model : String) : RestsState × Option Rest :=
   match s.refused.lookup (name, agent, model) with
   | some refused => (s, some refused)
   | none =>
     let account := if s.latest.any (·.1.1 == name) then env.account name else ""
-    let (s, rest, first) := cfg.judge env now clock s name pool (name, account)
-    match rest with
-    | none => (s, none)
-    | some rest =>
-      if cfg.finishingKinds.contains kind && clock - first < cfg.graceS then (s, none) else (s, some rest)
+    cfg.judge env now s name pool (name, account)
 
 /-- Each of some members of a pool, in order, with why it rests. -/
-def memberRests (cfg : RestsConfig) (env : RestsEnv) (now clock : Time) (pool kind agent model : String) :
+def memberRests (cfg : RestsConfig) (env : RestsEnv) (now : Time) (pool agent model : String) :
     RestsState → List String → RestsState × List (Option Rest)
   | s, [] => (s, [])
   | s, member :: others =>
-    let (s, rest) := cfg.memberRest env now clock s member (some pool) kind agent model
-    let (s, rests) := cfg.memberRests env now clock pool kind agent model s others
+    let (s, rest) := cfg.memberRest env now s member (some pool) agent model
+    let (s, rests) := cfg.memberRests env now pool agent model s others
     (s, rest :: rests)
 
-/-- Why a credential rests for a task of `kind` on a coding agent and a model now
+/-- Why a credential rests on a coding agent and a model now
 (`rests`): one rest, or for a pool one for each member when every member rests; none when
 it does not rest. -/
-def rests (cfg : RestsConfig) (env : RestsEnv) (now clock : Time) (s : RestsState)
-    (name kind agent model : String) : RestsState × List Rest :=
+def rests (cfg : RestsConfig) (env : RestsEnv) (now : Time) (s : RestsState)
+    (name agent model : String) : RestsState × List Rest :=
   match cfg.members name with
   | some members =>
-    let (s, why) := cfg.memberRests env now clock name kind agent model s members
+    let (s, why) := cfg.memberRests env now name agent model s members
     (s, if !why.isEmpty && why.all (·.isSome) then why.filterMap id else [])
   | none =>
-    let (s, rest) := cfg.memberRest env now clock s name none kind agent model
+    let (s, rest) := cfg.memberRest env now s name none agent model
     (s, rest.toList)
 
-/-- The members of a pool that rest for a task of `kind` on a coding agent and a model now
+/-- The members of a pool that rest on a coding agent and a model now
 (`resting_members`). -/
-def restingMembers (cfg : RestsConfig) (env : RestsEnv) (now clock : Time) (s : RestsState)
-    (pool kind agent model : String) : RestsState × List String :=
+def restingMembers (cfg : RestsConfig) (env : RestsEnv) (now : Time) (s : RestsState)
+    (pool agent model : String) : RestsState × List String :=
   match cfg.members pool with
   | some members =>
-    let (s, why) := cfg.memberRests env now clock pool kind agent model s members
+    let (s, why) := cfg.memberRests env now pool agent model s members
     (s, (members.zip why).filterMap fun (member, rest) => if rest.isSome then some member else none)
   | none => (s, [])
 

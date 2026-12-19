@@ -90,8 +90,6 @@ triage = agent_task(
     role="triager",
     output=Triage,
     validators=[short_summary],
-    max_turns=10,
-    timeout_s=300,
 )
 
 
@@ -109,7 +107,12 @@ a test checks that the two are identical.</sub>
 
 The flow around the tasks is plain Python. Each `await` waits for a checked output,
 so loops and branches are ordinary code, and `asyncio.gather` runs flows at the same
-time.
+time. A task can also
+[emit rows while it runs](src/contraagent/docs/tasks.md#rows-and-questions-a-task-sends),
+which the flow acts on as they come, and flow code or a person can send a running task
+[notices](src/contraagent/docs/tasks.md#notices). An agent task can also
+[ask flow code a question](src/contraagent/docs/tasks.md#answering-a-question)
+and wait for the answer, such as the outcome of tests that it may not run itself.
 
 `contraagent check` reports every problem in the pipeline and launches nothing. With
 `--stub`, `contraagent run` runs the whole flow on a stub agent, which writes each
@@ -128,11 +131,12 @@ To write a pipeline yourself, or to understand what the agent wrote, follow the
 [tutorial](src/contraagent/docs/tutorial.md). It builds this pipeline from an empty
 directory.
 
-<img src="docs/assets/readme/overview.png" width="880" alt="The monitor's header with the run docs: 44 of 44 tasks done. Below it, part of the pipeline graph: summarize, then a loop of score, review and revise, up to 2 passes, then write_note, each with a mark per unit, all done. Below that, the totals: 44 tasks, 44 attempts, the cost and the tokens">
+<img src="docs/assets/readme/overview.png" width="880" alt="The monitor's header with the run docs, ended. Below it, the run's state and three figures: 44 of 44 tasks done, how long it took and what it cost. Then every task under its kind on one time axis, the kinds with nothing to report folded into one row each, and under them one strip of the tasks running at once against the run's limit">
 
 <sub>The monitor after a run of the demo pipeline (`examples/demo/`) on its demo
-agent. All 44 tasks are done, and the pipeline graph draws the flow as it is
-written, by function and loop, with a mark for each unit.</sub>
+agent. All 44 tasks are done. Each task is a bar on one time axis under its
+kind, and the strip under them shows how many ran at once against the limit. A
+switch beside the time axis draws the pipeline graph by function and loop.</sub>
 
 ## How a task runs
 
@@ -188,8 +192,8 @@ and adds what a pipeline of them needs.
   model, a coding agent and a credential, and each launch on a route is a hop. A
   safeguard refusal moves only the refused task to its next hop. A preflight checks
   every route before the first launch.
-- A function that the flow calls can have its own deadline (`time_box`), and a
-  deferred task is not a failure. Tasks that share a resource can claim its name
+- A block of flow code can have its own deadline (`async with time_box(seconds)`), and
+  a deferred task is not a failure. Tasks that share a resource can claim its name
   (`claims`) so that they run one at a time. A claim name can also stand for a
   service, such as a local server, that the first task to claim it starts and the
   run's end stops. Each kind also has its own limit of tasks that run at once.

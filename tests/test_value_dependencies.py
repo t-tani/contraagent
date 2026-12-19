@@ -43,11 +43,11 @@ class Loose(BaseModel):
     text: Any = None
 
 
-write = agent_task("write", instructions="Write.", output=Doc, max_turns=3, timeout_s=30)
-check = agent_task("check", instructions="Check.", output=Doc, max_turns=3, timeout_s=30)
-check_doc = agent_task("check", instructions="Check.", params=Given, output=Doc, max_turns=3, timeout_s=30)
-check_any = agent_task("check", instructions="Check.", params=Loose, output=Doc, max_turns=3, timeout_s=30)
-hold = agent_task("hold", instructions="Hold.", params=Holder, output=Doc, max_turns=3, timeout_s=30)
+write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
+check = agent_task("check", instructions="Check.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
+check_doc = agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+check_any = agent_task("check", instructions="Check.", params=Loose, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+hold = agent_task("hold", instructions="Hold.", params=Holder, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
 
 @python_task
@@ -72,7 +72,7 @@ class Agent(StubAgent):
 
 
 def pipeline(tmp_path, agent) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def plan(rep) -> dict[str, dict[str, Any]]:
@@ -216,7 +216,7 @@ def test_a_copy_of_an_output_is_the_same_value_and_given_from_it(tmp_path):
 
 
 def test_a_whole_row_of_a_rows_output_records_the_edge(tmp_path):
-    collect = agent_task("collect", instructions="Collect.", output=Rows[Doc], max_turns=3, timeout_s=30)
+    collect = agent_task("collect", instructions="Collect.", output=Rows[Doc], table={"max_turns": 3, "timeout_s": 30})
 
     async def flow():
         rows = await collect("u")
@@ -249,7 +249,7 @@ def test_given_from_never_changes_what_a_resume_skips(tmp_path):
 
 def test_an_upstream_task_that_runs_again_with_the_same_output_leaves_its_reader_skipped(tmp_path):
     def flow(instructions):
-        writer = agent_task("write", instructions=instructions, output=Doc, max_turns=3, timeout_s=30)
+        writer = agent_task("write", instructions=instructions, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
         async def run():
             await check_doc("u", Given(doc=await writer("u")))

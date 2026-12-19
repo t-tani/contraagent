@@ -7,7 +7,9 @@ import time
 
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
+from contraagent._internal.routing.config import RUN_KEYS
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 
@@ -41,7 +43,10 @@ class Peak:
 
 
 def pipeline(tmp_path, agent: StubAgent, **options) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **options)
+    run = {key: options.pop(key) for key in list(options) if key in RUN_KEYS}
+    return Pipeline(
+        {"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **options
+    )
 
 
 def test_many_long_python_tasks_under_a_claim_leave_the_agent_tasks_their_slots(tmp_path):
@@ -61,7 +66,7 @@ def test_many_long_python_tasks_under_a_claim_leave_the_agent_tasks_their_slots(
         agents_ran.set()
         return {"text": launch.unit}
 
-    summarize = agent_task("summarize", instructions="Summarize.", output=Note, max_turns=3, timeout_s=60)
+    summarize = agent_task("summarize", instructions="Summarize.", output=Note, table={"max_turns": 3, "timeout_s": 60})
     agent = StubAgent({"summarize": summarized})
 
     def flow():
@@ -93,7 +98,7 @@ def test_without_a_claim_python_tasks_take_the_slots_with_the_agent_tasks(tmp_pa
             time.sleep(0.05)
         return {"text": launch.unit}
 
-    summarize = agent_task("summarize", instructions="Summarize.", output=Note, max_turns=3, timeout_s=60)
+    summarize = agent_task("summarize", instructions="Summarize.", output=Note, table={"max_turns": 3, "timeout_s": 60})
 
     def flow():
         for i in range(4):
@@ -106,18 +111,19 @@ def test_without_a_claim_python_tasks_take_the_slots_with_the_agent_tasks(tmp_pa
     assert json.loads((report.run_dir / "run.json").read_text())["max_workers"] == 2
 
 
-def test_a_task_table_that_names_a_python_task_is_said_to_bound_nothing(tmp_path, caplog):
+def test_a_python_task_s_table_is_said_to_bound_nothing_past_its_caps(tmp_path, caplog):
     @python_task
     def crunch(unit: str) -> Note:
         return Note(text=unit)
 
-    summarize = agent_task("summarize", instructions="Summarize.", output=Note, max_turns=3, timeout_s=60)
-    config = PipelineConfig({"tasks": {"crunch": {"max_concurrent": 1}, "sumarize": {"max_turns": 2}}})
+    summarize = agent_task("summarize", instructions="Summarize.", output=Note, table={"max_turns": 3, "timeout_s": 60})
+    config = PipelineConfig({"tasks": {"crunch": {"max_concurrent": 1, "max_notices": 5}, "sumarize": {"max_turns": 2}}})
     agent = StubAgent()
     report = Pipeline(config, runs_dir=tmp_path, backends=agent.backends()).check(lambda: [crunch("a"), summarize("a")])
     assert report.ok
     [python_table] = [w for w in report.warnings if "[tasks.crunch]" in w]
     assert "names a Python task" in python_table and "claim_capacity" in python_table
+    assert "reads only max_emitted, max_notices, max_notice_length; max_concurrent ignored" in python_table
     assert "contraagent docs tasks, Concurrency" in python_table
     assert any("[tasks.sumarize] is not a kind of this run" in w for w in report.warnings)  # a typo, as before
     # A flow of Python tasks only is checked too.
@@ -127,13 +133,16 @@ def test_a_task_table_that_names_a_python_task_is_said_to_bound_nothing(tmp_path
     caplog.clear()  # a run logs it as well
     assert Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(lambda: [crunch("a")]).ok
     assert any("[tasks.crunch] names a Python task" in r.getMessage() for r in caplog.records)
+    # A table of the keys a Python task reads is said nothing of.
+    capped = PipelineConfig({"tasks": {"crunch": {"max_notices": 5}}})
+    assert not Pipeline(capped, runs_dir=tmp_path, backends=agent.backends()).check(lambda: [crunch("a")]).warnings
 
 
 def test_the_concurrency_example_runs_its_measurements_beside_the_summaries(tmp_path):
     from contraagent.docs.examples.concurrency import flow as example
 
     agent = StubAgent({"summarize": {"text": "A summary."}})
-    report = example.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(
+    report = example.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
         example.reports, ["alpha", "beta", "gamma"]
     )
     assert report.ok, report.failed

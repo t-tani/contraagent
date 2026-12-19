@@ -27,7 +27,7 @@ from contraagent._internal.dispatch.python_task import make_python_task
 from contraagent._internal.execution import teardown
 from contraagent._internal.execution.python_tasks import PythonTaskRunner
 from contraagent._internal.execution.services import ServiceFailed, Services
-from contraagent._internal.platform import processes
+from contraagent._internal.platform import processes, reaper
 from contraagent._internal.platform.groups import groups
 from contraagent.backends import Launch, Stop
 from contraagent.config import Limits
@@ -107,6 +107,84 @@ def test_timeout_kills_the_process_group(tmp_path):
     while _alive(grandchild) and time.monotonic() < deadline:
         time.sleep(0.02)
     assert not _alive(grandchild), "the child's own child outlived the group kill"
+
+
+# One attempt of a task at a time: `run_process` returns, and the runner may start the next
+# attempt, only once no process of the launch's group is alive, however the launch ended.
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_command_the_agent_left_running_ends_with_its_launch(tmp_path):
+    left = tmp_path / "left"
+    code = f"""
+        import subprocess, sys
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdout=subprocess.DEVNULL)
+        open({str(left)!r}, "w").write(str(p.pid))
+        print("done", flush=True)
+    """
+    _, _, exit_code, killed = run_process(_py(code), dict(os.environ), _launch(tmp_path, timeout=20))
+    assert killed is None and exit_code == 0
+    assert not _alive(int(left.read_text())), "a command the agent left running outlived its launch"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_command_that_ignores_the_stop_is_killed_once_its_agent_has_ended(tmp_path):
+    left = tmp_path / "left"
+    code = f"""
+        import subprocess, sys, time
+        p = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"])
+        open({str(left)!r}, "w").write(str(p.pid))
+        print("started", flush=True)
+        time.sleep(30)
+    """
+    _, _, _, killed = run_process(_py(code), dict(os.environ), _launch(tmp_path, timeout=2))
+    assert killed is Stop.TIMEOUT
+    assert not _alive(int(left.read_text())), "a command that ignored SIGTERM outlived its launch"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX session")
+@pytest.mark.xfail(
+    not reaper.AVAILABLE,
+    strict=True,
+    reason="no subreaper on macOS: a process that leaves the launch's group outlives it, a limit of local runs",
+)
+def test_a_command_in_a_session_of_its_own_ends_with_its_launch(tmp_path):
+    left = tmp_path / "left"
+    code = f"""
+        import subprocess, sys
+        quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True, **quiet)
+        open({str(left)!r}, "w").write(str(p.pid))
+        print("done", flush=True)
+    """
+    pid = 0
+    try:
+        run_process(_py(code), dict(os.environ), _launch(tmp_path, timeout=20))
+        pid = int(left.read_text())
+        assert not _alive(pid), "a command in a session of its own outlived its launch"
+    finally:
+        if pid and _alive(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_the_monitor_shows_a_launch_s_agent_in_place_of_its_reaper(tmp_path):
+    import json
+
+    from contraagent._internal.runs import procs as live
+    from contraagent._internal.runs.source import DirectorySource
+
+    run = tmp_path / "runs" / "r1"
+    run.mkdir(parents=True)
+    me = os.getpid()
+    (run / "run.json").write_text(json.dumps({"run_id": "r1", "pid": me, "start_ticks": processes.start_ticks(me)}), encoding="utf-8")
+    scanned = {
+        me: {"pid": me, "ppid": 1, "cmd": "python run", "age_s": 9},
+        70: {"pid": 70, "ppid": me, "cmd": f"{sys.executable} -I {reaper.__file__} 4.0 9 claude -p", "age_s": 8},
+        71: {"pid": 71, "ppid": 70, "cmd": "claude -p --model m", "age_s": 8},
+        72: {"pid": 72, "ppid": 70, "cmd": "sleep 60", "age_s": 2},  # left its group: the reaper's now
+    }
+    [root] = live.snapshot(DirectorySource(tmp_path / "runs"), "r1", scan=lambda: scanned)["tree"]
+    assert [c["pid"] for c in root["children"]] == [71, 72]
 
 
 def test_stall_stops_a_silent_process(tmp_path):
@@ -403,7 +481,7 @@ class Sleeper(Backend):
         return Done()
 
 
-work = agent_task("work", instructions="x", max_turns=1, timeout_s=600, agent="sleeper")
+work = agent_task("work", instructions="x", table={"max_turns": 1, "timeout_s": 600, "agent": "sleeper"})
 # A server's arguments may hold a secret: they are written to an owner-only temporary directory.
 servers = lambda task, params, own: {"index": {"command": "index", "args": ["--token", "secret"]}}
 Pipeline(backends={"sleeper": Sleeper()}, runs_dir=runs, mcp_servers=servers).run(lambda: work("a"), run_id="sleep")
@@ -461,6 +539,96 @@ def test_an_agent_ends_with_the_pipeline_that_launched_it(tmp_path, how):
                 psutil.Process(pid).kill()
 
 
+#: Put before `_DRIVER`: the thread of the launch writes the file `sys.argv[4]` and waits there,
+#: `before` or `after` (`sys.argv[3]`) the run registers the launch's process group.
+_PAUSED = """
+import sys, time
+from contraagent._internal.backends import live_processes
+
+_register, _when, _mark = live_processes.register, sys.argv[3], sys.argv[4]
+
+
+def _pause():
+    open(_mark, "w").close()
+    time.sleep(120)
+
+
+def _paused(proc, since=None, task=""):
+    if _when == "before":
+        _pause()
+    registered = _register(proc, since=since, task=task)
+    if _when == "after":
+        _pause()
+    return registered
+
+
+live_processes.register = _paused
+"""
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        pytest.param(
+            "before",
+            marks=pytest.mark.xfail(
+                not reaper.AVAILABLE,
+                strict=True,
+                reason="only Linux's reaper waits for the registration: elsewhere the agent starts a moment before it, "
+                "and a kill then leaves the agent running",
+            ),
+        ),
+        "after",
+    ],
+)
+def test_a_pipeline_killed_as_its_launch_starts_leaves_no_agent(tmp_path, when):
+    """A kill of the pipeline (SIGKILL; TerminateProcess on Windows) just before or just after the
+    run registers a launch's process group leaves no process of the launch: the launch's reaper
+    starts the agent only once the group is registered, and so known to the watchdog, and ends
+    without starting it when the pipeline is gone first."""
+    token = f"contraagent-test-{os.getpid()}-{when}-{time.monotonic_ns()}"
+    script = tmp_path / "driver.py"
+    script.write_text(_PAUSED + _DRIVER)
+    mark = tmp_path / "paused"
+    driver = subprocess.Popen([sys.executable, str(script), token, str(tmp_path / "runs"), when, str(mark)], stderr=subprocess.DEVNULL)
+    launch = lambda: [pid for pid in _with_token(token, "sleep(300)") if pid != driver.pid]
+    try:
+        deadline = time.monotonic() + 30
+        while not mark.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert mark.exists() and launch(), "the launch never started"
+        driver.kill()
+        driver.wait(timeout=20)
+        deadline = time.monotonic() + 15
+        while launch() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not launch(), f"a process of the launch outlived its pipeline, killed {when} the registration"
+    finally:
+        driver.kill()
+        driver.wait()
+        for pid in _with_token(token):
+            with contextlib.suppress(psutil.Error):
+                psutil.Process(pid).kill()
+
+
+@pytest.mark.skipif(not reaper.AVAILABLE, reason="only Linux starts a launch under a reaper, which waits for the registration")
+def test_a_launch_the_run_refuses_never_starts_its_command(tmp_path, monkeypatch):
+    """A launch whose registration is refused (a teardown began since the launch noted the
+    epoch) stops its process group; under a reaper, which starts the command only once the group
+    is registered, the command never started."""
+    register = live_processes.register
+
+    def refused(proc, since=None, task=""):
+        time.sleep(0.5)  # time enough for a command started at once to write its file
+        return register(proc, since=-1, task=task)
+
+    monkeypatch.setattr(live_processes, "register", refused)
+    ran = tmp_path / "ran"
+    with pytest.raises(LaunchError, match="refused"):
+        run_process(_py(f"open({str(ran)!r}, 'w').close()"), dict(os.environ), _launch(tmp_path))
+    assert not ran.exists(), "a refused launch started its command"
+
+
 @posix
 def test_run_lock_is_not_world_writable(tmp_path):
     run = Run("r", tmp_path)
@@ -508,5 +676,5 @@ def test_a_launch_with_no_group_left_to_signal_is_still_waited_for(monkeypatch, 
         while psutil.Process(child.pid).status() != psutil.STATUS_ZOMBIE and sys.platform != "win32":
             time.sleep(0.01)
     t0 = time.monotonic()
-    process._terminate(child)
+    process.stop_group(child)
     assert child.returncode is not None and time.monotonic() - t0 < 5

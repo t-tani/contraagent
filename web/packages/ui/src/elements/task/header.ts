@@ -1,11 +1,13 @@
 // The top of `ca-task-view`: the task's name, how it ended and a line of facts;
 // then the rest about it (who ran it, what it spent, a chip per finished attempt).
 import {
+  deferredBox,
   deferredIn,
   isLaunched,
   runReadings,
   runRelative,
   spendOf,
+  totalTokens,
   tryQuota,
   type JournalRow,
   type PlanNode,
@@ -26,8 +28,8 @@ import {
   unreadEvents,
   usageUnknown,
   usageUnknownWords,
-  usd,
 } from '../../words/format.js';
+import { allFlatRate, billedFact, billedWords, costText, costTip, flatRate, flatRateTip } from '../../words/cost.js';
 import {
   attemptNames,
   deferredText,
@@ -50,22 +52,41 @@ import {
   type ChangeKind,
 } from '../../words/index.js';
 import { contextWarnedText, contextWarnedTip, peakContextLine, peakContextTip, peakTry } from '../../words/context.js';
-import { readingChange, readingShort, readingTip } from '../../words/quota.js';
+import { readingShort, readingTip } from '../../words/quota.js';
 import { safetyStopCount, safetyStopLine, safetyStopTip } from '../../words/safety.js';
 import { customColumnTip, customValues } from '../../words/row-extras.js';
 import { divergenceTip, divergenceWord, rerunLine, rerunOf } from '../../words/rerun.js';
 import { stoppedAt } from '../../words/flow-calls.js';
+import { cancelReason } from '../../words/cancel.js';
 import { isStop, type Tone } from '../../lib/tone.js';
-import { executorIcon } from '../../words/executor.js';
 import '@contraagent/elements/json-tree/define';
 import { tagChips, type TranscriptTag } from '@contraagent/elements/transcript';
 import { correctionCount } from '../../adapters/filters.js';
-import { checkMessage } from '../../adapters/transcript/rounds.js';
 import { agentLabel, launchWho, whoTags, type Who } from '../../adapters/transcript/who.js';
+import { questionNumber } from '../../words/asks.js';
 import { correctionsOf, hadSession, isPy, notStartedWhy, stateOf, type TaskContext } from './context.js';
 
 /** Keys of `TaskDetail` the header shows itself; any other key (a `task_detail` callback's) is shown as JSON. */
-const SHOWN_KEYS = new Set(['key', 'rows', 'launches', 'stream', 'task_detail_error', 'definition', 'io', 'row_extras']);
+const SHOWN_KEYS = new Set([
+  'key',
+  'rows',
+  'launches',
+  'stream',
+  'task_detail_error',
+  'definition',
+  'io',
+  'row_extras',
+  'emitted',
+  'notices',
+  'asks',
+]);
+
+/** The question a task that waits for an answer waits on: its latest life's newest question with no answer, `Question #2 | {"tests": ...}`; '' when the run has not told it yet. */
+function awaitedQuestion(c: TaskContext): string {
+  const latest = Math.max(...c.asks.map((q) => q.life));
+  const q = c.asks.findLast((a) => a.life === latest && !a.answer);
+  return q ? facts(questionNumber(q.number + 1), JSON.stringify(q.question)) : '';
+}
 
 /** What happened to a task, as its header says it (`verdict`). */
 interface Verdict {
@@ -92,22 +113,27 @@ function verdict(c: TaskContext): Verdict {
   switch (state) {
     case 'running':
       return { head: msg('Running'), why: '', tone: 'neutral' };
+    case 'asked':
+      return { head: msg('Waiting for an answer'), why: awaitedQuestion(c), tone: 'attention' };
     case 'waiting': {
       const node = c.plan?.nodes.find((n) => n.key === c.detail.key);
-      const why = node?.deferred ? deferredText(node.deferred_cause, node.deferred, deferredIn(c.plan, node.deferred_cause)) : '';
+      const cause = node?.deferred_cause;
+      const why = node?.deferred ? deferredText(cause, node.deferred, deferredIn(c.plan, cause), deferredBox(c.plan, cause)) : '';
       return why ? { head: msg('Not run'), why, tone: 'attention' } : { head: msg('Waiting'), why: '', tone: 'muted' };
     }
     case 'skipped':
       return { head: msg('Skipped'), why: '', tone: 'muted' };
-    case 'cancelled':
+    case 'cancelled': {
+      const node = c.plan?.nodes.find((n) => n.key === c.detail.key);
       return {
         head: msg('Cancelled', {
           id: 'verdict-cancelled',
-          desc: 'A task stopped because no part of the pipeline waited for its result any longer',
+          desc: 'A task stopped, or never started, because the flow code cancelled it or no part of the pipeline waited for its result any longer',
         }),
-        why: runRelative(last?.reason, c.run),
+        why: cancelReason(node?.cancelled, node?.cancelled_cause) || runRelative(last?.reason, c.run),
         tone: 'muted',
       };
+    }
     case 'not_started':
       return { head: msg('Not started'), why: notStartedWhy(c), tone: 'attention' };
     case 'partial': {
@@ -139,11 +165,10 @@ function doneVerdict(c: TaskContext, last: JournalRow): Verdict {
   }
   const corrections = correctionCount(last);
   if (corrections > 0) {
-    const errors = [...(last.hook_errors ?? []).flat(), ...(last.round_errors ?? []).flat(), ...c.rounds.flatMap((r) => r.rejectedWith)];
-    const first = errors[0] ? checkMessage(runRelative(errors[0], c.run)) : '';
+    // The checks it failed are the output's and the transcript's correction round's to say.
     return {
       head: corrections === 1 ? msg('Done after 1 correction') : msg(str`Done after ${corrections} corrections`),
-      why: first ? msg(str`First failed check: ${first}`) : '',
+      why: '',
       tone: 'neutral',
     };
   }
@@ -200,12 +225,19 @@ export function taskHeader(
   const named = rows[0] ?? node;
   const spend = spendOf(rows);
   const wall = tries.reduce((t, r) => t + (r.wall_s || 0), 0);
-  const rest = facts(spend ? usd(spend.cost) : '', tries.length ? fmtDur(wall) : '');
-  const line = html`<span class="tm-state" data-tone=${toneAttr(tone)}>${head}</span>${rest ? ` | ${rest}` : ''}`;
+  const hops = rows.flatMap((r) => r.hops ?? []);
+  const flat = spend !== null && allFlatRate(hops);
+  const cost = flat ? flatRate() : spend ? costText(spend.cost, spend.unknown) : '';
+  const costTitle = flat ? flatRateTip(hops) : spend ? costTip(spend.cost, spend.unknown) : '';
+  const time = tries.length ? fmtDur(wall) : '';
+  // Its state, then its cost and time apart by space: the task's totals, which its attempts' lines do not repeat for one attempt.
+  const line = html`<span class="tm-state" data-tone=${toneAttr(tone)}>${head}</span>${
+    cost ? html`<span class="tm-fig" title=${costTitle || nothing}>${cost}</span>` : nothing
+  }${time ? html`<span class="tm-fig">${time}</span>` : nothing}`;
   return html`<div class="taskmeta">
       <div class="tm-top ${open ? 'open' : ''}">
-        <div class="tm-line" title=${key}>
-          ${executorIcon(py, kindName, `tm-av ${py ? 'py' : ''}`)}<span class="tm-name">${named ? kindUnit(named) : key.replace(/^python:/, '')}</span>
+        <div class="tm-line" title=${`${kindName}\n${key}`}>
+          <span class="tm-name">${named ? kindUnit(named) : key.replace(/^python:/, '')}</span>
           ${c.live ? pill({ text: msg('running'), tone: 'running' }) : nothing}
         </div>
         <button type="button" class="tm-facts tm-toggle" aria-expanded=${open ? 'true' : 'false'} aria-controls="tm-more" @click=${toggle}>
@@ -224,8 +256,7 @@ export function taskHeader(
             ? html`<div class="meta">${launches.length === 1 ? msg('1 agent session running') : msg(str`${launches.length} agent sessions running`)}</div>`
             : nothing
         }
-        ${spendLine(spend, tries)}
-        ${quotaLine(c, tries)}
+        ${spendLine(spend, tries, quotaTip(c, tries))}
         ${attemptChips(c, tries)}
         ${customLine(tries, d.row_extras ?? [])}
         ${searchFold(tries, onSearch)}
@@ -280,7 +311,8 @@ function attemptChips(c: TaskContext, tries: JournalRow[]) {
   if (!tries.length) return nothing;
   const session = hadSession(c.detail);
   const extras = c.detail.row_extras ?? [];
-  return html`<div class="runchips">${attemptNames(tries).map((name, i) => runChip(c, tries[i] as JournalRow, name, session, extras))}</div>`;
+  const one = tries.length === 1;
+  return html`<div class="runchips">${attemptNames(tries).map((name, i) => runChip(c, tries[i] as JournalRow, name, session, extras, one))}</div>`;
 }
 
 /** What the attempts reported that this version could not read: events it does not know, and usage left out. */
@@ -383,39 +415,44 @@ function customLine(tries: JournalRow[], extras: readonly string[]) {
  * context of its attempts (with its share of the context limit, and its state when
  * an attempt passed the warning threshold). Nothing when none was reported.
  */
-function spendLine(s: Spend | null, tries: JournalRow[]) {
+function spendLine(s: Spend | null, tries: JournalRow[], usage: string) {
   if (!s) return nothing;
   const peak = peakTry(tries);
   const warned = tries.find((r) => r.context_warned);
+  // How many tokens in all; which kinds, the API calls and the subscription's usage on demand.
+  const tip = [
+    msg(
+      str`Tokens: ${tokenCount(s.input)} input, ${tokenCount(s.output)} output, ${tokenCount(s.cache_read)} cache read, ${tokenCount(s.cache_creation)} cache write`,
+    ),
+    s.calls === 1 ? msg('1 API call') : msg(str`${s.calls} API calls`),
+    usage,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
   return html`<div class="spend">
-    <span>${msg(str`Tokens: ${tokenCount(s.input)} input, ${tokenCount(s.output)} output, ${tokenCount(s.cache_read)} cache read, ${tokenCount(s.cache_creation)} cache write`)}</span>
-    <span>${s.calls === 1 ? msg('1 API call') : msg(str`${s.calls} API calls`)}</span>
+    ${totalTokens(s) ? html`<span title=${tip}>${msg(str`Tokens: ${tokenCount(totalTokens(s))}`)}</span>` : nothing}
     ${peak ? html`<span title=${peakContextTip()}>${peakContextLine(peak)}</span>` : nothing}
     ${warned ? html`<span class="tone-text" data-tone="attention" title=${contextWarnedTip()}>${contextWarnedText(warned)}</span>` : nothing}
   </div>`;
 }
 
-/** The task's subscription usage: at its first session start, and the next reading the run took after it ended. */
-function quotaLine(c: TaskContext, tries: JournalRow[]) {
+/** The task's subscription usage, for a tooltip: at its first session start, and the next reading the run took after it ended; '' with none. */
+function quotaTip(c: TaskContext, tries: JournalRow[]): string {
   const readings = runReadings(c.journal.length ? c.journal : tries);
   const first = tries[0];
   const last = tries[tries.length - 1];
   const start = first ? tryQuota(first, readings).start : null;
-  if (!start || !last) return nothing;
+  if (!start || !last) return '';
   const next = tryQuota(last, readings).next;
-  // The identity chip names the account; both readings are that account's. One line: each window from the first reading to the next.
-  const tip = [
+  return [
     msg(str`Usage at session start: ${readingShort(start)}`),
     readingTip(start),
     ...(next ? ['', msg(str`Usage after this task: ${readingShort(next)}`), readingTip(next)] : []),
   ].join('\n');
-  return html`<div class="spend quota">
-    <span title=${tip}>${msg(str`Usage: ${readingChange(start, next)}`)}</span>
-  </div>`;
 }
 
 /** One finished attempt: how it ended, how long, its cost, its safety stops; the rest (when, corrections, model, model switch) in its tooltip. */
-function runChip(c: TaskContext, r: JournalRow, name: string, session: boolean, extras: readonly string[]) {
+function runChip(c: TaskContext, r: JournalRow, name: string, session: boolean, extras: readonly string[], one: boolean) {
   const look = r.stop === 'partial' ? 'part' : r.ok ? 'ok' : 'bad';
   const rows = c.detail.rows;
   const rerun = rerunOf(rows, rows.indexOf(r));
@@ -434,13 +471,24 @@ function runChip(c: TaskContext, r: JournalRow, name: string, session: boolean, 
     r.route || '',
     played ? replayedTip() : '',
     rerun ? rerunLine(rerun) : '',
+    billedWords(r.hops ?? [], r.cost_usd, r.cost_unknown).tip,
     ...customValues(r, extras).map(([k, v]) => `${k}: ${v}`),
   ]
     .filter(Boolean)
     .join('\n');
-  const cost = r.cost_usd !== null && r.cost_usd !== undefined ? usd(r.cost_usd) : '';
+  const cost = billedFact(r.hops ?? [], r.cost_usd, r.cost_unknown);
+  // Its facts apart by space; the time and cost of the only attempt are the task's, in the header.
+  const parts = [
+    name,
+    stopLabel(r.stop, r.reason),
+    one ? '' : fmtDur(r.wall_s),
+    one ? '' : cost,
+    safety,
+    played ? replayedLabel() : '',
+    rerun?.divergence ? divergenceWord() : '',
+  ];
   return html`<span class="runchip ${look}" title=${tip}>
-    ${mark(r)} ${facts(name, stopLabel(r.stop, r.reason), fmtDur(r.wall_s), cost, safety, played ? replayedLabel() : '', rerun?.divergence ? divergenceWord() : '')}
+    ${mark(r)} ${parts.filter(Boolean).map((p) => html`<span class="rc-f">${p}</span>`)}
   </span>`;
 }
 

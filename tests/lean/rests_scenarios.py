@@ -3,9 +3,8 @@ specification.
 
     uv run python tests/lean/rests_scenarios.py     # rewrites tests/lean/rests_scenarios.jsonl
 
-A scenario is some credentials with their caps, a pool, the finishing kinds and the grace
-window, and a list of steps, each at a time of day and a reading of the clock that only moves
-forward: a reading observed, a launch refused, or a question (`rests`, `resting_members`)
+A scenario is some credentials with their caps and a pool, and a list of steps, each at a time
+of day: a reading observed, a launch refused, or a question (`rests`, `resting_members`)
 with what the quota rule and the accounts answer then; `lean/Conformance/Quota.lean` has the
 fields. A time is a number of seconds after `EPOCH`. `play` plays one on `CredentialRests`
 and returns what each step answered and what `on_change` was told
@@ -99,16 +98,13 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
     rests = CredentialRests(
         credentials,
         rule if scenario["hasRule"] else None,
-        finishing_kinds=scenario["finishingKinds"],
-        grace_s=scenario["graceS"],
         on_change=lambda event, rest: events.append([event, _rest(rest)]),
         now=lambda: EPOCH + timedelta(seconds=step["now"]),
-        clock=lambda: step["clock"],
     )
     answers: list[Any] = []
     for step in scenario["steps"]:
         accounts = dict(step["accounts"])
-        asked = (step["name"], step["kind"], lambda name: accounts.get(name, ""), step["agent"], step["model"])  # noqa: B023
+        asked = (step["name"], lambda name: accounts.get(name, ""), step["agent"], step["model"])  # noqa: B023
         if step["op"] == "observe":
             rests.observe(_reading(step["reading"]))
             answers.append(None)
@@ -123,8 +119,8 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
     return {"answers": answers, "events": events}
 
 
-#: The lengths of time a scenario steps by and counts resets, ends and the grace window in:
-#: with few of them, a question often falls on the very time a reset or an end names.
+#: The lengths of time a scenario steps by and counts resets and ends in: with few of them, a
+#: question often falls on the very time a reset or an end names.
 SPANS = (0, 1, 300, 600, 6600, 7200, 18000)
 
 
@@ -152,8 +148,7 @@ def _observed(rng: random.Random, now: int) -> dict[str, Any]:
 def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: three credentials and a pool of some of them, with or without caps
     and a quota rule, and up to thirty steps: readings of two accounts, refused launches, and
-    questions for tasks of a finishing kind and of another, at, before and after the resets,
-    the rule's ends and the end of the grace window."""
+    questions, at, before and after the resets and the rule's ends."""
     caps = [
         {"credential": name, "window": window, "cap": rng.choice([80, 95])}
         for name in (*NAMES, POOL)
@@ -161,19 +156,16 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         if rng.random() < 0.6
     ]
     members = [name for name in NAMES if rng.random() < 0.7] or [NAMES[0]]
-    now = clock = 0
+    now = 0
     steps = []
     for _ in range(rng.randint(4, 30)):
-        passed = rng.choice(SPANS)
-        now, clock = now + passed, clock + passed
+        now += rng.choice(SPANS)
         op = rng.choices(["observe", "refuse", "rests", "resting_members"], [30, 3, 57, 10])[0]
         steps.append(
             {
                 "op": op,
                 "now": now,
-                "clock": clock,
                 "name": POOL if op == "resting_members" else rng.choice([*NAMES, *NAMES, POOL]),
-                "kind": rng.choice(["work", "work", "wrapup"]),
                 "agent": rng.choice(["claude", "omp"]),
                 "model": rng.choice(["m1", "m2"]),
                 "reading": _observed(rng, now) if op == "observe" else None,
@@ -193,8 +185,6 @@ def scenario(rng: random.Random) -> dict[str, Any]:
         "windows": [["five_hour", 18000], ["seven_day", 604800]],
         "caps": caps,
         "pools": [[POOL, members]],
-        "finishingKinds": ["wrapup"],
-        "graceS": rng.choice([0, 600, 7200]),
         "hasRule": rng.random() < 0.7,
         "steps": steps,
     }

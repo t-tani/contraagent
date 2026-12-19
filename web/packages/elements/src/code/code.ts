@@ -78,7 +78,8 @@ export function isMarked(marks: readonly LineMark[], n: number): boolean {
 /**
  * A text shown as code: highlighted by its `language` (`LANGUAGES`, another name of one
  * or a file name; anything else is plain), each line numbered from `start`, the lines of
- * `highlight` marked (a bar beside the number and a tint). Long lines scroll sideways,
+ * `highlight` marked (a bar beside the number and a tint, `--cae-code-mark`), the first
+ * of them scrolled into view as they change. Long lines scroll sideways,
  * or wrap with `wrap` or the reader's switch. A text of more than `maxLines` lines or
  * `maxCharacters` characters shows its first lines and says how many it has; the copy
  * button copies the whole text. The line numbers are not part of a selection.
@@ -87,6 +88,7 @@ export function isMarked(marks: readonly LineMark[], n: number): boolean {
  * @csspart header - the path, the language and the buttons
  * @csspart code - the lines, which scroll
  * @csspart cut - the note under a text cut short
+ * @cssprop --cae-code-mark - the colour of a marked line (default: the accent)
  */
 export class CaeCode extends LitElement {
   static override styles = [
@@ -100,7 +102,7 @@ export class CaeCode extends LitElement {
       .tools { margin-left: auto; display: flex; gap: 4px; flex: none; }
       .tools button { font-size: var(--font-size-xs); color: var(--text-2); border: 1px solid var(--line2); border-radius: var(--radius-md); padding: 0 9px; cursor: pointer; background: none; }
       .tools button[aria-pressed='true'] { background: var(--raise); color: var(--text); }
-      .scroll { overflow: auto; max-height: var(--cae-code-max-height, 70vh); font-family: var(--mono); font-size: var(--font-size-xs); line-height: 1.5; }
+      .scroll { position: relative; overflow: auto; max-height: var(--cae-code-max-height, 70vh); font-family: var(--mono); font-size: var(--font-size-xs); line-height: 1.5; }
       .lines { display: block; min-width: max-content; padding: 4px 0; }
       .wrap .lines { min-width: 0; }
       .ln { display: flex; }
@@ -110,9 +112,11 @@ export class CaeCode extends LitElement {
       .t { flex: 1; white-space: pre; padding-right: 12px; }
       .t:empty::after { content: ' '; }
       .wrap .t { white-space: pre-wrap; overflow-wrap: anywhere; }
-      .ln[data-mark] { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+      .ln[data-mark] { background: color-mix(in srgb, var(--cae-code-mark, var(--accent)) 8%, transparent); }
       .hl-doc { opacity: 1; }
-      .ln[data-mark]::before { border-left-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 14%, var(--well)); }
+      .ln[data-mark]::before { border-left-color: var(--cae-code-mark, var(--accent)); color: var(--text);
+        background: color-mix(in srgb, var(--cae-code-mark, var(--accent)) 16%, var(--well)); }
+      @media (forced-colors: active) { .ln[data-mark] { outline: 1px solid Highlight; outline-offset: -1px; } .ln[data-mark]::before { border-left-color: Highlight; } }
       .cut, .empty { padding: 4px 10px; font-size: var(--font-size-xs); color: var(--text-muted); border-top: 1px solid var(--line); }
       .empty { border-top: 0; }
     `,
@@ -163,6 +167,14 @@ export class CaeCode extends LitElement {
         .join('');
       this.drawn = { rows, lines, total, cut };
     }
+  }
+
+  protected override updated(changed: PropertyValues<this>): void {
+    // The first marked line in the upper third of the lines that scroll, not the page.
+    if (!changed.has('highlight') && !changed.has('code')) return;
+    const box = this.renderRoot.querySelector<HTMLElement>('.scroll');
+    const mark = box?.querySelector<HTMLElement>('.ln[data-mark]');
+    if (box && mark) box.scrollTop = Math.max(0, mark.offsetTop - box.clientHeight / 3);
   }
 
   override disconnectedCallback(): void {

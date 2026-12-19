@@ -27,6 +27,28 @@ describe('spend', () => {
     expect(totalTokens(spendOf(journal)!)).toBe(335);
   });
 
+  it('counts the rounds that reported no cost apart, never as a cost of 0', () => {
+    const codex = (key: string, unknown: number): JournalRow => ({ ...row(key, 'c', null), cost_unknown: unknown });
+    // Every round of no cost: the cost stays null, the count says how many.
+    expect(spendOf([codex('c-a', 2)])).toMatchObject({ cost: null, unknown: 2, reported: 1 });
+    // Some rounds of no cost: the cost is what the others reported, a lower bound.
+    const part = spendOf([...journal, codex('c-a', 1)]);
+    expect(part?.cost).toBeCloseTo(0.06);
+    expect(part?.unknown).toBe(1);
+    expect(spendOf(journal)?.unknown).toBe(0);
+    const kinds = spendByKind([...journal, codex('c-a', 3)]);
+    expect(kinds.find((g) => g.id === 'c')?.spend).toMatchObject({ cost: null, unknown: 3 });
+    expect(kinds.at(-1)?.id).toBe('c');
+  });
+
+  it('sums the list-price estimate apart from the cost, null when no row reported one', () => {
+    const flat = (key: string, listPrice: number): JournalRow => ({ ...row(key, 'c', 0), list_price_usd: listPrice });
+    const s = spendOf([...journal, flat('c-a', 0.3), flat('c-b', 0.12)]);
+    expect(s?.cost).toBeCloseTo(0.06);
+    expect(s?.listPrice).toBeCloseTo(0.42);
+    expect(spendOf(journal)?.listPrice).toBeNull();
+  });
+
   it('groups per task and per kind, most expensive first, with the share of the run', () => {
     expect(spendByTask(journal).map((g) => [g.id, Number(g.spend.cost?.toFixed(2))])).toEqual([
       ['s-a', 0.04],

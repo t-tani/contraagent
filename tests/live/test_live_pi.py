@@ -17,6 +17,7 @@ The haiku route is skipped when those variables are not set.
 import os
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -34,7 +35,7 @@ from pydantic import BaseModel, Field  # noqa: E402
 
 from contraagent import Pipeline, agent_task  # noqa: E402
 from contraagent.backends import Launch, PiBackend  # noqa: E402
-from contraagent.config import Gateway, Limits, Subscription  # noqa: E402
+from contraagent.config import Gateway, Limits, PipelineConfig, Subscription  # noqa: E402
 from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import new_plugin  # noqa: E402
 
@@ -106,7 +107,8 @@ def run_all():
         config += f'\n[tasks.summarize_{name}]\nmodel = "{model}"\ncredential = "{credential}"\n'
     (ws / "pipeline.toml").write_text(config)
     tasks = {
-        name: agent_task(f"summarize_{name}", plugin=plugin, params=Doc, output=Summary, max_turns=12, timeout_s=300) for name in ROUTES
+        name: agent_task(f"summarize_{name}", plugin=plugin, params=Doc, output=Summary, table={"max_turns": 12, "timeout_s": 300})
+        for name in ROUTES
     }
     handles = {}
 
@@ -114,7 +116,7 @@ def run_all():
         for name, task in tasks.items():
             handles[name] = task(name, Doc(path=f"in/{name}.md"))
 
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, max_concurrent=2, log=print).run(live)
+    report = Pipeline(_with_run(ws / "pipeline.toml", max_concurrent=2), runs_dir=ws / "runs", cwd=ws, progress=print).run(live)
     mon = Monitor(ws / "runs")
     rows = {r["key"]: r for r in mon.journal("live")[0]}
     return {"report": report, "rows": rows, "handles": handles, "monitor": mon}
@@ -180,14 +182,23 @@ def _gateway() -> Gateway:
 
 
 def test_limits_reach_pi(tmp_path):
-    """A cost cap pi has no flag for ends the launch as soon as the spend passes it."""
+    """A cost cap pi has no flag for ends the launch as soon as the spend passes it, on a
+    metered credential: on the ChatGPT login a launch costs 0, and no cost cap holds."""
+    if not GATEWAY:
+        pytest.skip("pi has no metered route here (LITELLM_BASE_URL and LITELLM_API_TOKEN are not set): its ChatGPT login costs 0")
     launch = Launch(
         prompt="Run `echo one`, then `echo two`, then `echo three`, one tool call each, then reply done.",
         label="budget",
-        model=LUNA,
+        model=HAIKU,
         effort="low",
         cwd=tmp_path,
-        credential=Subscription(name="chatgpt", provider="openai"),
+        credential=_gateway(),
         limits=Limits(timeout_s=120, max_budget_usd=0.0001),
     )
     assert PiBackend().run(launch).stop.value == "budget"
+
+
+def _with_run(path: Path, **run: Any) -> PipelineConfig:
+    """The config file at `path` with the run table `run` (`[run]`)."""
+    config = PipelineConfig.load(path)
+    return PipelineConfig({**config.raw, "run": run}, config.path)

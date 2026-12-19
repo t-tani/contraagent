@@ -210,12 +210,12 @@ def test_claude_records_what_its_stop_hook_sent_back():
     reader = StreamReader(Limits())
     reader.feed(feedback)
     assert reader.hook_errors == [["out.json: [lines] line 99 is past the end"]]
-    assert normalize_event(feedback)["type"] == "notice"
+    assert normalize_event(feedback)["type"] == "session_line"
 
 
 def test_omp_launches_see_only_their_plugin():
-    """omp discovers instructions, skills, hooks and MCP servers in the project and the home
-    directory; every launch turns that off but for the plugin it is given."""
+    """omp discovers instructions, skills, hooks, extensions and MCP servers in the project
+    and the home directory; every launch turns that off but for the plugin it is given."""
     from contraagent._internal.backends.omp.backend import ISOLATION
 
     backend = OmpBackend(base_env={"PATH": "/usr/bin", "CLAUDE_CONFIG_DIR": "/home/me/.claude", "CLAUDE_CODE_MESSAGING_TOKEN": "t"})

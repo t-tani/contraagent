@@ -19,9 +19,9 @@ import shutil
 from pathlib import Path
 from types import ModuleType
 
-from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ResumeById
+from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ResumeById, installed, url_names
 from contraagent._internal.backends.claude import wire as claude_wire
-from contraagent._internal.backends.claude.login import login_account
+from contraagent._internal.backends.claude.login import CREDENTIALS, login_account, read_credentials, subscription_login
 from contraagent._internal.backends.credentials import (
     Ambient,
     ApiKey,
@@ -37,8 +37,18 @@ from contraagent._internal.backends.credentials import (
     child_env,
     secret_value,
 )
-from contraagent._internal.backends.launch import ACCOUNT_SECRET, Launch, LaunchResult, account_digest, readable_roots, writable_out
-from contraagent._internal.backends.process import via_stdin
+from contraagent._internal.backends.launch import (
+    ACCOUNT_SECRET,
+    Launch,
+    LaunchResult,
+    Login,
+    Needs,
+    account_digest,
+    readable_roots,
+    writable_out,
+)
+from contraagent._internal.backends.logins import LoginFile
+from contraagent._internal.backends.process import confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold
 
@@ -53,6 +63,43 @@ DEFAULT_ENV = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_
 # settings.json through `--settings`). Built-in tools and skills are unaffected.
 DEFAULT_SETTING_SOURCES = ""
 
+#: The directories of Claude Code's config directory that hold the user's add-ons, which a
+#: confined launch whose kind asks for them reads through links of its state directory.
+ADD_ON_DIRS = ("skills", "agents", "commands")
+#: The files of Claude Code's config directory that hold its secrets: its /login, its settings
+#: (hooks, permissions, MCP servers, variables) and its state (`.claude.json`).
+SECRETS = (CREDENTIALS, "settings.json", "settings.local.json", ".claude.json")
+
+
+def installed_plugins(config: Path) -> tuple[str, ...]:
+    """The plugins installed for the user in the config directory `config` (`claude plugin
+    install`, `plugins/installed_plugins.json`) that its settings enable (`enabledPlugins`):
+    the directory of each."""
+    try:
+        found = json.loads((config / "plugins" / "installed_plugins.json").read_text(encoding="utf-8")).get("plugins", {})
+        enabled = json.loads((config / "settings.json").read_text(encoding="utf-8")).get("enabledPlugins", {})
+    except (OSError, ValueError, AttributeError):
+        return ()
+    out = [
+        entry["installPath"]
+        for name, entries in (found.items() if isinstance(found, dict) else ())
+        if isinstance(enabled, dict) and enabled.get(name) is True
+        for entry in (entries if isinstance(entries, list) else ())
+        if isinstance(entry, dict) and entry.get("scope") == "user" and isinstance(entry.get("installPath"), str)
+    ]
+    return tuple(dict.fromkeys(out))
+
+
+# Env a confined launch adds (contraagent docs workers): no traffic but the model's (no
+# telemetry, error reports or feature flags), no update of its install, and its temporary
+# files in the confinement's own /tmp.
+CONFINED_ENV = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_TMPDIR": "/tmp"}
+# The name of Anthropic's API: the model's, for an API key and a long-lived OAuth token alike.
+ANTHROPIC_API = "api.anthropic.com"
+# The names a /login uses besides the API: its tokens are refreshed at `platform.claude.com`
+# (`/v1/oauth/token`), and `claude.ai` serves its sign-in (code.claude.com/docs/en/network-config).
+LOGIN_NAMES = ("platform.claude.com", "claude.ai")
+
 # First CLI version supporting `--permission-prompts`. Older CLIs die on
 # unknown flags, so the flag is withheld when the version is unknown.
 PERMISSION_PROMPTS_MIN = (2, 1, 259)
@@ -61,6 +108,20 @@ PERMISSION_PROMPTS_MIN = (2, 1, 259)
 # joined into a path: the id comes from the child's own stream, and a
 # deletion keyed on it must not be steerable outside the session store.
 _SESSION_ID_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{0,63}$")
+
+
+#: Claude Code's model aliases (its documentation, "Model configuration"), each with the
+#: variables that may point it at another model; '' is no model, Claude Code's default.
+_ALIASES: dict[str, tuple[str, ...]] = {
+    "": ("ANTHROPIC_MODEL",),
+    "default": (),
+    "best": ("ANTHROPIC_DEFAULT_FABLE_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"),
+    "fable": ("ANTHROPIC_DEFAULT_FABLE_MODEL",),
+    "opus": ("ANTHROPIC_DEFAULT_OPUS_MODEL",),
+    "sonnet": ("ANTHROPIC_DEFAULT_SONNET_MODEL",),
+    "haiku": ("ANTHROPIC_DEFAULT_HAIKU_MODEL",),
+    "opusplan": ("ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"),
+}
 
 
 class ClaudeBackend(ResumeById, Backend):
@@ -98,6 +159,53 @@ class ClaudeBackend(ResumeById, Backend):
 
     def __init__(self, binary: str = "claude", base_env: dict[str, str] | None = None):
         super().__init__(binary, base_env)
+
+    #: The variables with which Claude Code bills a cloud provider, a gateway or an API key
+    #: before a login (its precedence below): an `ambient` launch with one set is metered.
+    _METERED_ENV = (
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_API_KEY",
+    )
+
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """A `subscription` (a /login) and an `oauth_token` (`claude setup-token`) are a Claude
+        subscription's, flat-rate; any other credential is metered. `ambient` is what Claude
+        Code picks, in its order: a cloud provider, a gateway or an API key in the environment
+        (`_METERED_ENV`) is metered; else `CLAUDE_CODE_OAUTH_TOKEN`, or a /login of a
+        subscription in its config directory (`subscription_login`), is flat-rate; else (no
+        login, a Console login) metered. Claude Code reports a list-price cost on a
+        subscription too (`modelUsage[<model>].costBasis` `list`): its list-price estimate."""
+        if not isinstance(credential, Ambient):
+            return super().metered(credential, model)
+        env = self._base_env
+        if any(env.get(k) for k in self._METERED_ENV):
+            return True
+        if env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+            return False
+        return not subscription_login(env.get("CLAUDE_CONFIG_DIR"), env.get("HOME"))
+
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
+        """Claude Code prices a call from its own table of Claude's models, or from one a
+        gateway gives it, and says which in its result (`modelUsage[<model>].costBasis`: `list`,
+        a managed table, or `unknown` for a model neither table knows, whose cost it estimates
+        at a price of its own). Only at the end of the launch, so a model whose name is not one
+        of Claude's, `model` itself or the one an alias of Claude Code's points to here
+        (`ANTHROPIC_DEFAULT_<ALIAS>_MODEL`, `ANTHROPIC_MODEL` for no model), is refused under a
+        cap on a metered credential: neither its cost cap nor contraagent's can bound what it
+        spends. A subscription runs Claude's models only, and costs 0."""
+        name = model.removesuffix("[1m]")
+        names = [self._base_env.get(v, "") for v in _ALIASES[name]] if name in _ALIASES else [name]
+        unpriced = next((n for n in names if n and "claude" not in n.lower()), None)
+        if unpriced is None:
+            return None
+        return (
+            f"Claude Code's own price table has no price for model {unpriced}, which is not one of Claude's: "
+            "the cost of its calls is not known (costBasis unknown) until the launch ends"
+        )
 
     def fold(self, launch: Launch) -> EventFold:
         return claude_wire.StreamReader(launch.limits)
@@ -183,6 +291,80 @@ class ClaudeBackend(ResumeById, Backend):
             )
         return CredentialBinding(out, isolation="the user's config dirs stay visible")
 
+    # --- confinement -------------------------------------------------------
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """What Claude Code needs to run `launch` confined: its install (`~/.local/bin/claude` and
+        the version it leads to, or an npm package and `node`), the `PATH` of their directories,
+        its own defaults and `CONFINED_ENV`, and the names of its model's API:
+        `api.anthropic.com` for an `api_key` or `oauth_token`, and with `LOGIN_NAMES` for a
+        /login (`subscription`, and `ambient`, the worker's own), the `base_url`'s for a `gateway`
+        (as this host reads an `env:` one), `bedrock-runtime.<region>.amazonaws.com` for
+        `bedrock` with a bearer token, `<region>-aiplatform.googleapis.com` and
+        `oauth2.googleapis.com` for `vertex` with a key file. Its state is the launch's state
+        directory (`CLAUDE_CONFIG_DIR`), and its permission mode is the launch's, as on any
+        host. A /login's `.credentials.json` (in its `config_dir`, else in the worker's
+        `CLAUDE_CONFIG_DIR` or `~/.claude`) is copied there (`Needs.login`). Its secrets are that
+        config directory's `.credentials.json`, its settings files and `.claude.json`, and
+        `~/.claude.json`. Its add-ons, when the kind asks for them, are the config directory's
+        `skills`, `agents` and `commands`, which `skills`, `agents` and `commands` of the state
+        directory lead to, and the plugins installed for the user and enabled in its settings
+        (`installed_plugins`), which the launch loads by `--plugin-dir`; its settings files stay
+        unshown, so their hooks, permissions and MCP servers do not reach the launch. None for
+        any other credential: an AWS profile or Google's own login lives in the worker's home,
+        which no launch sees."""
+        c = launch.credential
+        names = self._confined_names(c)
+        if names is None:
+            return None
+        found = installed(self.binary, self._base_env.get("PATH"))
+        env = {**DEFAULT_ENV, "AGMSG_SKIP": "1", **CONFINED_ENV}
+        config = self._config_dir(c)
+        login = LoginFile(config / CREDENTIALS) if isinstance(c, (Subscription, Ambient)) else None
+        home = Path(self._base_env.get("HOME") or str(Path.home()))
+        secrets = (*(str(config / name) for name in SECRETS), str(home / ".claude.json"))
+        if launch.confinement is None or not launch.confinement.add_ons:
+            return Needs(install=found.paths, env=(*env.items(), *found.env()), names=names, login=login, secrets=secrets)
+        kept = [d for d in ADD_ON_DIRS if (config / d).is_dir()]
+        return Needs(
+            install=found.paths,
+            env=(*env.items(), *found.env()),
+            names=names,
+            login=login,
+            secrets=secrets,
+            add_ons=(*(str(config / d) for d in kept), *installed_plugins(config)),
+            links=tuple((d, str(config / d)) for d in kept),
+        )
+
+    def _config_dir(self, c: Credential) -> Path:
+        """The config directory of a /login: a subscription's `config_dir`, else the one this
+        host's `CLAUDE_CONFIG_DIR` names, else `~/.claude`."""
+        named = c.config_dir if isinstance(c, Subscription) else None
+        home = self._base_env.get("HOME") or str(Path.home())
+        return Path(named or self._base_env.get("CLAUDE_CONFIG_DIR") or Path(home) / ".claude").expanduser()
+
+    def read_login(self, data: bytes) -> Login | None:
+        """A `.credentials.json` (`read_credentials`): the `accountUuid` and `expiresAt` of its
+        `claudeAiOauth`."""
+        return read_credentials(data)
+
+    def _confined_names(self, c: Credential) -> tuple[str, ...] | None:
+        match c:
+            case ApiKey() | OAuthToken() if c.provider == "anthropic":
+                return (ANTHROPIC_API,)
+            case Subscription() if c.provider == "anthropic":
+                return (ANTHROPIC_API, *LOGIN_NAMES)
+            case Ambient():
+                return (ANTHROPIC_API, *LOGIN_NAMES)
+            case Gateway():
+                return url_names(lambda: c.endpoint(self._base_env))
+            case Bedrock() if c.bearer is not None:
+                return (f"bedrock-runtime.{c.region}.amazonaws.com",)
+            case Vertex() if c.credentials_file:
+                api = "aiplatform.googleapis.com" if c.region == "global" else f"{c.region}-aiplatform.googleapis.com"
+                return (api, "oauth2.googleapis.com")
+        return None
+
     #: The variables Claude Code authenticates with, in the order it prefers them: an
     #: ambient launch bills the first one set, else the /login of its config directory.
     _AUTH_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
@@ -252,10 +434,14 @@ class ClaudeBackend(ResumeById, Backend):
 
     def argv(self, launch: Launch) -> list[str]:
         """Assemble argv. Variable-length options stay last so they cannot
-        swallow the next argument."""
+        swallow the next argument. A confined launch whose kind asks for its add-ons loads the
+        plugins installed for the user (`installed_plugins`) and reads the user's skills, agents
+        and commands (`--setting-sources user`, unless the launch names its own sources); the
+        user's settings files are not in its state directory."""
         g = launch.limits
         a = [self.binary, "-p"]
-        for plug in launch.plugin_dirs:
+        add_ons = confined_state() is not None and launch.confinement is not None and launch.confinement.add_ons
+        for plug in (*launch.plugin_dirs, *(installed_plugins(self._config_dir(launch.credential)) if add_ons else ())):
             a += ["--plugin-dir", plug]
         if not via_stdin(launch):
             a.append(launch.prompt)
@@ -291,7 +477,8 @@ class ClaudeBackend(ResumeById, Backend):
             a += ["--json-schema", json.dumps(launch.json_schema, ensure_ascii=False)]
         if launch.settings is not None:
             a += ["--settings", launch.settings]
-        a += ["--setting-sources", launch.setting_sources if launch.setting_sources is not None else DEFAULT_SETTING_SOURCES]
+        sources = launch.setting_sources if launch.setting_sources is not None else "user" if add_ons else DEFAULT_SETTING_SOURCES
+        a += ["--setting-sources", sources]
         if launch.mcp_config is not None:
             a += ["--mcp-config", launch.mcp_config]
         if launch.strict_mcp:

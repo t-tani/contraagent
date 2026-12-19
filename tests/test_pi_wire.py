@@ -142,3 +142,34 @@ def test_a_recorded_launch_reports_its_peak_context(version):
     ]
     want = max(u.get("input", 0) + u.get("cacheRead", 0) + u.get("cacheWrite", 0) for u in usages)
     assert result.peak_context == want >= result.usage.resident > 0
+
+
+def calls(evs: list[dict]) -> list[dict]:
+    return [e for e in evs if e.get("type") == "message_end" and e["message"].get("role") == "assistant"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_launch_costs_the_sum_of_its_calls_and_a_refusal_that_used_nothing_costs_0(version):
+    evs = events(version)
+    assert read(*evs).cost_usd == round(sum(e["message"]["usage"]["cost"]["total"] for e in calls(evs)), 6)
+    assert read(refusal("429 Too Many Requests")).cost_usd == 0
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_call_with_no_token_counts_or_a_cost_of_0_for_tokens_makes_the_launch_s_cost_unknown(version):
+    """pi's `calculateCost` prices tokens from its catalogue: a model with no price gives 0."""
+    evs = events(version)
+    first = calls(evs)[0]
+    for change in ({"cost": {"total": 0}}, {"tokensMissing": True}, {"cost": {}}):
+        changed = {**first, "message": {**first["message"], "usage": {**first["message"]["usage"], **change}}}
+        assert read(*[changed if e is first else e for e in evs]).cost_usd is None
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_tool_named_task_runs_no_subagent_whose_cost_pi_reads(version):
+    """pi runs no subagents itself; an extension's tool that starts other `pi` processes says
+    what they spent in a form of its own, which the reader leaves out (synthetic)."""
+    evs = events(version)
+    details = {"results": [], "usage": {"input": 9, "output": 9, "cost": {"total": 1.0}}}
+    task = {"type": "tool_execution_end", "toolCallId": "t", "toolName": "task", "result": {"details": details}, "isError": False}
+    assert read(*evs[:-1], task, evs[-1]).cost_usd == read(*evs).cost_usd

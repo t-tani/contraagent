@@ -9,9 +9,10 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.pipeline.check import POINTER
 from contraagent.backends import OmpBackend
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 SOURCE = Path(__file__).resolve().parents[1] / "src" / "contraagent" / "_internal"
@@ -89,7 +90,7 @@ class Note(BaseModel):
     text: str
 
 
-note = agent_task("note", instructions="n", output=Note, max_turns=1, timeout_s=10)
+note = agent_task("note", instructions="n", output=Note, table={"max_turns": 1, "timeout_s": 10})
 
 
 def test_the_read_line_names_each_error_s_own_pointer_else_its_check_s_topic(tmp_path):

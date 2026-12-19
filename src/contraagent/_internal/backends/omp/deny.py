@@ -6,7 +6,7 @@ it runs and may block it (`tool_call`, `{block, reason}`), and may change the to
 model is offered (`setActiveTools`). `rules` turns the task's list into the extension's
 rules; `problem` names what omp cannot be held to, and the routing check refuses a route on
 omp for that alone (`OmpBackend.tool_deny_problem`). What each name becomes is in the
-docstring of `OmpBackend` (checked against omp 19.2's built-in tools).
+docstring of `OmpBackend` (checked against omp 19.6's built-in tools and edit modes).
 """
 
 from __future__ import annotations
@@ -44,6 +44,9 @@ PATH_TOOLS: dict[str, tuple[str, ...]] = {
     "Edit": ("edit", "write"),
     "MultiEdit": ("edit", "write"),
 }
+#: The tools whose pattern also holds each file a call of these omp tools creates, and no other
+#: file the call names: a file an edit adds, and where it moves one (`deny.ts`, `created`).
+CREATED_TOOLS: dict[str, tuple[str, ...]] = {"Write": ("edit",)}
 #: The tools omp reaches through a URL its `read` tool is given: the schemes, and what the
 #: pattern names (`domain:<host>`, a skill's name).
 URL_TOOLS: dict[str, tuple[str, ...]] = {"WebFetch": ("http", "https"), "Skill": ("skill",)}
@@ -139,9 +142,9 @@ def rules(denied: tuple[str, ...], cwd: Path, home: Path | None = None) -> list[
     """The extension's rules for `denied`, in order; each names the task's rule it comes from
     (`rule`), which a blocked call is told. A rule holds the omp tools it applies to
     (`tools`, or every tool whose name starts with `prefix`) and at most one of: `command`, a
-    regular expression of one shell command; `path`, one of a path; `schemes` (and `host`),
-    the URLs a `read` reaches. A rule with none of them denies its tools whole. A rule
-    `problem` names is left out."""
+    regular expression of one shell command; `path`, one of a path (with `created`, of a file
+    the call creates only); `schemes` (and `host`), the URLs a `read` reaches. A rule with
+    none of them denies its tools whole. A rule `problem` names is left out."""
     out: list[dict] = []
     for raw in denied:
         rule = raw.strip()
@@ -163,7 +166,10 @@ def rules(denied: tuple[str, ...], cwd: Path, home: Path | None = None) -> list[
         elif name == "Bash":
             out.append({"rule": rule, "tools": ["bash"], "command": command_pattern(pattern)})
         elif name in PATH_TOOLS:
-            out.append({"rule": rule, "tools": list(PATH_TOOLS[name]), "path": path_pattern(pattern, cwd, home)})
+            path = path_pattern(pattern, cwd, home)
+            out.append({"rule": rule, "tools": list(PATH_TOOLS[name]), "path": path})
+            if name in CREATED_TOOLS:
+                out.append({"rule": rule, "tools": list(CREATED_TOOLS[name]), "path": path, "created": True})
             if name in ("Edit", "MultiEdit"):
                 out.append({"rule": rule, "tools": ["ast_edit"]})
     return out

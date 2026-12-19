@@ -3,7 +3,9 @@
 The examples are the documentation's code: they run here, so they cannot go stale.
 """
 
+import inspect
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -12,10 +14,13 @@ from pathlib import Path
 
 import pytest
 
-from contraagent import CheckReport, PipelineConfig
+import contraagent
+from contraagent import CheckReport
 from contraagent._internal import docs
 from contraagent._internal.cli import main
+from contraagent._internal.runs import layout
 from contraagent.backends import ClaudeBackend, OmpBackend
+from contraagent.config import PipelineConfig
 from contraagent.engine import RoutingPlan
 from contraagent.plugins import Plugin
 
@@ -96,6 +101,39 @@ def test_a_topic_is_printed_and_an_unknown_one_named(capsys):
     assert "the topics: tutorial, guide, concepts" in capsys.readouterr().err
 
 
+def test_each_name_a_topic_points_to_has_a_reference():
+    """A topic points to the exact rules as `contraagent docs <name>`: each such name that is
+    no topic is a public name, whose reference that command prints."""
+    topics = {t.name for t in docs.topics()}
+    for page in docs.DIR.glob("*.md"):
+        for name in re.findall(r"`contraagent docs ([A-Za-z_][\w.]*)`", page.read_text(encoding="utf-8")):
+            if name not in topics:
+                try:
+                    docs.reference(name)
+                except docs.DocsError:
+                    pytest.fail(f"{page.name}: `contraagent docs {name}` names no topic and no public name")
+
+
+def test_a_public_name_prints_its_signature_and_docstring(capsys):
+    """`contraagent docs <name>` is the reference the topics point to: a bare name, a member,
+    a dotted path and a module; a class shows its fields and its members' docstrings."""
+    assert main(["docs", "agent_task"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("contraagent.agent_task(kind: str, *, output: Any = None")
+    assert inspect.getdoc(contraagent.agent_task) in out
+    assert main(["docs", "Pending.cancel"]) == 0
+    assert capsys.readouterr().out.startswith("contraagent.Pending.cancel(self, reason: str) -> bool\n\nCancel the task")
+    assert main(["docs", "contraagent.config.TaskTable"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("class contraagent.config.TaskTable\n") and "\n  max_turns: int\n" in out
+    assert main(["docs", "Pending"]) == 0
+    assert "\n  cancel(self, reason: str) -> bool\n      Cancel the task" in capsys.readouterr().out
+    assert main(["docs", "contraagent.testing"]) == 0
+    assert capsys.readouterr().out.startswith("module contraagent.testing\n")
+    assert main(["docs", "TaskTable.nope"]) == 1
+    assert "no topic or public name 'TaskTable.nope'" in capsys.readouterr().err
+
+
 def test_the_pointer_names_the_commands_it_points_to(capsys):
     assert main(["docs", "--pointer"]) == 0
     out = capsys.readouterr().out
@@ -148,6 +186,24 @@ def test_the_security_config_checks_on_its_flow(capsys):
     out = capsys.readouterr().out
     assert "audit: claude/claude-opus-5-5" in out and "credential=anthropic-key" in out
     assert "codex/gpt-6.1-sol@openai-key then opencode/opencode-go/deepseek-v4.1-flash@opencode-go" in out
+
+
+def test_the_workers_example_runs_the_kinds_it_cannot_confine_on_a_second_worker():
+    """`contraagent check` on the two workers of `examples/workers`: no worker mixes a confined
+    kind with another, `review` is confined on `confined` and `exercise` runs on `open`, and the
+    flow passes no task the seed, which `hold_out` reads in the run's own process."""
+    from contraagent import Pipeline
+    from contraagent.docs.examples.workers import flow
+    from contraagent.testing import StubAgent
+
+    pipeline = Pipeline(EXAMPLES / "workers" / "pipeline.toml", backends=StubAgent().backends())
+    report = pipeline.check(flow.check_all, units=["alpha", "beta", "gamma"])
+    assert report.ok, report.errors
+    assert sorted(report.workers) == ["confined", "open"] and report.confined_workers == ["confined"]
+    configs = pipeline.config.task_tables([])
+    assert (configs["review"]["worker"], configs["exercise"]["worker"]) == ("confined", "open")
+    assert "confinement" in configs["review"] and "confinement" not in configs["exercise"]
+    assert flow.hold_out.executor == "python" and flow.SEED.is_relative_to(Path.home())
 
 
 def test_a_refusal_moves_only_that_task_along_the_security_chain(tmp_path):
@@ -294,6 +350,10 @@ def test_the_demo_tests_pass_on_the_stub_agent(tmp_path):
     _example_tests(EXAMPLES / "demo" / "test_demo.py", tmp_path / "basetemp")
 
 
+def test_the_survey_example_tests_pass_on_the_process_agent(tmp_path):
+    _example_tests(EXAMPLES / "emitted" / "test_flow.py", tmp_path / "basetemp")
+
+
 def test_the_tutorial_plugin_is_clean():
     assert Plugin.load(EXAMPLES / "tutorial" / "plugins" / "triage").lint() == []
 
@@ -352,7 +412,7 @@ def test_every_page_of_every_package_expands(tmp_path):
     for index, home in ((docs.INDEX, docs.DIR), *((p / "README.md", p) for p in packages)):
         for page in [index, *(e.path for e in docs.entries(index))]:
             docs.expand(page, home)
-    assert 'title="examples/demo/tasks.py"' in docs.text("tasks") and "def docs_one_review(" in docs.text("tasks")
+    assert 'title="examples/demo/tasks.py"' in docs.text("tasks") and "def review_loop(" in docs.text("tasks")
 
 
 def _collector():
@@ -419,6 +479,9 @@ def test_the_site_links_its_pages_relative_to_each_other(tmp_path, monkeypatch):
     links = [m for p in (tmp_path / "content").rglob("*.md*") for m in collect.LINK.findall(p.read_text(encoding="utf-8"))]
     assert any(link.startswith("../") for link in links)
     assert [link for link in links if link.startswith("/")] == []
+    # the Python package's last page: every public name's reference, as `contraagent docs <name>` prints it
+    reference = (tmp_path / "content" / "python" / "reference.md").read_text(encoding="utf-8")
+    assert reference.startswith('---\ntitle: "API reference"\n') and docs.reference("agent_task").strip() in reference
 
     source = docs.DIR / "tutorial.md"
     pages = {(docs.DIR / "guide.md").resolve(): {"url": "/python/guide/"}}
@@ -503,7 +566,7 @@ def test_the_reference_config_writes_every_key_of_the_schema():
     def table_of(parts: list[str]) -> str | None:
         if parts[0] == "credentials":
             return types[config["credentials"][parts[1]]["type"]]
-        return {"defaults": "DefaultsTable", "tasks": "TaskTable", "workers": "WorkerTable"}.get(parts[0])
+        return {"run": "RunTable", "defaults": "DefaultsTable", "tasks": "TaskTable", "workers": "WorkerTable"}.get(parts[0])
 
     written: dict[str, set[str]] = {name: set() for name in defs}
     table = None
@@ -511,13 +574,13 @@ def test_the_reference_config_writes_every_key_of_the_schema():
         if header := re.match(r"^\[\[?([^\]]+)\]\]?", line):
             parts = header[1].replace('"', "").split(".")
             parent = table_of(parts)
-            sub = parts[-1] if len(parts) == (2 if parts[0] == "defaults" else 3) else None
-            if parent and sub:  # a sub-table: [defaults.claim_capacity], [[tasks.x.fallbacks]]
+            sub = parts[-1] if len(parts) == (2 if parts[0] in ("run", "defaults") else 3) else None
+            if parent and sub:  # a sub-table: [run.claim_capacity], [[tasks.x.fallbacks]]
                 written[parent].add(sub)
-            table = "FallbackTable" if sub == "fallbacks" else None if sub else parent
+            table = {"fallbacks": "FallbackTable", "confinement": "ConfinementTable"}.get(sub) if sub else parent
         elif (key := re.match(r"^#?\s*(\w+)\s*=", line)) and table is not None:
             written[table].add(key[1])
-    for entry in config["defaults"]["claim_capacity"].values():
+    for entry in config["run"]["claim_capacity"].values():
         if isinstance(entry, dict):
             written["PerTaskTable"] |= set(entry)
 
@@ -594,16 +657,16 @@ def test_the_converge_loop_stops_flat_at_its_ceiling_or_its_time_box_and_resumes
     assert resumed.ok and len(agent.launches) == launched  # every task skipped
     assert documents(resumed) == saved
 
-    boxed = pipeline.run(flow.improve, units=["alpha"], deadline_s=1e-9, run_id="boxed")  # a deadline past at once
+    boxed = pipeline.run(flow.improve, units=["alpha"], seconds=1e-9, run_id="boxed")  # a deadline past at once
     assert boxed.ok and [r.task.key for r in boxed.deferred] == ["critique-alpha"]
     assert documents(boxed) == {"refine-alpha": {"open_issues": [], "why": "time box"}}
 
 
-def test_routing_names_every_key_defaults_takes():
-    from contraagent._internal.routing.config import DEFAULTS_KEYS
+def test_routing_names_every_key_of_the_run_table():
+    from contraagent._internal.routing.config import RUN_KEYS
 
-    precedence = docs.text("routing").split("## Precedence", 1)[1].split("\n## ", 1)[0]
-    assert [k for k in DEFAULTS_KEYS if f"`{k}`" not in precedence] == []
+    section = docs.text("routing").split("## The run table", 1)[1].split("\n## ", 1)[0]
+    assert [k for k in RUN_KEYS if f"`{k}`" not in section] == []
 
 
 def test_the_testing_module_lists_every_kind_of_reply():
@@ -767,3 +830,451 @@ def test_the_worktrees_example_merges_two_units_that_change_one_line(tmp_path, m
         "implement-b": (trees / "b").as_posix(),
         resolved: (trees / resolved[-1]).as_posix(),
     }
+
+
+def _emit_now(launch, rows) -> None:
+    """Emit `rows` now, through the emit tool of the launch's contraagent MCP server, as its
+    coding agent does in the middle of its work."""
+    from contraagent._internal.backends import plugin_files
+    from contraagent._internal.contracts import mcp_server
+
+    table = plugin_files.mcp_servers(launch.launch.mcp_config)[mcp_server.SERVER]
+    emitter = mcp_server.Emitter.from_env(table["env"])
+    for row in rows:
+        assert not emitter.emit(row.model_dump(mode="json")).error
+
+
+def _waits_for(ready, timeout: float = 20.0) -> bool:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while not ready():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
+def _journal(run_dir: Path) -> list[dict]:
+    return [json.loads(line) for line in (run_dir / "journal.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def test_the_emitted_example_verifies_the_first_findings_as_they_come_and_cancels_the_survey(tmp_path):
+    """The tasks topic's rows: the survey emits five findings and works on; the flow verifies
+    the first three while it runs, and leaving `async with` cancels it."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.emitted import flow
+    from contraagent.testing import StubAgent, fails
+
+    verified_while_surveying: list[bool] = []
+
+    def survey(launch):
+        _emit_now(launch, [flow.Finding(id=f"{launch.unit}-{n}", where=f"src/a.py:{n}", summary="x") for n in range(1, 6)])
+        verified_while_surveying.append(_waits_for(lambda: any(seen.kind == "verify" for seen in agent.launches)))
+        assert _waits_for(stop_requested)  # cancelled: its launch is asked to stop
+        return fails(reason="stub: stopped")
+
+    def verify(launch):
+        return {"real": launch.unit != "alpha-2", "reason": "checked"}
+
+    agent = StubAgent({"survey": survey, "verify": verify})
+    report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
+        flow.audit, "alpha"
+    )
+    assert report.ok, report.failed
+    assert [v.real for v in report.value] == [True, False, True] and verified_while_surveying == [True]
+    assert sorted(key for key in report.results if key.startswith("verify-")) == ["verify-alpha-1", "verify-alpha-2", "verify-alpha-3"]
+    assert report.results["survey-alpha"].stop == "cancelled" and report.cancelled == [report.results["survey-alpha"]]
+
+
+def test_the_emitted_example_tells_the_running_survey_of_a_false_finding_and_a_resume_skips_it(tmp_path):
+    from contraagent import Pipeline
+    from contraagent._internal.platform import envvars
+    from contraagent._internal.runs import notices
+    from contraagent.docs.examples.emitted import flow
+    from contraagent.testing import StubAgent, writes
+
+    handed: list[str] = []
+
+    def survey(launch):
+        _emit_now(launch, [flow.Finding(id=f"{launch.unit}-{n}", where=f"src/a.py:{n}", summary="x") for n in (1, 2)])
+        log, session = launch.launch.env[envvars.NOTICES], launch.launch.env[envvars.SESSION]
+        got: list[notices.Notice] = []
+        assert _waits_for(lambda: bool(got.extend(notices.take(log, session, "turn")) or got))  # as the hook at a turn's end
+        handed.extend(n.text for n in got)
+        return writes(flow.Coverage(files=["src/a.py"]))
+
+    def verify(launch):
+        return {"real": launch.unit == "alpha-1", "reason": "The file is closed by the with statement."}
+
+    agent = StubAgent({"survey": survey, "verify": verify})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+    report = pipeline.run(flow.steer, "alpha")
+    assert report.ok, report.failed
+    assert report.value == ["alpha-1"]
+    assert handed == [
+        "alpha-2 at src/a.py:2 is not a real problem: The file is closed by the with statement. Report no more findings like it."
+    ]
+    assert {r["key"]: r["notified"] for r in _journal(report.run_dir)}["survey-alpha"] is True
+
+    again = pipeline.run(flow.steer, "alpha", resume=True)
+    assert again.ok and again.value == ["alpha-1"]
+    assert {k: r.stop for k, r in again.results.items()} == {
+        "survey-alpha": "skipped",  # its result is final, whatever notices it was sent
+        "verify-alpha-1": "skipped",
+        "verify-alpha-2": "skipped",
+    }
+    assert [launch.key for launch in agent.launches].count("survey-alpha") == 1
+    held = notices.read(notices.path_of(again.run_dir, "survey-alpha"))
+    assert len(held.notices) == 1 and held.closed  # the notice of the first run, numbered 0
+    assert held.refused == ()  # the one sent again, of its id and text, is the recorded one
+
+
+def test_the_inbox_example_turns_a_person_s_notices_into_decisions_and_ends_once_each_unit_has_one(tmp_path):
+    import threading
+
+    from contraagent import Pipeline
+    from contraagent._internal.runs import notices
+    from contraagent.docs.examples.inbox import flow
+    from contraagent.testing import StubAgent
+
+    run_dir = tmp_path / "runs" / "release"
+
+    sent: list[str] = []
+
+    def person() -> None:
+        plan = run_dir / "plan.jsonl"
+        texts = ['{"unit": "alpha", "approve": true}', "yes, release it", '{"unit": "beta", "approve": false, "note": "Name the fix."}']
+        try:
+            assert _waits_for(lambda: plan.is_file() and "python:inbox" in plan.read_text(), 60)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CONTRAAGENT_")}
+            for text in texts:
+                command = [sys.executable, "-m", "contraagent", "notice", "send", str(run_dir), "python:inbox", text]
+                subprocess.run(command, check=True, capture_output=True, env=env)
+                sent.append(text)
+        finally:
+            if len(sent) < len(texts):  # the inbox would wait for ever: end its notices, and the test fails below
+                notices.close(notices.path_of(run_dir, "python:inbox"))
+
+    sender = threading.Thread(target=person)
+    sender.start()
+    agent = StubAgent({"draft": lambda launch: {"text": f"{launch.unit} starts faster."}})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+    report = pipeline.run(flow.release, ["alpha", "beta"])
+    sender.join()
+    assert report.ok, report.failed
+    assert len(sent) == 3 and report.value == {"alpha": "alpha starts faster."}
+    inbox = report.results["python:inbox"]  # its notices ended as the flow cancelled it
+    assert (inbox.stop, inbox.reason) == ("cancelled", "every unit has a decision")
+    [kept] = [json.loads(line) for line in (run_dir / "pipeline" / "inbox.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert kept["text"] == "yes, release it"
+
+    again = pipeline.run(flow.release, ["alpha", "beta"], resume=True)
+    assert again.ok and again.value == report.value  # the inbox skipped: its rows given again, in their order
+    assert {key: r.stop for key, r in again.results.items()} == {key: "skipped" for key in again.results} | {"python:inbox": "cancelled"}
+
+
+def test_the_pages_example_goes_on_from_the_pages_its_first_attempt_emitted(tmp_path, monkeypatch):
+    from contraagent import Pipeline
+    from contraagent.docs.examples.pages import flow
+    from contraagent.testing import StubAgent
+
+    monkeypatch.setattr(flow, "server", flow.IssueServer(flow.server.pages, drops={("api", 2)}))
+
+    def summarize(launch):
+        page = launch.params["page"]
+        return {"text": f"page {page['number']}: {', '.join(page['issues'])}"}
+
+    agent = StubAgent({"summarize": summarize})
+    report = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
+        flow.triage, "api"
+    )
+    assert report.ok, report.failed
+    assert report.value == ["page 1: login fails, slow search", "page 2: typo on the home page", "page 3: export is empty"]
+    rows = [r for r in _journal(report.run_dir) if r["key"] == "python:fetch_pages-api"]
+    assert [(r["attempt"], r["stop"]) for r in rows] == [(0, "error"), (1, "completed")]
+    assert sorted(launch.unit for launch in agent.launches) == ["api-1", "api-2", "api-3"]  # each page once
+    log = report.run_dir / layout.emitted("python:fetch_pages-api")
+    assert log.name == "python_fetch_pages-api~d385beeb.jsonl"  # as docs/compatibility.md says
+    emitted = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [(r["seq"], r["attempt"]) for r in emitted if "seq" in r] == [(0, 0), (1, 1), (2, 1)]
+
+
+def test_the_ask_example_runs_the_tests_a_review_asks_for_and_a_resume_skips_the_answered_reviews(tmp_path, monkeypatch):
+    """The tasks topic's questions: each review asks flow code to run one test, waits, and writes
+    its review from the answer. A resume skips both reviews, whatever they were answered, gives
+    the flow their recorded questions, skips the test runs, whose params are the same, and
+    refuses the answers sent again."""
+    from contraagent import Pipeline
+    from contraagent.docs.examples.ask import flow
+    from contraagent.testing import StubAgent, asks
+
+    monkeypatch.chdir(tmp_path)  # run_tests runs pytest in the process's current directory
+    (tmp_path / "tests").mkdir()
+    test_file = "def test_hit():\n    assert True\n\n\ndef test_expiry():\n    assert False\n"
+    (tmp_path / "tests" / "test_cache.py").write_text(test_file, encoding="utf-8")
+    answers: list[tuple[str, bool]] = []
+
+    def review(launch):
+        def write(outcome):
+            answers.append((launch.unit, outcome["passed"]))
+            return flow.Review(approve=outcome["passed"], notes=[] if outcome["passed"] else ["test_expiry fails"])
+
+        test = "test_hit" if launch.unit == "c1" else "test_expiry"
+        return asks(flow.RunTests(tests=f"tests/test_cache.py::{test}"), write)
+
+    agent = StubAgent({"review": review})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+    report = pipeline.run(flow.review_all, ["c1", "c2"])
+    assert report.ok, report.failed
+    assert report.value == {"c1": True, "c2": False} and sorted(answers) == [("c1", True), ("c2", False)]
+    assert {k: r.stop for k, r in report.results.items() if k.startswith("python:")} == {
+        "python:run_tests-c1-0": "completed",
+        "python:run_tests-c2-0": "completed",
+    }
+    sent = [json.loads(line) for line in (report.run_dir / "notices" / "review-c2.jsonl").read_text().splitlines()]
+    assert [(json.loads(r["sent"])["passed"], r["sender"], r["answers"]["number"]) for r in sent if "sent" in r] == [(False, "flow", 0)]
+    assert all(r["notified"] for r in _journal(report.run_dir) if r["key"].startswith("review-"))
+
+    launches = len(agent.launches)
+    again = pipeline.run(flow.review_all, ["c1", "c2"], resume=True)
+    assert again.ok and again.value == report.value
+    assert {k: r.stop for k, r in again.results.items()} == {
+        "review-c1": "skipped",
+        "review-c2": "skipped",
+        "python:run_tests-c1-0": "skipped",
+        "python:run_tests-c2-0": "skipped",
+    }
+    assert len(agent.launches) == launches and sorted(answers) == [("c1", True), ("c2", False)]
+    log = [json.loads(line) for line in (again.run_dir / "notices" / "review-c2.jsonl").read_text().splitlines()]
+    assert [r for r in log if "sent" in r] == [r for r in sent if "sent" in r]  # the answer of the first run
+    assert [(r["refused"], json.loads(r["text"])["passed"], r["answers"]["number"]) for r in log if "refused" in r] == [("ended", False, 0)]
+
+
+def test_the_restart_example_restarts_the_service_a_task_asks_for_and_the_run_s_end_stops_it(tmp_path, monkeypatch):
+    """The tasks topic's restart: the build, which claims the cache server, asks flow code to
+    restart it; a Python task restarts it in the run's own process, not in a launch; the build
+    goes on in an answer round that reaches the new server; and the run's end stops it. The
+    server's stop reads its cause: the restart keeps its log, the run's end removes it. A
+    resume skips the build and the restart, and starts no server."""
+    import urllib.request
+
+    from contraagent.docs.examples.restart import flow
+    from contraagent.testing import StubAgent, asks
+
+    monkeypatch.chdir(tmp_path)  # the cache server serves cache/ of the process's current directory
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "lib.txt").write_text("cached", encoding="utf-8")
+    started: list[subprocess.Popen] = []
+
+    class Noted(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    monkeypatch.setattr(subprocess, "Popen", Noted)
+
+    def fetch(address: str) -> str:
+        with urllib.request.urlopen(f"{address}/lib.txt", timeout=10) as response:
+            return response.read().decode()
+
+    seen: list[tuple[bool, str]] = []
+
+    def build(launch):
+        address = launch.launch.env["CONTRAAGENT_SERVICE_CACHE"]
+        seen.append((launch.resumed, address))
+        assert fetch(address) == "cached"  # the server of this round answers
+
+        def write(answer):
+            assert launch.resumed and answer["address"] == address  # the answer round's variable holds the new address
+            served = (tmp_path / flow.LOG).read_text(encoding="utf-8")
+            assert served.count("GET /lib.txt") == 2  # the restart kept the log: the first server's request, then this one's
+            return flow.Build(ok=True, notes=[])
+
+        return asks(flow.RestartCache(reason="no answer"), write)
+
+    agent = StubAgent({"build": build})
+    pipeline = flow.pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+    report = pipeline.run(flow.build_all, ["alpha"])
+    assert report.ok, report.failed
+    assert report.value == {"alpha": True}
+    assert {k: r.stop for k, r in report.results.items()} == {"build-alpha": "completed", "python:restart_cache-alpha-0": "completed"}
+    (first, before), (resumed, after) = seen
+    assert not first and resumed and before != after  # the build went on in an answer round, at the new address
+    servers = [p for p in started if "http.server" in p.args]
+    assert len(servers) == 2 and all(p.returncode is not None for p in servers)  # restarted once, and stopped with the run
+    assert not (tmp_path / flow.LOG).exists()  # the stop at the run's end removed the log
+    events = [json.loads(line) for line in (report.run_dir / "services.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [(e["event"], e.get("key"), e.get("address"), e.get("cause")) for e in events] == [
+        ("start", "build-alpha", before, None),
+        ("stop", None, None, "restart"),
+        ("start", "python:restart_cache-alpha-0", after, None),
+        ("stop", None, None, "run_end"),
+    ]
+    asked = [json.loads(line) for line in (report.run_dir / layout.emitted("build-alpha")).read_text(encoding="utf-8").splitlines()]
+    assert [r["question"] for r in asked if r.get("asked")] == [{"reason": "no answer"}]  # the build asked flow code
+
+    launches = len(agent.launches)
+    again = pipeline.run(flow.build_all, ["alpha"], resume=True)
+    assert again.ok and again.value == report.value
+    assert {k: r.stop for k, r in again.results.items()} == {"build-alpha": "skipped", "python:restart_cache-alpha-0": "skipped"}
+    assert len(agent.launches) == launches and len([p for p in started if "http.server" in p.args]) == 2
+
+
+def _arrival_rows(run_dir: Path) -> list[dict]:
+    log = run_dir / "arrivals.jsonl"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def test_the_race_example_takes_the_first_attempt_that_ends_ok_and_a_resume_takes_it_again(tmp_path, monkeypatch):
+    """The tasks topic's race: the `rewrite` attempt ends first and is reviewed, the `minimal` one
+    is cancelled. On the resume `minimal` runs again and ends at once, but the record names
+    `rewrite`, which the resume skips: it is taken again, and its review is skipped."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.race import flow
+    from contraagent.testing import StubAgent, fails
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for args in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@example.com"]):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    (repo / "cache.py").write_text("CACHE = {}\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "-m", "start"], cwd=repo, check=True, capture_output=True)
+    monkeypatch.chdir(repo)
+    cwds: dict[str, str] = {}
+
+    def attempt(launch):
+        cwds[launch.unit] = Path(launch.launch.cwd).as_posix()
+        if launch.unit == "minimal":
+            assert _waits_for(stop_requested)  # cancelled once the other attempt won
+            return fails(reason="stub: stopped")
+        (Path(launch.launch.cwd) / "cache.py").write_text("CACHE = {}\n\n\ndef clear():\n    CACHE.clear()\n")
+        return {"summary": "Added clear().", "files": ["cache.py"]}
+
+    agent = StubAgent({"attempt": attempt, "review": {"approved": True, "note": ""}})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=repo, progress=lambda line: None)
+    report = pipeline.run(flow.fastest, "the cache is never cleared")
+    assert report.ok, report.failed
+    patch, review = report.value
+    assert patch.files == ["cache.py"] and review.approved
+    assert report.results["attempt-minimal"].stop == "cancelled" and report.results["review-rewrite"].stop == "completed"
+    trees = tmp_path / "repo.race"
+    assert cwds == {"minimal": (trees / "minimal").as_posix(), "rewrite": (trees / "rewrite").as_posix()}
+    assert "clear" in (trees / "rewrite" / "cache.py").read_text() and (repo / "cache.py").read_text() == "CACHE = {}\n"
+    recorded = _arrival_rows(report.run_dir)
+    assert [(r["place"], r["key"]) for r in recorded] == [(0, "attempt-rewrite")]
+
+    agent = StubAgent({"attempt": {"summary": "Cleared it.", "files": ["cache.py"]}, "review": {"approved": False, "note": "x"}})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=repo, progress=lambda line: None)
+    again = pipeline.run(flow.fastest, "the cache is never cleared", resume=True)
+    assert again.ok and again.value == report.value
+    assert again.results["attempt-rewrite"].stop == "skipped" and again.results["review-rewrite"].stop == "skipped"
+    assert _arrival_rows(again.run_dir) == recorded
+
+
+def test_the_deadline_example_cancels_a_review_the_deadline_beat_and_a_resume_takes_the_same_path(tmp_path):
+    """The tasks topic's deadline: the review runs past the box's deadline, which arrives first, and
+    the flow cancels the review with the reason `deadline`. The resume gives the box first again,
+    at its recorded place, and does not start the review. Under `deadline_from = "invocation"`, the
+    default, the resume enters the box anew and writes its new deadline. A review that ends in
+    time gives its verdict."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.deadline import flow
+    from contraagent.testing import StubAgent, fails
+
+    def late(launch):
+        assert _waits_for(stop_requested)  # cancelled once the deadline arrived
+        return fails(reason="stub: stopped")
+
+    def run(agent, seconds, **kwargs):
+        pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+        return pipeline.run(flow.review_in_time, "change-1", seconds, **kwargs)
+
+    report = run(StubAgent({"review": late}), 0.2, run_id="late")
+    assert report.ok and report.value is None, report.failed
+    cancelled = report.results["review-change-1"]
+    assert (cancelled.stop, cancelled.reason) == ("cancelled", "deadline")
+    recorded = _arrival_rows(report.run_dir)
+    assert [(r["place"], r["key"], r.get("deadline")) for r in recorded] == [(0, "", {"call": "0", "number": 0})]
+    deadlines = (report.run_dir / "deadlines.jsonl").read_text(encoding="utf-8").splitlines()
+
+    agent = StubAgent({"review": {"approved": True, "note": ""}})
+    again = run(agent, 0.2, run_id="late", resume=True)
+    assert again.ok and again.value is None and agent.launches == []
+    assert _arrival_rows(again.run_dir) == recorded
+    rows = (again.run_dir / "deadlines.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(deadlines) == 1 and rows[:1] == deadlines and len(rows) == 2  # the box fixed anew
+    assert (json.loads(rows[1])["call"], json.loads(rows[1])["number"]) == ("0", 0)
+
+    on_time = run(StubAgent({"review": {"approved": True, "note": "fine"}}), 600, run_id="on-time")
+    assert on_time.ok and on_time.value is not None and on_time.value.note == "fine"
+
+
+def test_the_quorum_example_keeps_the_first_real_findings_and_cancels_the_rest(tmp_path):
+    """The tasks topic's quorum: two surveys emit their findings and work on; each finding is
+    verified as it comes, and the second real verdict ends the reading, which cancels the
+    surveys. The cancels hold on a resume: the surveys do not run again, and the resume gives the
+    rows each emitted before, then its cancel, so the quorum follows its record and keeps the same
+    findings."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.quorum import flow
+    from contraagent.testing import StubAgent, fails
+
+    def survey(launch):
+        _emit_now(launch, [flow.Finding(id=f"{launch.unit}-{n}", where=f"src/{launch.unit}.py:{n}", summary="x") for n in (1, 2)])
+        assert _waits_for(stop_requested)  # cancelled once the quorum is reached
+        return fails(reason="stub: stopped")
+
+    def verify(launch):
+        return {"real": launch.unit.endswith("-2"), "reason": "checked"}
+
+    agent = StubAgent({"survey": survey, "verify": verify})
+    pipeline = Pipeline(runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+    report = pipeline.run(flow.quorum, ["alpha", "beta"], enough=2)
+    assert report.ok, report.failed
+    assert sorted(report.value) == ["alpha-2", "beta-2"]
+    assert {report.results[f"survey-{unit}"].stop for unit in ("alpha", "beta")} == {"cancelled"}
+    before = _arrival_rows(report.run_dir)
+    assert {r["key"] for r in before if r["row"] is None} <= {f"verify-{u}-{n}" for u in ("alpha", "beta") for n in (1, 2)}
+
+    launched = len(agent.launches)
+    again = pipeline.run(flow.quorum, ["alpha", "beta"], enough=2, resume=True)
+    assert again.ok and sorted(again.value) == sorted(report.value) and agent.launches[launched:] == []
+    assert {again.results[f"survey-{unit}"].reason for unit in ("alpha", "beta")} == {"unawaited"}
+    assert _arrival_rows(again.run_dir) == before  # every item came from the record
+
+
+def test_the_deadline_example_wraps_up_once_the_run_s_deadline_arrives(tmp_path):
+    """The tasks topic's run deadline: one review ends in time, the other runs past the run's
+    deadline, which arrives first. The flow cancels the late review and writes the summary, in a
+    shield box, past the deadline. A run whose reviews all end in time summarizes them all."""
+    from contraagent import Pipeline
+    from contraagent._internal.backends.process import stop_requested
+    from contraagent.docs.examples.deadline import flow
+    from contraagent.testing import StubAgent, fails
+
+    def review(launch):
+        if launch.unit == "c2":
+            assert _waits_for(stop_requested)  # cancelled once the run's deadline arrived
+            return fails(reason="stub: stopped")
+        return {"approved": True, "note": ""}
+
+    def run(agent, deadline_s, run_id):
+        run = {"deadline_s": deadline_s}
+        pipeline = Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+        return pipeline.run(flow.reviews_until_the_deadline, ["c1", "c2"], run_id=run_id)
+
+    agent = StubAgent({"review": review, "summary": {"text": "c1 may be merged; c2 was not reviewed in time."}})
+    late = run(agent, 0.5, "late")
+    assert late.ok and late.value.text.startswith("c1"), late.flow_errors
+    assert late.results["review-c2"].stop == "cancelled" and late.results["summary-all"].ok
+    assert set(next(launch for launch in agent.launches if launch.kind == "summary").params["verdicts"]) == {"c1"}
+
+    agent = StubAgent({"review": {"approved": True, "note": ""}, "summary": {"text": "Both may be merged."}})
+    in_time = run(agent, 3600, "in-time")
+    assert in_time.ok and set(next(launch for launch in agent.launches if launch.kind == "summary").params["verdicts"]) == {"c1", "c2"}

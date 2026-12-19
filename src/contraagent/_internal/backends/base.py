@@ -25,17 +25,27 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Protocol
 
-from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError
-from contraagent._internal.backends.launch import Launch, LaunchResult, Stop
-from contraagent._internal.backends.process import LaunchError, Sink, SpawnRefused, run_process, write_launch_marker
+from contraagent._internal.backends.credentials import Ambient, Credential, CredentialBinding, CredentialError, OAuthToken, Subscription
+from contraagent._internal.backends.launch import Launch, LaunchResult, Login, Needs, Stop
+from contraagent._internal.backends.process import (
+    LaunchError,
+    NotStarted,
+    Sink,
+    SpawnRefused,
+    confined_state,
+    run_process,
+    write_launch_marker,
+)
 from contraagent._internal.backends.refusal import Signals, quota_refusal
 from contraagent._internal.backends.wire import EventFold, LimitsWatch
 from contraagent._internal.dispatch.records import QuotaReading
+from contraagent._internal.platform import beneath
 from contraagent._internal.platform.commands import commands
 from contraagent._internal.runs.times import now_iso
 
@@ -57,6 +67,85 @@ PARENT_SESSION_ENV = (
     "AI_AGENT",
     "CLAUDE_PID",
 )
+
+#: The folder of a confined launch's state directory that holds the files its backend makes
+#: for it (`Backend.scratch`).
+CONFINED_SCRATCH = ".contraagent"
+
+#: The directories of programs that a confined launch's `PATH` names after its coding agent's:
+#: each is under a system directory that a worker shows read-only.
+SYSTEM_PATH = ("/usr/local/bin", "/usr/bin", "/bin")
+
+
+@dataclasses.dataclass(frozen=True)
+class Installed:
+    """Where a coding agent's program is on this host, as a confined launch needs it shown
+    (`installed`): the files and directories (`paths`), and the directories its `PATH` names."""
+
+    paths: tuple[str, ...] = ()
+    path: tuple[str, ...] = ()
+
+    def env(self) -> tuple[tuple[str, str], ...]:
+        """The `PATH` of a confined launch: the program's directories, then the system's."""
+        return (("PATH", os.pathsep.join(dict.fromkeys((*self.path, *SYSTEM_PATH)))),)
+
+
+def _interpreter(script: Path, path: str | None) -> Path | None:
+    """The program a script's `#!` line names, found on `path` for `#!/usr/bin/env <name>`;
+    None for a file that is no script, or a program not found."""
+    try:
+        with open(script, "rb") as f:
+            line = f.readline(256)
+    except OSError:
+        return None
+    if not line.startswith(b"#!"):
+        return None
+    words = line[2:].decode(errors="replace").split()
+    if not words:
+        return None
+    if Path(words[0]).name == "env":
+        name = next((w for w in words[1:] if not w.startswith("-")), None)
+        found = shutil.which(name, path=path) if name else None
+        return Path(found) if found else None
+    return Path(words[0])
+
+
+def url_names(url: Callable[[], str]) -> tuple[str, ...]:
+    """The name of the host the URL `url()` gives, as a confined launch's egress lists it: with
+    its port (`name:port`) when the URL names one, so the egress lets that port through; none
+    when the URL cannot be read on this host (an `env:` one it does not set) or names no host."""
+    try:
+        parts = urllib.parse.urlsplit(url())
+        host, port = parts.hostname, parts.port
+    except (CredentialError, ValueError):
+        return ()
+    if not host:
+        return ()
+    return (f"{host}:{port}",) if port is not None else (host,)
+
+
+def installed(binary: str, path: str | None) -> Installed:
+    """Where `binary` is installed on this host, found on `path` as a launch finds it: the file
+    found under its name (`~/.local/bin/claude`) and the file it leads to; for a script, the
+    package it is part of (the nearest directory above it with a `package.json`, as npm
+    installs one) and the program its `#!` line names (`node`). Nothing when it is not found:
+    a host that does not have it shows nothing of it."""
+    found = shutil.which(binary, path=path) if not os.path.isabs(binary) else binary
+    if not found or not os.path.exists(found):
+        return Installed()
+    named = Path(os.path.abspath(found))
+    real = Path(os.path.realpath(named))
+    paths = [str(named), str(real)]
+    dirs = [str(named.parent)]
+    interpreter = _interpreter(real, path)
+    if interpreter is not None:
+        package = next((d for d in real.parents if (d / "package.json").is_file()), None)
+        if package is not None:
+            paths.append(str(package))
+        run = Path(os.path.realpath(interpreter))
+        paths += [str(interpreter), str(run)]
+        dirs.append(str(interpreter.parent))
+    return Installed(tuple(dict.fromkeys(paths)), tuple(dict.fromkeys(dirs)))
 
 
 def temp_root() -> Path:
@@ -201,9 +290,15 @@ class Backend(abc.ABC):
     #: The `Limits` fields this agent leaves to the wrapper (`LimitsWatch`): `context_budget`,
     #: `max_budget_usd`, `max_turns`. The others it is given on its command line or has none of.
     watched_limits: frozenset[str] = frozenset()
-    #: Whether the coding agent reports what a launch cost (`LaunchResult.cost_usd`). A kind
-    #: with a spend cap (`max_spend_usd`) is refused on a route of one that does not, before
-    #: anything launches: its launches' cost could not be counted.
+    #: Whether the coding agent reports what a launch cost (`LaunchResult.cost_usd`). Under a
+    #: spend cap (`max_spend_usd`) or a run spend cap (`max_run_spend_usd`), a route of one that
+    #: does not (codex, agy) on a metered credential (`metered`) is refused before anything
+    #: launches, and so is a metered route on which it reports a cost of 0 for every call
+    #: (`zero_cost_problem`): none of their launches' costs could be counted. On a flat-rate
+    #: login a launch costs 0, whatever the coding agent reports. One that reports a cost may still report none for one launch (an
+    #: unknown cost): a launch that was killed or crashed, that ran a model with no price, or
+    #: whose subagents' spend the wire does not show. A spend cap charges such a launch the
+    #: cost cap it ran under, and a run spend cap its reservation.
     reports_cost: bool = True
     #: A plugin's rendered hooks file (`contraagent plugin render`) whose Stop hooks this agent
     #: runs as Claude Code does: one that exits 2 sends its words back and the agent continues
@@ -228,6 +323,44 @@ class Backend(abc.ABC):
         `Bash(rm:*)`), or None when it can. The routing check refuses a route whose
         agent cannot (`[tasks.<kind>].disallowed_tools`). By default it cannot."""
         return f"{cls.name} has no way to deny a tool {DENY_POINTER}" if denied else None
+
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """Whether a launch of `model` as `credential` is charged money for each call: an API
+        key, a gateway, a cloud account, an `ambient` credential that finds a key. Such a launch
+        costs what its coding agent reports, or an unknown cost, and the money caps
+        (`max_budget_usd`, `max_spend_usd`, `max_run_spend_usd`) count it. False for a
+        flat-rate login (a `subscription`, an `ambient` credential that finds a login), which is
+        charged no money for a call: a launch on one costs 0, what its coding agent reports at
+        list prices is its list-price estimate (`LaunchResult.list_price_usd`), no money cap
+        refuses its route or stops it, and the quota caps bound its use.
+
+        Read from local state only (a login file, the environment), as `account` is, each time
+        a route is checked and a launch runs. The default: a `subscription` and an
+        `oauth_token` are flat-rate, any other credential is metered, `ambient` included, for
+        its coding agent's login cannot be told here. Each built-in coding agent finds what
+        `ambient` uses as it does at a launch. A credential whose table declares its `billing`
+        is what it declares, whatever this answers: this decides only when it declares none."""
+        return not isinstance(credential, (Subscription, OAuthToken))
+
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
+        """Why a launch of `model` as `credential` reports a cost of 0 for every API call,
+        whatever the call used, or a cost the agent's price table does not give, or None when
+        its calls report what they cost or the agent cannot tell (the default). On a metered
+        credential (`metered`) each such call has an unknown cost, and so has each launch, so
+        the routing check refuses such a route for a kind with a `max_spend_usd` or a
+        `max_budget_usd`, and for every kind under a run spend cap (`max_run_spend_usd`), before
+        anything launches: a launch under a cost cap ends the moment its spend's cost is not
+        known (`LimitsWatch`). A route this lets through may still report no cost for one
+        launch's calls (a model the agent's prices leave out): that launch ends there, its cost
+        is unknown, and the caps charge it as `reports_cost` says. On a flat-rate login it is
+        not asked: a launch there costs 0, whatever its coding agent reports.
+
+        Asked of each route under a cap as a run is routed and by `contraagent check`: an
+        answer comes from local state, or from a read the backend keeps (its catalogue,
+        `models`). opencode's says that its model catalogue prices the model at 0 for the
+        credential's login; Claude Code's, that the model is not one of Claude's, whose prices
+        Claude Code's own table gives."""
+        return None
 
     @abc.abstractmethod
     def argv(self, launch: Launch) -> list[str]:
@@ -285,13 +418,21 @@ class Backend(abc.ABC):
         write_launch_marker(self.argv(launch), launch)
 
     def run(self, launch: Launch) -> LaunchResult:
-        """Run one launch to completion and return its LaunchResult (the template above)."""
+        """Run one launch to completion and return its LaunchResult (the template above). On a
+        flat-rate login (as the credential's `billing` declares, else as `metered` tells) the
+        launch runs under no cost cap, and costs 0: what its coding agent reported is its
+        list-price estimate (`LaunchResult.as_flat_rate`). The result records which it was, and
+        whether declared (`LaunchResult.bill`)."""
         started_at = now_iso()
         t0 = time.monotonic()
+        metered = is_metered(self, launch.credential, launch.model)
+        if not metered and launch.limits.max_budget_usd is not None:
+            launch = dataclasses.replace(launch, limits=dataclasses.replace(launch.limits, max_budget_usd=None))
         reading = self.usage_reading(launch)
         result = self._run(launch, started_at, t0)
         if reading is not None:
             result.quota.insert(0, reading)
+        result.bill(metered, declared=launch.credential.billing is not None)
         return result
 
     def _run(self, launch: Launch, started_at: str, t0: float) -> LaunchResult:
@@ -313,7 +454,8 @@ class Backend(abc.ABC):
         try:
             _, stderr, exit_code, killed = self.exchange(launch, argv, env, fold, LimitsWatch(launch.limits, self.watched_limits, fold))
         except LaunchError as exc:
-            failed = self.launch_failed(launch, str(exc), argv=argv, started_at=started_at, t0=t0)
+            started = not isinstance(exc, NotStarted)
+            failed = self.launch_failed(launch, str(exc), argv=argv, started_at=started_at, t0=t0, started=started)
             # A command the operating system refuses fails the same way on every launch.
             failed.retryable = not isinstance(exc, SpawnRefused)
             return failed
@@ -333,9 +475,20 @@ class Backend(abc.ABC):
         return result
 
     def launch_failed(
-        self, launch: Launch, why: str, *, argv: list[str] | None = None, started_at: str = "", t0: float | None = None
+        self,
+        launch: Launch,
+        why: str,
+        *,
+        argv: list[str] | None = None,
+        started_at: str = "",
+        t0: float | None = None,
+        started: bool = False,
     ) -> LaunchResult:
-        """The result of a launch that never ran: `why` is its reason."""
+        """The result of a launch that failed before its coding agent ran to an end: `why` is
+        its reason. One that started no process (`started` False: a missing program, a launch
+        that could not be set up, one refused before its process started) cost nothing, and
+        its cost is 0; one whose process started may have run its coding agent, and its cost
+        is not known (None)."""
         return LaunchResult(
             label=launch.label,
             agent=self.name,
@@ -348,6 +501,7 @@ class Backend(abc.ABC):
             model=launch.model,
             credential=launch.credential.label,
             stderr_tail=why,
+            cost_usd=None if started else 0.0,
         )
 
     # --- what the CLI says about itself ---------------------------------------
@@ -395,7 +549,14 @@ class Backend(abc.ABC):
 
     def scratch(self, label: str, which: str, create: bool = True) -> Path:
         """A directory per launch label and purpose (a resumed launch keeps its label, and so
-        its directory), under one root this process removes as it ends (`exit_dir`)."""
+        its directory), under one root this process removes as it ends (`exit_dir`); for a
+        confined launch, under its state directory (`confined_in`), the one directory of the
+        worker's host it sees and writes, removed with its copy; the launch writes it too, so
+        its directories are made through no link the launch left (`beneath`)."""
+        state = confined_state()
+        if state is not None:
+            rel = f"{CONFINED_SCRATCH}/{safe_label(label)}/{which}"
+            return beneath.make_dirs(state, rel) if create else state / rel
         d = self._once("_scratch_root", self._make_scratch_root) / safe_label(label) / which
         if create:
             d.mkdir(parents=True, exist_ok=True)
@@ -406,7 +567,11 @@ class Backend(abc.ABC):
         writable by this user alone (0600), written again for each launch of the label. For a
         text the coding agent reads from a file: its command line and its environment hold
         the path alone, whatever the size of the text (Linux takes at most 131072 bytes for
-        one argument or variable, `MAX_ARG_STRLEN`)."""
+        one argument or variable, `MAX_ARG_STRLEN`). A confined launch's is written through no
+        link the launch left in its state directory (`beneath`)."""
+        state = confined_state()
+        if state is not None:
+            return beneath.write(state, f"{CONFINED_SCRATCH}/{safe_label(launch.label)}/texts/{name}", text.encode("utf-8"))
         f = self.scratch(launch.label, "texts") / name
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
         if sys.platform != "win32":
@@ -555,6 +720,20 @@ class Backend(abc.ABC):
         not. Default: nothing to settle."""
         return ""
 
+    def confined(self, launch: Launch) -> Needs | None:
+        """What the coding agent needs to run `launch` confined on a worker (`Launch.confinement`,
+        contraagent docs workers): its install, its variables and the names its route uses, for
+        `launch`'s model and credential. None: it cannot run confined, and `contraagent check`
+        refuses a kind with a confinement that has a route on it. Default: None."""
+        return None
+
+    def read_login(self, data: bytes) -> Login | None:
+        """What the login `data` names (`Needs.login`, `LoginStore.read`): the account it signs in
+        as and when it was last refreshed. None when `data` is not a login of this coding agent:
+        the worker then keeps its own login and does not write a launch's copy back. Default:
+        None."""
+        return None
+
     def discard_session(self, launch: Launch, session_id: str) -> None:
         """Delete a session `resumable` kept only so it could be resumed.
 
@@ -591,6 +770,16 @@ class Backend(abc.ABC):
         launch_result.ok = False
         if launch_result.quota_refusal is None:
             launch_result.quota_refusal = quota_refusal(stderr)
+
+
+def is_metered(backend: Backend, credential: Credential, model: str = "") -> bool:
+    """Whether a launch of `model` as `credential` on `backend` is charged money for each call:
+    what the credential's table declares (`billing`), else what the backend tells from the host
+    (`Backend.metered`). A declaration wins, so a wrong guess of the backend can be corrected in
+    the config. `isMetered` in `lean/Contraagent/Backends/Launch.lean` describes it."""
+    if credential.billing is not None:
+        return credential.billing == "metered"
+    return backend.metered(credential, model)
 
 
 def preamble_in_prompt(launch: Launch) -> Launch:

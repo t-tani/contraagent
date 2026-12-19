@@ -27,7 +27,7 @@ export const graphStyles = css`
   .tools button:hover:not(:disabled) { color: var(--text); border-color: var(--line2); }
   .tools button:focus-visible, .loopchip:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 1px; }
   .tools button:disabled { cursor: default; opacity: 0.4; }
-  /* Graph | Table: the chosen one is raised. */
+  /* Graph, Table: the chosen one is raised. */
   .views { margin-left: 6px; }
 
   .dag { position: relative; }

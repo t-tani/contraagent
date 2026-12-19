@@ -10,7 +10,7 @@ import pytest
 
 from contraagent import CredentialError
 from contraagent._internal.backends.agy import catalogue
-from contraagent._internal.backends.agy.backend import LIGHT_AGENT, agent_file, deny_rule, mcp_config
+from contraagent._internal.backends.agy.backend import LIGHT_AGENT, agent_file, deny_rule, mcp_config, server_name, server_words
 from contraagent._internal.backends.agy.hooks import STATE_ENV, command_line
 from contraagent._internal.plugins import hooks
 from contraagent.backends import AgyBackend, Launch, Stop, create_backend
@@ -442,6 +442,16 @@ cid = "0d695f8b-aaed-4ace-8ef6-e9111123b53f"
 if "--conversation" in args and "--lose" not in os.environ.get("FAKE", ""):
     cid = args[args.index("--conversation") + 1]
 home = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli")
+if os.environ.get("FAKE_PLAY"):  # a recording, and the conversations and transcript its subagent left
+    lines = open(os.environ["FAKE_PLAY"]).read().splitlines()
+    for c in (json.loads(lines[0])["conversation_id"], os.environ["FAKE_SUB"]):
+        for d in ("conversations", "presence", os.path.join("brain", c, ".system_generated", "logs")):
+            os.makedirs(os.path.join(home, d), exist_ok=True)
+        open(os.path.join(home, "conversations", c + ".db"), "w").close()
+    logs = os.path.join(home, "brain", os.environ["FAKE_SUB"], ".system_generated", "logs")
+    open(os.path.join(logs, "transcript.jsonl"), "w").write(open(os.environ["FAKE_TRANSCRIPT"]).read())
+    print("\n".join(lines), flush=True)
+    sys.exit(0)
 os.makedirs(os.path.join(home, "conversations"), exist_ok=True)
 os.makedirs(os.path.join(home, "brain", cid, "logs"), exist_ok=True)
 os.makedirs(os.path.join(home, "presence"), exist_ok=True)
@@ -494,6 +504,38 @@ def test_a_launch_is_run_read_and_leaves_no_conversation(fake, tmp_path):
     backend.discard_session(launch, "../../etc")  # not an id: nothing is joined into a path
 
 
+def test_contraagent_s_mcp_server_is_named_apart_in_each_session(fake, tmp_path):
+    """agy keeps each MCP tool's description in a folder named after its server, which every
+    conversation shares: contraagent's own server, whose tools differ from task to task, takes the
+    session's name, which its first prompt tells, and its folder goes as the launch ends."""
+    backend, _, home = fake
+    servers = tmp_path / "servers.mcp.json"
+    servers.write_text(json.dumps({"mcpServers": {"contraagent": {"command": "py", "args": ["-m", "x"]}, "notes": {"url": "https://n"}}}))
+
+    def launch(session: str, **kw) -> Launch:
+        return Launch(prompt="ask", label="t", model="m", cwd=tmp_path, mcp_config=str(servers), env={"CONTRAAGENT_SESSION": session}, **kw)
+
+    first, other = launch("0.ab12cd"), launch("1.ef34ab")
+    argv = backend.argv(first)
+    named = json.loads((Path(flag(argv, "--add-dir")) / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))["mcpServers"]
+    assert sorted(named) == ["contraagent-0-ab12cd", "notes"] and named["contraagent-0-ab12cd"]["args"] == ["-m", "x"]
+    allowed = json.loads(Path(flag(argv, "--settings")).read_text(encoding="utf-8"))["permissions"]["allow"]
+    assert "mcp(contraagent-0-ab12cd/*)" in allowed and "mcp(notes/*)" in allowed
+    assert backend.prepare(first).prompt.endswith(server_words("contraagent-0-ab12cd"))
+    assert server_name(other) == "contraagent-1-ef34ab"
+    # A later round of the session names it alike, and is not told again.
+    assert server_name(launch("0.ab12cd", resume="c1")) == "contraagent-0-ab12cd"
+    assert "contraagent-0-ab12cd" not in backend.prepare(launch("0.ab12cd", resume="c1")).prompt
+    # Outside a session of the runner, a server of that name stays as it is.
+    assert server_name(Launch(prompt="x", label="t", model="m", cwd=tmp_path)) is None
+    # What agy kept of the server's tools goes as the launch ends.
+    kept = home / ".gemini" / "antigravity-cli" / "mcp" / "contraagent-0-ab12cd"
+    kept.mkdir(parents=True)
+    (kept / "ask.json").write_text("{}")
+    backend.run(first)
+    assert not kept.exists()
+
+
 def test_a_long_prompt_reaches_agy_as_one_json_message_on_stdin(fake, tmp_path):
     backend, bindir, _ = fake
     prompt = "p" * 70_000 + "\n日本語"
@@ -541,3 +583,40 @@ def test_a_resume_agy_does_not_find_ends_the_launch_and_removes_what_it_started(
     r = backend.run(Launch(**{**launch.__dict__, "resume": "11111111-1111-4111-8111-111111111111"}))
     assert r.stop is Stop.ERROR and not r.ok and "did not find conversation 11111111-1111-4111-8111-111111111111" in r.stderr_tail
     assert list((home / ".gemini" / "antigravity-cli" / "conversations").iterdir()) == []
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_a_subagent_s_calls_are_read_from_its_transcript_and_its_conversation_goes_with_the_launch_s(fake, tmp_path, keep):
+    """The recording of agy 1.5.30 that started a subagent, played: the launch's calls are its
+    own responses' and the subagent's, from its transcript; a launch that keeps no session
+    leaves neither conversation behind, and a kept session takes its subagent's with it when
+    it is discarded, whatever backend discards it."""
+    backend, _, home = fake
+    recorded = Path(__file__).parent / "fixtures" / "agy" / "1.5.30"
+    play = [json.loads(line) for line in (recorded / "subagent.jsonl").read_text(encoding="utf-8").splitlines()]
+    (sub,) = [
+        s["subagent_info"]["subagents"][0]["conversation_id"]
+        for e in play
+        if (s := e.get("step_update", {})).get("step_type") == "subagent" and s["state"] == "DONE"
+    ]
+    backend._base_env |= {
+        "FAKE_PLAY": str(recorded / "subagent.jsonl"),
+        "FAKE_SUB": sub,
+        "FAKE_TRANSCRIPT": str(recorded / "subagent-transcript.jsonl"),
+    }
+    launch = Launch(prompt="x", label="t", model="gemini-3.8-flash-high", cwd=tmp_path, persist_session=keep)
+    r = backend.run(launch)
+    own = play[-1]["result"]["usage"]["input_tokens"]
+    lines = (recorded / "subagent-transcript.jsonl").read_text(encoding="utf-8").splitlines()
+    (answer,) = [e for e in map(json.loads, lines) if e["type"] == "PLANNER_RESPONSE"]
+    # agy reports no cost; `ambient` is its Google login, which charges no money for a call.
+    assert r.ok and r.num_turns == 3 and r.cost_usd == 0.0 and r.list_price_usd is None and len(r.usage.calls) == 4
+    assert sum(c.input for c in r.usage.calls[:3]) == own and r.usage.calls[3].input == answer["input_tokens"]
+    data = home / ".gemini" / "antigravity-cli"
+
+    def left() -> list[list[str]]:
+        return [sorted(p.name.removesuffix(".db") for p in (data / d).iterdir()) for d in ("conversations", "brain")]
+
+    assert left() == ([sorted([r.session_id, sub])] * 2 if keep else [[], []])
+    AgyBackend(base_env=backend._base_env).discard_session(Launch(prompt="x", label="t"), r.session_id)
+    assert left() == [[], []]

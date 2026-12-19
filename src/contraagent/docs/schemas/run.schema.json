@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "`run.json` in a run directory of run format 1.",
+  "$comment": "`run.json` in a run directory of run format 2.",
   "$defs": {
     "DroppedRoute": {
       "description": "A route the preflight dropped: not in its agent's model list, or its probe did not\ncomplete. `kinds`: the kinds whose chain held it.",
@@ -75,7 +75,7 @@
       "description": "What a preflight did, as `run.json` records it (`preflight`): its policy, the routes\nit dropped, and, for each kind left with no route, its substitution, the kind kept\nas configured, or the kind that stopped the run (`stopped`).",
       "properties": {
         "policy": {
-          "description": "`Pipeline(preflight=)`; `off`: no route was probed",
+          "description": "the run table's `preflight`; `off`: no route was probed",
           "enum": [
             "substitute",
             "stop",
@@ -232,6 +232,32 @@
       "title": "Started At",
       "type": "string"
     },
+    "first_started_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "when the run's first run start began, kept by every later one (`[run] deadline_from = \"run\"` counts the run's deadline from it); absent in a run of an earlier release",
+      "title": "First Started At"
+    },
+    "chain_started_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "when the first run start of the run's chain of runs began, kept by every later one (`[run] deadline_from = \"chain\"` counts the run's deadline from it): a run that resumes from another (`resumed_from`) begins with that run's, and a run that resumes from none with its own first start; absent in a run of an earlier release",
+      "title": "Chain Started At"
+    },
     "finished_at": {
       "anyOf": [
         {
@@ -362,6 +388,19 @@
       ],
       "default": null,
       "description": "what the run's preflight did"
+    },
+    "max_run_spend_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the run spend cap of its latest invocation (`[run] max_run_spend_usd`): the most every launch of the run may cost together, in USD; null for none, absent in a run of an earlier release",
+      "title": "Max Run Spend Usd"
     }
   },
   "required": [

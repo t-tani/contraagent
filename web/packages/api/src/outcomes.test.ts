@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  boxOf,
+  deferredBox,
+  deferredIn,
   isFinished,
   latestTask,
   loopPass,
@@ -55,6 +58,11 @@ const journal = [
 ];
 
 describe('outcomeOf', () => {
+  it('a task the run cancelled is cancelled, whatever its last attempt ended with', () => {
+    expect(outcomeOf({ state: 'cancelled' }, [row('a', 'completed')])).toBe('cancelled');
+    expect(outcomeOf({ state: 'cancelled' }, [])).toBe('cancelled');
+  });
+
   it('a refusal is not a failed attempt: not started, then done, is done', () => {
     expect(outcomeOf({ state: 'done' }, [row('a', 'invalid_input', 0), row('a', 'completed', 1)])).toBe('done');
   });
@@ -73,6 +81,13 @@ describe('outcomeOf', () => {
     const o = taskOutcomes([row('a', 'partial')], { nodes: [node('a', 'partial')], groups: [] });
     expect(outcomeCounts(o)).toMatchObject({ partial: 1, done: 0, failed: 0, total: 1 });
     expect(problems(o).partial.map((t) => t.key)).toEqual(['a']);
+  });
+
+  it('a task that waits for an answer is neither running nor waiting, whatever its earlier attempts did', () => {
+    expect(outcomeOf({ state: 'asked' }, [])).toBe('asked');
+    expect(outcomeOf({ state: 'asked' }, [row('a', 'error', 0)])).toBe('asked');
+    const o = taskOutcomes([], { nodes: [node('a', 'asked')], groups: [] });
+    expect(outcomeCounts(o)).toMatchObject({ asked: 1, waiting: 0, running: 0, total: 1 });
   });
 
   it('without rows, the plan state decides', () => {
@@ -115,6 +130,15 @@ describe('planOutcome', () => {
 
 describe('taskOutcomes', () => {
   const o = taskOutcomes(journal, plan);
+
+  it('carries the reason the run recorded of a cancel', () => {
+    const cancelled = taskOutcomes([row('probe-q', 'completed')], {
+      nodes: [{ ...node('probe-q', 'cancelled'), cancelled: 'the review found enough' }],
+      groups: [],
+    });
+    expect(cancelled.get('probe-q')).toMatchObject({ outcome: 'cancelled', cancelled: 'the review found enough' });
+    expect(o.get('review-g')?.cancelled).toBe('');
+  });
 
   it('names what happened to each task', () => {
     expect(Object.fromEntries([...o].map(([k, t]) => [k, t.outcome]))).toEqual({
@@ -281,5 +305,38 @@ describe('taskOutcomes causes', () => {
       const out = taskOutcomes([], plan);
       for (const t of out.values()) if (t.outcome === 'not_started') expect(t.cause, `seed ${s}, ${t.key}`).toBe(walk(plan, out, t.key));
     }
+  });
+});
+
+describe('the time box that deferred a task', () => {
+  const call = (id: string, function_: string, boxes: number) => ({
+    id,
+    parent: null,
+    function: function_,
+    flow: [],
+    state: 'returned' as const,
+    time_boxes: Array.from({ length: boxes }, (_, number) => ({
+      number,
+      deadline: '2026-10-14T01:10:00.000000+00:00',
+      deadline_s: 600,
+      shield: false,
+      expired: false,
+    })),
+  });
+  const plan = { flow_calls: [call('0.1', 'flows.one', 1), call('0.2', 'flows.two', 2)] };
+
+  it('reads a box name as its flow call and its number', () => {
+    expect(boxOf('0.2#1')).toEqual({ call: '0.2', number: 1 });
+    expect(boxOf('0#0')).toEqual({ call: '0', number: 0 });
+    expect(boxOf('0.2')).toBeNull();
+    expect(boxOf(null)).toBeNull();
+  });
+  it('names the function of the flow call that entered the box, and its number only among several', () => {
+    expect(deferredIn(plan, { cause: 'deadline', time_box: '0.1#0' })).toBe('flows.one');
+    expect(deferredBox(plan, { cause: 'deadline', time_box: '0.1#0' })).toBe(0);
+    expect(deferredIn(plan, { cause: 'deadline', time_box: '0.2#1' })).toBe('flows.two');
+    expect(deferredBox(plan, { cause: 'deadline', time_box: '0.2#1' })).toBe(2);
+    expect(deferredIn(plan, { cause: 'deadline' })).toBe('');
+    expect(deferredBox(plan, { cause: 'deadline' })).toBe(0);
   });
 });

@@ -4,6 +4,7 @@ import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
 import { starts } from '@contraagent/elements';
 import { facts, localTime, sentence } from '../../words/format.js';
+import { endedWords } from '../../words/run-line.js';
 import { hostFact, lastReport, noReportLabel } from '../../words/hosts.js';
 import { preflightLabel, preflightStoppedCause, preflightStoppedTitle, preflightTip } from '../../words/preflight.js';
 import { preflightRows } from '../../adapters/preflight.js';
@@ -21,6 +22,9 @@ const MARK: Record<Tone, string> = { failed: '✕', attention: '◌', done: '✓
  * (`summary.unresponsive`) is neither: no report from its host, since `host.last_seen`.
  * Under it, the models the run's preflight found available, replaced or not
  * available (`plan.preflight`); a run its preflight ended names the kinds that did it.
+ * `compact` sets it in a line that wraps: the mark, the state, its facts and
+ * the preflight one after another, for a page that shows the limit of tasks at
+ * once and the command line beside it.
  */
 @customElement('ca-run-driver')
 @localized()
@@ -31,6 +35,7 @@ export class CaRunDriver extends LitElement {
     css`
       :host { display: block; }
       .drv { display: flex; gap: 14px; align-items: flex-start; }
+      .drv-body { min-width: 0; }
       .drv-ic { width: 40px; height: 40px; border-radius: var(--radius-lg); flex: none; display: grid; place-items: center; font-size: var(--font-size-lg);
         background: var(--raise); color: var(--text-muted); }
       .drv.on .drv-ic { background: var(--status-running-bg); }
@@ -51,6 +56,17 @@ export class CaRunDriver extends LitElement {
       .pf-rows dt[data-tone] { color: var(--tone); }
       .pf-rows dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
       .drv-cmd code { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-all; color: var(--text-2); max-height: 120px; overflow: auto; }
+      /* compact: one line that wraps between its parts, the mark beside its first line; the state the largest words */
+      :host([compact]) .drv { gap: 10px; }
+      :host([compact]) .drv-ic { width: 24px; height: 24px; font-size: 13px; border-radius: var(--radius-md); align-self: center; }
+      :host([compact]) .drv.on .drv-ic .spin { width: 12px; height: 12px; }
+      :host([compact]) .drv-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
+      :host([compact]) .drv-t { font-size: var(--font-size-lg); line-height: 24px; letter-spacing: 0; }
+      :host([compact]) :is(.drv-facts, .pf) { margin: 0; }
+      :host([compact]) .pf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+      :host([compact]) .pf-h { margin: 0; }
+      :host([compact]) .pf-rows { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+      :host([compact]) .pf-rows dd + dt { margin-inline-start: 8px; }
     `,
   ];
 
@@ -59,6 +75,8 @@ export class CaRunDriver extends LitElement {
   @property({ attribute: false }) plan: Plan = { nodes: [], groups: [] };
   /** The run's host (a hub): when it last reported. */
   @property({ attribute: false }) host: HostSummary | undefined;
+  /** One line that wraps, for a strip at the top of a page. */
+  @property({ type: Boolean, reflect: true }) compact = false;
 
   /**
    * How a run that is not running ended, as its title: everything scheduled ran
@@ -90,9 +108,18 @@ export class CaRunDriver extends LitElement {
     // Its host stopped reporting (a hub): not known to run, not known to have ended.
     const quiet = runActivity(r) === 'unresponsive';
     const [title, tone]: [string, Tone] = quiet ? [sentence(noReportLabel()), 'attention'] : this.stateTitle();
+    // Compact, over the run's figures and problems: what the reader needs of how it ended, in a few words (its counts are
+    // the figures'), and when it ended.
+    if (this.compact && !quiet && !this.plan.preflight?.stopped?.length && this.plan.nodes.length) {
+      return html`<div class="drv off">
+        <div class="drv-ic" data-tone=${toneAttr(tone)} aria-hidden="true">${MARK[tone]}</div>
+        <div class="drv-body"><div class="drv-t" title=${title}>${endedWords(this.plan)}</div>
+          <div class="meta">${r?.last_ts ? localTime(r.last_ts, true) : ''}</div>${this.preflight()}</div>
+      </div>`;
+    }
     return html`<div class="drv off">
         <div class="drv-ic" data-tone=${toneAttr(tone)} aria-hidden="true">${MARK[tone]}</div>
-        <div>
+        <div class="drv-body">
           <div class="drv-t">${title}</div>
           <div class="meta">${facts(
             this.plan.preflight?.stopped?.length ? preflightStoppedCause(this.plan.preflight.stopped) : '',
@@ -112,19 +139,27 @@ export class CaRunDriver extends LitElement {
     const r = this.summary;
     const started = Date.parse(p.started_at);
     const since = starts.at(`drv:${p.pid ?? ''}`, Number.isNaN(started) ? 1 : (Date.now() - started) / 1000);
+    // Compact, beside the run's figures: the limit of tasks at once is a figure of its own, and the command line a button.
     const rows: [string, string | number][] = [
       [msg('PID'), p.pid ?? '—'],
       ...(r && p.run_group === runIdOf(r) ? [] : [[msg('Run group'), p.run_group] as [string, string]]),
-      [msg('Running at once (limit)'), p.max_workers || '—'],
+      ...(this.compact ? [] : [[msg('Running at once (limit)'), p.max_workers || '—'] as [string, string | number]]),
       [msg('Started'), localTime(p.started_at, true)],
     ];
+    // Compact: the state in a word and when it started; its time is a figure beside it, its process in the process tab.
+    if (this.compact) {
+      return html`<div class="drv on">
+        <div class="drv-ic"><span class="spin"></span></div>
+        <div class="drv-body"><div class="drv-t">${msg('Running')}</div><div class="meta">${msg(str`Started ${localTime(p.started_at, true)}`)}</div>${this.preflight()}</div>
+      </div>`;
+    }
     return html`<div class="drv on">
       <div class="drv-ic"><span class="spin"></span></div>
-      <div style="min-width:0">
+      <div class="drv-body">
         <div class="drv-t">${msg('Running')} <cae-elapsed class="drv-up" .since=${since}></cae-elapsed></div>
         <div class="drv-facts">${rows.map(([k, v]) => html`<span><i>${k}</i>${v}</span>`)}</div>
         ${this.preflight()}
-        <details class="drv-cmd"><summary>${msg('Command line')}</summary><code>${p.argv.join(' ')}</code></details>
+        ${this.compact ? nothing : html`<details class="drv-cmd"><summary>${msg('Command line')}</summary><code>${p.argv.join(' ')}</code></details>`}
       </div>
     </div>`;
   }

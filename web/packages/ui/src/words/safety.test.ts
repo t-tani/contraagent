@@ -6,9 +6,9 @@ describe('safetyStopLine', () => {
   it('names what was stopped in words, then only the facts the coding agent reported', () => {
     const ts = '2026-10-14T00:00:01+00:00';
     expect(safetyStopLine({ part: 'tool', ts, model: 'haiku', category: 'cyber', tool: 'WebFetch' })).toBe(
-      `tool request | haiku | cyber | WebFetch | ${localTime(ts, true)}`,
+      `tool request, haiku, cyber, WebFetch, ${localTime(ts, true)}`,
     );
-    expect(safetyStopLine({ part: 'response', model: 'opus' })).toBe('model response | opus');
+    expect(safetyStopLine({ part: 'response', model: 'opus' })).toBe('model response, opus');
     expect(safetyStopLine({ part: 'unread' })).toBe('unrecognized');
   });
 

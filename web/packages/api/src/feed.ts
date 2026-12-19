@@ -9,6 +9,9 @@ export const RUN_EVENT_NAMES = [
   'outputs',
   'forecast',
   'cursor',
+  'emitted',
+  'notices',
+  'asks',
   'ready',
 ] as const satisfies readonly RunEventName[];
 

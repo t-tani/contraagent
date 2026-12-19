@@ -1,0 +1,1 @@
+A task's in-flight marker names the journal rows of the attempts that a fresh attempt followed in the task's runner, and a resume passes over them, so after the run's end cut a fresh attempt the resume tells that attempt cut, as it tells a first attempt cut.

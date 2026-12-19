@@ -104,7 +104,7 @@ export class CaeHeatmap extends ChartElement {
 
   private tipBody(r: number, c: number): TemplateResult {
     const v = this.values[r]?.[c];
-    return html`<b>${this.y[r]} | ${this.x[c]}</b>
+    return html`<b>${this.y[r]}, ${this.x[c]}</b>
       <div class="row"><span>${v === null || v === undefined ? this.words.none : this.format(v)}</span></div>`;
   }
 

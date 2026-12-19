@@ -32,10 +32,11 @@ import json
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Protocol
 
-from contraagent._internal.dispatch.records import Changes, DeferralCause, Executor, Frame, Hop, Played, SkippedHop
+from contraagent._internal.dispatch.records import Changes, DeferralCause, Executor, Frame, Hop, Played, Raised, SkippedHop
 
 #: The key prefix of a Python task (`Task.fn`): `python:<kind>` or `python:<kind>-<unit>`.
 PYTHON_KEY_PREFIX = "python:"
@@ -61,6 +62,13 @@ def fingerprint_of(kind: str, unit: str, key: str, parts: Mapping[str, str]) -> 
 
 #: The characters of an `fnmatch` pattern, which a kind name does not hold.
 GLOB_CHARACTERS = frozenset("*?[")
+
+#: What a resume does with a task (`agent_task(on_resume=)`, `@python_task(on_resume=)`;
+#: `Dispatch/Task.lean`'s `OnResume`). `keep`: a resume skips the task when an earlier attempt
+#: finished it, and the task the run's end cut goes on from the rows it emitted. `start_over`: a
+#: resume skips it as for `keep`, and the task the run's end cut starts over, with none of the rows
+#: of its cut life. `run_again`: a resume runs it again even when an earlier attempt finished it.
+OnResume = Literal["keep", "start_over", "run_again"]
 
 
 def kind_matches(kind, patterns: frozenset[str]) -> bool:
@@ -94,25 +102,114 @@ class Origin:
     given_from: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class TimeBox:
-    """A deadline over the tasks of one flow call and of the flow calls it starts: from
-    `deadline_at` (`time.monotonic()`), only `finishing_kinds` still launch, for `grace_s`;
-    from `deadline_at - slack_s` the queue orders them for the deadline. `flow_call`: the
-    flow call it bounds, None for the queue's own deadline over the whole run.
-    `deadline_s`: its length, counted from its flow call's start."""
+class _Enters(Protocol):
+    """What enters a time box and leaves it (`FlowDriver`): `async with` calls these. `_leave` is
+    given what ends the block, None when it ends normally, and says whether the box catches
+    it."""
 
+    def _enter(self, box: TimeBox, /) -> None: ...
+    def _leave(self, box: TimeBox, error: BaseException | None, /) -> bool: ...
+
+
+class TimeBox:
+    """A time box: a deadline over the tasks created in a block of flow code and in the flow calls
+    started in it (`contraagent.time_box`). `async with contraagent.time_box(seconds) as box:`
+    enters it in the code of an async flow and fixes its deadline then, an instant by the wall
+    clock: `seconds` from then, or the deadline it got on an earlier invocation when
+    `[run] deadline_from` keeps it; never later than the deadline of the box the code is in, which
+    at the top level is the run's box. A task created in the block does not launch past the
+    deadline: flow code that awaits it gets `TaskDeferred`, whose `cause` names the box. A task
+    that runs goes on. A box is entered once.
+
+    The box catches the `TaskDeferred` of a task that it deferred itself, and the block ends with
+    no exception: `expired` is then true. A deferral by another box or by the run's deadline, and
+    one for a resting credential or for the run spend cap, passes the box. So a loop
+    written in the block ends at the deadline, and the code after the block reads `box.expired`.
+
+    A `shield` box is for clean-up: a task created in it launches past the deadlines of the boxes
+    outside it, the run's included, until its own deadline, which is never later than the end of
+    the run's grace window (`[run] grace_s` after the run's deadline).
+
+    A box is a source of an `Arrivals` too (`contraagent.arrivals`): its one item, the box itself,
+    arrives once its deadline passed, and a resume gives it where the run recorded it. A box with
+    no deadline gives nothing, and an `Arrivals` passes over it.
+
+    `deadline`: when it passes, in UTC; None before it is entered, and for the run's box in a run
+    with no deadline. `deadline_s`: the seconds it was made with; None for the run's box, as flow
+    code takes it (`contraagent.time_box()`). `name`: `<flow call>#<number>`, the id of the flow
+    call whose code entered it and its number among the boxes of that flow call, from 0; None for
+    the run's box. `shield`: whether it is a shield box. `expired`: whether it caught a deferral
+    it caused. What the queue holds a task to: `deadline_at`, the deadline on
+    `time.monotonic()`; and `slack_s`, before the deadline, from which the queue orders the box's
+    tasks for it.
+
+    The run records the deadline of each box as the block enters it, before the box exists
+    (`deadlines.jsonl`, by `name`); under `deadline_from = "run"` or `"chain"`, a resume gives a
+    box that the same flow call enters again as the same number the recorded deadline, so a box
+    whose time is past defers its tasks at once. `deferred.jsonl` names the box that deferred a
+    task (`cause.time_box`), also when the box caught the deferral, and `flow_calls.jsonl` records
+    each box a flow call entered, again once it expired; the monitor shows both. A flow call that
+    waits only for a box is never closed as one that waits for what can never come."""
+
+    deadline: datetime | None
+    deadline_s: float | None
+    name: str | None
+    shield: bool
+    expired: bool
     deadline_at: float
-    deadline_s: float
-    grace_s: float
-    slack_s: float = 0.0
-    finishing_kinds: frozenset[str] = frozenset()
-    flow_call: str | None = None
+    slack_s: float
+    _driver: _Enters | None
+    _entered: bool
+    # The flow call whose code entered it and its number there (an arrival names the box by these).
+    _call_id: str
+    _number: int
+    # Its item as a source of an `Arrivals` (`runs.arrivals.ArrivalItem`), once it has a deadline.
+    _item: Any
+    # What leaving its block resets the boxes of flow code's context to (`FlowDriver._leave`).
+    _token: Any
+
+    def __init__(self) -> None:
+        raise TypeError("a TimeBox is what contraagent.time_box() returns; it is not built by hand")
+
+    @classmethod
+    def _of(
+        cls,
+        *,
+        deadline: datetime | None,
+        deadline_s: float | None,
+        deadline_at: float,
+        slack_s: float = 0.0,
+        shield: bool = False,
+        name: str | None = None,
+        driver: _Enters | None = None,
+    ) -> TimeBox:
+        """A box with these fields, as the queue makes the run's and the driver makes one before it
+        is entered (`deadline` None) or takes the run's."""
+        made = object.__new__(cls)
+        made.deadline, made.deadline_s, made.name = deadline, deadline_s, name
+        made.deadline_at, made.slack_s, made.shield, made.expired = deadline_at, slack_s, shield, False
+        made._driver, made._entered = driver, False
+        made._call_id, made._number, made._item, made._token = "", 0, None, None
+        return made
 
     def cause(self, name: str, **fields: Any) -> DeferralCause:
-        """A deferral's cause (`Deferral.cause`) under this box: `flow_call` names it."""
-        box = {"flow_call": self.flow_call} if self.flow_call is not None else {}
+        """A deferral's cause (`Deferral.cause`) under this box: `time_box` names it, unless it is
+        the run's."""
+        box = {"time_box": self.name} if self.name is not None else {}
         return DeferralCause.model_validate({"cause": name, **fields, **box})
+
+    async def __aenter__(self) -> TimeBox:
+        if self._driver is None:
+            raise RuntimeError("the run's own time box is entered by the run, not by flow code")
+        self._driver._enter(self)
+        return self
+
+    async def __aexit__(self, kind: object, error: BaseException | None, traceback: object) -> bool:
+        return self._driver is not None and self._driver._leave(self, error)
+
+    def __repr__(self) -> str:
+        when = self.deadline.isoformat(timespec="seconds") if self.deadline is not None else None
+        return f"TimeBox({self.name or 'run'}, deadline={when}{', shield' if self.shield else ''})"
 
 
 @dataclass(frozen=True)
@@ -132,14 +229,17 @@ class Task:
     a coding-agent launch. None for an agent task.
     `claims`: the names this task holds while it runs; no more tasks hold one
     name at once than its capacity (WorkQueue's `claim_capacity`; 1 by default).
-    `time_boxes`: the time boxes of the flow calls that created it, outermost
-    first (`TimeBox`); the queue holds it to each of them, beside its own deadline.
-    `rerun_on_resume`: a resume runs it again even when an earlier attempt of the run
-    finished it (a final step that reports or publishes the state of the work).
+    `time_boxes`: the time boxes of the block of flow code that created it, outermost
+    first (`TimeBox`); the queue holds it to each of them, beside the run's own.
+    `on_resume`: what a resume does with it (`OnResume`): `keep`, the default, skips it when an
+    earlier attempt of the run finished it, and goes on from the rows it emitted when the run's
+    end cut it; `start_over` starts it over then; `run_again` runs it again even when an earlier
+    attempt finished it. A kind with `changes` that declares `keep` is given `start_over`, as the
+    rows its cut attempt emitted may rest on files that attempt left.
     `estimate_s`: expected wall time, used to order the ready set.
     `tail_s`: expected wall time of the work that follows this task but is
     not queued yet (a flow creates it from this task's result); the queue's
-    bottom level counts it like a successor (see `WorkQueue._blevel`).
+    bottom level counts it like a successor.
     `priority`: a tie-breaker in the queue's order, higher first: it orders tasks
     the bottom level, overdue waiting and the deadlines leave equal, never
     against them. Scheduling, not work: no part of the fingerprint.
@@ -170,10 +270,9 @@ class Task:
     `credential`: the credential its call options name (a `[credentials.<name>]`), which
     every route of its kind runs it as; empty: its kind's own. Routing, not work: no part
     of the fingerprint.
-    `cancellable`: its task call's options gave `cancellable=True`: once the flow call that
-    created it and every flow call that waited for it were closed, and no flow call waits for
-    it, the flow driver cancels it (`WorkQueue.cancel`). False: it runs to its end whatever
-    happens to its flow calls.
+    `cancel_unawaited`: its task call's options gave `cancel_unawaited=True`: once the flow call that
+    created it returned or was closed, and no flow call waits for it, the flow driver cancels it
+    (`WorkQueue.cancel`). False: it runs to its end whatever happens to its flow calls.
     `cwd`: an agent task's working directory, absolute, when its call options name one
     (`.options(cwd=)`): the coding agent runs in it, and its call file, its validators and
     its `changes` patterns are relative to it. None: the runner's (`Pipeline(cwd=)`). A
@@ -188,7 +287,7 @@ class Task:
     fn: Callable[[], object] | None = None
     claims: tuple[str, ...] = ()
     time_boxes: tuple[TimeBox, ...] = ()
-    rerun_on_resume: bool = False
+    on_resume: OnResume = "keep"
     estimate_s: float | None = None
     tail_s: float | None = None
     priority: float = 0.0
@@ -205,7 +304,7 @@ class Task:
     outside: str = ""
     credential: str = ""
     fingerprint_parts: dict[str, str] = field(default_factory=dict)
-    cancellable: bool = False
+    cancel_unawaited: bool = False
     cwd: Path | None = None
 
     def __post_init__(self) -> None:
@@ -248,12 +347,20 @@ STOP_DEFERRED = "deferred"
 STOP_DUPLICATE_KEY = "duplicate_key"
 # A Python task that returned a `Partial`: ok, its output a placeholder; a resume runs it again.
 STOP_PARTIAL = "partial"
-# A task called with `cancellable=True` that no flow call waits for any longer (`WorkQueue.cancel`):
-# not launched, or its launch stopped; not ok, not retried, run again by a resume.
+# A task the run cancelled (`WorkQueue.cancel`): flow code cancelled it (`Pending.cancel`), or it was
+# called with `cancel_unawaited=True` and no flow call waits for it any longer; not launched, or its launch
+# stopped; not ok, not retried. A pipeline records the cancel (`runs.cancels`), and a resume does
+# not start the task again, but when its flow call had received a result that a resume redoes
+# before the cancel (cause `redone`).
 STOP_CANCELLED = "cancelled"
+# Not an end: the agent ended its turn while the task's life held a question whose answer no
+# session was handed (`TaskResult.question`). The queue holds the task until the answer comes,
+# then the attempt goes on; never journaled.
+STOP_ASKED = "asked"
 
 
-#: Why a task ends `cancelled`, in one line.
+#: Why a task ends `cancelled`, in one line, as the queue and the runner give it; a pipeline gives
+#: flow code the cancel's own reason in its place.
 CANCELLED_REASON = "cancelled: no flow call waits for it any longer"
 
 
@@ -282,7 +389,8 @@ class Deferral:
     was never queued), `no_capacity` (a claim capacity or its kind's cap is 0) and
     `dependency_cycle` (the tasks it comes after wait for each other, or for it); the first three name
     the time box's `flow_call` when the deadline is one's (`TimeBox`), not the run's. A
-    runner adds its own (`rest`: its credential rests, `CredentialRests`)."""
+    runner adds its own (`rest`: its credential rests, `CredentialRests`; `run_spend`: the run
+    spent its run spend cap, `RunSpend`)."""
 
     reason: str
     cause: DeferralCause
@@ -312,6 +420,10 @@ class TaskResult:
     runner nor the queue's `retry_on` tries it again.
     `replayed`: True when the attempt was played from a recording, not launched or called.
     `played`: the recording a replayed attempt played (`Played`); None for any other attempt.
+    `question`: of a result with stop `asked`, the number of the question whose answer the attempt
+    waits for; None for any other result.
+    `raised`: of a Python task whose function raised, the exception and the line of the
+    function it passed through last (`Raised`); None for any other result.
     `payload`: domain data a `ResultEnricher` attached; never read by this module.
     """
 
@@ -338,6 +450,8 @@ class TaskResult:
     # Fields new since 0.1.0 come last, so a positional argument keeps its place.
     max_corrections: int | None = None
     played: Played | None = None
+    question: int | None = None
+    raised: Raised | None = None
 
     @classmethod
     def skipped(cls, task: Task) -> TaskResult:

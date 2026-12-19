@@ -32,8 +32,8 @@ export class CaPanelView extends LitElement {
     if (this.data === undefined) {
       // A panel that /api/info does not list never sends anything: say so instead of loading forever.
       return this.panel
-        ? html`<div class="blank"><span class="ic" aria-hidden="true">…</span>${msg('Loading…')}</div>`
-        : html`<div class="blank"><span class="ic" aria-hidden="true">▤</span>${msg(str`No custom view named ${this.name}`)}</div>`;
+        ? html`<div class="blank">${msg('Loading…')}</div>`
+        : html`<div class="blank">${msg(str`No custom view named ${this.name}`)}</div>`;
     }
     const info = this.panel;
     return html`<section class="panel">

@@ -42,16 +42,14 @@ export function tabView({ snap, viewRoute, derived, q, client, baseUrl }: TabVie
   const { state } = snap;
   if (!viewRoute.run) {
     return html`<div class="blank">${
-      snap.runsLoaded && !snap.error
-        ? html`<span class="ic" aria-hidden="true">✦</span><b>${msg('No runs yet', { id: 'no-runs-yet' })}</b>`
-        : nothing
+      snap.runsLoaded && !snap.error ? html`<b>${msg('No runs yet', { id: 'no-runs-yet' })}</b>` : nothing
     }</div>`;
   }
   const summary = runRow(snap.runs, snap.run);
   const live = isRunLive(state, summary);
   switch (viewRoute.tab) {
     case 'overview':
-      return html`<ca-overview .state=${state} .summary=${summary} .host=${hostOf(snap.hosts?.hosts, summary)} .info=${snap.info} .run=${viewRoute.run} .layer=${viewRoute.layer} .unit=${viewRoute.unit} .sel=${viewRoute.sel}></ca-overview>`;
+      return html`<ca-overview .state=${state} .summary=${summary} .host=${hostOf(snap.hosts?.hosts, summary)} .info=${snap.info} .client=${client} .run=${viewRoute.run} .chart=${viewRoute.chart} .layer=${viewRoute.layer} .unit=${viewRoute.unit} .sel=${viewRoute.sel}></ca-overview>`;
     case 'tasks':
       return html`<ca-task-table .run=${viewRoute.run} .journal=${state.journal} .plan=${state.plan} .kind=${viewRoute.kind} .q=${q} ?live=${live}></ca-task-table>`;
     case 'journal':
@@ -68,6 +66,7 @@ export function tabView({ snap, viewRoute, derived, q, client, baseUrl }: TabVie
     case 'stream':
       return html`<ca-task-view .client=${client} .journal=${state.journal} .plan=${state.plan} base-url=${baseUrl} .run=${viewRoute.run}
         .taskKey=${viewRoute.key ?? latestTask(derived.rows)} .view=${viewRoute.view} .round=${viewRoute.round} .live=${live}
+        .emitted=${state.emitted} .notices=${state.notices} .asks=${state.asks}
         ?exported=${!!snap.info.export} ?replay-marks=${mixedReplay(summary)}></ca-task-view>`;
     default: {
       const name = viewRoute.tab.slice('panel:'.length);

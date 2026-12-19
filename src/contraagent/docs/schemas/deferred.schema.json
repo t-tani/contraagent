@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `deferred.jsonl` in a run directory of run format 1.",
+  "$comment": "One line of `deferred.jsonl` in a run directory of run format 2.",
   "$defs": {
     "DeferralCause": {
-      "description": "Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,\n`grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),\n`dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim\ncapacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for\neach other, or for it), `dependency_deferred` (written by releases before 0.7: a task\nwhose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:\n`rests`), or a runner's own name. A field a cause does not have is left unset, and\n`deferred.jsonl` records only the fields set.",
+      "description": "Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,\n`grace_window` (a task of a shield box past the run's grace window), `cannot_finish` (`need_s`, `left_s`),\n`dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim\ncapacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for\neach other, or for it), `dependency_deferred` (written by releases before 0.7: a task\nwhose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:\n`rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's\nown name. A field a cause does not have is left unset, and `deferred.jsonl` records only\nthe fields set.",
       "properties": {
         "cause": {
           "title": "Cause",
@@ -35,7 +35,7 @@
           "description": "`cannot_finish`: the time left before the deadline, in seconds",
           "title": "Left S"
         },
-        "flow_call": {
+        "time_box": {
           "anyOf": [
             {
               "type": "string"
@@ -45,8 +45,8 @@
             }
           ],
           "default": null,
-          "description": "`deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline",
-          "title": "Flow Call"
+          "description": "`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`), which catches the deferral; null for the run's",
+          "title": "Time Box"
         },
         "rests": {
           "default": [],
@@ -182,6 +182,7 @@
   "description": "One line of `runs/<run>/deferred.jsonl`: a task the queue deferred, never launched;\nwhy in one line (`reason`) and as data (`cause`).",
   "properties": {
     "ts": {
+      "description": "when the queue deferred it, ISO 8601, to the millisecond (to the second in a row of an earlier release)",
       "title": "Ts",
       "type": "string"
     },

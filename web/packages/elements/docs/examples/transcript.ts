@@ -42,7 +42,7 @@ const sections: TranscriptSection[] = [
         output: 'Track a parcel https://example.com/track\nDelivery times https://example.org/delivery',
         status: 'ok',
       },
-      { type: 'notice', id: 'n1', text: 'cache hit: orders/1042' },
+      { type: 'line', id: 'n1', text: 'cache hit: orders/1042' },
       { type: 'message', id: 'm1', text: 'Order **1042** left the warehouse on Monday and arrives on *Thursday*.' },
     ],
   },

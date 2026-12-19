@@ -8,7 +8,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from contraagent import Overrides, Pipeline, TooManyPasses
+from contraagent import Pipeline, TooManyPasses
+from contraagent.config import Overrides
 from contraagent.docs.examples.analysis import flow as example
 from contraagent.testing import StubAgent
 
@@ -47,7 +48,7 @@ def pipeline(runs, agent=None):
         backends=backends,
         cwd=HERE,
         overrides=Overrides(agent="stub"),
-        log=lambda line: None,
+        progress=lambda line: None,
     )
 
 

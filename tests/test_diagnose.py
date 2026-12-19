@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from contraagent import Pipeline, agent_task
 from contraagent._internal.cli import main
 from contraagent._internal.monitor.diagnosis import CHANGE_FIELD, CHANGE_FILE, CHANGE_VALIDATOR, DiagnosisError, diagnose
+from contraagent._internal.runs import layout
 from contraagent.backends import Stop
 from contraagent.docs.examples.demo import test_demo as demo
 from contraagent.docs.examples.demo.tasks import docs
@@ -35,9 +36,13 @@ def three_words(path, doc: Doc):
 
 def flow_of(instructions: str = "Write."):
     write = agent_task(
-        "write", instructions=instructions, output=Doc, validators=[three_words], max_turns=3, timeout_s=30, max_corrections=1
+        "write",
+        instructions=instructions,
+        output=Doc,
+        validators=[three_words],
+        table={"max_turns": 3, "timeout_s": 30, "max_corrections": 1},
     )
-    check = agent_task("check", instructions="Check.", params=Given, output=Doc, max_turns=3, timeout_s=30)
+    check = agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
     async def one(unit: str):
         await check(unit, Given(doc=await write(unit)))
@@ -49,7 +54,7 @@ def flow_of(instructions: str = "Write."):
 
 
 def pipeline(tmp_path, agent: StubAgent) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
 
 
 def signs(found, kind: str) -> dict[str, tuple[str, ...]]:
@@ -80,7 +85,10 @@ def test_the_demo_run_names_what_to_change(tmp_path, monkeypatch):
     assert found.kinds["score"].partial == 1 and not found.kinds["score"].signs
     text = str(found)
     assert text.startswith("✗ docs-1, 7 kinds, 25 tasks: 23 passed, 1 partial, 1 failed")
-    assert "  nothing to change in score, revise, write_note, report" in text
+    # The kinds come in the order the journal first names them, and the demo's units run at
+    # once, so the order of the kinds that end together changes from run to run.
+    [quiet] = [line for line in text.splitlines() if line.startswith("  nothing to change in ")]
+    assert sorted(quiet.removeprefix("  nothing to change in ").split(", ")) == ["report", "revise", "score", "write_note"]
     assert f"      transcript: {Path(report.run_dir).as_posix()}/streams/summarize-delta.stream.jsonl" in text
 
 
@@ -115,7 +123,7 @@ def _run_dir(tmp_path: Path, journal: list[dict], launches: list[dict] = (), **i
     """A run directory written by hand: `run.json`, the journal and the launches."""
     d = tmp_path / "runs" / "hand"
     d.mkdir(parents=True)
-    (d / "run.json").write_text(json.dumps({"format": 1, "run_id": "hand", "finished_at": "2026-11-26T10:00:00Z", **info}))
+    (d / "run.json").write_text(json.dumps({"format": layout.FORMAT, "run_id": "hand", "finished_at": "2026-11-26T10:00:00Z", **info}))
     rows = [{"ts": "2026-11-26T09:00:00Z", "ok": True, "stop": "completed", "rounds": 1, **row} for row in journal]
     (d / "journal.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     (d / "launches.jsonl").write_text("".join(json.dumps(r) + "\n" for r in launches))

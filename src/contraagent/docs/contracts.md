@@ -53,7 +53,7 @@ after which it is kept: `agent_task(partial_on=["timeout", "stalled"])`, or
 After such a stop, the output is checked as after any round: it must exist, be
 written by this attempt (a file from an earlier run does not count), and pass its
 schema and every validator. When it passes, the task's result is **partial**, as
-when a Python task returns `Partial` ([Partial results](tasks.md#partial-results)): ok, stop `partial`, its reason the launch's
+when a Python task returns `Partial` ([Python tasks](tasks.md#python-tasks)): ok, stop `partial`, its reason the launch's
 stop (`timeout`, `stalled`), and the flow receives the output. The hop keeps the
 launch's own stop. A resume runs the task again, with the tasks that wait for it.
 When the output fails, the task fails on the stop as before; a stopped launch is
@@ -95,7 +95,7 @@ Each launch of the session is a **round**, and each resume a **correction
 round**. Each time the errors go back to the session is a **correction**: an
 objection of the stop hook within a round, or a correction round. A kind allows 3
 corrections in all by default. `max_corrections` sets another number, from 0 to 20:
-`agent_task(max_corrections=1)`, or `max_corrections` in `[tasks.<kind>]`, which
+`agent_task(table={"max_corrections": 1})`, or `max_corrections` in `[tasks.<kind>]`, which
 outranks the declaration ([routing](routing.md#precedence)). Each round's
 environment holds the corrections left to it (`CONTRAAGENT_CORRECTIONS_LEFT`); at 0
 the stop hook lets the agent stop, the runner does not resume the session, and the
@@ -279,7 +279,7 @@ runs it before it stops:
 
 A task is given values, not files. Another task's output reaches it through the
 flow, which awaits that task, receives the checked output at the `await` and passes it
-on (see [Tasks](tasks.md#flows-that-depend-on-results)). An output that did not pass its
+on (see [The flow](tasks.md#the-flow)). An output that did not pass its
 checks raises `TaskFailed` there, so no task is ever given it: an output its validators
 rejected (`invalid_output`) meets its schema and still raises. A `partial` result
 succeeded: the flow receives its output. The params themselves are checked at the task

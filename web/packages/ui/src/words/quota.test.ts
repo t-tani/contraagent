@@ -4,8 +4,8 @@ import { accountLabel, accountReading, quotaStatusLabel, readingShort, readingTi
 describe('quota words', () => {
   it('writes a reading with whole windows, and its account in words', () => {
     const r = { seven_day_pct: 41.4, five_hour_pct: 14, credential: 'ambient' };
-    expect(readingShort(r)).toBe('weekly 41% | 5-hour 14%');
-    expect(accountReading(r)).toBe('weekly 41% | 5-hour 14% | default');
+    expect(readingShort(r)).toBe('weekly 41%, 5-hour 14%');
+    expect(accountReading(r)).toBe('weekly 41%, 5-hour 14%, default');
   });
 
   it('maps a raw status to words', () => {
@@ -18,7 +18,7 @@ describe('quota words', () => {
   });
 
   it("names the window a status is about, and a model's own window", () => {
-    expect(quotaStatusLabel('allowed_warning', 'seven_day')).toBe('near the limit | weekly');
+    expect(quotaStatusLabel('allowed_warning', 'seven_day')).toBe('near the limit, weekly');
     expect(quotaStatusLabel('allowed', 'five_hour')).toBe('');
     expect([windowName('five_hour'), windowName('seven_day'), windowName('seven_day_opus'), windowName('odd')]).toEqual([
       '5-hour',
@@ -40,7 +40,7 @@ describe('quota words', () => {
       windows: { seven_day: { pct: 98 }, five_hour: { pct: 6 }, seven_day_opus: { pct: 30 } },
     });
     expect(tip).toContain('Weekly (opus) usage 30%');
-    expect(tip).toContain('Status: near the limit | weekly');
+    expect(tip).toContain('Status: near the limit, weekly');
     expect(tip).toContain('Warning threshold: 75%');
     expect(tip).toContain('Extra usage: not allowed');
     expect(tip).toContain('Account: 3f9c2a1b7d10');

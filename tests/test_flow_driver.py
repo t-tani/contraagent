@@ -6,12 +6,15 @@ import logging
 import threading
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from contraagent import Task, TaskDeferred, TaskFailed, TaskResult
+from contraagent import Ask, Task, TaskDeferred, TaskFailed, TaskResult
 from contraagent._internal.dispatch import result_or_raise, time_box
+from contraagent._internal.runs.arrivals import ArrivalItem
 from contraagent.engine import FlowDriver, WorkQueue
+from flow_run import GivenRun, driver_in
 
 
 class Runner:
@@ -254,45 +257,47 @@ def test_gather_with_return_exceptions_gives_each_failure_by_position():
     assert sorted(runner.launched) == ["a-early", "a-late", "a-ok"]
 
 
-def test_a_deferred_task_raises_task_deferred_and_the_flow_may_await_a_finishing_task():
+def test_a_deferred_task_raises_task_deferred_and_the_flow_may_await_a_task_of_a_shield_box():
     driver = FlowDriver(answer=result_or_raise)
 
     async def flow():
         try:
             await driver.wait(t("scan-1"))
         except TaskDeferred as exc:
-            report = await driver.wait(t("report-1"))
+            async with time_box(60, shield=True):
+                report = await driver.wait(t("report-1"))
             return (exc.stop, report.stop)
 
-    q = WorkQueue(Runner(), deadline_s=0.001, finishing_kinds=("report",))
+    q = WorkQueue(Runner(), deadline_s=0.001)
     while not q.past_deadline():
         pass
     driver.run(q, flow())
     assert driver.calls["0"].value == ("deferred", "completed")
 
 
-def test_past_the_grace_window_a_waiting_flow_call_and_its_parent_are_closed():
-    closed: list[str] = []
+def test_past_the_grace_window_a_waiting_flow_call_gets_the_deferral_and_goes_on():
     driver = FlowDriver(answer=result_or_raise)
 
     async def child():
-        try:
-            await driver.wait(t("scan-1"))
-        finally:
-            closed.append("child")
+        return await driver.wait(t("scan-1"))
 
     async def flow():
         try:
             await asyncio.gather(child())
-        finally:
-            closed.append("parent")
+        except TaskDeferred as exc:  # its clean-up, before the flow call ends
+            assert exc.result.cause is not None
+            try:
+                await driver.wait(t("scan-2"))
+            except TaskDeferred as again:
+                return exc.key, exc.result.cause.cause, again.stop
 
     q = WorkQueue(Runner(), deadline_s=0.001, grace_s=0.0)
     while not q.past_hard_stop():
         pass
     driver.run(q, flow())
-    assert closed == ["child", "parent"]
-    assert {c.id: c.state for c in driver.calls.values()} == {"0": "closed", "0.1": "closed"}
+    assert driver.calls["0"].value == ("scan-1", "deadline", "deferred")
+    assert {c.id: c.state for c in driver.calls.values()} == {"0": "returned", "0.1": "raised"}
+    assert driver.flow_errors() == []
 
 
 def test_ids_are_the_same_in_every_run_whatever_order_the_tasks_finish_in():
@@ -452,7 +457,7 @@ def test_a_flow_that_awaits_a_clock_raises_type_error_there():
 
     _, runner, _ = drive(flow(), driver=driver)
     message, stop = driver.calls["0"].value
-    assert "needs a clock" in message and "time_box()" in message and "Python task" in message
+    assert "needs a clock" in message and "time_box(seconds)" in message and "Python task" in message
     assert stop == "completed" and runner.launched == ["a-1"]
 
 
@@ -500,18 +505,20 @@ def test_cancelling_a_flow_call_leaves_its_tasks_running():
     assert sorted(runner.ended) == ["a-bad", "a-slow"]
 
 
-def test_a_time_box_is_a_flow_call_with_its_own_deadline():
+def test_a_time_box_holds_the_tasks_of_the_flow_calls_started_in_its_block():
     driver = FlowDriver(answer=result_or_raise)
 
     async def child():
         return (await driver.wait(t("a-1"))).task.time_boxes
 
     async def flow():
-        return await time_box(child(), deadline_s=600)
+        async with time_box(600):
+            return await asyncio.create_task(child())
 
     drive(flow(), driver=driver)
     [box] = driver.calls["0"].value
-    assert box.flow_call == "0.1" and box.deadline_s == 600 and driver.calls["0.1"].time_box is box
+    assert box.name == "0#0" and box.deadline_s == 600 and driver.calls["0"].time_boxes == [box]
+    assert driver.calls["0.1"].time_boxes == []  # entered by the code of its parent
 
 
 def test_finish_closes_what_is_still_running():
@@ -565,3 +572,535 @@ def test_a_flow_is_a_coroutine():
                 driver.start(generator())  # type: ignore[arg-type]
 
     asyncio.run(main())
+
+
+# --- emitted rows ------------------------------------------------------------------------------
+
+
+class Board:
+    """In the queue's place, where no event loop runs: the tasks the driver gave it, by key,
+    and the keys it cancelled."""
+
+    #: The run's own time box and the end of its grace window, which the driver caps the boxes of
+    #: flow code by: none, as in a run with no deadline.
+    time_box = None
+    hard_stop_at = None
+
+    def __init__(self) -> None:
+        self.tasks: dict[str, Task] = {}
+        self.cancels: list[str] = []
+        self.between_passes = None
+
+    def extend(self, tasks) -> None:
+        self.tasks.update((task.key, task) for task in tasks)
+
+    def cancel(self, key: str) -> bool:
+        self.cancels.append(key)
+        return True
+
+    def wake(self) -> None:
+        return None
+
+    def past_hard_stop(self) -> bool:
+        return False
+
+
+def finished(driver: FlowDriver, board: Board, key: str, stop: str = "completed", *, emitted: int = 0) -> None:
+    """The task of `key` finished with `stop`, having emitted `emitted` rows in all."""
+    task = board.tasks.get(key) or t(key)
+    driver._follow_up(TaskResult(task=task, ok=stop in ("completed", "skipped", "partial"), stop=stop), emitted)
+
+
+def test_async_for_reads_the_rows_of_a_task_while_it_runs():
+    """Each row reaches the flow code while its task still runs: the task emits the next row
+    only once the flow code read the one before."""
+    read = [threading.Event() for _ in range(3)]
+    driver = driver_in(GivenRun(row_value=lambda key, number: f"{key}:{number}"))
+    loops: list[asyncio.AbstractEventLoop] = []
+
+    class Emitting(Runner):
+        def run(self, task: Task) -> TaskResult:
+            for number in range(3):  # as the queue's poll finds each row, on the queue's event loop
+                loops[0].call_soon_threadsafe(driver._emitted, task.key)
+                assert read[number].wait(10), f"row {number} did not reach the flow code"
+            return super().run(task)
+
+    async def flow():
+        got = []
+        async for row in driver.read(t("survey-1")):
+            got.append(row)
+            read[len(got) - 1].set()
+        return got, (await driver.wait(t("survey-1"))).stop
+
+    async def run() -> None:
+        loops.append(asyncio.get_running_loop())
+        queue = WorkQueue(Emitting())
+        with driver.driving():
+            queue.follow_up = lambda result: driver._follow_up(result, 3)
+            driver.start(flow())
+            driver.attach(queue)
+            try:
+                await queue.run_async()
+            finally:
+                await driver.finish()
+
+    asyncio.run(run())
+    assert driver.calls["0"].value == (["survey-1:0", "survey-1:1", "survey-1:2"], "completed")
+
+
+def test_a_result_comes_after_every_row_it_counts():
+    """Rows the poll did not find before the task ended come from the result's count, before
+    the result."""
+    seen: list[str] = []
+    driver = FlowDriver(on_give=lambda result: seen.append(result.task.key))
+    board = Board()
+
+    async def flow():
+        async for number in driver.read(t("survey-1")):
+            seen.append(f"row {number}")
+        seen.append("end")
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        driver._emitted("survey-1")
+        finished(driver, board, "survey-1", emitted=3)
+        driver.settle_here()
+        driver.finish_here()
+    assert seen == ["row 0", "row 1", "row 2", "survey-1", "end"]
+
+
+def test_the_rows_of_a_skipped_task_come_right_before_its_result_in_the_order_of_replay():
+    seen: list[str] = []
+    driver = FlowDriver(replay={"b-1": 0, "a-1": 1}, on_give=lambda result: seen.append(result.task.key))
+    board = Board()
+
+    async def read(key: str) -> None:
+        async for number in driver.read(t(key)):
+            seen.append(f"{key} row {number}")
+
+    async def flow():
+        await asyncio.gather(read("a-1"), read("b-1"))
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        finished(driver, board, "a-1", "skipped", emitted=1)
+        finished(driver, board, "b-1", "skipped", emitted=2)
+        driver.settle_here()
+        driver.finish_here()
+    assert seen == ["b-1 row 0", "b-1 row 1", "b-1", "a-1 row 0", "a-1"]
+
+
+def test_a_reader_gives_its_task_s_rows_and_questions_in_the_order_sent_and_reads_the_questions_while_open():
+    """One reader gives the rows and the questions of its task in the order the task sent them,
+    also those that only the result counts, and ends after the result. While it is open the
+    task's questions are read: the run answers none with no value."""
+    driver = FlowDriver()
+    board = Board()
+    unread: list[bool] = []
+
+    async def flow():
+        got = []
+        async for item in driver.read(t("a-1")):
+            got.append(f"question {item.number}" if isinstance(item, Ask) else item)
+        return got
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        driver._emitted("a-1")
+        unread.append(driver._asked("a-1"))
+        driver.settle_here()
+        driver._emitted("a-1")
+        driver.settle_here()
+        # Row 2 and question 1 came after row 1, in that order; the poll did not find them.
+        driver._follow_up(TaskResult(task=board.tasks["a-1"], ok=True, stop="completed"), 3, [1, 3])
+        driver.settle_here()
+        driver.finish_here()
+    assert driver.calls["0"].value == [0, "question 0", 1, 2, "question 1"]
+    assert unread == [False] and driver._asks_given_of("a-1") == 2
+
+
+def test_leaving_an_arrivals_of_the_task_by_async_with_cancels_a_cancel_unawaited_task_nothing_else_waits_for():
+    """Flow code that stops reading a task's rows early, and gives the task up, reads them
+    through an `Arrivals` with the task as a source and leaves it. The flow call that created the
+    task goes on, and returns: closing the `Arrivals` is enough."""
+    driver = FlowDriver()
+    board = Board()
+
+    async def flow():
+        survey = Task("survey", key="survey-1", cancel_unawaited=True)
+        driver.add(survey)
+        async with driver.arrivals(survey) as arrived:
+            async for _, number in arrived:
+                assert board.cancels == []
+                return number
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        driver._emitted("survey-1")
+        driver.settle_here()
+        assert board.cancels == ["survey-1"]
+        driver.finish_here()
+    assert (driver.calls["0"].state, driver.calls["0"].value) == ("returned", 0)
+
+
+def test_closing_an_arrivals_of_the_task_cancels_nothing_while_another_flow_call_waits_for_it():
+    driver = FlowDriver()
+    board = Board()
+
+    async def waiter():
+        return (await driver.wait(t("survey-1"))).stop
+
+    async def reader():
+        async with driver.arrivals(t("survey-1")) as arrived:
+            async for _, number in arrived:
+                return number
+
+    async def flow():
+        driver.add(Task("survey", key="survey-1", cancel_unawaited=True))
+        return await asyncio.gather(waiter(), reader())
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        driver._emitted("survey-1")
+        driver.settle_here()
+        finished(driver, board, "survey-1", emitted=2)
+        driver.settle_here()
+        driver.finish_here()
+    assert board.cancels == [] and driver.calls["0"].value == ["completed", 0]
+    [made] = driver._arrivals
+    assert (made.state, made._taken) == ("closed", [ArrivalItem("survey-1", 0)])
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_a_reader_left_by_a_break_closes_as_its_flow_call_ends_whose_end_alone_may_cancel(returns):
+    """A break leaves the reader open, and it closes as its flow call ends, which cancels nothing by
+    itself: a question of its task that comes then is unread. The end of the flow call that created
+    the task cancels it when the flow call returned, for nothing waits for it; one that raised
+    cancels nothing."""
+    driver = FlowDriver()
+    board = Board()
+    made: list[Any] = []
+
+    async def flow():
+        survey = Task("survey", key="survey-1", cancel_unawaited=True)
+        driver.add(survey)
+        made.append(rows := driver.read(survey))
+        async for _ in rows:
+            break
+        if not returns:
+            raise RuntimeError("a bug of flow code")
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        driver._emitted("survey-1")
+        driver.settle_here()
+        assert made[0].state == "closed"
+        assert driver._asked("survey-1")
+        driver.finish_here()
+    assert board.cancels == (["survey-1"] if returns else [])
+
+
+def test_an_open_reader_is_a_wait_for_its_task_that_closing_an_arrivals_does_not_cancel():
+    """A reader left by a `break` stays open while its flow call goes on: it still waits for its
+    task, so closing an `Arrivals` with the task as a source cancels nothing, and the reader goes
+    on from the row after the last it gave."""
+    driver = FlowDriver()
+    board = Board()
+
+    async def flow():
+        survey = Task("survey", key="survey-1", cancel_unawaited=True)
+        driver.add(survey)
+        rows = driver.read(survey)
+        async for _ in rows:
+            break
+        async with driver.arrivals(survey):
+            pass
+        assert board.cancels == []
+        return [number async for number in rows]
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        driver._emitted("survey-1")
+        driver.settle_here()
+        finished(driver, board, "survey-1", emitted=3)
+        driver.settle_here()
+        driver.finish_here()
+    assert board.cancels == [] and driver.calls["0"].value == [1, 2]
+
+
+def test_each_reader_reads_every_row_from_the_first():
+    """A reader begun once the result was given gets each row at once, then the end; a row the
+    poll finds after the result is not given."""
+    driver = FlowDriver()
+    board = Board()
+
+    async def flow():
+        first = [number async for number in driver.read(t("survey-1"))]
+        await driver.wait(t("survey-1"))
+        return first, [number async for number in driver.read(t("survey-1"))]
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        driver._emitted("survey-1")
+        driver.settle_here()
+        finished(driver, board, "survey-1", emitted=2)
+        driver._emitted("survey-1")  # after the result: not a row of its life
+        driver.settle_here()
+        driver.finish_here()
+    assert driver.calls["0"].value == ([0, 1], [0, 1])
+    assert [(reader.taken, reader.state) for reader in driver._readers_of["survey-1"]] == [(2, "ended"), (2, "ended")]
+
+
+def test_a_reader_is_read_in_the_flow_call_that_began_it():
+    driver = FlowDriver()
+    board = Board()
+
+    async def read(rows):
+        return [number async for number in rows]
+
+    async def flow():
+        rows = driver.read(t("survey-1"))
+        with pytest.raises(RuntimeError, match="read in the flow call that began the async for"):
+            await asyncio.create_task(read(rows))
+        return await read(rows)
+
+    with driver.driving():
+        with pytest.raises(RuntimeError, match="in the code of an async flow"):
+            driver.read(t("survey-1"))
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        finished(driver, board, "survey-1", emitted=1)
+        driver.settle_here()
+        driver.finish_here()
+    assert driver.calls["0"].value == [0]
+
+
+def test_a_row_reaches_the_flow_call_that_reads_it():
+    """A task created after a row is created from the task that emitted it, whether the row
+    came while the flow call waited or at once."""
+    driver = FlowDriver()
+    board = Board()
+    seen: list[tuple[tuple[str, ...], bool]] = []
+
+    async def flow():
+        await driver.wait(t("other-1"))
+        rows = driver.read(t("survey-1"))
+        async for _ in rows:
+            call = driver.current
+            assert call is not None
+            seen.append((call.frontier, "survey-1" in driver.received(call)))
+            await driver.wait(t("other-2"))
+
+    with driver.driving():
+        driver.start(flow())
+        driver.attach(board)
+        driver.settle_here()
+        finished(driver, board, "other-1")
+        driver.settle_here()
+        driver._emitted("survey-1")
+        driver.settle_here()  # row 0 while it waits for it
+        driver._emitted("survey-1")
+        driver.settle_here()  # row 1 while it waits for other-2
+        finished(driver, board, "other-2")
+        driver.settle_here()  # row 1 at once
+        finished(driver, board, "survey-1", emitted=2)
+        driver.settle_here()
+        driver.finish_here()
+    assert seen == [(("survey-1",), True), (("survey-1",), True)]
+
+
+# --- the cause of a cancel ---------------------------------------------------------------------
+
+
+def cancels_of(flow, *results: tuple[str, str]) -> list[tuple[str, str, str]]:
+    """The cancels the driver records as `flow` runs and the tasks of `results` finish, in order,
+    each with its stop: `(key, reason, cause)`."""
+    cancels: list[tuple[str, str, str]] = []
+    driver = FlowDriver(answer=result_or_raise)._in_run(GivenRun(on_cancel=lambda *cancel: cancels.append(cancel)))
+    board = Board()
+    with driver.driving():
+        driver.start(flow(driver))
+        driver.attach(board)
+        driver.settle_here()
+        for key, stop in results:
+            finished(driver, board, key, stop)
+            driver.settle_here()
+        driver.finish_here()
+    return cancels
+
+
+@pytest.mark.parametrize("stop", ["deferred", "error", "partial"])
+def test_a_cancel_that_a_result_a_resume_redoes_led_to_is_of_the_cause_redone(stop):
+    """A deferred, failed or partial result reached the flow call that the group closed, through
+    the group's close: a resume runs that task again, so the cancel of the closed flow call's task
+    holds in its invocation only. A partial result is ok: here the flow code gives the group up on
+    its placeholder."""
+
+    async def flow(driver: FlowDriver):
+        async def first():
+            result = await driver.wait(Task("step", key="late"))
+            if result.stop == "partial":
+                raise RuntimeError("a placeholder")
+
+        async def waits_wanted():
+            wanted = Task("step", key="wanted", cancel_unawaited=True)
+            driver.add(wanted)  # a task call: this flow call creates it
+            await driver.wait(wanted)
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(first())
+                group.create_task(waits_wanted())
+        except* (TaskFailed, RuntimeError):
+            pass
+
+    assert cancels_of(flow, ("late", stop)) == [("wanted", "unawaited", "redone")]
+
+
+def test_a_cancel_that_an_ok_result_led_to_is_flow_code_s_unless_the_task_runs_again_on_each_resume():
+    """An ok result a resume skips, and keeps: a cancel flow code chose on it is `flow`. A task
+    declared `on_resume="run_again"` runs again on each resume, so a cancel its ok result led to is
+    `redone`."""
+
+    def chooses(rerun: bool):
+        async def flow(driver: FlowDriver):
+            async def waits_wanted():
+                wanted = Task("step", key="wanted", cancel_unawaited=True)
+                driver.add(wanted)
+                await driver.wait(wanted)
+
+            other = asyncio.create_task(waits_wanted())
+            await driver.wait(Task("step", key="done", on_resume="run_again" if rerun else "keep"))
+            other.cancel()  # flow code closes the flow call that waits, after an ok result
+
+        return flow
+
+    assert cancels_of(chooses(False), ("done", "completed")) == [("wanted", "unawaited", "flow")]
+    assert cancels_of(chooses(True), ("done", "completed")) == [("wanted", "unawaited", "redone")]
+
+
+def test_a_cancel_that_a_cancel_of_the_cause_redone_led_to_is_of_that_cause_too():
+    """The first group's close cancels `wanted` for the deferral; the second group awaits it, gets
+    the cancel, and closes the flow call of `other`, whose cancel a resume does not keep either."""
+
+    async def flow(driver: FlowDriver):
+        async def waits(key: str, cancel_unawaited: bool = False):
+            task = Task("step", key=key, cancel_unawaited=cancel_unawaited)
+            if cancel_unawaited:
+                driver.add(task)  # a task call: this flow call creates it
+            await driver.wait(task)
+
+        async def second():
+            async with asyncio.TaskGroup() as group:
+                group.create_task(waits("wanted"))
+                group.create_task(waits("other", cancel_unawaited=True))
+
+        try:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(waits("late"))
+                group.create_task(waits("wanted", cancel_unawaited=True))
+        except* TaskFailed:
+            pass
+        try:
+            await second()
+        except* TaskFailed:
+            pass
+
+    assert cancels_of(flow, ("late", "deferred"), ("wanted", "cancelled")) == [
+        ("wanted", "unawaited", "redone"),
+        ("other", "unawaited", "redone"),
+    ]
+
+
+def test_leaving_an_arrivals_as_a_deferral_passes_is_a_cancel_of_the_cause_redone():
+    async def leaves(driver: FlowDriver):
+        survey = Task("step", key="survey", cancel_unawaited=True)
+        driver.add(survey)
+        async with driver.arrivals(survey):
+            await driver.wait(Task("step", key="late"))  # TaskDeferred leaves the `async with`
+
+    assert cancels_of(leaves, ("late", "deferred")) == [("survey", "unawaited", "redone")]
+
+
+@pytest.mark.parametrize("stop", ["deferred", "error", "partial"])
+def test_flow_code_s_cancel_after_a_result_a_resume_redoes_is_of_the_cause_redone(stop):
+    """`Pending.cancel` follows the rule of every cancel: the flow call that cancels had received a
+    result that a resume redoes, so the cancel holds in its invocation only."""
+
+    async def cancels(driver: FlowDriver):
+        survey = Task("step", key="survey")
+        driver.add(survey)
+        try:
+            await driver.wait(Task("step", key="late"))
+        except TaskFailed:
+            pass
+        driver.cancel("survey", "out of time")
+
+    assert cancels_of(cancels, ("late", stop)) == [("survey", "out of time", "redone")]
+
+
+def test_flow_code_s_cancel_after_ok_results_only_is_of_the_cause_flow():
+    """The flow call received only an ok result, which a resume skips and keeps; another flow
+    call's failure did not reach it. Its cancel holds in every later invocation."""
+
+    async def cancels(driver: FlowDriver):
+        survey = Task("step", key="survey")
+        driver.add(survey)
+
+        async def fails():
+            try:
+                await driver.wait(Task("step", key="late"))
+            except TaskFailed:
+                pass
+
+        await asyncio.gather(fails(), driver.wait(Task("step", key="done")))  # the failure reaches this flow call
+        driver.cancel("survey", "enough")
+
+    async def apart(driver: FlowDriver):
+        survey = Task("step", key="survey")
+        driver.add(survey)
+        other = asyncio.create_task(driver.wait(Task("step", key="late")))  # never awaited here
+        await driver.wait(Task("step", key="done"))
+        driver.cancel("survey", "enough")
+        other.cancel()
+
+    assert cancels_of(apart, ("late", "error"), ("done", "completed")) == [("survey", "enough", "flow")]
+    assert cancels_of(cancels, ("late", "error"), ("done", "completed")) == [("survey", "enough", "redone")]
+
+
+@pytest.mark.parametrize("returns", [True, False])
+def test_a_flow_call_that_returns_cancels_the_cancel_unawaited_tasks_nothing_awaits(returns):
+    """A flow call that returns lets go of the `cancel_unawaited` tasks it created, as one that is
+    closed does: a task nothing awaits is cancelled. One that raises keeps them: they run on."""
+
+    async def flow(driver: FlowDriver):
+        async def creates():
+            driver.add(Task("step", key="wanted", cancel_unawaited=True))
+            await driver.wait(Task("step", key="done"))
+            if not returns:
+                raise RuntimeError("a bug of flow code")
+
+        try:
+            await asyncio.create_task(creates())
+        except RuntimeError:
+            pass
+
+    expected = [("wanted", "unawaited", "flow")] if returns else []
+    assert cancels_of(flow, ("done", "completed")) == expected

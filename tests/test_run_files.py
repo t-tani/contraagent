@@ -4,16 +4,21 @@ appended whole and read by complete lines; one file name per task key; one time 
 from __future__ import annotations
 
 import ast
+import asyncio
 import errno
 import json
 import os
+import random
 import threading
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel
 
 import contraagent
+from contraagent import Pipeline, python_task
 from contraagent._internal.runs import layout
+from contraagent._internal.runs import names as names_module
 from contraagent._internal.runs.files import (
     append_lines,
     last_line,
@@ -26,6 +31,7 @@ from contraagent._internal.runs.files import (
     write_document,
 )
 from contraagent._internal.runs.times import iso_of, now_iso, parse_iso
+from contraagent.config import PipelineConfig
 
 
 def test_write_document_replaces_whole_and_leaves_no_temporary(tmp_path: Path):
@@ -266,12 +272,17 @@ def test_appended_lines_are_never_split_by_another_writer(tmp_path):
     ("key", "name"),
     [
         ("summarize-alpha", "summarize-alpha"),
-        ("python:prepare-alpha", "python_prepare-alpha"),
-        ("review-a~2", "review-a_2"),
-        ("x/../y", "x____y"),
-        (".hidden", "_hidden"),
-        ("a@h.1", "a_h.1"),
-        ("é/ü", "é_ü"),
+        ("pair_x", "pair_x"),
+        ("python:prepare-alpha", "python_prepare-alpha~ea2e0c13"),
+        ("pair:x", "pair_x~ba45220b"),
+        ("Pair_X", "Pair_X~89f83096"),
+        ("review-a~2", "review-a_2~fe7f3093"),
+        ("x/../y", "x____y~cb660a78"),
+        (".hidden", "_hidden~4747f185"),
+        ("a@h.1", "a_h.1~44a770fd"),
+        ("é/ü", "é_ü~5155a1d5"),
+        ("con", "_con~f08dd14b"),
+        ("a.", "a_~01248e26"),
     ],
 )
 def test_a_task_key_has_one_file_name_in_every_folder(key, name):
@@ -304,13 +315,57 @@ def test_times_are_written_in_utc_and_read_back_with_a_zone():
     assert parse_iso("") is None and parse_iso("yesterday") is None and parse_iso(None) is None
 
 
+def test_two_keys_have_two_file_names_on_every_operating_system():
+    """`file_name` is one to one with the key, also where names that differ only in case name
+    one file (macOS, Windows), and gives a name every system takes, of a bounded length."""
+    keys = ["pair:x", "pair_x", "pair/x", "Pair_X", "PAIR:X", "pair_x~1", "pair_x~ba45220b", "con", "CON", "a.", "a_", "x" * 97, "x" * 96]
+    names = [layout.file_name(key) for key in keys]
+    assert len({name.casefold() for name in names}) == len(keys)
+    assert all(names_module.is_portable(name) and len(name) <= layout.NAME_LENGTH + 9 for name in names)
+    assert layout.file_name("x" * 96) == "x" * 96 and layout.file_name("x" * 97) == "x" * 96 + "~" + layout.key_hash("x" * 97)
+
+
+def test_two_tasks_whose_keys_share_a_readable_name_keep_their_rows_apart(tmp_path):
+    """The emitted rows of `pair:x` and `pair_x` go to two logs, and each task's flow code reads
+    its own rows."""
+
+    class Row(BaseModel):
+        who: str
+        n: int
+
+    def emits_three(unit: str) -> int:
+        for n in range(3):
+            contraagent.emit(Row(who=unit, n=n))
+        return 3
+
+    produce = python_task(emits=Row)(emits_three)
+    gather = python_task(emits=Row, kind="gather")(emits_three)  # its own output file
+
+    async def flow():
+        a = produce.options(key="pair:x")("A")
+        b = gather.options(key="pair_x")("B")
+
+        async def read(pending) -> list[tuple[str, int]]:
+            return [(row.who, row.n) async for row in pending]
+
+        rows = await asyncio.gather(read(a), read(b))
+        await a
+        await b
+        return rows
+
+    report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None).run(flow)
+    assert report.ok, report.failed
+    assert report.value == [[("A", 0), ("A", 1), ("A", 2)], [("B", 0), ("B", 1), ("B", 2)]]
+    assert sorted(p.name for p in (report.run_dir / layout.EMITTED).glob("*.jsonl")) == ["pair_x.jsonl", "pair_x~ba45220b.jsonl"]
+
+
 def test_every_writer_of_a_task_file_names_it_by_file_name(tmp_path):
     from contraagent import Task
     from contraagent._internal.pipeline.adapter import SpecAdapter
 
     task = Task("review", unit="a", key="review-a~2")
     assert SpecAdapter("r1", tmp_path).call_path(task) == tmp_path / layout.task_entry(layout.CALLS, task.key)
-    assert layout.task_entry(layout.CALLS, task.key) == "calls/review-a_2.json"
+    assert layout.task_entry(layout.CALLS, task.key) == "calls/review-a_2~fe7f3093.json"
 
 
 def test_a_reader_holding_a_document_open_does_not_stop_its_replace(tmp_path):
@@ -362,3 +417,49 @@ def test_a_replace_refused_while_the_target_is_held_waits_for_its_close(tmp_path
 def test_an_absent_document_is_reported_at_once(tmp_path):
     with pytest.raises(FileNotFoundError):
         read_document(tmp_path / "d.json")
+
+
+def test_every_folder_and_log_a_run_writes_is_one_of_its_own_files():
+    """A working directory's comparison leaves out the run's own files (`layout.OWN`): a folder or
+    log the run writes that is missing there would be recorded as a change of the workspace when
+    the run directory is under it."""
+    assert set(layout.FOLDERS) | set(layout.TASK_LOGS) | set(layout.LOGS) | {layout.STREAMS} <= set(layout.OWN)
+
+
+class _Noted(BaseModel):
+    text: str
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a umask and a file's mode bits are POSIX's")
+def test_a_run_under_umask_077_leaves_each_of_its_files_to_its_own_user(tmp_path: Path):
+    """The two workers of `contraagent docs workers` (Kinds that cannot be confined): a run
+    started with `umask 077` writes no file or directory that another user of the host may
+    read, a Python task's output and its logs among them, since contraagent widens no mode."""
+    from contraagent import agent_task
+    from contraagent.testing import StubAgent, writes
+
+    seed = tmp_path / "seed"
+    seed.write_text("7")
+    seed.chmod(0o600)
+
+    @python_task
+    def chosen(unit: str, units: list[str]) -> list[str]:
+        return random.Random(int(seed.read_text())).sample(units, 1)
+
+    note = agent_task("note", instructions="Note.", output=_Noted, table={"max_turns": 3, "timeout_s": 60})
+
+    async def flow():
+        for unit in await chosen("sample", ["a", "b"]):
+            await note(unit)
+
+    before = os.umask(0o077)
+    try:
+        stub = StubAgent({"note": writes({"text": "ok"})}, execute=["chosen"])
+        report = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", stub=stub, cwd=tmp_path).run(flow, run_id="r")
+    finally:
+        os.umask(before)
+    assert report.ok, report
+    found = [p for p in (tmp_path / "runs").rglob("*")]
+    assert any(p.name == "journal.jsonl" for p in found) and any(p.parent.name == "out" or "out" in p.parts for p in found)
+    wide = {p.relative_to(tmp_path).as_posix(): oct(p.stat().st_mode & 0o777) for p in found if p.stat().st_mode & 0o077}
+    assert wide == {}

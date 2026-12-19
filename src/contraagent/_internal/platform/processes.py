@@ -1,7 +1,7 @@
 """The host's processes and room: one known pid's identity, the processes running, and the
-host's free memory and usable cores, a process's descendants (`tree`) and the memory it
-holds of its own (`own_mb`). Every read of another process's state in the package
-is here.
+host's free memory and usable cores, a process's descendants (`tree`), whether a process
+group has a process alive (`group_alive`) and the memory a process holds of its own
+(`own_mb`). Every read of another process's state in the package is here.
 
 Linux, macOS and Windows alike, read through `psutil`, but for a process's start: a
 pid is recycled once its process is gone, so a pid is trusted only together with its
@@ -154,6 +154,20 @@ def environ(pid: int, prefix: str = "") -> dict[str, str]:
     except (psutil.Error, OSError, ValueError, SystemError):  # SystemError: see _UNREADABLE
         return {}
     return {k: v for k, v in env.items() if k.startswith(prefix)}
+
+
+def group_alive(pgid: int) -> bool:
+    """Whether a process of POSIX process group `pgid` has not ended (a zombie has ended); False
+    on Windows, which has no process groups."""
+    if sys.platform == "win32":
+        return False
+    for p in psutil.process_iter(["status"]):
+        try:
+            if p.info["status"] != psutil.STATUS_ZOMBIE and os.getpgid(p.pid) == pgid:
+                return True
+        except OSError:  # ended while it was read, or another session's on macOS
+            continue
+    return False
 
 
 def tree(pid: int, proc_root: str = "/proc") -> list[int]:

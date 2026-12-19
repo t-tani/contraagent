@@ -33,9 +33,9 @@ import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from contraagent import Overrides, Pipeline
+from contraagent import Pipeline
 from contraagent.backends import Backend, CallFile, CallUsage, LaunchResult, QuotaRefusal, Stop, Usage, known_agents
-from contraagent.config import QuotaReading
+from contraagent.config import Overrides, QuotaReading
 from contraagent.docs.examples.demo.tasks import docs
 from contraagent.monitor import Panel, RunRecords
 

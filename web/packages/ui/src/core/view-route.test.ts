@@ -25,6 +25,7 @@ describe('view route', () => {
     expect(formatViewRoute({ ...DEFAULT_VIEW_ROUTE, run: 'r', tab: 'journal', key: 'k', def: 'd' })).toBe('?run=r&tab=journal');
     expect(parseViewRoute('?tab=nope&view=nope&round=-1')).toEqual(DEFAULT_VIEW_ROUTE);
     expect(parseViewRoute('?tab=panel:facts').tab).toBe('panel:facts');
+    expect(parseViewRoute('?tab=stream&view=life').view).toBe('life');
     expect(formatViewRoute({ ...DEFAULT_VIEW_ROUTE, run: 'r', tab: 'tasks', layer: 'a/b', unit: 'u' })).toBe('?run=r&tab=tasks');
   });
 
@@ -35,6 +36,16 @@ describe('view route', () => {
     expect(isNewPlace(r, { ...r, layer: 'flows.run_all' })).toBe(true);
     expect(isNewPlace(r, { ...r, unit: 'beta' })).toBe(false);
     expect(applyPatch(r, { run: 's' })).toMatchObject({ layer: '', unit: '' });
+  });
+
+  it('names the overview’s pipeline graph in the URL, the timeline being the default; switching between them is a new place', () => {
+    const graph = parseViewRoute('?run=a&chart=graph');
+    expect(graph.chart).toBe('graph');
+    expect(formatViewRoute(graph)).toBe('?run=a&chart=graph');
+    expect(parseViewRoute('?run=a&chart=bars').chart).toBe('timeline');
+    expect(formatViewRoute({ ...graph, chart: 'timeline' })).toBe('?run=a');
+    expect(formatViewRoute({ ...graph, tab: 'tasks' })).toBe('?run=a&tab=tasks');
+    expect(isNewPlace(graph, { ...graph, chart: 'timeline' })).toBe(true);
   });
 
   it("keeps the graph's selection on the overview, as a refinement of its layer", () => {

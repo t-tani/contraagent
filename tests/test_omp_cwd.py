@@ -13,11 +13,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import Pipeline, RoutingError, agent_task
 from contraagent._internal.backends import opencode_key
 from contraagent._internal.routing.preflight import catalogue_check
 from contraagent.backends import LaunchResult, OmpBackend, Stop
-from contraagent.config import KindConfig, Route, Subscription
+from contraagent.config import KindConfig, PipelineConfig, Route, Subscription
 from contraagent.engine import RoutingPlan
 from fake_cli import write_fake_cli
 
@@ -51,7 +51,7 @@ class Note(BaseModel):
     text: str
 
 
-needs_zdr = agent_task("private", instructions="n", output=Note, requires=["zdr"], max_turns=1, timeout_s=10)
+needs_zdr = agent_task("private", instructions="n", output=Note, requires=["zdr"], table={"max_turns": 1, "timeout_s": 10})
 
 CONFIG = """
 [tasks.private]
@@ -142,12 +142,7 @@ def test_a_key_in_the_env_file_of_a_call_s_own_directory_refuses_a_task_that_req
     def pipeline() -> Pipeline:
         backends = {"omp": OmpBackend(base_env=env, trace=False)}
         return Pipeline(
-            PipelineConfig(tomllib.loads(CONFIG)),
-            runs_dir=tmp_path / "runs",
-            backends=backends,
-            cwd=repo,
-            preflight="off",
-            log=lambda line: None,
+            PipelineConfig(tomllib.loads(CONFIG)), runs_dir=tmp_path / "runs", backends=backends, cwd=repo, progress=lambda line: None
         )
 
     assert pipeline().check(lambda: needs_zdr("a")).ok
@@ -179,9 +174,9 @@ def test_omp_s_model_list_is_the_one_of_the_directory_its_launches_run_in(tmp_pa
     def pipeline(cwd: Path) -> Pipeline:
         backends = {"omp": OmpBackend(base_env=env, trace=False)}
         config = PipelineConfig(tomllib.loads(ROUTED))
-        return Pipeline(config, runs_dir=tmp_path / "runs", backends=backends, cwd=cwd, preflight="off", log=lambda line: None)
+        return Pipeline(config, runs_dir=tmp_path / "runs", backends=backends, cwd=cwd, progress=lambda line: None)
 
-    plain = agent_task("private", instructions="n", output=Note, max_turns=1, timeout_s=10)
+    plain = agent_task("private", instructions="n", output=Note, table={"max_turns": 1, "timeout_s": 10})
     assert pipeline(run).check(lambda: plain("a")).ok
     [error] = pipeline(here).check(lambda: plain("a")).errors
     assert "model 'openrouter/x' is not in the omp model list" in error

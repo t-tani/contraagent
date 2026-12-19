@@ -1,0 +1,39 @@
+{
+  "call": "examples/ask/flow.py:review_all",
+  "config": false,
+  "flow": "ask.review_all",
+  "kwargs": {
+    "changes": [
+      "c1",
+      "c2"
+    ]
+  },
+  "outputs": {
+    "review/c1.json": "1d52b71730c0f6c190e594be0f2fa022458e0ca7011b081310ecad763488a979",
+    "review/c2.json": "1d52b71730c0f6c190e594be0f2fa022458e0ca7011b081310ecad763488a979"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "review-c1": {
+      "kind": "review",
+      "stop": "completed",
+      "unit": "c1"
+    },
+    "review-c2": {
+      "kind": "review",
+      "stop": "completed",
+      "unit": "c2"
+    }
+  },
+  "value": {
+    "c1": false,
+    "c2": false
+  }
+}

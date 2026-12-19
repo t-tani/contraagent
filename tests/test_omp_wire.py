@@ -4,7 +4,8 @@
 (read a file, run `echo hi`, one `web_search`, reply "done") and slimmed (long strings cut,
 paths replaced) by `fixtures/omp/record.py`, and `stop.jsonl`, a launch whose plugin's stop
 hook objected once and whose task denied a command. A newer omp gets a new directory recorded the
-same way; the tests run on every recording.
+same way; the tests run on every recording. `task.jsonl` and `background.jsonl` (omp 19.6.0)
+are launches that ran one subagent, in the `task` call and in the background.
 """
 
 import json
@@ -15,7 +16,8 @@ import pytest
 
 from contraagent._internal.backends.omp.rpc import RpcReader
 from contraagent._internal.backends.omp.wire import TraceReader, normalize_event
-from contraagent.backends import Launch, Stop
+from contraagent.backends import Launch, LimitsWatch, OmpBackend, Stop
+from contraagent.config import Limits
 
 FIXTURES = Path(__file__).parent / "fixtures" / "omp"
 VERSIONS = sorted(p.parent.name for p in FIXTURES.glob("*/json.jsonl"))
@@ -181,7 +183,7 @@ def test_a_stop_hook_s_objection_is_read_from_the_continued_session(version):
     assert started["write"] >= 1 and started["write"] + started["edit"] == 2 and started["bash"] == 1
     assert result.tool_uses == started and result.unread_events == {}
     shown = [normalize_event(e) for e in events(version, "stop")]
-    said = [e["text"] for e in shown if e["type"] == "notice" and e["text"].startswith("Stop hook feedback:")]
+    said = [e["text"] for e in shown if e["type"] == "session_line" and e["text"].startswith("Stop hook feedback:")]
     assert said == ["Stop hook feedback:\nThe output file does not pass its checks:\n- out.txt: must hold the word BANANA, not APPLE"]
     blocked = [e for e in shown if e["type"] == "tool_execution_end" and e["tool"] == "bash"]
     assert blocked[0]["err"] and "denied by the task's disallowed_tools: Bash(rm:*)" in blocked[0]["out"]
@@ -215,11 +217,199 @@ def test_an_edit_shows_the_files_its_input_names():
     assert [e["cmd"] for e in edits] == ["out.txt"]
     hashline = {"input": "[a.py#12AB]\nPUT 1.=1:\n+[x]\n[b/c.ts#00ff]\nDEL 3\n[a.py#12AB]\nPUT 2:\n+y"}
     patch = {"input": "*** Begin Patch\n*** Update File: src/x.py\n@@\n-a\n+b\n*** Add File: new.md\n+hi\n*** End Patch"}
+    # omp 19.6's default: a find body may hold a row that looks like another mode's header
+    sloppy = {
+        "input": (
+            "\n@@:begin\n@@:open src/a.py\n@@:find\n[x]\n\\@@:open no.py\n@@:rep\ny\n"
+            '@@:open "b c.md"\n@@:find\n# Title\n@@:rep\n# New\n@@:open src/a.py\n@@:find\nz\n@@:after\nw\n'
+            "@@:open all.md all\n@@:find\nq\n@@:rep\nr\n@@:end\n@@:open after.md\n"
+        )
+    }
     shown = {
         "hashline": hashline,
         "patch": patch,
+        "sloppy": sloppy,
         "words": {"input": "In foo.py, rename bar to baz.\nThen stop."},
         "replace": {"path": "p.py", "old_string": "a", "new_string": "b"},
     }
     cmd = {name: normalize_event({"type": "tool_execution_start", "toolName": "edit", "args": args})["cmd"] for name, args in shown.items()}
-    assert cmd == {"hashline": "a.py, b/c.ts", "patch": "src/x.py, new.md", "words": "In foo.py, rename bar to baz.", "replace": "p.py"}
+    assert cmd == {
+        "hashline": "a.py, b/c.ts",
+        "patch": "src/x.py, new.md",
+        "sloppy": "src/a.py, b c.md",
+        "words": "In foo.py, rename bar to baz.",
+        "replace": "p.py",
+    }
+
+
+def read_events(evs: list[dict]):
+    return TraceReader().read("".join(json.dumps(e) + "\n" for e in evs).encode()).result(LAUNCH, "omp", exit_code=0, killed=None)
+
+
+def is_call(e: dict) -> bool:
+    return e.get("type") == "message_end" and e["message"].get("role") == "assistant"
+
+
+def call_costs(evs: list[dict]) -> list[float]:
+    return [e["message"]["usage"]["cost"]["total"] for e in evs if is_call(e)]
+
+
+def with_usage(evs: list[dict], index: int, **fields) -> list[dict]:
+    """`evs` with the `index`th assistant call's usage updated by `fields` (`cost`: its total)."""
+    out, calls = [], 0
+    for e in evs:
+        e = json.loads(json.dumps(e))
+        if is_call(e):
+            if calls == index:
+                usage = e["message"]["usage"]
+                if "cost" in fields:
+                    usage["cost"]["total"] = fields.pop("cost")
+                usage.update(fields)
+            calls += 1
+        out.append(e)
+    return out
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_launch_costs_the_sum_of_its_calls(version):
+    evs = events(version, "json")
+    assert via_json(version).cost_usd == round(sum(call_costs(evs)), 6)
+
+
+NO_TOKENS = {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0}
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"tokensMissing": True},  # the provider gave no token counts: omp's cost is not known
+        {"cost": 0},  # 0 for a call that used tokens: a model omp's catalogue has no price for
+        {"cost": "0.002"},
+    ],
+    ids=["tokens-missing", "zero", "not-a-number"],
+)
+def test_a_call_whose_cost_is_not_known_makes_the_launch_s_cost_unknown(version, fields):
+    result = read_events(with_usage(events(version, "json"), 0, **fields))
+    assert result.cost_usd is None and result.ok and len(result.usage.calls) == 2
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_call_that_used_no_tokens_and_reports_0_costs_0(version):
+    evs = events(version, "json")
+    assert read_events(with_usage(evs, 0, cost=0, **NO_TOKENS)).cost_usd == round(call_costs(evs)[1], 6)
+
+
+def usage(cost: float, **fields) -> dict:
+    """An omp `Usage` (omp 19.6.0, `packages/catalog/src/types.ts`)."""
+    return {"input": 900, "output": 90, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 990, "cost": {"total": cost}, **fields}
+
+
+def task_end(details: dict | None) -> dict:
+    """The end of a `task` call (synthetic: omp 19.6.0, `src/task/task-details.ts`), for the
+    results no recording has."""
+    result: dict = {"content": [{"type": "text", "text": "Spawned."}]}
+    if details is not None:
+        result["details"] = details
+    return {"type": "tool_execution_end", "toolCallId": "t1", "toolName": "task", "result": result, "isError": False}
+
+
+def with_task(version: str, details: dict | None):
+    evs = events(version, "json")
+    return read_events([*evs[:-1], task_end(details), evs[-1]]), sum(call_costs(evs))
+
+
+def task_details(evs: list[dict]) -> dict:
+    (end,) = [e for e in evs if e["type"] == "tool_execution_end" and e["toolName"] == "task"]
+    return end["result"]["details"]
+
+
+def test_a_recorded_subagent_s_cost_is_in_its_task_call_s_result():
+    """omp 19.6.0 ran the `task` recording's subagent in the call (a project agent that blocks):
+    the call's result gives what it used, summed over the call's spawns (`details.usage`) and
+    for each (`details.results[].usage`). The launch costs its own calls and that; its calls
+    are its own, as the result gives the subagent's tokens summed, not by call."""
+    evs = events("19.6.0", "task")
+    details = task_details(evs)
+    (spawn,) = details["results"]
+    assert "async" not in details and spawn["usage"] == details["usage"] and details["usage"]["cost"]["total"] > 0
+    result = read_events(evs)
+    assert result.cost_usd == round(sum(call_costs(evs)) + details["usage"]["cost"]["total"], 6)
+    assert result.ok and result.tool_uses == {"task": 1} and len(result.usage.calls) == len(call_costs(evs)) == 2
+
+
+def stops_at(evs: list[dict], fold, limits: Limits, watched: frozenset[str]) -> int | None:
+    """The place of the event after which a `LimitsWatch` of `limits` ends the launch, or None."""
+    watch = LimitsWatch(limits, watched, fold)
+    for n, e in enumerate(evs):
+        if fold.feed_line(json.dumps(e)) or watch():
+            return n
+    return None
+
+
+def test_a_cost_cap_ends_a_launch_the_moment_a_subagent_runs_on_in_the_background():
+    # Past that point nothing bounds what the launch spends: a blocking subagent's cost comes with its call's end.
+    evs = events("19.6.0", "background")
+    (at,) = [n for n, e in enumerate(evs) if e["type"] == "tool_execution_end" and e["toolName"] == "task"]
+    assert stops_at(evs, TraceReader(), Limits(max_budget_usd=50.0), OmpBackend.watched_limits) == at
+    assert stops_at(evs, TraceReader(), Limits(), OmpBackend.watched_limits) is None
+    blocking = events("19.6.0", "task")
+    assert stops_at(blocking, TraceReader(), Limits(max_budget_usd=50.0), OmpBackend.watched_limits) is None
+
+
+def test_a_recorded_subagent_in_the_background_makes_the_launch_s_cost_unknown():
+    """omp 19.6.0's `-p` ran the `background` recording's subagent in the background: the `task`
+    call's result says so (`details.async`) and gives no usage, and the agent then waited for it
+    with the `wait` tool, whose result gives none either. The launch's own calls report their
+    costs, and its cost is unknown."""
+    evs = events("19.6.0", "background")
+    details = task_details(evs)
+    assert details["async"]["state"] == "running" and "usage" not in details and details["results"] == []
+    (wait,) = [e for e in evs if e["type"] == "tool_execution_end" and e["toolName"] == "wait"]
+    assert [job["status"] for job in wait["result"]["details"]["jobs"]] == ["completed"] and "usage" not in json.dumps(wait)
+    assert all(cost > 0 for cost in call_costs(evs))
+    result = read_events(evs)
+    assert result.cost_usd is None and result.ok and result.tool_uses == {"task": 1, "wait": 1}
+    assert len(result.usage.calls) == len(call_costs(evs)) == 3
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_task_call_s_result_with_no_sum_costs_the_sum_of_its_spawns(version):
+    spawns = [{"id": "a", "usage": usage(0.01)}, {"id": "b", "usage": usage(0.02)}]
+    result, own = with_task(version, {"results": spawns, "totalDurationMs": 1})
+    assert result.cost_usd == round(own + 0.03, 6) and len(result.usage.calls) == 2
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"results": [], "totalDurationMs": 1},
+        {"results": [{"id": "a"}], "totalDurationMs": 1},
+        {"results": [{"id": "a", "usage": usage(0.01, tokensMissing=True)}], "totalDurationMs": 1},
+        {"results": [], "totalDurationMs": 1, "usage": usage(0)},
+        None,
+    ],
+    ids=["no-spawn", "no-usage", "tokens-missing", "zero", "no-details"],
+)
+def test_a_subagent_whose_cost_its_task_call_does_not_give_makes_the_launch_s_cost_unknown(version, details):
+    result, _ = with_task(version, details)
+    assert result.cost_usd is None and result.ok
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_max_budget_usd_ends_a_launch_on_the_costs_it_knows_and_at_a_call_whose_cost_it_does_not(version):
+    """omp has no cost cap: contraagent sums the costs reported so far, and ends the launch at
+    the first call whose cost is not known, past which nothing bounds what it spends."""
+    assert "max_budget_usd" in OmpBackend.watched_limits
+    known = events(version, "json")
+    calls = [i for i, e in enumerate(known) if is_call(e)]
+    budget = sum(call_costs(known)[:2]) - call_costs(known)[1] / 2
+
+    def stops(evs: list[dict]) -> list[Stop | None]:
+        reader = TraceReader()
+        watch = LimitsWatch(Limits(max_budget_usd=budget), OmpBackend.watched_limits, reader)
+        return [reader.feed_line(json.dumps(e)) or watch() for e in evs]
+
+    assert stops(known)[calls[0]] is None and stops(known)[calls[1]] == Stop.BUDGET
+    assert stops(with_usage(known, 0, tokensMissing=True))[calls[0]] == Stop.BUDGET

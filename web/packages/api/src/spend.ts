@@ -1,7 +1,8 @@
 // What the coding agents spent: tokens and cost, summed per attempt, task, kind
 // and run from the journal. A row without usage or cost (a Python task, a task
-// that never started, an agent that reports none) adds nothing and is not
-// counted as zero. Pure.
+// that never started) adds nothing and is not counted as zero; a launch round
+// that reported no cost is counted apart (`unknown`), never as zero, and so is
+// the list-price estimate of the rounds on a subscription (`listPrice`). Pure.
 import type { JournalRow, ModelUsage } from './types.js';
 
 export interface Spend {
@@ -13,13 +14,27 @@ export interface Spend {
   cache_creation: number;
   /** API calls. */
   calls: number;
-  /** USD as the coding agents report it; null when no row reported a cost. */
+  /** USD as the coding agents report it; null when no row reported a cost. With `unknown`, a lower bound. */
   cost: number | null;
-  /** Rows that reported tokens or a cost. */
+  /** Launch rounds that reported no cost (`cost_unknown`): their cost is not known, and not in `cost`. */
+  unknown: number;
+  /** USD the rounds on a flat-rate login would cost at the coding agents' list prices (`list_price_usd`), never in `cost`; null when no row reported one. */
+  listPrice: number | null;
+  /** Rows that reported tokens, a cost, rounds of no cost, or a list-price estimate. */
   reported: number;
 }
 
-export const emptySpend = (): Spend => ({ input: 0, output: 0, cache_read: 0, cache_creation: 0, calls: 0, cost: null, reported: 0 });
+export const emptySpend = (): Spend => ({
+  input: 0,
+  output: 0,
+  cache_read: 0,
+  cache_creation: 0,
+  calls: 0,
+  cost: null,
+  unknown: 0,
+  listPrice: null,
+  reported: 0,
+});
 
 /** Every token of a spend: input, output and both cache kinds. */
 export const totalTokens = (s: Spend): number => s.input + s.output + s.cache_read + s.cache_creation;
@@ -27,7 +42,9 @@ export const totalTokens = (s: Spend): number => s.input + s.output + s.cache_re
 /** Add one row's usage and cost to `s` (in place); returns `s`. */
 export function addRow(s: Spend, r: JournalRow): Spend {
   const u = r.usage;
-  if (!u && (r.cost_usd === null || r.cost_usd === undefined)) return s;
+  const unknown = r.cost_unknown ?? 0;
+  const listPrice = r.list_price_usd ?? null;
+  if (!u && (r.cost_usd === null || r.cost_usd === undefined) && !unknown && listPrice === null) return s;
   if (u) {
     s.input += u.input ?? 0;
     s.output += u.output ?? 0;
@@ -36,6 +53,8 @@ export function addRow(s: Spend, r: JournalRow): Spend {
     s.calls += u.calls ?? 0;
   }
   if (r.cost_usd !== null && r.cost_usd !== undefined) s.cost = (s.cost ?? 0) + r.cost_usd;
+  s.unknown += unknown;
+  if (listPrice !== null) s.listPrice = (s.listPrice ?? 0) + listPrice;
   s.reported++;
   return s;
 }
@@ -56,7 +75,7 @@ export interface SpendGroup {
   kind: string;
   unit: string;
   spend: Spend;
-  /** Fraction (0..1) of the run's reported cost; null when the run reported none. */
+  /** The group's reported cost as a fraction (0..1) of the run's; null when the run reported none. */
   share: number | null;
 }
 
@@ -75,7 +94,7 @@ function group(journal: readonly JournalRow[], idOf: (r: JournalRow) => string):
   }
   const out = [...by.values()].filter((g) => g.spend.reported);
   for (const g of out) g.share = total.cost ? (g.spend.cost ?? 0) / total.cost : null;
-  // Most expensive first; by tokens when no cost was reported.
+  // Most expensive first, by the cost reported; by tokens when no cost was reported.
   return out.sort((a, b) => (b.spend.cost ?? 0) - (a.spend.cost ?? 0) || totalTokens(b.spend) - totalTokens(a.spend));
 }
 

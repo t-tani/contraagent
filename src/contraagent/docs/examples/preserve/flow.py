@@ -36,8 +36,7 @@ fill = agent_task(
     output=Report,
     output_of=outline,  # the file outline wrote for the same unit
     preserve=["/source", "/items/*/id", "/items/*/title"],
-    max_turns=20,
-    timeout_s=600,
+    table={"max_turns": 20, "timeout_s": 600},
 )
 
 

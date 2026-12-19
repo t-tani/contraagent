@@ -8,7 +8,7 @@ describe('modelSwitch', () => {
       { route: 'r2', model: 'fallback-model', stop: 'completed', wall_s: 0.1 },
     ];
     expect(modelSwitch(hops)).toBe('primary-model (rate limited) → fallback-model');
-    expect(modelSwitch(hops, 0.2)).toBe('primary-model (rate limited) → fallback-model | 0.2s');
+    expect(modelSwitch(hops, 0.2)).toBe('primary-model (rate limited) → fallback-model, 0.2s');
   });
 
   it('is empty for a single hop, and falls back to the route for a hop with no model', () => {

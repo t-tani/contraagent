@@ -5,14 +5,86 @@ import Contraagent.Dispatch.Flow.Keys
 
 No two flow calls have one path, so none have one id: a top flow call takes the next
 number of the driver, and a Task that flow code creates takes the next number of its
-parent (`Reachable.calls_distinct`). `running` is the number of flow calls that run
+parent (`Reachable.calls_distinct`), and two paths of one id are one, for a number holds no
+dot (`FlowCallPath.id_inj`). `running` is the number of flow calls that run
 (`Reachable.running_counts`), so the driver says that a flow call still runs exactly when
 one does (`Reachable.alive_iff`); a flow call that ended does not count twice, for it ends
 once. When the run is over and the driver has closed the rest, no flow call runs
-(`Reachable.none_runs_after_close`).
+(`Reachable.none_runs_after_close`). Giving the flow code a result, a deferred one too, closes no
+flow call (`FlowDriverState.give_calls`).
 -/
 
 namespace Contraagent
+
+/-! ## The id of a flow call names its path -/
+
+theorem toString_toList (n : Nat) : (toString n).toList = Nat.toDigits 10 n := by
+  rw [Nat.toString_eq_repr, Nat.toList_repr]
+
+theorem dot_not_digit (n : Nat) : '.' ∉ (toString n).toList := by
+  rw [toString_toList]
+  intro mem
+  have := Nat.isDigit_of_mem_toDigits (by decide) (by decide) mem
+  revert this
+  decide
+
+theorem toString_injective {m n : Nat} (same : toString m = toString n) : m = n := by
+  have lists : Nat.toDigits 10 m = Nat.toDigits 10 n := by rw [← toString_toList, ← toString_toList, same]
+  rw [← Nat.ofDigitChars_ten_toDigits (n := m), ← Nat.ofDigitChars_ten_toDigits (n := n), lists]
+
+theorem FlowCallPath.id_toList (path : FlowCallPath) :
+    path.id.toList = ['.'].intercalate (path.map fun n => (toString n).toList) := by
+  unfold FlowCallPath.id
+  rw [String.toList_intercalate, List.map_map]
+  rfl
+
+/-- The parts of the id of a flow call, split at the dots, are its numbers. -/
+theorem FlowCallPath.id_split (path : FlowCallPath) :
+    path.id.toList.splitOn '.' = if path = [] then [[]] else path.map fun n => (toString n).toList := by
+  rw [FlowCallPath.id_toList]
+  split
+  · rename_i empty
+    subst empty
+    rfl
+  · rename_i nonempty
+    refine List.splitOn_intercalate '.' (fun l mem => ?_) (by simpa using nonempty)
+    obtain ⟨n, _, rfl⟩ := List.mem_map.mp mem
+    exact dot_not_digit n
+
+theorem map_inj_of_inj {α β : Type} {f : α → β} (inj : ∀ x y, f x = f y → x = y) :
+    ∀ {a b : List α}, a.map f = b.map f → a = b
+  | [], [], _ => rfl
+  | [], _ :: _, same => nomatch same
+  | _ :: _, [], same => nomatch same
+  | x :: xs, y :: ys, same => by
+    simp only [List.map_cons, List.cons.injEq] at same
+    rw [inj x y same.1, map_inj_of_inj inj same.2]
+
+/-- Two flow calls of one id have one path: a number holds no dot, so the id splits into the
+numbers of the path. -/
+theorem FlowCallPath.id_inj {a b : FlowCallPath} (same : a.id = b.id) : a = b := by
+  have split := congrArg (fun text => text.toList.splitOn '.') same
+  simp only [FlowCallPath.id_split] at split
+  have each : ∀ (p : FlowCallPath), p ≠ [] → (p.map fun n => (toString n).toList) ≠ [[]] := by
+    intro p nonempty
+    cases p with
+    | nil => exact absurd rfl nonempty
+    | cons n rest =>
+      intro is
+      simp only [List.map_cons, List.cons.injEq] at is
+      have := Nat.toDigits_ne_nil (n := n) (b := 10)
+      rw [← toString_toList] at this
+      exact this is.1
+  by_cases ea : a = []
+  · by_cases eb : b = []
+    · rw [ea, eb]
+    · rw [ite_eq_left ea, ite_eq_right eb] at split
+      exact absurd split.symm (each b eb)
+  · by_cases eb : b = []
+    · rw [ite_eq_right ea, ite_eq_left eb] at split
+      exact absurd split (each a ea)
+    · rw [ite_eq_right ea, ite_eq_right eb] at split
+      exact map_inj_of_inj (fun _ _ is => toString_injective (String.toList_inj.mp is)) split
 
 namespace FlowDriverState
 
@@ -229,14 +301,14 @@ theorem Numbered.createUnder {s : FlowDriverState} (h : Numbered s) (up : FlowCa
 /-! ## Flow code creates tasks and waits -/
 
 theorem Numbered.add {s : FlowDriverState} (h : Numbered s) (call : Option FlowCallPath) (key : Key)
-    (cancellable : Bool) : Numbered (s.add call key cancellable) := by
-  have same := enqueue_same (s.created call key cancellable) key
+    (cancelUnawaited : Bool) : Numbered (s.add call key cancelUnawaited) := by
+  have same := enqueue_same (s.created call key cancelUnawaited) key
   refine Numbered.same ?_ same.2.2.2.1 same.2.2.2.2.2 same.2.2.2.2.1
   unfold FlowDriverState.created
   cases call with
   | none => exact h
   | some path =>
-    by_cases fresh : (cancellable && !s.isDone key && !s.creators.any (·.1 == key)) = true
+    by_cases fresh : (cancelUnawaited && !s.isDone key && !s.creators.any (·.1 == key)) = true
     · simp only [fresh, ↓reduceIte]
       have owned : Numbered (s.own path key) := h.setCall path _ fun _ => ⟨rfl, rfl, rfl⟩
       exact owned.same rfl rfl rfl
@@ -263,15 +335,18 @@ theorem Numbered.wait {s : FlowDriverState} (h : Numbered s) (call : Option Flow
     refine Numbered.same ?_ same.2.2.2.1 same.2.2.2.2.2 same.2.2.2.2.1
     cases call <;> exact base.same rfl rfl rfl
 
-theorem Numbered.waited {s : FlowDriverState} (h : Numbered s) (call : Option FlowCallPath) (stop : Stop)
-    (past : Bool) : Numbered (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact h
-  | some path =>
-    by_cases closes : (stop == Stop.deferred && past) = true
-    · simp only [closes, ↓reduceIte]; exact h.setCall path _ fun _ => ⟨rfl, rfl, rfl⟩
-    · simp only [closes, Bool.false_eq_true, ↓reduceIte]; exact h
+theorem Numbered.enqueue {s : FlowDriverState} (h : Numbered s) (key : Key) : Numbered (s.enqueue key) :=
+  h.same (enqueue_same s key).2.2.2.1 (enqueue_same s key).2.2.2.2.2 (enqueue_same s key).2.2.2.2.1
+
+theorem Numbered.read {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (key : Key) :
+    Numbered (s.read call key).1 := by
+  have made : Numbered
+      { s.ownWaited (some call) key with
+        readers := (s.ownWaited (some call) key).readers
+          ++ [{ id := (s.ownWaited (some call) key).readerIds, key := key, call := call }],
+        readerIds := (s.ownWaited (some call) key).readerIds + 1 } :=
+    (h.ownWaited (some call) key).same rfl rfl rfl
+  exact made.enqueue key
 
 /-! ## Results come and are given -/
 
@@ -281,9 +356,10 @@ theorem Numbered.followUp (replay : List (Key × Nat)) {s : FlowDriverState} (h 
   split <;> exact h.same rfl rfl rfl
 
 theorem Numbered.give {s : FlowDriverState} (h : Numbered s) : Numbered s.give.1 := by
-  unfold FlowDriverState.give
-  split
+  rcases give_cases s with ⟨_, what, _, _, eq⟩ | ⟨_, _, eq⟩ | ⟨_, what, _, _, _, eq⟩ | ⟨_, _, _, _, eq⟩ <;> rw [eq]
+  · cases what <;> exact h.same rfl rfl rfl
   · exact h
+  · cases what <;> exact h.same rfl rfl rfl
   · have taken : Numbered s.takeNext := by
       unfold FlowDriverState.takeNext
       split <;> exact h.same rfl rfl rfl
@@ -324,11 +400,13 @@ theorem endCall_cases (s : FlowDriverState) (call : FlowCallPath) (state : FlowC
     · exact Or.inl ⟨by simp only [over, ↓reduceIte], Or.inr ⟨found, eq, by simpa using over⟩⟩
     · refine Or.inr ⟨found, eq, by simpa using over, ?_⟩
       simp only [over, Bool.false_eq_true, ↓reduceIte]
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]
         have same := cancelEach_same
-          { (s.setCall call fun c => { c with state := state }) with running := s.running - 1 }
-          (found.cancellable.mergeSort fun a b => decide (a ≤ b))
+          { (s.setCall call fun c => { c with state := state }) with
+            running := s.running - 1, readers := closeReadersOf s.readers call,
+            arrivalsMade := closeArrivalsOf s.arrivalsMade call }
+          (found.cancelUnawaitedKeys.mergeSort fun a b => decide (a ≤ b))
         exact ⟨same.1, same.2.1, same.2.2⟩
       · rw [ite_eq_right_of_eq_false _ _ (eq_false closed)]
         exact ⟨rfl, rfl, rfl⟩
@@ -438,6 +516,65 @@ theorem Numbered.endStuck {s : FlowDriverState} (h : Numbered s) (ready : Bool) 
   · exact cleared
   · exact (cleared.closeEach _).1
 
+/-! ## The calls of an `Arrivals` -/
+
+theorem Numbered.advanced {s t : FlowDriverState} (h : Numbered s) (step : Advanced s t) : Numbered t := by
+  obtain ⟨_, _, _, _, rfl⟩ := step
+  exact h.same rfl rfl rfl
+
+theorem Numbered.addSource {s : FlowDriverState} (h : Numbered s) (id : Nat) (source : ArrivalSource) :
+    Numbered (s.addSource id source) := by
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
+  · exact h
+  · exact ((h.same (s' := s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }) rfl rfl rfl).ownWaited
+      _ key).enqueue key
+  · exact h.same rfl rfl rfl
+
+theorem Numbered.addEach {s : FlowDriverState} (h : Numbered s) (id : Nat) (sources : List ArrivalSource) :
+    Numbered (sources.foldl (fun t source => t.addSource id source) s) := by
+  induction sources generalizing s with
+  | nil => exact h
+  | cons source rest ih => exact ih (h.addSource id source)
+
+theorem Numbered.arrivals {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (oracle : List ArrivalItem) (marks : List (Option ArrivalMark))
+    (sources : List ArrivalSource) : Numbered (s.arrivals call oracle marks sources).1 := by
+  rcases arrivals_cases s call oracle marks sources with ⟨eq, _⟩ | ⟨found, _, eq⟩ <;> rw [eq]
+  · exact h
+  · refine Numbered.addEach ?_ _ _
+    exact (h.setCall call (fun c => { c with arrivals := c.arrivals + 1 }) fun _ => ⟨rfl, rfl, rfl⟩).same
+      (s' := s.openArrivals call oracle marks found.arrivals) rfl rfl rfl
+
+theorem Numbered.deadline {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (time : Time) (fresh : Bool) :
+    Numbered (s.deadline call time fresh).1 := by
+  unfold FlowDriverState.deadline
+  split
+  · exact h
+  · exact (h.setCall call (fun c => { c with deadlines := c.deadlines + 1 }) fun _ => ⟨rfl, rfl, rfl⟩).same rfl rfl rfl
+
+theorem Numbered.notify {s : FlowDriverState} (h : Numbered s) (call : FlowCallPath) (key : Key) :
+    Numbered (s.notify call key).1 := by
+  unfold FlowDriverState.notify
+  split
+  · exact h
+  · exact (h.setCall call (fun c => { c with notices := (key, c.noticesTo key + 1) :: c.notices.filter (·.1 != key) })
+      fun _ => ⟨rfl, rfl, rfl⟩).same rfl rfl rfl
+
+theorem Numbered.letGo {s : FlowDriverState} (h : Numbered s) (key : Key) : Numbered (s.letGo key) := by
+  rcases letGo_cases s key with eq | ⟨_, _, eq⟩ <;> rw [eq]
+  · exact h
+  · rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq] <;> exact h.same rfl rfl rfl
+
+theorem Numbered.letEach {s : FlowDriverState} (h : Numbered s) (keys : List Key) :
+    Numbered (keys.foldl FlowDriverState.letGo s) := by
+  induction keys generalizing s with
+  | nil => exact h
+  | cons key rest ih => exact ih (h.letGo key)
+
+theorem Numbered.closeArrivals {s : FlowDriverState} (h : Numbered s) (id : Nat) : Numbered (s.closeArrivals id) := by
+  rcases closeArrivals_cases s id with eq | ⟨a, _, _, eq⟩ <;> rw [eq]
+  · exact h
+  · exact (h.same (s' := s.closedArrivals a) rfl rfl rfl).letEach _
+
 /-! ## Every record the driver reaches -/
 
 theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) : Numbered s := by
@@ -446,9 +583,8 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
     refine ⟨List.Pairwise.nil, ?_, ?_, ?_, rfl⟩ <;> intro _ mem <;> cases mem
   | createTop _ ih => exact ih.createTop
   | create up _ held ih => exact ih.createUnder up held
-  | add call key cancellable _ ih => exact ih.add call key cancellable
+  | add call key cancelUnawaited _ ih => exact ih.add call key cancelUnawaited
   | wait call key _ ih => exact ih.wait call key
-  | waited call stop past _ ih => exact ih.waited call stop past
   | followUp result _ ih => exact ih.followUp replay result
   | give _ ih => exact ih.give
   | cancelled call _ ih => exact ih.same rfl rfl rfl
@@ -458,6 +594,32 @@ theorem Reachable.numbered {replay : List (Key × Nat)} {s : FlowDriverState} (h
   | endStuck ready _ ih => exact ih.endStuck ready
   | cancelRest _ ih => exact ih.cancelRest
   | closeRest _ ih => exact ih.closeRest.1
+  | emitted key _ ih =>
+    unfold FlowDriverState.emitted FlowDriverState.keep
+    split
+    · exact ih
+    · exact ih.same rfl rfl rfl
+  | read call key _ ih => exact ih.read call key
+  | @nextItem s call id _ ih =>
+    rcases nextItem_cases s call id with eq | eq <;> rw [eq]
+    · exact ih
+    · exact ih.same rfl rfl rfl
+  | arrivals call oracle marks sources _ ih => exact ih.arrivals call oracle marks sources
+  | addSource id source _ ih => exact ih.addSource id source
+  | nextArrival env call id _ ih => exact ih.advanced (nextArrival_advanced _ env call id)
+  | closeArrivals id _ ih => exact ih.closeArrivals id
+  | started key _ ih => exact ih.same rfl rfl rfl
+  | @asked s key _ ih =>
+    rw [asked_only s key]
+    unfold FlowDriverState.keep
+    split <;> exact ih.same rfl rfl rfl
+  | answer key number _ ih => exact ih.same rfl rfl rfl
+  | notify call key _ ih => exact ih.notify call key
+  | awaitOutcome call handle key known _ ih => rw [awaitOutcome_only _ call handle key known]; exact ih.same rfl rfl rfl
+  | decided handles known _ ih => exact ih.same rfl rfl rfl
+  | deadline call time fresh _ ih => exact ih.deadline call time fresh
+  | tick now _ ih => exact ih.same rfl rfl rfl
+  | dueRecorded _ ih => exact ih.same rfl rfl rfl
 
 /-- No two flow calls have one path, and so none have one id. -/
 theorem Reachable.calls_distinct {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) :
@@ -490,6 +652,10 @@ theorem Reachable.none_runs_after_close {replay : List (Key × Nat)} {s : FlowDr
 
 end FlowDriverState
 
+/-- info: 'Contraagent.FlowCallPath.id_inj' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms FlowCallPath.id_inj
+
 /-- info: 'Contraagent.FlowDriverState.Reachable.calls_distinct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms FlowDriverState.Reachable.calls_distinct
@@ -501,5 +667,23 @@ end FlowDriverState
 /-- info: 'Contraagent.FlowDriverState.Reachable.none_runs_after_close' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms FlowDriverState.Reachable.none_runs_after_close
+
+/-! ## A result closes no flow call -/
+
+/-- The driver gives the flow code every result, a deferred one too, before the run's grace window
+ends or after it: giving a row, a question or a result leaves every flow call as it was, none of them closing,
+so the flow call that waits for a deferred task gets the deferral and goes on with its own code. -/
+theorem FlowDriverState.give_calls (s : FlowDriverState) : s.give.1.calls = s.calls := by
+  have taken : s.takeNext.calls = s.calls := by
+    unfold FlowDriverState.takeNext
+    split <;> rfl
+  have got : ∀ result, (s.takeNext.got result).calls = s.takeNext.calls := fun result => by
+    unfold FlowDriverState.got
+    split <;> rfl
+  rcases FlowDriverState.give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩
+    | ⟨result, _, _, _, eq⟩ <;> rw [eq] <;> first | rfl | (cases what <;> rfl) | exact (got _).trans taken
+/-- info: 'Contraagent.FlowDriverState.give_calls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms FlowDriverState.give_calls
 
 end Contraagent

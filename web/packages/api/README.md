@@ -61,7 +61,10 @@ server without the API), with the `url`, `status` and media `type`.
 
 - `openRunFeed(run, panels, handlers)`: the run, live. On every (re)connect the
   server replays the whole journal and then sends `ready`; every message after
-  `ready` is new.
+  `ready` is new. A task's emitted rows come the same way, every row on connect
+  and then each new one (`emitted`), and `mergeEmitted(held, more)` adds them to
+  the lives held, each row once; its notices come whole (`notices`), and so do the
+  questions it asked, each with its answer (`asks`).
 - `openStreamFeed(run, key, handlers)`: one transcript, tailed: the tail page
   first, then only what is new.
 

@@ -28,7 +28,8 @@ worker's process, change or remove the file of records, or write to the worker's
 agent runs as another user of the host, in a cgroup the worker made, or in a container or a
 virtual machine the worker starts. Where the worker and the agent run as one user in one
 place, it does not hold, and what is left is what `Connection` and `Mirror` prove whatever
-the worker sends.
+the worker sends. For a worker whose every launch is confined, `Worker/Confined.lean` proves it
+from the plans the worker makes and the assumptions of `Confine/Assumptions.lean`.
 -/
 
 namespace Contraagent
@@ -45,7 +46,7 @@ def WorkerEvent.startOf (inc : Nat) (id : LaunchId) : WorkerEvent → Bool
   | _ => false
 
 /-- How many starts of launch `id` of worker `inc` a log shows. -/
-def startsOf (inc : Nat) (id : LaunchId) (log : List WorkerEvent) : Nat :=
+def launchStarts (inc : Nat) (id : LaunchId) (log : List WorkerEvent) : Nat :=
   log.countP (WorkerEvent.startOf inc id)
 
 /-- The workers of a run on one host beside the host's operating system: the groups alive, the
@@ -148,7 +149,7 @@ structure Safe (c : WorkerConfig) (p : HostPlay) : Prop where
   endedSeen : ∀ inc id, WorkerEvent.ended inc id ∈ p.state.log → p.state.seen.contains (inc, id) = true
   groupOnce : ∀ i1 d1 i2 d2 g, WorkerEvent.started i1 d1 g ∈ p.state.log →
     WorkerEvent.started i2 d2 g ∈ p.state.log → i1 = i2 ∧ d1 = d2
-  startsOnce : ∀ inc id, startsOf inc id p.state.log ≤ if p.state.seen.contains (inc, id) then 1 else 0
+  startsOnce : ∀ inc id, launchStarts inc id p.state.log ≤ if p.state.seen.contains (inc, id) then 1 else 0
   workspacesOnce : ∀ w, p.state.records.countP (·.workspace == w) ≤ 1
   killAtBound : ∀ r ∈ p.state.records, ∀ t, r.killAt = some t → t ≤ p.clock + c.killAfter
   endedDead : ∀ inc id g, WorkerEvent.started inc id g ∈ p.state.log →
@@ -165,7 +166,7 @@ theorem Safe.init (c : WorkerConfig) (clock : Time) : Safe c { clock := clock } 
   recordSeen := by simp
   endedSeen := by simp
   groupOnce := by simp
-  startsOnce := by simp [startsOf]
+  startsOnce := by simp [launchStarts]
   workspacesOnce := by simp
   killAtBound := by simp
   endedDead := by simp
@@ -190,9 +191,9 @@ theorem mem_quiet_append {new log : List WorkerEvent} (quiet : ∀ e ∈ new, e.
   · rw [quiet e m] at loud; exact absurd loud (by decide)
   · exact m
 
-theorem startsOf_quiet_append {new log : List WorkerEvent} (quiet : ∀ e ∈ new, e.quiet = true) (inc : Nat)
-    (id : LaunchId) : startsOf inc id (new ++ log) = startsOf inc id log := by
-  unfold startsOf
+theorem launchStarts_quiet_append {new log : List WorkerEvent} (quiet : ∀ e ∈ new, e.quiet = true) (inc : Nat)
+    (id : LaunchId) : launchStarts inc id (new ++ log) = launchStarts inc id log := by
+  unfold launchStarts
   rw [List.countP_append]
   have : new.countP (WorkerEvent.startOf inc id) = 0 := by
     rw [List.countP_eq_zero]
@@ -260,7 +261,7 @@ theorem Safe.quietStep {c : WorkerConfig} {p : HostPlay} (h : Safe c p) {now : T
   startsOnce := by
     intro inc id
     simp only [settle, log, seen]
-    rw [startsOf_quiet_append quiet]
+    rw [launchStarts_quiet_append quiet]
     exact h.startsOnce inc id
   workspacesOnce := by
     intro w
@@ -384,7 +385,7 @@ theorem Safe.bump {c : WorkerConfig} {p : HostPlay} (h : Safe c p) {now : Time} 
   startsOnce := by
     intro inc id
     simp only [log]
-    rw [startsOf_quiet_append quiet]
+    rw [launchStarts_quiet_append quiet]
     exact Nat.le_trans (h.startsOnce inc id) (bound_mono (seen _))
   workspacesOnce := by
     intro w
@@ -489,15 +490,15 @@ theorem Safe.launch {c : WorkerConfig} {p : HostPlay} (h : Safe c p) {now : Time
         · exact absurd (h.startedBelow _ _ _ m1) (by rw [← c2]; exact Nat.lt_irrefl _)
         · exact h.groupOnce i1 d1 i2 d2 g m1 m2
       · intro i d
-        unfold startsOf
+        unfold launchStarts
         rw [List.countP_cons]
         by_cases same : i = inc ∧ d = id
         · obtain ⟨rfl, rfl⟩ := same
-          have zero : startsOf i d p.state.log = 0 := by
+          have zero : launchStarts i d p.state.log = 0 := by
             have := h.startsOnce i d
             rw [unseen] at this
             simpa using this
-          unfold startsOf at zero
+          unfold launchStarts at zero
           rw [zero]
           simp [WorkerEvent.startOf]
         · have miss : WorkerEvent.startOf i d (.started inc id p.nextGroup) = false := by
@@ -558,7 +559,7 @@ theorem eq_of_countP_le_one {α : Type} {p : α → Bool} {l : List α} (h : l.c
 /-- Two starts of one launch in a log whose starts of it are counted once at most start one group. -/
 theorem Safe.sameGroup {c : WorkerConfig} {p : HostPlay} (h : Safe c p) {inc : Nat} {id : LaunchId} {g g' : GroupId}
     (m : WorkerEvent.started inc id g ∈ p.state.log) (m' : WorkerEvent.started inc id g' ∈ p.state.log) : g = g' := by
-  have bound : startsOf inc id p.state.log ≤ 1 := by
+  have bound : launchStarts inc id p.state.log ≤ 1 := by
     have := h.startsOnce inc id
     split at this <;> omega
   have := eq_of_countP_le_one bound m m' (by simp [WorkerEvent.startOf]) (by simp [WorkerEvent.startOf])
@@ -631,7 +632,7 @@ theorem Safe.reap {c : WorkerConfig} {p : HostPlay} (h : Safe c p) {now : Time} 
     exact h.groupOnce i1 d1 i2 d2 g m1 m2
   · intro i d
     simp only [settle]
-    unfold startsOf
+    unfold launchStarts
     rw [List.countP_append]
     have : (((p.state.records.filter fun r => gone r && r.incarnation == inc).map fun r =>
         WorkerEvent.ended r.incarnation r.id).reverse).countP (WorkerEvent.startOf i d) = 0 := by
@@ -715,7 +716,7 @@ theorem Reachable.workspace_alone {c : WorkerConfig} {p : HostPlay} (r : Reachab
 
 /-- A worker starts each launch once at most, however often its connection asks. -/
 theorem Reachable.started_once {c : WorkerConfig} {p : HostPlay} (r : Reachable c p) (inc : Nat) (id : LaunchId) :
-    startsOf inc id p.state.log ≤ 1 := by
+    launchStarts inc id p.state.log ≤ 1 := by
   have := r.safe.startsOnce inc id
   split at this <;> omega
 

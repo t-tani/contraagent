@@ -6,11 +6,16 @@ One JSON event per line: `system` (`init`, `api_retry`, `permission_denied`, ...
 a Stop hook's feedback), `rate_limit_event` (the subscription's utilization) and the final
 `result`, which says how the session ended.
 
-A safety stop (`SafetyStop`) is worded, not structured: a `system` notice says that a
-model's safeguards stopped the response (`response`), with the tool calls the response left
-running ending `Interrupted: ...` and a synthetic `user` message naming the stopped message
-(`refused_message_id`); a tool's error result says that a model's safeguards flagged its
-request (`tool`). The `result` event counts them all (`safety_stops`); one counted there that
+The launch's cost is the result's `total_cost_usd` (`result_cost`): Claude Code prices each
+response from a table of its own, subagents' included, under a subscription login too. A
+launch that sent no result (killed, crashed) reports no cost, nor does one whose result gives
+no number, 0 for responses that used tokens, or a model the table does not price.
+
+A safety stop (`SafetyStop`) is worded, not structured: a `system` event (`informational`)
+says that a model's safeguards stopped the response (`response`), with the tool calls the
+response left running ending `Interrupted: ...` and a synthetic `user` message naming the
+stopped message (`refused_message_id`); a tool's error result says that a model's safeguards
+flagged its request (`tool`). The `result` event counts them all (`safety_stops`); one counted there that
 the words did not show is `unread`.
 """
 
@@ -20,7 +25,15 @@ import re
 
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Limits, Stop
 from contraagent._internal.backends.refusal import Ending, Signals
-from contraagent._internal.backends.wire import EventFold, JsonType, feedback_errors, first_text, tokens, tool_preview
+from contraagent._internal.backends.wire import (
+    EventFold,
+    JsonType,
+    feedback_errors,
+    first_text,
+    reported_cost,
+    tokens,
+    tool_preview,
+)
 from contraagent._internal.dispatch.records import OtherModel, QuotaReading, QuotaWindow, SafetyStop
 from contraagent._internal.runs.times import iso_of, now_iso
 
@@ -53,7 +66,7 @@ SIGNALS = Signals(
     stderr_stops=frozenset({Stop.ERROR, Stop.NO_OUTPUT, Stop.API_ERROR, Stop.LAUNCH_FAILED}),
 )
 #: The event types Claude Code sends on its stream (its SDK's message types, checked against
-#: Claude Code 2.1.326; its `bash_command` is input only). Another is counted in
+#: Claude Code 2.1.326 and 2.1.346; its `bash_command` is input only). Another is counted in
 #: `LaunchResult.unread_events`.
 KNOWN_EVENTS = frozenset(
     {
@@ -82,7 +95,7 @@ READ_FIELDS: dict[str, dict[str, JsonType]] = {
 WEB_SEARCH_TOOL = "WebSearch"
 #: Claude Code's web page tool; its input carries `url` and `prompt`.
 WEB_FETCH_TOOL = "WebFetch"
-#: A safety stop of a response: the `system` notice that follows it (Claude Code 2.1).
+#: A safety stop of a response: the `system` event (`informational`) that follows it (Claude Code 2.1).
 RESPONSE_STOP_RE = re.compile(r"^(?P<model>.+?)'s safeguards stopped the response")
 #: A tool call the stopped response left running: its result.
 INTERRUPTED_RE = re.compile(r"stopped by a safety classifier")
@@ -185,6 +198,18 @@ def other_models(model_usage: object, own: str) -> dict[str, OtherModel]:
     }
 
 
+def result_cost(result: dict, calls: list[CallUsage]) -> float | None:
+    """What the launch cost (USD): the `result` event's `total_cost_usd`, its subagents
+    included, the launch's API calls (`calls`) having used what the stream showed. None when
+    it is not known: no result (`result` empty: the launch was killed or crashed), no number,
+    0 although the calls used tokens (a crash's `error_during_execution` gives 0 for every
+    cost), or a model whose price Claude Code does not know (`modelUsage[<model>].costBasis`
+    `unknown`, from Claude Code 2.1.246)."""
+    if any(u.get("costBasis") == "unknown" for u in _model_usage(result.get("modelUsage")).values()):
+        return None
+    return reported_cost(result.get("total_cost_usd"), sum(c.context + c.output for c in calls))
+
+
 def context_window(model_usage: object, own: str) -> int | None:
     """The context window of the launch's own model (`own`, chosen as `other_models`
     chooses it): the result's `modelUsage[<model>].contextWindow`, as
@@ -238,7 +263,7 @@ class StreamReader(EventFold):
         self.hook_errors: list[list[str]] = []  # what a Stop hook sent back, per objection
         self.safety_stops: list[SafetyStop] = []
         self._tool_names: dict[str, str] = {}  # tool_use id -> tool name
-        self._interrupted: list[str] = []  # tools a stopped response left running, before its notice
+        self._interrupted: list[str] = []  # tools a stopped response left running, before its `system` event
         self._last_ts = ""  # the time of the latest event that carries one
 
     def feed(self, ev: dict) -> Stop | None:
@@ -320,7 +345,7 @@ class StreamReader(EventFold):
             last = self.safety_stops[-1] if self.safety_stops else None
             if last is not None and last.part == "response" and not last.message_id:
                 self.safety_stops[-1] = last.model_copy(update={"message_id": refused})
-            else:  # no notice before it: the notice's words changed
+            else:  # no `system` event before it: the event's words changed
                 self._response_stop(message_id=refused)
             return
         content = (ev.get("message") or {}).get("content")
@@ -404,7 +429,7 @@ class StreamReader(EventFold):
             duration_api_ms=res.get("duration_api_ms"),
             result_text=text,
             structured_output=res.get("structured_output"),
-            cost_usd=res.get("total_cost_usd"),
+            cost_usd=result_cost(res, self.calls),
             usage=usage,
             other_models=other_models(res.get("modelUsage"), own),
             context_window=context_window(res.get("modelUsage"), own),
@@ -493,7 +518,7 @@ def normalize_event(e: dict) -> dict:
             }
         return {"type": "skip"}
     if typ == "user" and (feedback := stop_hook_feedback(e)) is not None:
-        return {"type": "notice", "text": feedback[:4000]}
+        return {"type": "session_line", "text": feedback[:4000]}
     if typ == "user":
         # A tool_result block carried on a user event -> the matching tool
         # card's completion. content is a plain string or a list of
@@ -512,12 +537,12 @@ def normalize_event(e: dict) -> dict:
                     }
         return {"type": "skip"}
     if typ == "system" and e.get("subtype") == "informational":
-        return {"type": "notice", "text": str(e.get("content") or "")[:800]}
+        return {"type": "session_line", "text": str(e.get("content") or "")[:800]}
     if typ == "system" and e.get("subtype") == "init":
-        return {"type": "notice", "text": f"session init: model={e.get('model') or ''}"[:800]}
+        return {"type": "session_line", "text": f"session init: model={e.get('model') or ''}"[:800]}
     if typ == "system" and e.get("subtype") == "api_retry":
-        return {"type": "notice", "text": f"retrying after error: {e.get('error') or ''}"[:800]}
+        return {"type": "session_line", "text": f"retrying after error: {e.get('error') or ''}"[:800]}
     if typ == "rate_limit_event":
         info = e.get("rate_limit_info") or {}
-        return {"type": "notice", "text": f"rate limit status: {info.get('status', '')}"[:800]}
+        return {"type": "session_line", "text": f"rate limit status: {info.get('status', '')}"[:800]}
     return {"type": "skip"}

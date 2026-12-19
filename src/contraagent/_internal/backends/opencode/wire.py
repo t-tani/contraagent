@@ -11,6 +11,15 @@ tool call has ended (its input and output together), and `error` when the sessio
 ends on an error. A provider refusal that opencode retries (a 429) prints nothing
 here: opencode only logs it, so `--print-logs` puts that log on stderr.
 
+A call's cost is opencode's own price of its tokens, from its model catalogue (`call_usage`).
+The catalogue prices a model at 0 when it lists no price for it, and opencode prices every
+OpenAI model at 0 under a ChatGPT login, so a call that used tokens and reports a cost of 0
+has a cost that is not known; a call that used none and reports 0 cost 0. A `task` tool call
+runs a subagent in a session of its own (`state.metadata.sessionId`), and `opencode run`
+prints none of that session's events (opencode 1.19.0, `src/cli/cmd/run.ts`: a part of
+another session is skipped): a launch that ran one has a cost that is not known, unless
+the wire shows the calls of that session.
+
 Tested on recordings of a real opencode (`tests/fixtures/opencode/<version>/`).
 """
 
@@ -20,7 +29,7 @@ import re
 
 from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResult, Stop
 from contraagent._internal.backends.refusal import QUOTA_RE, Ending, Signals, quota_refusal
-from contraagent._internal.backends.wire import EventFold, JsonType, first_text, tool_preview
+from contraagent._internal.backends.wire import EventFold, JsonType, first_text, reported_cost, tool_preview
 from contraagent._internal.backends.wire import tokens as count
 
 #: How opencode words a refusal: providers word a quota differently, and opencode passes
@@ -41,9 +50,16 @@ READ_FIELDS: dict[str, dict[str, JsonType]] = {
         **{"part.tokens.input": "integer", "part.tokens.output": "integer", "part.cost": "number"},
     },
 }
+#: opencode's tool that runs a subagent in a session of its own (`state.metadata.sessionId`).
+SUBAGENT_TOOL = "task"
 #: opencode's web search and web page tools; their inputs carry `query` and `url`.
 WEB_SEARCH_TOOL = "websearch"
 WEB_FETCH_TOOL = "webfetch"
+#: The tool opencode gives some models (GPT's) in place of `write` and `edit`: its input
+#: is one patch in Codex's form (`patchText`), which names each file it adds, updates or
+#: deletes (checked against opencode 1.19.0).
+PATCH_TOOL = "apply_patch"
+_PATCHED = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+?)\s*$", re.M)
 
 # One line of opencode's log: `... message="stream error" ... error.error="AI_APICallError: ..."`.
 _STREAM_ERROR_RE = re.compile(r'message="stream error".*?error\.error="([^"]*)"')
@@ -73,7 +89,9 @@ def _state(part: dict) -> dict:
 
 def call_usage(ev: dict, model: str) -> tuple[CallUsage, float | None] | None:
     """One `step_finish` event's API call: its tokens and cost (USD), or None for any other
-    event. opencode counts reasoning apart from output; both are output tokens here."""
+    event. opencode counts reasoning apart from output; both are output tokens here. The
+    cost is None when it is not known (`wire.reported_cost`): no number, or 0 for a call
+    that used tokens."""
     if ev.get("type") != "step_finish":
         return None
     part = _part(ev)
@@ -91,8 +109,7 @@ def call_usage(ev: dict, model: str) -> tuple[CallUsage, float | None] | None:
         )
     except (TypeError, ValueError):
         return None
-    cost = part.get("cost")
-    return call, (float(cost) if isinstance(cost, (int, float)) else None)
+    return call, reported_cost(part.get("cost"), call.context + call.output)
 
 
 class EventReader(EventFold):
@@ -103,6 +120,9 @@ class EventReader(EventFold):
     A last step that ends the answer (`step_finish` with reason `stop`) completes the
     launch, with or without text: a model that has written its output file may end on
     an empty message.
+
+    An event of another session than the launch's first is a subagent's: its calls count
+    (`add_call`, no turn of the launch), the rest does not.
     """
 
     agent = "opencode"
@@ -118,6 +138,10 @@ class EventReader(EventFold):
         #: Why the last step ended (its `step_finish` `reason`); '' while a step runs.
         self._finish_reason = ""
         self.errors: list[dict] = []
+        #: The sessions the launch's `task` calls ran subagents in ('' for a call that names
+        #: none), and those whose calls the wire showed.
+        self.subagents: set[str] = set()
+        self.subagents_shown: set[str] = set()
 
     def feed(self, ev: dict) -> Stop | None:
         typ = str(ev.get("type") or "")
@@ -125,8 +149,14 @@ class EventReader(EventFold):
             return None
         self.check_fields(typ, ev)
         self.saw_any = True
-        self.session_id = self.session_id or str(ev.get("sessionID") or "")
+        session = str(ev.get("sessionID") or "")
+        self.session_id = self.session_id or session
         part = _part(ev)
+        if session and session != self.session_id:
+            self._subagent(typ, session, part, ev)
+            return None
+        if typ == "tool_use" and part.get("tool") == SUBAGENT_TOOL:
+            self.subagents.add(str(_obj(_state(part), "metadata").get("sessionId") or ""))
         if typ == "step_start":
             self._finish_reason = ""
             self.begin_turn()
@@ -143,13 +173,31 @@ class EventReader(EventFold):
         elif typ == "step_finish":
             self._finish_reason = str(part.get("reason") or "")
             self.end_turn()
-            found = call_usage(ev, self.model)
-            if found is not None:
-                self.add_call(*found)
+            self._call(ev)
+            if self.subagents - self.subagents_shown:  # its step ran a subagent whose calls did not show
+                self.add_cost(None)
         elif typ == "error":
             err = ev.get("error")
             self.errors.append(err if isinstance(err, dict) else {"name": str(err)})
         return None
+
+    def _call(self, ev: dict) -> None:
+        """One `step_finish`'s call: its tokens and cost; a cost not known when it has no tokens."""
+        found = call_usage(ev, self.model)
+        if found is None:
+            self.add_cost(None)
+            return
+        call, cost = found
+        self.add_call(call)
+        self.add_cost(cost)
+
+    def _subagent(self, typ: str, session: str, part: dict, ev: dict) -> None:
+        """An event of a subagent's session: its calls, and the sessions its own `task` calls ran."""
+        if typ == "step_finish":
+            self.subagents_shown.add(session)
+            self._call(ev)
+        elif typ == "tool_use" and part.get("tool") == SUBAGENT_TOOL:
+            self.subagents.add(str(_obj(_state(part), "metadata").get("sessionId") or ""))
 
     @property
     def text(self) -> str:
@@ -188,6 +236,11 @@ class EventReader(EventFold):
         )
 
     def result(self, launch: Launch, agent: str, *, exit_code: int | None, killed: Stop | None) -> LaunchResult:
+        """How the launch ended, and what it read; no cost when a subagent ran whose calls the
+        wire did not show. The cost is not known from the end of the launch's step that ran it
+        on, so a cost cap ends the launch there (`LimitsWatch`)."""
+        if self.subagents - self.subagents_shown:
+            self.add_cost(None)
         stop = self.stop(exit_code=exit_code, killed=killed)
         words = self.error_text()
         text = self.text
@@ -205,7 +258,12 @@ class EventReader(EventFold):
 
 def _preview(tool: str, args: dict) -> dict:
     """A tool call's one-line preview (`cmd`); its query when it is a web search
-    (`web_query`), its URL when it reads a web page (`web_fetch`)."""
+    (`web_query`), its URL when it reads a web page (`web_fetch`). An `apply_patch` shows
+    the files its patch names (`*** Update File: PATH`), else the patch's first line."""
+    if tool == PATCH_TOOL and isinstance(args.get("patchText"), str):
+        text = args["patchText"]
+        files = dict.fromkeys(_PATCHED.findall(text))
+        return tool_preview(", ".join(files) if files else text.strip().partition("\n")[0])
     cmd = first_text(args, "command", "pattern", "filePath", "path", "url", "query", "name")
     return tool_preview(cmd, web_query=tool == WEB_SEARCH_TOOL, web_fetch=tool == WEB_FETCH_TOOL)
 
@@ -244,5 +302,5 @@ def normalize_event(e: dict) -> dict | list[dict]:
     if typ == "error":
         err = _obj(e, "error")
         data = _obj(err, "data")
-        return {"type": "notice", "text": f"error: {data.get('message') or err.get('name') or ''}"[:800]}
+        return {"type": "session_line", "text": f"error: {data.get('message') or err.get('name') or ''}"[:800]}
     return {"type": "skip"}

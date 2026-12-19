@@ -13,7 +13,7 @@ was handed it, and at which point.
     pi        openai/gpt-5.6-luna                        a ChatGPT login (subscription, provider openai)
     opencode  CONTRAAGENT_LIVE_OPENCODE_MODEL (default: openai/gpt-5.6-luna, opencode's own OpenAI login)
     codex     gpt-5.6-luna                               ambient (the ChatGPT login of codex)
-    agy       CONTRAAGENT_LIVE_AGY_MODEL (default: gemini-4-hydrogen-low), ambient (agy's Google login)
+    agy       CONTRAAGENT_LIVE_AGY_MODEL (default: gemini-4-neon-low), ambient (agy's Google login)
 """
 
 import json
@@ -47,7 +47,7 @@ ROUTES = {
     "pi": {"agent": "pi", "model": "openai/gpt-5.6-luna", "effort": "low", "credential": "chatgpt"},
     "opencode": {"agent": "opencode", "model": os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "openai/gpt-5.6-luna")},
     "codex": {"agent": "codex", "model": "gpt-5.6-luna", "effort": "low"},
-    "agy": {"agent": "agy", "model": os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-4-hydrogen-low")},
+    "agy": {"agent": "agy", "model": os.environ.get("CONTRAAGENT_LIVE_AGY_MODEL", "gemini-4-neon-low")},
 }
 AGENTS = [a for a in os.environ.get("CONTRAAGENT_LIVE_AGENTS", ",".join(ROUTES)).split(",") if a in ROUTES]
 
@@ -114,13 +114,13 @@ def test_a_notice_sent_while_the_agent_works_is_followed_in_the_same_session(ws,
     if agent not in AGENTS:
         pytest.skip(f"{agent} is not in CONTRAAGENT_LIVE_AGENTS")
     plugin = ws / "plugins" / "stepper"
-    step = agent_task(f"steps_{agent}", plugin=plugin, output=Ran, max_turns=16, timeout_s=300, retries=0, **ROUTES[agent])
+    step = agent_task(f"steps_{agent}", plugin=plugin, output=Ran, table={"max_turns": 16, "timeout_s": 300, "retries": 0, **ROUTES[agent]})
     key = f"steps_{agent}-s"
     run_dir = ws / "runs" / f"notices-{agent}"
     sent: list[str] = []
     sender = threading.Thread(target=send_when_it_runs, args=(run_dir, key, sent), daemon=True)
     sender.start()
-    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, log=print).run(lambda: step("s"), run_id=f"notices-{agent}")
+    report = Pipeline(ws / "pipeline.toml", runs_dir=ws / "runs", cwd=ws, progress=print).run(lambda: step("s"), run_id=f"notices-{agent}")
     sender.join(timeout=10)
     [row] = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     out = report.run_dir / "out" / f"steps_{agent}" / "s.json"

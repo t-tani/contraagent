@@ -3,12 +3,47 @@
 # The package's tests load it, build a routing plan from it and check that it writes
 # every key of the JSON Schema, so it stays valid and complete.
 #
-# The config is operations, not definitions: which coding agent, model and
-# credential each kind of task runs on, where it fails over to, and budgets that
-# outrank the ones its agent_task(...) declares.
+# The config is operations, not definitions: the settings of the whole run, which coding
+# agent, model and credential each kind of task runs on, where it fails over to, and
+# budgets. A task table here outranks, key by key, the one its declaration gives
+# (agent_task(..., table={...})).
 
-# --- run-wide defaults --------------------------------------------------------
+# --- the run -----------------------------------------------------------------
 
+# The run table: the settings of the whole run, not of a kind. A program gives them in the
+# same shape, Pipeline(config={"run": {...}}); contraagent run --preflight, --deadline-s and
+# --deadline-from replace the file's.
+[run]
+max_concurrent = 4                  # tasks running at once, across kinds (default 4); a kind's own max_concurrent caps it further
+# max_passes = 10                   # passes each `while` loop of flow code may make; a function's @max_passes(n) outranks it
+# max_run_spend_usd = 20            # the run spend cap: what every launch of the run may cost together, across its resumes, in USD; every kind on a metered credential then needs a max_spend_usd or a max_budget_usd
+# deadline_s = 3600                 # the run's deadline in seconds: past it only the tasks of a shield box launch, until grace_s after the later of the deadline and the invocation's start, and flow code gets TaskDeferred for every other task; none by default
+# deadline_from = "run"             # how the deadlines are fixed, the run's and every time box's: "invocation", on each invocation (default); "run", on the run's first invocation, kept across its resumes; "chain", on the first invocation of its chain of runs, which a run that resumes from another takes from that run
+# grace_s = 900                     # how long past the deadline the tasks of a shield box, async with contraagent.time_box(seconds, shield=True), still launch (default 900)
+# slack_s = 900                     # from how long before the deadline the queue orders for it: the shortest remaining work first (default a quarter of deadline_s)
+# overdue_s = 600                   # how long a task that can start may wait before it comes first (default 600)
+# retry_wait_s = 60                 # the wait before the one retry of a task that ended api_error, no_output or launch_failed (default 60)
+# throttle_s = 300                  # how long two rate_limited ends in a row halve the tasks running at once (default 300)
+# service_cooloff_s = 120           # seconds after a failed start of a service before a task that claims its name tries it again; without it: never in the run
+# preflight = "stop"                # probe every route first; a kind with no route left: "substitute" or "stop"; "off" (default)
+# keep_transcripts = true           # write each launch's stream file, streams/<key>.stream.jsonl (default true)
+
+# How many running tasks may hold each claimed name (agent_task(claims=...)) at once, by the
+# name or an fnmatch pattern that gives each name it matches a capacity of its own (a limit
+# shared by many tasks needs one name they all claim). A number, or what one running task
+# needs of the host (PerTask): memory_mb (the most one task takes, its agent included)
+# and/or cores. Each running one holds its memory_mb until it ends; as many at once as the
+# free memory (MemAvailable) and the usable cores hold, one while none runs. A name that no
+# entry gives: one at a time.
+[run.claim_capacity]
+"heavy:*" = 2                       # claims=["heavy:{kind}"]: two at a time of each kind
+gpu = 4                             # claims=["gpu"]: four at a time across the run
+index = { memory_mb = 1500, cores = 1 }  # claims=["index"]: a local index server of about 1.5 GB each
+
+# --- the defaults of every kind ------------------------------------------------
+
+# Every key of a task table: a kind takes each one that neither its [tasks.<kind>] table nor
+# its declaration gives from here, else the built-in default.
 [defaults]
 _comment = "a note for the reader; every table takes one, and contraagent ignores it"
 agent = "claude"                    # a registered coding agent: claude, omp, omp-rpc, opencode, pi, codex, agy
@@ -17,21 +52,26 @@ credential = "personal"             # without it: "ambient", the host's own setu
 # worker = "sandbox"                # a [workers.<name>] every kind without its own runs its launches on; without it: this host
 # model = "claude-sonnet-5-5"       # without it: the agent's default model
 # model_failover = false            # hand same-agent fallback models to the CLI's own flag
-# max_passes = 10                   # passes each `while` loop of flow code may make (Pipeline(max_passes=)); a function's @max_passes(n) outranks it
+# max_turns = 30                    # turns per launch of every kind without its own (default 50)
+# timeout_s = 900                   # seconds per launch (default 600)
+# max_budget_usd = 1.0              # cost per launch, on a metered credential
+# max_spend_usd = 3.0               # cost per task, every launch of it together
+# max_emitted = 100                 # the most rows and questions a task of a kind that emits rows or asks questions sends in one life; Python tasks too
+# stall_s = 600                     # stop a launch whose transcript is silent this long
+# context_budget = 200000           # stop a launch once one call's input passes this many tokens
 # context_warn_pct = 80             # context_warn_pct of every kind with a context_budget and none of its own
-# preflight = "stop"                # probe every route first; a kind with no route left: "substitute" or "stop"; "off" (default)
-
-# How many running tasks may hold each claimed name (agent_task(claims=...)) at once, by the
-# name or an fnmatch pattern that gives each name it matches a capacity of its own (a limit
-# shared by many tasks needs one name they all claim). A number, or what one running task
-# needs of the host (PerTask): memory_mb (the most one task takes, its agent included)
-# and/or cores. Each running one holds its memory_mb until it ends; as many at once as the
-# free memory (MemAvailable) and the usable cores hold, one while none runs.
-# Pipeline(claim_capacity=) outranks it key by key; a name that no entry gives: one at a time.
-[defaults.claim_capacity]
-"heavy:*" = 2                       # claims=["heavy:{kind}"]: two at a time of each kind
-gpu = 4                             # claims=["gpu"]: four at a time across the run
-index = { memory_mb = 1500, cores = 1 }  # claims=["index"]: a local index server of about 1.5 GB each
+# max_denials = 10                  # stop a launch after this many permission denials
+# max_concurrent = 3                # tasks of each kind at once; the run's own, [run] max_concurrent, caps them all
+# retries = 2                       # fresh-session attempts after the first
+# retry_backoff_base = 2.0          # seconds before the first of them, doubled per attempt
+# max_corrections = 3               # how many times in all an output that fails its checks goes back to the session
+# max_continuations = 0             # how many times a launch stopped on max_turns goes on in the same session
+# max_turns_growth = 1.0            # what each fresh attempt multiplies max_turns by
+# max_notices = 100                 # the most notices a task holds in one life, a person's with flow code's (Pending.notify); 100 by default
+# max_notice_length = 4000          # the most characters of one notice of flow code; 4000 by default
+# disallowed_tools = ["WebFetch"]   # tools the launches of every kind without its own may not use
+# safety_stop_failover = ["tool"]   # the parts of a launch whose safety stop moves it to the next hop
+# confinement = { write = ["out"] } # what every kind's coding agent may read, write and connect to, below each kind's own, key by key
 
 # The failover chain every kind without its own shares; block order is hop order.
 [[defaults.fallbacks]]
@@ -49,17 +89,18 @@ effort = "high"
 # credential = "personal"
 # worker = "gpu"                    # its launches run on [workers.gpu] (contraagent docs workers)
 # model_failover = false
-# Budgets. max_turns and timeout_s are required for every kind (here or in agent_task).
-max_turns = 20                      # turns per launch; outranks agent_task(..., max_turns=10)
-timeout_s = 600                     # seconds per launch
-max_budget_usd = 2.0                # cost per launch, as the coding agent reports it
+# Budgets. A kind no table gives them runs on 50 turns and 600 seconds a launch; contraagent check names it.
+max_turns = 20                      # turns per launch (default 50); outranks agent_task(..., table={"max_turns": 10})
+timeout_s = 600                     # seconds per launch (default 600)
+max_budget_usd = 2.0                # cost per launch, as the coding agent reports it, on a metered credential (a launch on a subscription costs 0)
 max_spend_usd = 6.0                 # cost per task: every round of every hop of every attempt together; once spent, none launches again
+# max_emitted = 50                  # for a kind that emits rows or asks questions (agent_task(emits=, asks=)): the most rows and questions together a task sends in one life, its hops and attempts together
+# max_notices = 20                  # the most notices a task holds in one life; past it flow code's are refused (a person's never are)
+# max_notice_length = 2000          # the most characters of one notice of flow code
 stall_s = 300                       # stop a launch whose transcript is silent this long
 context_budget = 150000             # stop a launch once one call's input passes this many tokens
 context_warn_pct = 80               # warn (journal context_warned, a log line) once a launch's peak context passes 80% of context_budget; it still runs
 max_denials = 5                     # stop a launch after this many permission denials
-# What a launch stopped for its time wrote is a partial result when it passes its checks.
-partial_on = ["timeout", "stalled"]  # stops after which the output is kept; outranks agent_task(..., partial_on=)
 max_corrections = 2                 # 0 to 20 (default 3): how many times in all an output that fails its checks goes back to the session with the errors, by the stop hook or a resume
 max_continuations = 1               # 0 to 10 (default 0): how many times a launch stopped on max_turns goes on in the same session, with the whole budget again
 max_turns_growth = 2.0              # 1 to 10 (default 1): what each fresh attempt multiplies max_turns by; at 1, max_turns gets no fresh attempt
@@ -67,7 +108,21 @@ max_turns_growth = 2.0              # 1 to 10 (default 1): what each fresh attem
 max_concurrent = 2                  # tasks of this kind at once (the run's own cap still applies)
 retries = 2                         # fresh-session attempts after the first, each after one that made no progress
 retry_backoff_base = 2.0            # seconds, doubled per attempt
-# keep_failed_changes = false       # leave the files a failed attempt created under its changes= patterns in place
+# What its coding agent may read, write and connect to; each key outranks agent_task(..., table={"confinement": Confinement(...)}).
+# A worker confines each launch to it: give the kind a worker, a credential other than workload_identity
+# (a login's copy comes back only for the same account, newer), changes= under write, and only the paths
+# of its host the worker offers (contraagent docs workers).
+
+[tasks.summarize.confinement]
+# shown read-only: files of the working directory, patterns as changes= reads them, and absolute paths of the
+# worker's host. Each path but a mount's key and a hidden path may name {unit}, {key} and {kind}, each exactly
+# so, filled in for each task call.
+read = ["docs/**", "!docs/private/**", "/srv/datasets/news", "/srv/datasets/news/drafts/{unit}"]
+write = ["out/{unit}"]                  # the directories of the working directory shown writable
+network = ["pypi.org", "*.github.com"]  # the names a launch may connect to besides its route's: a DNS name, *. and one, or *; HTTPS at 443 and HTTP at 80, or name:port
+mount = { "vendor/style" = "/opt/libs/style" }  # paths of the worker's host shown read-only under the working directory, at the path each key names
+hide = ["/srv/datasets/news/drafts"]    # paths of the worker's host left out of those read shows; they always win but for a hole, a hidden path and one field
+add_ons = true                          # the coding agent's add-ons on the worker (installed plugins, skills, agents, commands), shown read-only where it looks for them; never its logins, settings or config
 
 [tasks.analyze]                     # agent_task("analyze", ..., requires=["zdr"])
 credential = "zdr"                  # must carry every trait the task requires
@@ -106,6 +161,12 @@ agent = "claude"
 model = "claude-opus-5-5"
 stops = ["refused"]
 
+# A Python task's kind reads three keys of its table: the caps of its rows and of the notices flow code sends it.
+[tasks.inbox]                       # @python_task(emits=Message) def inbox(): ...
+max_emitted = 500                   # the most rows a task emits, its attempts in one invocation of the run together
+max_notices = 50
+max_notice_length = 1000
+
 # A base kind's table: every implementation kind of it (review-python, review-go) starts from it.
 [tasks.review]                      # agent_task("review", implementations={"python": ..., "go": ...})
 model = "claude-sonnet-5-5"
@@ -123,13 +184,16 @@ timeout_s = 900
 # `isolate`: true (the default but for ambient) keeps the coding agent from using
 # anything it would load by itself (stored logins, keys in its own config) instead
 # of this credential; and the quota caps max_five_hour_pct and max_seven_day_pct.
+# Every type but pool takes `billing`: "metered" (charged for each call) or "flat-rate"
+# (a login, a launch costs 0), which wins over what the coding agent tells from the host.
 
 [credentials.host]                  # the host's own setup, as the built-in "ambient" is, with caps of its own
 type = "ambient"
 isolate = false                     # the default for ambient: the agent loads what it would load by itself
 max_five_hour_pct = 95
+billing = "flat-rate"               # without it, the coding agent tells from what it finds (contraagent docs routing, Budgets)
 
-[credentials.personal]              # a /login (Claude Code), a profile login (omp) or a stored login (opencode)
+[credentials.personal]              # a /login (Claude Code), a profile login (omp) or a stored login (opencode): flat-rate, a launch costs 0
 type = "subscription"
 provider = "anthropic"              # the default; omp, pi and opencode name the provider whose login it is
 isolate = true                      # the default: only this login, never a key the agent finds by itself
@@ -201,14 +265,26 @@ isolate = true
 # --- workers: coding agents on another host or in a container --------------
 
 [workers.gpu]                       # a host over SSH, with the run's version of contraagent and the agents on its PATH
-command = ["ssh", "-a", "-x", "-o", "ServerAliveInterval=15", "gpu1", "contraagent", "worker"]
+# The worker runs as the user SSH logs in as, which is not root: a worker that runs as root does not confine.
+command = ["ssh", "-a", "-x", "-o", "ServerAliveInterval=15", "worker@gpu1", "contraagent", "worker"]
 exclude = [".git", "node_modules", ".venv"]  # the paths of a task's working directory its copies leave out
-grace_s = 30                        # how long past a launch's timeout_s the run waits for the worker's end
+timeout_grace_s = 30                # how long past a launch's timeout_s the run waits for the worker's end
 kill_grace_s = 30                   # how long the run waits for the worker to stop a launch it ended, before it cuts the connection
 start_timeout_s = 120               # how long the worker may take to answer once its command starts
 
 [workers.sandbox]                   # a container started for the run, gone when the run ends
-command = ["docker", "run", "--rm", "-i", "--network", "agents", "my-agents", "contraagent", "worker"]
+# The three --security-opt let bubblewrap confine a launch in the container (docker's seccomp and
+# AppArmor profiles refuse its user namespace and mounts, the masked /proc a new one); a worker
+# without confined kinds needs none of them. --init reaps what a stopped launch leaves. --user runs the worker
+# as a user of the image other than root: a worker that runs as root does not confine.
+command = [
+  "docker", "run", "--rm", "-i", "--init", "--user", "worker", "--network", "agents",
+  "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "--security-opt", "systempaths=unconfined",
+  "my-agents", "contraagent", "worker",
+]
+read = ["/opt/toolchains"]          # for a kind with a confinement: paths of its host every launch sees read-only
+offer = ["/srv/datasets", "/opt/libs"]  # for a kind with a confinement: paths of its host a kind's read and mount may name, or a path under one, and an add-on's link may lead to
+network = ["pypi.internal.example"]  # for a kind with a confinement: names every launch may connect to
 
 # --- the pipeline's own tables ------------------------------------------------
 

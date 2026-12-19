@@ -162,8 +162,8 @@ theorem taskFile_waits (s : GraphState) (decl : Declaration) (name base : String
 
 /-- A task call keeps what every graph keeps, whether the call is refused or not. -/
 theorem graphOk_addTask (s : GraphState) (decl : Declaration) (unit : String) (asked : Option Key)
-    (after : List Key) (call : FlowCallId) (h : GraphOk s) :
-    GraphOk (addTask s decl unit asked after call).1 := by
+    (after : List Key) (call : FlowCallId) (h : GraphOk s) (params : String := "") :
+    GraphOk (addTask s decl unit asked after call params).1 := by
   unfold addTask
   dsimp only
   split
@@ -198,16 +198,37 @@ theorem graphOk_addTask (s : GraphState) (decl : Declaration) (unit : String) (a
               exact List.mem_eraseDups.mpr (by simpa using has)
             · exact List.mem_eraseDups.mpr (by simp)
 
-/-- The graphs a flow builds: from the empty one, by task calls. -/
+/-- A call by its key keeps what every graph keeps: it leaves the graph as it was, or is a task call. -/
+theorem graphOk_addKeyed (s : GraphState) (decl : Declaration) (unit : String) (asked : Option Key)
+    (after : List Key) (call : FlowCallId) (params : String) (h : GraphOk s) :
+    GraphOk (addKeyed s decl unit asked after call params).1 := by
+  unfold addKeyed
+  dsimp only
+  split
+  · split <;> exact h
+  · exact graphOk_addTask s decl unit asked after call h params
+
+/-- A task call of flow code keeps what every graph keeps. -/
+theorem graphOk_addCall (s : GraphState) (decl : Declaration) (unit : String) (asked : Option Key)
+    (after : List Key) (call : FlowCallId) (params : String) (h : GraphOk s) :
+    GraphOk (addCall s decl unit asked after call params).1 := by
+  unfold addCall
+  split
+  · exact graphOk_addKeyed s decl unit asked after call params h
+  · exact graphOk_addTask s decl unit asked after call h params
+
+/-- The graphs a flow builds: from the empty one, by task calls (`addCall`), with a key in their
+options or not. A call by its key that gives a task the graph holds, or that is refused, changes
+nothing, and one that creates its task is a task call (`addTask`). -/
 inductive Built : GraphState → Prop where
   | empty : Built {}
   | called (s : GraphState) (decl : Declaration) (unit : String) (asked : Option Key) (after : List Key)
-      (call : FlowCallId) : Built s → Built (addTask s decl unit asked after call).1
+      (call : FlowCallId) (params : String) : Built s → Built (addCall s decl unit asked after call params).1
 
 theorem Built.ok {s : GraphState} (built : Built s) : GraphOk s := by
   induction built with
   | empty => exact ⟨by simp, by intro node mem; simp at mem, trivial⟩
-  | called s decl unit asked after call _ ih => exact graphOk_addTask s decl unit asked after call ih
+  | called s decl unit asked after call params _ ih => exact graphOk_addCall s decl unit asked after call params ih
 
 /-- No two tasks of a graph have one key. -/
 theorem Built.keys_distinct {s : GraphState} (built : Built s) : (s.nodes.map (·.key)).Nodup :=

@@ -89,8 +89,9 @@ once and retries every minute: the token or `--host-id` is wrong.
 
 `contraagent hub --retain-days N` (default: `CONTRAAGENT_RETENTION_DAYS`; in compose,
 that variable in `.env`, 30 when unset, every run kept when empty) removes runs whose
-last activity is older than N days, with everything the hub holds of them: records,
-transcripts (open segments, sealed segments, their index) and file references. It never
+last activity is older than N days, with everything the hub holds of them: records
+(each task's emitted rows and notices among the logs), transcripts (open segments,
+sealed segments, their index) and file references. It never
 removes a run that is live, a run whose host stopped reporting while it ran (the record
 of what happened), or a run with no activity time. Hosts not seen for N days lose
 their heartbeat, but for a host the hub still counts as up: a relay with a `--ttl`

@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `notices/<key>.jsonl`, the log of one task, in a run directory of run format 2.",
+  "$defs": {
+    "AnswerHanded": {
+      "description": "The `ask` tool handed a session of the task the answer to its question: the first time that\nsession asked for it once the answer was sent.",
+      "properties": {
+        "answered": {
+          "description": "the number of the notice that is the answer",
+          "minimum": 0,
+          "title": "Answered",
+          "type": "integer"
+        },
+        "session": {
+          "description": "the session of its coding agent that was handed it",
+          "title": "Session",
+          "type": "string"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "answered",
+        "session",
+        "at"
+      ],
+      "title": "AnswerHanded",
+      "type": "object"
+    },
+    "NoticePosition": {
+      "description": "The id a notice of flow code has when flow code names none: the flow call that sent it and\nits number among the notices that flow call sent to the task.",
+      "properties": {
+        "call": {
+          "description": "the flow call that sent it, by its number (as `flow_calls.jsonl` numbers it)",
+          "title": "Call",
+          "type": "string"
+        },
+        "number": {
+          "description": "its number among the notices that flow call sent to the task, from 0",
+          "minimum": 0,
+          "title": "Number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "call",
+        "number"
+      ],
+      "title": "NoticePosition",
+      "type": "object"
+    },
+    "NoticeRefused": {
+      "description": "A notice of flow code that was not sent: neither numbered nor handed. A person's refused\nnotice is not recorded, since the command tells the person.",
+      "properties": {
+        "refused": {
+          "description": "why: `ended`: the task's current life ended; `full`: it holds `max_notices` notices; `long`: past `max_notice_length`; `reused`: flow code sent the life a notice of the same id with another text",
+          "enum": [
+            "ended",
+            "full",
+            "long",
+            "reused"
+          ],
+          "title": "Refused",
+          "type": "string"
+        },
+        "text": {
+          "description": "the notice's text; of a text longer than `max_notice_length`, its first `max_notice_length` characters",
+          "title": "Text",
+          "type": "string"
+        },
+        "length": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the whole text's length in characters, when `text` holds only its first characters; absent otherwise",
+          "title": "Length"
+        },
+        "answers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionNamed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "of a refused answer, the question it answered; absent otherwise"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/NoticePosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the id of the notice, as a `sent` line's; absent for an answer",
+          "title": "Id"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "refused",
+        "text",
+        "at"
+      ],
+      "title": "NoticeRefused",
+      "type": "object"
+    },
+    "NoticeSent": {
+      "description": "A notice sent to the task, numbered from 0 by its place among the `sent` lines.",
+      "properties": {
+        "sent": {
+          "description": "the notice's text; of an answer, its JSON, or `no_reader` or `no_answer` when the run sent it with no value",
+          "title": "Sent",
+          "type": "string"
+        },
+        "sender": {
+          "default": "person",
+          "description": "who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`, `Ask.answer`)",
+          "enum": [
+            "person",
+            "flow"
+          ],
+          "title": "Sender",
+          "type": "string"
+        },
+        "answers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QuestionNamed"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "of an answer, the question it answers; absent for any other notice"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/$defs/NoticePosition"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "of a notice of flow code (`Pending.notify`), its id, which takes effect once in a life: the name flow code gave it, or its position; absent for a person's notice and an answer",
+          "title": "Id"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sent",
+        "at"
+      ],
+      "title": "NoticeSent",
+      "type": "object"
+    },
+    "NoticesClosed": {
+      "description": "The task's current life ended, as the task ended, was deferred, or was\ncancelled while it ran: nothing is sent or handed in it after.",
+      "properties": {
+        "closed": {
+          "const": true,
+          "title": "Closed",
+          "type": "boolean"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "closed",
+        "at"
+      ],
+      "title": "NoticesClosed",
+      "type": "object"
+    },
+    "NoticesHanded": {
+      "description": "A session of the task was handed notices: once a hook of its coding agent took them, or\nits Python function asked.",
+      "properties": {
+        "handed": {
+          "description": "the numbers of the notices handed, in the order sent",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Handed",
+          "type": "array"
+        },
+        "session": {
+          "description": "the session that was handed them: of an agent task, one session of its coding agent",
+          "title": "Session",
+          "type": "string"
+        },
+        "point": {
+          "description": "where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `read` as a Python task read them (`contraagent.notices()`)",
+          "enum": [
+            "start",
+            "resume",
+            "turn",
+            "final",
+            "read"
+          ],
+          "title": "Point",
+          "type": "string"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "handed",
+        "session",
+        "point",
+        "at"
+      ],
+      "title": "NoticesHanded",
+      "type": "object"
+    },
+    "NoticesReopened": {
+      "description": "A new life of the task began, as the task was queued again after its last life ended: by a\nresume, or by a run that resumes from another and copied its log. A line's life is the number\nof these lines before it; the emitted rows log names its lives by these numbers.",
+      "properties": {
+        "reopened": {
+          "const": true,
+          "title": "Reopened",
+          "type": "boolean"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reopened",
+        "at"
+      ],
+      "title": "NoticesReopened",
+      "type": "object"
+    },
+    "QuestionNamed": {
+      "description": "The question an answer answers: the life of the task it was asked in, and its number among\nthe questions of that life (an `asked` line of `emitted/<key>.jsonl`).",
+      "properties": {
+        "life": {
+          "description": "the life of the task the question was asked in",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "number": {
+          "description": "the question's number in that life",
+          "minimum": 0,
+          "title": "Number",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "life",
+        "number"
+      ],
+      "title": "QuestionNamed",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/NoticeSent"
+    },
+    {
+      "$ref": "#/$defs/NoticesHanded"
+    },
+    {
+      "$ref": "#/$defs/NoticeRefused"
+    },
+    {
+      "$ref": "#/$defs/NoticesClosed"
+    },
+    {
+      "$ref": "#/$defs/NoticesReopened"
+    },
+    {
+      "$ref": "#/$defs/AnswerHanded"
+    }
+  ],
+  "description": "One line of `runs/<run>/notices/<key>.jsonl`, the notices of the task of `<key>` (`<key>`\nas a file name: `runs.layout.file_name`): a notice sent (an answer to a question too), a\nhanding, a refused notice of flow code, a life that ended or began, or an answer handed. A\nreader passes over a line of another shape.",
+  "title": "NoticeLogRow"
+}

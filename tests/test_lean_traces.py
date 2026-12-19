@@ -78,7 +78,7 @@ def run_queue(seed: int) -> None:
             after=after,
             claims=tuple(rng.sample(["x", "y", "z"], rng.choice([0, 0, 1, 2]))),
             params={"sleep": rng.choice([0.0, 0.001, 0.003, 0.01])},
-            cancellable=True,
+            cancel_unawaited=True,
         )
 
     tasks = [make(i, tuple(f"t{j}" for j in range(i) if rng.random() < 0.3)) for i in range(n)]

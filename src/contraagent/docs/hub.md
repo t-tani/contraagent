@@ -52,8 +52,11 @@ take request bodies that large: nginx refuses one over 1 MiB unless
 CONTRAAGENT_HUB_TOKEN=... contraagent relay --runs-dir runs --hub http://hub.lan:8790
 ```
 
-It ships each run's records as they are written (the pipeline's own logs and documents
-among them), the contents of the files its contracts name, and a heartbeat with the run's live processes every `--interval` seconds. Where
+It ships each run's records as they are written: its logs (the journal, the plan and the
+run's other logs, each task's transcript, the rows each task emitted, `emitted/<key>.jsonl`,
+and the notices sent to it, `notices/<key>.jsonl`, and the pipeline's own logs), its
+documents, the contents of the files its contracts name, and a heartbeat with the run's
+live processes every `--interval` seconds. Where
 it is up to is kept in a progress file next to the runs directory
 (`<runs-dir>.relay.json`), so a restarted relay continues; the hub's answers correct it
 when the hub holds less (a new hub, lost data). A run is named on the hub
@@ -90,7 +93,9 @@ account's subscription usage over every run of every host (`/api/hosts`).
 
 A task's transcript reaches the monitor within about a quarter of a second while the
 task runs: the relay ships the transcripts of running tasks between its full passes,
-and the monitor's transcript feed wakes when the hub receives lines. A viewer that
+and the monitor's transcript feed wakes when the hub receives lines. The rows a running
+task emits and the notices sent to it go between the passes the same way, and the run's
+feed brings them to the task's page within a second of the hub receiving them. A viewer that
 reconnects resumes where it stopped (the feed's event id is the line number). Earlier
 pages are read from sealed segments: a page is at most 1,500 lines and 4 MiB.
 

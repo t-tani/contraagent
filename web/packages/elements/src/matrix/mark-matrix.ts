@@ -164,7 +164,7 @@ export class CaeMarkMatrix extends LitElement {
         }
         <span class="sum">${facts.map(
           (f, i) =>
-            html`${i ? html`<span class="sep"> | </span>` : nothing}${
+            html`${i ? html`<span class="sep">, </span>` : nothing}${
               typeof f === 'string'
                 ? html`<span class="f">${f}</span>`
                 : html`<span class="f tone-text" data-tone=${toneAttr(f.tone)}>${f.text}</span>`

@@ -1,0 +1,41 @@
+{
+  "call": "examples/inbox/flow.py:release",
+  "config": false,
+  "flow": "inbox.release",
+  "kwargs": {
+    "units": [
+      "alpha",
+      "beta"
+    ]
+  },
+  "outputs": {
+    "draft/alpha.json": "aefd190dd5cbfe036b39ddefbc318fcd7158feb4664ae87179e69bc4bea78024",
+    "draft/beta.json": "aefd190dd5cbfe036b39ddefbc318fcd7158feb4664ae87179e69bc4bea78024"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "draft-alpha": {
+      "kind": "draft",
+      "stop": "completed",
+      "unit": "alpha"
+    },
+    "draft-beta": {
+      "kind": "draft",
+      "stop": "completed",
+      "unit": "beta"
+    },
+    "python:inbox": {
+      "kind": "inbox",
+      "stop": "completed",
+      "unit": "python:inbox"
+    }
+  },
+  "value": {}
+}

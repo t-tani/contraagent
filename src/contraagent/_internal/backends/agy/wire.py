@@ -1,7 +1,7 @@
 """agy's event wire (`agy -p --output-format stream-json`): the reader that folds it into a
 `LaunchResult`, and the monitor's view of its events.
 
-One JSON object per line, named by `event` (checked against agy 1.5.9 and the recordings in
+One JSON object per line, named by `event` (checked against agy 1.5.9 and 1.5.30 and the recordings in
 `tests/fixtures/agy/`):
 
     {"event": "init", "conversation_id": ..., "init": {"model", "cwd", "tools", "permission_mode"}}
@@ -43,6 +43,12 @@ What was measured on agy 1.5.9, on its Gemini, Claude and GPT models alike:
   "command", "display_name": "Bash"}]`), the exit status is 0, and stderr says that the
   permission was denied. In `auto` mode this is a command that asks to leave the sandbox
   and that agy's own review does not let through; its step ends `DONE` with no output.
+
+agy reports no cost: a launch's `cost_usd` is None. A subagent runs in a conversation of its
+own: the `subagent` step that starts it lists it in `subagent_info.subagents[]`, with its
+`conversation_id` (https://antigravity.google/docs/cli/headless/). agy 1.5.30 prints none of
+that conversation's steps; its transcript (`transcript_calls`) holds the tokens of each of
+its responses, which count among the launch's calls, and none is a turn of the launch.
 """
 
 from __future__ import annotations
@@ -124,6 +130,9 @@ class StreamReader(EventFold):
         self.hook_state = hook_state
         self.init_model = ""
         self.init_tools = 0
+        #: The conversations the launch's subagents ran in, in the order they started:
+        #: `AgyBackend.exchange` adds their calls from their transcripts once the launch ended.
+        self.subagents: list[str] = []
         #: The final `result` payload, when one arrived.
         self.final: dict[str, Any] | None = None
         self.denied: list[dict[str, Any]] = []
@@ -164,11 +173,18 @@ class StreamReader(EventFold):
         return None
 
     def _step(self, step: dict) -> Stop | None:
-        """One update of one step. A step of another conversation is a subagent's: no turn
-        and no tool call of the launch."""
+        """One update of one step. A step of another conversation is a subagent's: no turn, no
+        tool call and no call of the launch (its calls come from its transcript)."""
         if self.session_id and str(step.get("conversation_id") or self.session_id) != self.session_id:
             return None
         kind, state, index = step.get("step_type"), step.get("state"), step.get("step_index")
+        if kind == "subagent":
+            info = step.get("subagent_info")
+            listed = info.get("subagents") if isinstance(info, dict) else None
+            for sub in listed if isinstance(listed, list) else []:
+                conversation = sub.get("conversation_id") if isinstance(sub, dict) else None
+                if isinstance(conversation, str) and conversation and conversation not in self.subagents:
+                    self.subagents.append(conversation)
         if kind == "agent_response":
             delta = step.get("text_delta")
             if isinstance(delta, str) and isinstance(index, int):
@@ -304,6 +320,26 @@ def call_usage(model: str, usage: dict) -> CallUsage:
     return CallUsage(model=model, input=fresh, cache_read=tokens(usage, "cache_read_tokens"), cache_creation=0, output=out)
 
 
+def transcript_calls(path: Path) -> list[CallUsage]:
+    """The API calls of one conversation, from its transcript (`brain/<id>/.system_generated/
+    logs/transcript.jsonl` under agy's data directory; agy 1.5.30): each model response
+    (`source` `MODEL`, `type` `PLANNER_RESPONSE`) gives its model and tokens as a response's
+    `usage` on the wire does. No call when the file is not there or cannot be read."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+    calls = []
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(ev, dict) and ev.get("source") == "MODEL" and ev.get("type") == "PLANNER_RESPONSE" and "input_tokens" in ev:
+            calls.append(call_usage(str(ev.get("model") or ""), ev))
+    return calls
+
+
 def normalize_event(e: dict) -> dict | list[dict]:
     """Map one `agy -p --output-format stream-json` event onto the monitor's renderable
     shapes (the ones `backends.claude.wire.normalize_event` produces), or `{"type": "skip"}`.
@@ -312,12 +348,12 @@ def normalize_event(e: dict) -> dict | list[dict]:
     when it starts and closes it when it ends, matched by its conversation and step."""
     typ = e.get("event")
     if typ == "init":
-        return {"type": "notice", "text": f"session started: {e.get('conversation_id') or ''}"[:800]}
+        return {"type": "session_line", "text": f"session started: {e.get('conversation_id') or ''}"[:800]}
     if typ == "result":
         final = e.get("result") or {}
         if final.get("status") in (None, "SUCCESS"):
             return {"type": "skip"}
-        return {"type": "notice", "text": f"{final.get('status')}: {final.get('error') or ''}"[:800]}
+        return {"type": "session_line", "text": f"{final.get('status')}: {final.get('error') or ''}"[:800]}
     step = e.get("step_update") if typ == "step_update" else None
     if not isinstance(step, dict):
         return {"type": "skip"}

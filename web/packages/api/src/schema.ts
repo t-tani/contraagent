@@ -412,6 +412,115 @@ export type components = {
              * @default
              */
             worker?: string;
+            /**
+             * Started At
+             * @description when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second for a run of an earlier release); empty when no marker holds it
+             * @default
+             */
+            started_at?: string;
+        };
+        /**
+         * AnswerHanding
+         * @description One time a session of the task was handed an answer, as its `ask` tool asked for it (an
+         *     `answered` row).
+         */
+        AnswerHanding: {
+            /**
+             * Session
+             * @description the session: one session of the task's coding agent
+             */
+            session: string;
+            /**
+             * At
+             * @description when (ISO 8601); empty when its line records no time
+             */
+            at: string;
+        };
+        /**
+         * ArrivalDeadline
+         * @description A time box's deadline an `Arrivals` gave the flow code: the box by its flow call and its number there.
+         */
+        ArrivalDeadline: {
+            /**
+             * Call
+             * @description the id of the flow call whose code entered the time box (`contraagent.time_box`), or took the run's box
+             */
+            call: string;
+            /**
+             * Number
+             * @description the number of the time box among the boxes of that flow call, from 0
+             */
+            number: number;
+        };
+        /**
+         * ArrivalOrder
+         * @description The arrival order of one `Arrivals` of a flow call (`contraagent.arrivals`): the items it gave,
+         *     in the order it gave them, as the run recorded it (`arrivals.jsonl`) and a resume follows it.
+         */
+        ArrivalOrder: {
+            /**
+             * Number
+             * @description its number among the `Arrivals` its flow call created, from 0
+             */
+            number: number;
+            /**
+             * Items
+             * @description the items it gave, in order
+             */
+            items: components["schemas"]["ArrivalOrderItem"][];
+            /**
+             * Chosen Anew
+             * @description the place, from 0, of the first item that a resume chose anew in the order the items arrived, because the recorded item at that place could not come from the tasks it skipped; null when no resume did
+             */
+            chosen_anew?: number | null;
+        };
+        /**
+         * ArrivalOrderItem
+         * @description An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, a question
+         *     it asked, the outcome of a notice flow code sent the task, the task's result, or a time box's deadline.
+         */
+        ArrivalOrderItem: {
+            /**
+             * Key
+             * @description the key of the task the item is of; empty for a time box's deadline, which is of no task
+             */
+            key: string;
+            /**
+             * Row
+             * @description the number of the row the task emitted, from 0; null for the task's result and any other item
+             */
+            row?: number | null;
+            /**
+             * Notice
+             * @description of the outcome of a notice flow code sent the task, the notice's place among the notices flow code sent the task in the invocation, from 0; null for any other item
+             */
+            notice?: number | null;
+            /**
+             * Ask
+             * @description of a question the task asked, its number among the questions of its life, from 0; null for any other item
+             */
+            ask?: number | null;
+            /** @description of a time box's deadline (`contraagent.time_box`), which box; null for any other item */
+            deadline?: components["schemas"]["ArrivalDeadline"] | null;
+            /**
+             * Mark
+             * @description what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a time box's deadline, the box's number; null when the run knew none
+             */
+            mark?: string | number | null;
+        };
+        /**
+         * AsksMessage
+         * @description A task's questions with their answers, whole: on connect those of each task that asked
+         *     any, then a task's again each time they changed (a question asked, or an answer sent,
+         *     refused or handed to a session).
+         */
+        AsksMessage: {
+            /**
+             * Event
+             * @constant
+             */
+            event: "asks";
+            data: components["schemas"]["TaskAsks"];
         };
         /**
          * BlocksBody
@@ -700,7 +809,7 @@ export type components = {
             status?: ("valid" | "invalid" | "refused" | "pending" | "failed" | "running") | null;
             /**
              * Rounds
-             * @description rounds it took to pass, when the journal recorded it
+             * @description rounds of checks it took to pass, the first and each correction round (not the continuation rounds and the answer rounds), when the journal recorded it
              */
             rounds?: number | null;
             /** Errors */
@@ -820,13 +929,14 @@ export type components = {
         /**
          * DeferralCause
          * @description Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,
-         *     `grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),
+         *     `grace_window` (a task of a shield box past the run's grace window), `cannot_finish` (`need_s`, `left_s`),
          *     `dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim
          *     capacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for
          *     each other, or for it), `dependency_deferred` (written by releases before 0.7: a task
          *     whose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:
-         *     `rests`), or a runner's own name. A field a cause does not have is left unset, and
-         *     `deferred.jsonl` records only the fields set.
+         *     `rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's
+         *     own name. A field a cause does not have is left unset, and `deferred.jsonl` records only
+         *     the fields set.
          */
         DeferralCause: {
             /** Cause */
@@ -842,10 +952,10 @@ export type components = {
              */
             left_s?: number | null;
             /**
-             * Flow Call
-             * @description `deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline
+             * Time Box
+             * @description `deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`), which catches the deferral; null for the run's
              */
-            flow_call?: string | null;
+            time_box?: string | null;
             /**
              * Rests
              * @description `rest`: each hop passed over and why its credential rests
@@ -963,6 +1073,87 @@ export type components = {
             height?: number | null;
         };
         /**
+         * EmittedLife
+         * @description The rows the task emitted in one of its lives: the task in one invocation of the run,
+         *     every attempt of it in that invocation included. A life's questions are `TaskAsk`s and its
+         *     notices `TaskNotice`s, which name it by the same number.
+         */
+        EmittedLife: {
+            /**
+             * Life
+             * @description the life's number, from 0, as the task's notices log numbers it (numbers may skip)
+             */
+            life: number;
+            /**
+             * Rows
+             * @description its rows, in the order emitted
+             */
+            rows: components["schemas"]["EmittedRow"][];
+            /**
+             * Ended
+             * @description the life ended, as the task ended or was deferred; false while the task runs in it, and for a life the end of the run's process cut
+             */
+            ended: boolean;
+            /**
+             * Count
+             * @description how many rows the life holds, as its end counted them; null while it has not ended
+             */
+            count: number | null;
+        };
+        /**
+         * EmittedMessage
+         * @description A task's emitted rows: on connect every row of each task that emits rows, then the
+         *     rows each one emits after the previous message of it, under their lives, with each
+         *     life's `ended` and `count` as they are then. A reader adds each row it does not hold
+         *     (by `life` and `seq`) to its life, and loses none when a connection starts over.
+         */
+        EmittedMessage: {
+            /**
+             * Event
+             * @constant
+             */
+            event: "emitted";
+            data: components["schemas"]["TaskEmitted"];
+        };
+        /**
+         * EmittedRow
+         * @description A row the task emitted (`emitted/<key>.jsonl`): its number in its life, the attempt and
+         *     the session that emitted it, when, and its JSON; of a row copied into its life from an earlier
+         *     one, the life a session emitted it in.
+         */
+        EmittedRow: {
+            /**
+             * Seq
+             * @description its number in its life, from 0, in the order emitted; a question is numbered apart (`TaskAsk.number`)
+             */
+            seq: number;
+            /**
+             * Attempt
+             * @description the attempt of the task that emitted it, from 0
+             */
+            attempt: number;
+            /**
+             * Session
+             * @description the session that emitted it: of an agent task, one session of its coding agent
+             */
+            session: string;
+            /**
+             * At
+             * @description when it was written into its life (ISO 8601); empty when its line records no time
+             */
+            at: string;
+            /**
+             * Row
+             * @description the row's JSON, an instance of the model its kind declares
+             */
+            row: unknown;
+            /**
+             * Carried From
+             * @description of a row copied into this life from an earlier one as the task started again, the life it came from; null for a row a session emitted into this life
+             */
+            carried_from?: number | null;
+        };
+        /**
          * ExportInfo
          * @description What an export holds (`contraagent monitor export`): the monitor's views of some
          *     runs, written as files and read without a server.
@@ -1067,13 +1258,21 @@ export type components = {
              * @description for one that raised: the key of the failed task the exception is, the same in every flow call it passes through; null for an exception of flow code's own
              */
             raised_by?: string | null;
-            /** @description its own deadline, for a flow call started through `time_box`; else null */
-            time_box?: components["schemas"]["TimeBoxRecord"] | null;
+            /**
+             * Time Boxes
+             * @description the time boxes its code entered (`async with contraagent.time_box(seconds)`), in that order, each with its number and the deadline it fixed; empty for none
+             */
+            time_boxes?: components["schemas"]["TimeBoxRecord"][];
             /**
              * Unawaited
              * @description for a top flow call that ended: the keys of the tasks created in it or in the flow calls it started that nothing awaited, waited for with `after=` or returned; they ran all the same
              */
             unawaited?: string[];
+            /**
+             * Arrivals
+             * @description the arrival order of each `Arrivals` its code created that gave an item the run recorded, by number
+             */
+            arrivals?: components["schemas"]["ArrivalOrder"][];
         };
         /**
          * Forecast
@@ -1338,6 +1537,7 @@ export type components = {
              * @default
              */
             worker?: string;
+            confinement?: components["schemas"]["HopConfinement"] | null;
             /**
              * Stop
              * @default
@@ -1356,6 +1556,17 @@ export type components = {
             timeout_s?: number | null;
             /** Cost Usd */
             cost_usd?: number | null;
+            /**
+             * Cost Unknown
+             * @default 0
+             */
+            cost_unknown?: number;
+            /** List Price Usd */
+            list_price_usd?: number | null;
+            /** Billing */
+            billing?: ("metered" | "flat-rate") | null;
+            /** Billing From */
+            billing_from?: ("declared" | "agent") | null;
             usage?: components["schemas"]["TokenUsage"] | null;
             /** Other Models */
             other_models?: {
@@ -1363,6 +1574,22 @@ export type components = {
             };
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * HopConfinement
+         * @description How its worker confined a hop's launch: whether the confinement held, the requests its
+         *     egress answered and refused, and the first of those it refused (`launches.jsonl` holds the
+         *     rest of the record, `LaunchConfinement`).
+         */
+        HopConfinement: {
+            /** Held */
+            held: boolean;
+            /** Requests */
+            requests: number;
+            /** Refused */
+            refused: number;
+            /** First Refused */
+            first_refused?: components["schemas"]["RefusedRequest"][];
         };
         /**
          * HostSummary
@@ -1430,6 +1657,12 @@ export type components = {
             pid: number;
             /** Age S */
             age_s: number;
+            /**
+             * Started At
+             * @description when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second for a run of an earlier release); empty when no marker holds it
+             * @default
+             */
+            started_at?: string;
         };
         /**
          * Info
@@ -1484,7 +1717,10 @@ export type components = {
          *     `Stop.value` (or a Python task's completed/error).
          */
         JournalRow: {
-            /** Ts */
+            /**
+             * Ts
+             * @description when the attempt ended, ISO 8601, to the millisecond (to the second in a row of an earlier release)
+             */
             ts: string;
             /**
              * Run Id
@@ -1564,6 +1800,7 @@ export type components = {
             signal?: number | null;
             /**
              * Reason
+             * @description why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel (`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it
              * @default
              */
             reason?: string;
@@ -1574,6 +1811,11 @@ export type components = {
              * @default 0
              */
             continuations?: number;
+            /**
+             * Answer Rounds
+             * @default 0
+             */
+            answer_rounds?: number;
             /** Round Errors */
             round_errors?: string[][];
             /** Max Corrections */
@@ -1583,6 +1825,13 @@ export type components = {
             usage?: components["schemas"]["TokenUsage"] | null;
             /** Cost Usd */
             cost_usd?: number | null;
+            /**
+             * Cost Unknown
+             * @default 0
+             */
+            cost_unknown?: number;
+            /** List Price Usd */
+            list_price_usd?: number | null;
             /** Quota */
             quota?: components["schemas"]["QuotaReading"][];
             /** Web Queries */
@@ -1636,6 +1885,18 @@ export type components = {
              * @default
              */
             output_of_file?: string;
+            /**
+             * Notified
+             * @default false
+             */
+            notified?: boolean;
+            /** Life */
+            life?: number | null;
+            /**
+             * Attempt Id
+             * @default
+             */
+            attempt_id?: string;
             /** Flow Call */
             flow_call?: string | null;
             /**
@@ -1649,6 +1910,8 @@ export type components = {
              * @default
              */
             resumed_from?: string;
+            /** @description of a Python task whose function raised: the exception's class and message, and the last line of the function's body it passed through, in the function's source file as its kind's definition names it (`Raised`); null for any other attempt, and in a row of a release before it was recorded */
+            raised?: components["schemas"]["Raised"] | null;
         } & {
             [key: string]: unknown;
         };
@@ -1832,6 +2095,12 @@ export type components = {
              */
             cost_usd?: number | null;
             /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
+            /**
              * Wall S
              * @default 0
              */
@@ -1882,19 +2151,55 @@ export type components = {
             tone?: ("failed" | "attention" | "done" | "running" | "muted" | "neutral") | null;
         };
         /**
-         * NoticeEvent
-         * @description A line of session bookkeeping: init, a retry, a rate-limit status, a custom message.
+         * NoticeHanding
+         * @description One time a session of the task was handed a notice.
          */
-        NoticeEvent: {
+        NoticeHanding: {
             /**
-             * Type
+             * Session
+             * @description the session: of an agent task, one session of its coding agent; of a Python task, an attempt
+             */
+            session: string;
+            /**
+             * Point
+             * @description where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `read` as a Python task read them (`contraagent.notices()`); a later release may add another
+             */
+            point: string;
+            /**
+             * At
+             * @description when (ISO 8601)
+             */
+            at: string;
+        };
+        /**
+         * NoticePosition
+         * @description The id a notice of flow code has when flow code names none: the flow call that sent it
+         *     and its number among the notices that flow call sent to the task.
+         */
+        NoticePosition: {
+            /**
+             * Call
+             * @description the flow call that sent it (`FlowCallNode.id`); empty for one sent outside every flow call
+             */
+            call: string;
+            /**
+             * Number
+             * @description its number among the notices that flow call sent to the task, from 0
+             */
+            number: number;
+        };
+        /**
+         * NoticesMessage
+         * @description A task's notices, whole: on connect those of each task sent any, then a task's again
+         *     each time they changed (a notice sent or refused, or handed to a session).
+         */
+        NoticesMessage: {
+            /**
+             * Event
              * @constant
              */
-            type: "notice";
-            /** Text */
-            text: string;
-        } & {
-            [key: string]: unknown;
+            event: "notices";
+            data: components["schemas"]["TaskNotices"];
         };
         /**
          * OtherEvent
@@ -2076,6 +2381,8 @@ export type components = {
             services?: components["schemas"]["ServiceSpan"][];
             /** @description what the run's preflight did (`run.json`); null when its run.json records none */
             preflight?: components["schemas"]["PreflightRecord"] | null;
+            /** @description the run's run spend cap and what the run spent of it; null when it has none */
+            run_spend?: components["schemas"]["RunSpendCap"] | null;
         };
         /**
          * PlanGroup
@@ -2100,6 +2407,11 @@ export type components = {
             failed: number;
             /** Running */
             running: number;
+            /**
+             * Asked
+             * @default 0
+             */
+            asked?: number;
             /** Pending */
             pending: number;
             /** Skipped */
@@ -2130,7 +2442,7 @@ export type components = {
         PlanNode: {
             /**
              * Ts
-             * @description when it was queued (absent for a node rebuilt from the journal)
+             * @description when it was queued, to the millisecond (to the second in a row of an earlier release); absent for a node rebuilt from the journal
              * @default
              */
             ts?: string;
@@ -2211,10 +2523,15 @@ export type components = {
              */
             base_kind?: string;
             /**
+             * Max Concurrent
+             * @description its kind's own cap of tasks running at once (`[tasks.<kind>] max_concurrent`), as the queue read it when it accepted the task; absent when the kind has none, and in a row of a release before it was recorded
+             */
+            max_concurrent?: number | null;
+            /**
              * State
              * @enum {string}
              */
-            state: "pending" | "running" | "done" | "partial" | "failed" | "skipped" | "blocked" | "cancelled";
+            state: "pending" | "running" | "asked" | "done" | "partial" | "failed" | "skipped" | "blocked" | "cancelled";
             /**
              * Level
              * @description depth in the dependency graph, 0 for a task that waits for nothing
@@ -2250,6 +2567,23 @@ export type components = {
             deferred?: string;
             /** @description the same as data; null when it was not deferred, or the run recorded no cause */
             deferred_cause?: components["schemas"]["DeferralCause"] | null;
+            /**
+             * Deferred At
+             * @description when the queue deferred it (`deferred.jsonl`), ISO 8601; empty when it was not
+             * @default
+             */
+            deferred_at?: string;
+            /**
+             * Cancelled
+             * @description why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancel_unawaited=True)`, and no flow call waited for it any longer); empty when it was not
+             * @default
+             */
+            cancelled?: string;
+            /**
+             * Cancelled Cause
+             * @description the cause of that cancel (`cancels.jsonl`), what a resume does with it: `flow`, it holds in every later invocation; `redone`, its flow call had received a result that a resume redoes (a deferral, a failure) before it, so it held in its invocation only, and a resume runs the task again; null when it was not cancelled
+             */
+            cancelled_cause?: ("flow" | "redone") | null;
             /**
              * Rerun
              * @description why a resume ran it again although an earlier attempt of the run had finished it (its outside state changed, ...), from its last journal row; empty when no earlier attempt had
@@ -2291,7 +2625,7 @@ export type components = {
         PreflightRecord: {
             /**
              * Policy
-             * @description `Pipeline(preflight=)`; `off`: no route was probed
+             * @description the run table's `preflight`; `off`: no route was probed
              * @enum {string}
              */
             policy: "substitute" | "stop" | "off";
@@ -2479,6 +2813,33 @@ export type components = {
             [key: string]: unknown;
         };
         /**
+         * Raised
+         * @description The exception a Python task's function raised in one attempt: its class (`type`, with
+         *     its module unless a builtin) and message, and the last line of the function's own body
+         *     the exception passed through (`file`, `line`): the line that raised it, or the call that
+         *     led to the line that did. `file` is the function's source file as its kind's definition
+         *     names it (relative to the run's working directory when under it); empty, with `line`
+         *     None, when no frame of the function is known (a function without source).
+         */
+        Raised: {
+            /** Type */
+            type: string;
+            /**
+             * Message
+             * @default
+             */
+            message?: string;
+            /**
+             * File
+             * @default
+             */
+            file?: string;
+            /** Line */
+            line?: number | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
          * ReadyMessage
          * @description Sent once per connection, after the first round of messages: the journal
          *     replayed so far and the current value of every other view. A row that
@@ -2491,6 +2852,22 @@ export type components = {
              */
             event: "ready";
             data: components["schemas"]["FeedReady"];
+        };
+        /**
+         * RefusedRequest
+         * @description A request a confined launch's egress refused (`403`).
+         */
+        RefusedRequest: {
+            /** Name */
+            name: string;
+            /** Port */
+            port: number;
+            /**
+             * Why
+             * @description not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses
+             * @enum {string}
+             */
+            why: "method" | "name" | "unresolved" | "address";
         };
         /**
          * RetryEvent
@@ -2516,7 +2893,29 @@ export type components = {
          * RunEvent
          * @description One message of /events?run=
          */
-        RunEvent: components["schemas"]["JournalMessage"] | components["schemas"]["ProcsMessage"] | components["schemas"]["PlanMessage"] | components["schemas"]["OutputsMessage"] | components["schemas"]["ForecastMessage"] | components["schemas"]["CursorMessage"] | components["schemas"]["PanelMessage"] | components["schemas"]["ReadyMessage"];
+        RunEvent: components["schemas"]["JournalMessage"] | components["schemas"]["ProcsMessage"] | components["schemas"]["PlanMessage"] | components["schemas"]["OutputsMessage"] | components["schemas"]["ForecastMessage"] | components["schemas"]["CursorMessage"] | components["schemas"]["EmittedMessage"] | components["schemas"]["NoticesMessage"] | components["schemas"]["AsksMessage"] | components["schemas"]["PanelMessage"] | components["schemas"]["ReadyMessage"];
+        /**
+         * RunSpendCap
+         * @description A run's run spend cap and what the run spent of it.
+         */
+        RunSpendCap: {
+            /**
+             * Max Run Spend Usd
+             * @description the run spend cap of the run's latest invocation (`run.json`): the most every launch of the run may cost together, in USD
+             */
+            max_run_spend_usd: number;
+            /**
+             * Spent Usd
+             * @description what every launch of the run cost, every invocation's and every run's it resumes from (`resume_from`), as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD
+             */
+            spent_usd: number;
+            /**
+             * Unknown Usd
+             * @description of `spent_usd`, what the launch rounds whose cost was not known were counted at, each its reservation (`spend.jsonl`, its `charged` rows marked `unknown`), in USD
+             * @default 0
+             */
+            unknown_usd?: number;
+        };
         /**
          * RunSummary
          * @description One run directory, as the run picker lists it.
@@ -2557,6 +2956,17 @@ export type components = {
              * @description what the coding agents reported the run cost, in USD; null when none reported
              */
             cost_usd?: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
+            /**
+             * List Price Usd
+             * @description what the run's launches on flat-rate logins would cost at the coding agents' list prices, in USD: their list-price estimate, never part of `cost_usd`; null when none reported one
+             */
+            list_price_usd?: number | null;
             /** @description tokens of every attempt, summed */
             tokens: components["schemas"]["TokenUsage"];
             /**
@@ -2722,13 +3132,29 @@ export type components = {
              * Stop Cause
              * @description why it stopped; null while it is up
              */
-            stop_cause?: ("run_end" | "interrupted") | null;
+            stop_cause?: ("run_end" | "interrupted" | "restart") | null;
             /**
              * Stop Error
              * @description the exception its stop raised; empty when the stop went well
              * @default
              */
             stop_error?: string;
+        };
+        /**
+         * SessionLineEvent
+         * @description A session line: a line about the coding agent's session, not its conversation (its
+         *     start, a retry, a rate-limit status, an error, a hook's feedback, a custom message).
+         */
+        SessionLineEvent: {
+            /**
+             * Type
+             * @constant
+             */
+            type: "session_line";
+            /** Text */
+            text: string;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * SkippedHop
@@ -2858,7 +3284,7 @@ export type components = {
          */
         StreamPage: {
             /** Events */
-            events: (components["schemas"]["LaunchEvent"] | components["schemas"]["MessageUpdateEvent"] | components["schemas"]["ToolStartEvent"] | components["schemas"]["ToolEndEvent"] | components["schemas"]["ToolCallEchoEvent"] | components["schemas"]["ToolResultEchoEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["NoticeEvent"] | components["schemas"]["RetryEvent"] | components["schemas"]["OtherEvent"])[];
+            events: (components["schemas"]["LaunchEvent"] | components["schemas"]["MessageUpdateEvent"] | components["schemas"]["ToolStartEvent"] | components["schemas"]["ToolEndEvent"] | components["schemas"]["ToolCallEchoEvent"] | components["schemas"]["ToolResultEchoEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["SessionLineEvent"] | components["schemas"]["RetryEvent"] | components["schemas"]["OtherEvent"])[];
             /** Total */
             total: number;
             /** Behind */
@@ -2943,12 +3369,107 @@ export type components = {
             tip?: string | null;
         };
         /**
+         * TaskAnswer
+         * @description The answer to a question (`notices/<key>.jsonl`): flow code's, the run's with no value,
+         *     or one refused.
+         */
+        TaskAnswer: {
+            /**
+             * Number
+             * @description its number among the task's notices, from 0; null for a refused one
+             */
+            number: number | null;
+            /**
+             * Value
+             * @description flow code's answer, an instance of the model its kind is answered with; null for an answer with no value
+             */
+            value?: unknown;
+            /**
+             * No Value
+             * @description why the run sent it with no value: `no_reader`, no flow call read the task's questions as it came; `no_answer`, nothing else would answer it; null for flow code's answer
+             */
+            no_value?: ("no_reader" | "no_answer") | null;
+            /**
+             * At
+             * @description when it was sent or refused (ISO 8601); empty when its line records no time
+             */
+            at: string;
+            /**
+             * Handed
+             * @description each session it was handed to, in the order handed
+             */
+            handed?: components["schemas"]["AnswerHanding"][];
+            /**
+             * Refused
+             * @description why it was not sent: `ended`, the life that asked had ended; null for an answer sent
+             */
+            refused?: ("ended" | "full" | "long" | "reused") | null;
+        };
+        /**
+         * TaskAsk
+         * @description A question the task's coding agent asked flow code (an `asked` row of
+         *     `emitted/<key>.jsonl`), with its answer.
+         */
+        TaskAsk: {
+            /**
+             * Life
+             * @description the life of the task it was asked in, from 0 (`EmittedLife.life`)
+             */
+            life: number;
+            /**
+             * Number
+             * @description its number among the questions of its life, from 0, in the order asked
+             */
+            number: number;
+            /**
+             * After
+             * @description how many rows of its life the task emitted before it: its place among them, in the order the task sent them
+             */
+            after: number;
+            /**
+             * Attempt
+             * @description the attempt of the task that asked it, from 0
+             */
+            attempt: number;
+            /**
+             * Session
+             * @description the session that asked it: one session of the task's coding agent
+             */
+            session: string;
+            /**
+             * At
+             * @description when it was asked (ISO 8601); empty when its line records no time
+             */
+            at: string;
+            /**
+             * Question
+             * @description the question's JSON, an instance of the model its kind asks with
+             */
+            question: unknown;
+            /** @description its answer; null while none was sent */
+            answer?: components["schemas"]["TaskAnswer"] | null;
+        };
+        /**
+         * TaskAsks
+         * @description Every question of one task, each with its answer.
+         */
+        TaskAsks: {
+            /**
+             * Key
+             * @description the task's key
+             */
+            key: string;
+            /** Asks */
+            asks: components["schemas"]["TaskAsk"][];
+        };
+        /**
          * TaskCounts
          * @description A run's tasks (not attempts) by how they ended. `not_started`: refused for
          *     an input, or waiting behind a task that failed; `running`: running now (in a
          *     live run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a
-         *     run that is no longer live (it will not run); `cancelled`: cancelled once no flow
-         *     call waited for it (called with `.options(cancellable=True)`).
+         *     run that is no longer live (it will not run); `cancelled`: cancelled by flow code
+         *     (`Pending.cancel`), or once no flow call waited for it (called with
+         *     `.options(cancel_unawaited=True)`).
          */
         TaskCounts: {
             /** Total */
@@ -2970,6 +3491,12 @@ export type components = {
              * @default 0
              */
             running?: number;
+            /**
+             * Asked
+             * @description queued in a live run, waiting for the answer to a question it asked (plan state `asked`); not in `waiting`
+             * @default 0
+             */
+            asked?: number;
             /** Waiting */
             waiting: number;
             /**
@@ -3109,10 +3636,38 @@ export type components = {
              * @description the columns of `rows` that are the pipeline's own (`Run(row_extras=)`), in the order they first appear
              */
             row_extras?: string[];
+            /**
+             * Emitted
+             * @description the rows it emitted, by life; empty for a task whose kind emits none (the run feed's `emitted`)
+             */
+            emitted?: components["schemas"]["EmittedLife"][];
+            /**
+             * Notices
+             * @description the notices sent to it and those of flow code refused, in the order of the log, but the answers (the run feed's `notices`)
+             */
+            notices?: components["schemas"]["TaskNotice"][];
+            /**
+             * Asks
+             * @description the questions it asked, in the order of the log, each with its answer and its place among the rows of its life (`after`); empty for a task whose kind asks none (the run feed's `asks`)
+             */
+            asks?: components["schemas"]["TaskAsk"][];
             /** Task Detail Error */
             task_detail_error?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * TaskEmitted
+         * @description Rows one task emitted, under their lives.
+         */
+        TaskEmitted: {
+            /**
+             * Key
+             * @description the task's key
+             */
+            key: string;
+            /** Lives */
+            lives: components["schemas"]["EmittedLife"][];
         };
         /**
          * TaskIO
@@ -3220,6 +3775,78 @@ export type components = {
              */
             worker?: string;
         };
+        /**
+         * TaskNotice
+         * @description A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was
+         *     refused; in the order of the log. An answer to a question is not one: it is the
+         *     question's (`TaskAsk.answer`).
+         */
+        TaskNotice: {
+            /**
+             * Number
+             * @description its number, from 0 in the order sent; null for a refused one
+             */
+            number: number | null;
+            /**
+             * Text
+             * @description its text; of a refused one longer than the cap, its first characters (`length`)
+             */
+            text: string;
+            /**
+             * Sender
+             * @description who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)
+             * @enum {string}
+             */
+            sender: "person" | "flow";
+            /**
+             * Id
+             * @description of a notice of flow code, its id: the name flow code gave it (`Pending.notify(id=)`), else its position; null for a person's notice
+             */
+            id?: string | components["schemas"]["NoticePosition"] | null;
+            /**
+             * Life
+             * @description the life of the task it was sent or refused in, from 0 (`EmittedLife.life`)
+             */
+            life: number;
+            /**
+             * At
+             * @description when it was sent or refused (ISO 8601); empty when its line records no time
+             */
+            at: string;
+            /**
+             * Handed
+             * @description each session it was handed to, in the order handed
+             */
+            handed?: components["schemas"]["NoticeHanding"][];
+            /**
+             * Refused
+             * @description why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; `reused`, the life held a notice of its id with another text; null for a notice sent
+             */
+            refused?: ("ended" | "full" | "long" | "reused") | null;
+            /**
+             * Length
+             * @description a refused text's whole length in characters, when `text` holds only its first ones
+             */
+            length?: number | null;
+            /**
+             * Outcome
+             * @description of a notice of flow code, what became of it, as `await sent` gives it (`SentNotice`): `handed` once a session of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither happened, and for a person's notice
+             */
+            outcome?: ("handed" | "untaken" | "ended" | "full" | "long" | "reused") | null;
+        };
+        /**
+         * TaskNotices
+         * @description Every notice of one task, in the order of its log.
+         */
+        TaskNotices: {
+            /**
+             * Key
+             * @description the task's key
+             */
+            key: string;
+            /** Notices */
+            notices: components["schemas"]["TaskNotice"][];
+        };
         /** TilesBody */
         TilesBody: {
             /**
@@ -3249,35 +3876,37 @@ export type components = {
         };
         /**
          * TimeBoxRecord
-         * @description A flow call's own deadline (`time_box`, `TimeBox`), as `flow_calls.jsonl` records it.
+         * @description A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as
+         *     `flow_calls.jsonl` records it.
          */
         TimeBoxRecord: {
             /**
-             * Started At
-             * @description when the flow call started, where its deadline counts from (UTC ISO 8601)
+             * Number
+             * @description its number among the time boxes of its flow call, from 0
              */
-            started_at: string;
+            number: number;
+            /**
+             * Deadline
+             * @description when it passes, fixed as the flow call entered it (UTC ISO 8601)
+             */
+            deadline: string;
             /**
              * Deadline S
-             * @description seconds from `started_at` to the deadline
+             * @description the seconds it was made with
              */
             deadline_s: number;
             /**
-             * Grace S
-             * @description seconds past the deadline its `finishing_kinds` still launch
+             * Shield
+             * @description a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes outside it, up to its own and the end of the run's grace window
+             * @default false
              */
-            grace_s: number;
+            shield?: boolean;
             /**
-             * Slack S
-             * @description seconds before the deadline from which its tasks are ordered for it
+             * Expired
+             * @description it caught the deferral of a task it deferred, which ended its block; the box's row is written again then
+             * @default false
              */
-            slack_s: number;
-            /**
-             * Finishing Kinds
-             * @description the kinds that still launch past the deadline
-             * @default []
-             */
-            finishing_kinds?: string[];
+            expired?: boolean;
         };
         /**
          * TokenUsage
@@ -3625,6 +4254,12 @@ export type components = {
             wall_s_median: number;
             /** Cost Usd */
             cost_usd: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
             tokens: components["schemas"]["TokenUsage"];
         };
         /**
@@ -3779,6 +4414,12 @@ export type components = {
             partial?: number;
             /** Cost Usd */
             cost_usd: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
             /** Wall S */
             wall_s: number;
             /** Stub */
@@ -3861,6 +4502,12 @@ export type components = {
              * @description what the coding agents reported; null when no attempt reported a cost
              */
             cost_usd: number | null;
+            /**
+             * Cost Unknown
+             * @description the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound
+             * @default 0
+             */
+            cost_unknown?: number;
             /** Wall S */
             wall_s: number;
             tokens: components["schemas"]["TokenUsage"];

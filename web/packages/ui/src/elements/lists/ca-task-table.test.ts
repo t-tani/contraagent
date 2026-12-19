@@ -65,12 +65,12 @@ describe('ca-task-table', () => {
     el.remove();
   });
 
-  it('a task that never ran: no attempts, "none" for its values, its status and cause in words', async () => {
+  it('a task that never ran: its status and cause in words, and no value: it has none', async () => {
     const { rows, el } = await table({ live: false });
     const z = byKey(rows, 'summarize-z');
     const cells = [...z.children].map(text);
-    // The status stands beside the task's name; the values follow it.
-    expect(cells.slice(2, 7)).toEqual(['0', 'none', 'none', 'none', 'none']);
+    // The status stands beside the task's name; the values follow it, empty.
+    expect(cells.slice(2, 7)).toEqual(['', '', '', '', '']);
     expect([text(z.querySelector('.pill')), text(z.querySelector('.cause'))]).toEqual(['not started', 'earlier task prepare · z failed']);
     const w = byKey(rows, 'write-a');
     // Waiting when the run ended: it did not run.
@@ -119,6 +119,22 @@ describe('ca-task-table', () => {
     expect(rows.map((r) => r.querySelector('th[scope=row]')?.getAttribute('data-col'))).toEqual(rows.map(() => 'task'));
     expect(rows.filter((r) => r.tabIndex === 0)).toHaveLength(1);
     expect(byKey(rows, 'prepare-z').dataset['executor']).toBe('agent');
+    el.remove();
+  });
+
+  it('a task on a subscription shows its cost, and its list-price estimate over both passes in the tooltip', async () => {
+    const flat = [
+      row('prepare-z', 'error', { cost_usd: 0.5 }),
+      row('review-g', 'completed', { cost_usd: 0, list_price_usd: 0.3 }),
+      row('review-g', 'completed', { cost_usd: 0, list_price_usd: 0.12 }),
+    ];
+    const { rows, el } = await table({ journal: flat });
+    const cost = (key: string) => byKey(rows, key).querySelector('[data-col="cost"] span')!;
+    expect(text(cost('review-g'))).toBe('$0');
+    expect(cost('review-g').getAttribute('title')).toBe(
+      "$0.420 at list price\nAt list price: what the agent sessions on a subscription would cost at the coding agents' list prices, not part of the cost",
+    );
+    expect([text(cost('prepare-z')), cost('prepare-z').getAttribute('title')]).toEqual(['$0.500', null]);
     el.remove();
   });
 });

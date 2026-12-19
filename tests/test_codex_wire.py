@@ -2,9 +2,11 @@
 
 `tests/fixtures/codex/<version>/` holds a launch (`json.jsonl`), a launch that resumed its
 thread (`resume.jsonl`) and the thread's rollout file after both (`rollout.jsonl`), slimmed
-by `fixtures/codex/record.py`. A newer codex gets a new directory recorded the same way;
-the tests run on every recording. The rollout file is codex's own: each test that takes it
-away or changes its form checks that the tokens do not quietly become 0.
+by `fixtures/codex/record.py`; 0.162.1 also a launch that started one subagent (`spawn.jsonl`),
+with its thread's rollout file (`spawn-rollout.jsonl`) and the subagent's (`spawn-child.jsonl`).
+A newer codex gets a new directory recorded the same way; the tests run on every recording.
+The rollout file is codex's own: each test that takes it away or changes its form checks that
+the tokens do not quietly become 0.
 """
 
 import json
@@ -12,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from contraagent._internal.backends.codex.wire import TOKEN_KEYS, EventReader, read_rollout
+from contraagent._internal.backends.codex.wire import TOKEN_KEYS, EventReader, find_rollout, read_rollout
 from contraagent._internal.contracts.contract import fold_spend
 from contraagent.backends import Launch, LaunchResult, Stop
 
@@ -190,3 +192,74 @@ def test_an_attempts_unknown_usage_is_the_most_of_its_launches(first, second, fo
     a = LaunchResult(label="t", usage_unknown=first)
     b = LaunchResult(label="t", usage_unknown=second)
     assert fold_spend(a, b, resumed=True).usage_unknown == folded
+
+
+def spawned(*threads: str) -> dict:
+    """A `collab_tool_call` item that started subagents (synthetic, in the recorded form)."""
+    states = {t: {"status": "running", "message": None} for t in threads}
+    item = {"id": "item_9", "type": "collab_tool_call", "tool": "spawn_agent", "sender_thread_id": "main"}
+    item |= {"receiver_thread_ids": list(threads), "prompt": "Look.", "agents_states": states, "status": "completed"}
+    return {"type": "item.completed", "item": item}
+
+
+def thread_rollout(home: Path, thread: str, *calls: tuple[int, int]) -> None:
+    """A subagent thread's rollout file under `home` (`$CODEX_HOME`), in the recorded form: its
+    model, then one `token_count` per call (`calls`: whole input and output)."""
+    path = home / "sessions" / "2026" / "12" / "16" / f"rollout-2026-12-16T00-00-00-{thread}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines: list[dict] = [
+        {"type": "session_meta", "payload": {"id": thread}},
+        {"type": "turn_context", "payload": {"model": "gpt-5.6-mini"}},
+    ]
+    for whole, out in calls:
+        last = {"input_tokens": whole, "cached_input_tokens": 0, "cache_write_input_tokens": 0, "output_tokens": out}
+        lines.append({"type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": last}}})
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+
+
+def test_a_recorded_subagent_s_calls_come_from_its_thread_s_rollout(tmp_path):
+    """codex-cli 0.162.1's `spawn` recording: `--json` shows the subagent only as `spawn_agent`
+    and `wait` items that name its thread, and the printed totals are the launch's own calls;
+    the subagent's one call is in its thread's rollout file, which `CodexBackend.exchange`
+    finds under `$CODEX_HOME` as here."""
+    version, home = "0.162.1", tmp_path / "codex"
+    thread = events(version, "spawn-child")[0]["payload"]["id"]
+    path = home / "sessions" / "2026" / "12" / "16" / f"rollout-2026-12-16T00-00-00-{thread}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_bytes((FIXTURES / version / "spawn-child.jsonl").read_bytes())
+    reader = EventReader()
+    reader.earlier = NEW_THREAD
+    for e in events(version, "spawn"):
+        reader.feed(e)
+    assert reader.subagents == [thread]
+    reader.rollout = read_rollout(FIXTURES / version / "spawn-rollout.jsonl")
+    reader.subagent_rollouts = [read_rollout(p) for t in reader.subagents if (p := find_rollout(home, t)) is not None]
+    r = reader.result(LAUNCH, "codex", exit_code=0, killed=None)
+    assert r.ok and r.result_text == "done" and r.usage_unknown == "" and r.unread_events == {}
+    own, sub = r.usage.calls[:3], r.usage.calls[3:]
+    assert (sum(c.context for c in own), sum(c.output for c in own)) == turn_totals(turn_usage(version, "spawn"))
+    child = [e["payload"]["info"]["last_token_usage"] for e in events(version, "spawn-child") if is_call(e)]
+    assert [(c.context, c.output, c.model) for c in sub] == [(u["input_tokens"], u["output_tokens"], LAUNCH.model) for u in child]
+    assert len(sub) == 1 and r.num_turns == 3 and r.cost_usd is None
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_a_subagent_s_calls_come_from_its_thread_s_rollout_and_are_none_of_the_launch_s_turns(version, tmp_path):
+    """`codex exec --json` prints none of a subagent's tokens: its thread's rollout file holds
+    them (`CodexBackend.exchange` reads it as here). A thread whose file is not found adds none."""
+    home = tmp_path / "codex"
+    thread_rollout(home, "child-1", (100, 10), (200, 20))
+    evs = events(version, "json")
+    reader = EventReader()
+    for e in [*evs[:-1], spawned("child-1", "child-2"), evs[-1]]:
+        reader.feed(e)
+    assert reader.subagents == ["child-1", "child-2"]
+    reader.rollout = read_rollout(first_rollout(version, tmp_path))
+    reader.subagent_rollouts = [read_rollout(path) for t in reader.subagents if (path := find_rollout(home, t)) is not None]
+    r = reader.result(LAUNCH, "codex", exit_code=0, killed=None)
+    assert r.usage_unknown == "" and r.num_turns == 3 and r.tool_uses == {"command_execution": 2}
+    own, sub = r.usage.calls[:3], r.usage.calls[3:]
+    assert (sum(c.context for c in own), sum(c.output for c in own)) == turn_totals(turn_usage(version, "json"))
+    assert [(c.context, c.output, c.model) for c in sub] == [(100, 10, "gpt-5.6-mini"), (200, 20, "gpt-5.6-mini")]
+    # Codex reports no cost, with subagents or without.
+    assert r.cost_usd is None

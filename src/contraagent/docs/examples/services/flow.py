@@ -59,8 +59,7 @@ summarize = agent_task(
     params=SummarizeParams,
     instructions="Summarize the files in params.sources.paths in one paragraph.",
     output=Summary,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 review = agent_task(
@@ -72,8 +71,7 @@ review = agent_task(
     ),
     output=Review,
     claims=["index"],
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 
@@ -102,7 +100,7 @@ def index_server(name: str) -> Generator[str]:
         server.server_close()
 
 
-#: `Pipeline(claim_capacity=CLAIM_CAPACITY)`: four tasks ask the one server at once.
+#: The run table's `claim_capacity`: four tasks ask the one server at once.
 CLAIM_CAPACITY = {"index": 4}
 
 
@@ -118,4 +116,4 @@ async def topics(names: list[str]):
 
 
 def pipeline(**options: Any) -> Pipeline:
-    return Pipeline(services={"index": index_server}, claim_capacity=CLAIM_CAPACITY, **options)
+    return Pipeline({"run": {"claim_capacity": CLAIM_CAPACITY}}, services={"index": index_server}, **options)

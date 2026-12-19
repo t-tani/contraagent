@@ -17,19 +17,21 @@ abbrev Duration := Int
 
 /-- Why a task was deferred, as data (`DeferralCause`). `cause` is `deadline`,
 `grace_window`, `cannot_finish` (with `needS` and `leftS`), `dependency_not_queued`,
-`no_capacity`, `dependency_cycle`, or a runner's own name (`rest`). `flowCall` names the
-time box when the deadline is a flow call's, not the run's. -/
+`no_capacity`, `dependency_cycle`, or a runner's own name (`rest`). `timeBox` names the
+time box when the deadline is a box of flow code's, not the run's. -/
 structure DeferralCause where
   cause : String
   needS : Option Duration := none
   leftS : Option Duration := none
-  flowCall : Option FlowCallId := none
+  timeBox : Option String := none
   deriving DecidableEq, Repr
 
-/-- Why a service stopped (`ServiceStopCause`): the run ended, or a signal stopped the run. -/
+/-- Why a service stopped (`ServiceStopCause`): the run ended, a signal stopped the run, or a
+Python task restarted it. -/
 inductive ServiceStopCause where
   | runEnd
   | interrupted
+  | restart
   deriving DecidableEq, Repr
 
 /-- One line of `services.jsonl` (`ServiceEvent`). A service started for the task of `key`

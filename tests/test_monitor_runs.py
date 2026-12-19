@@ -18,9 +18,9 @@ class Doc(BaseModel):
 
 
 def make_run(runs, run_id: str, units=("a", "b")) -> None:
-    write = agent_task("write", instructions="Write.", output=Doc, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
     agent = StubAgent({"write": lambda launch: {"unit": launch.unit, "text": "t"}})
-    Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=runs.parent, log=lambda line: None).run(
+    Pipeline(None, runs_dir=runs, backends=agent.backends(), cwd=runs.parent, progress=lambda line: None).run(
         lambda: [write(u) for u in units], run_id=run_id
     )
 
@@ -32,7 +32,7 @@ def test_a_run_s_row_is_made_again_only_when_a_record_of_it_changes(tmp_path, mo
     monitor = Monitor(runs)
     made: list[str] = []
     real = monitor._run_row
-    monkeypatch.setattr(monitor, "_run_row", lambda run, live: made.append(run) or real(run, live=live))
+    monkeypatch.setattr(monitor, "_run_row", lambda run, live, watched=None: made.append(run) or real(run, live=live, watched=watched))
     first = monitor.runs()
     assert sorted(made) == ["one", "two"] and {r["run"]: r["attempts"] for r in first} == {"one": 2, "two": 2}
     made.clear()

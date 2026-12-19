@@ -2,7 +2,7 @@
 // fail, never start, or fail and then recover; and for a problem, which task
 // caused it. Folded from the journal (finished attempts) and the plan (every
 // queued task and what it waits for). Pure.
-import type { DeferralCause, JournalRow, Plan, PlanNode, TaskState } from './types.js';
+import type { CancelCause, DeferralCause, FlowCallNode, JournalRow, Plan, PlanNode, TaskState } from './types.js';
 
 /**
  * - `done`: its last attempt completed, first time.
@@ -11,9 +11,21 @@ import type { DeferralCause, JournalRow, Plan, PlanNode, TaskState } from './typ
  * - `failed`: it ran and its last attempt failed.
  * - `not_started`: it never ran: an input was missing or off-contract, or it waits behind a task that failed.
  * - `running`, `waiting` (queued, not started yet), `skipped`.
- * - `cancelled`: its last attempt was cancelled (stop `cancelled`): no flow call waited for it any longer; not failed.
+ * - `asked`: queued, waiting for the answer to a question it asked (plan state `asked`); its attempt goes on once the answer came.
+ * - `cancelled`: the run cancelled it (plan state `cancelled`: flow code cancelled it, or no flow call waited for it any
+ *   longer), whatever its last attempt ended with, or its last attempt was cancelled (stop `cancelled`); not failed.
  */
-export type Outcome = 'done' | 'recovered' | 'partial' | 'failed' | 'not_started' | 'running' | 'waiting' | 'skipped' | 'cancelled';
+export type Outcome =
+  | 'done'
+  | 'recovered'
+  | 'partial'
+  | 'failed'
+  | 'not_started'
+  | 'running'
+  | 'asked'
+  | 'waiting'
+  | 'skipped'
+  | 'cancelled';
 
 export interface TaskOutcome {
   key: string;
@@ -31,14 +43,34 @@ export interface TaskOutcome {
   deferred: string;
   /** The same as data, for words of a reader's language; null when it was not deferred, or the run recorded no cause. */
   deferredCause: DeferralCause | null;
-  /** For a task deferred by a flow call's own deadline (`time_box`): that flow call's function (`module.qualname`); '' otherwise. */
+  /** For a task deferred by a time box of flow code (`cause.time_box`): the function (`module.qualname`) of the flow call that entered the box; '' otherwise. */
   deferredIn: string;
+  /** For a task deferred by a time box of flow code: the box's number among the boxes its flow call entered, from 1, when that flow call entered more than one; 0 otherwise. */
+  deferredBox: number;
+  /** For a task the run cancelled: why, as the run recorded it (`PlanNode.cancelled`); '' when it was not. */
+  cancelled: string;
+  /** The cause of that cancel (`PlanNode.cancelled_cause`); null when it was not cancelled. */
+  cancelledCause: CancelCause | null;
 }
 
-/** The function of the flow call whose own deadline (`time_box`) deferred a task (`cause.flow_call`); '' for the run's deadline or another cause. */
+/** The flow call id and the number of a time box by its name (`<flow call>#<number>`, `cause.time_box`); null for none or another shape. */
+export function boxOf(name: string | null | undefined): { call: string; number: number } | null {
+  const at = name ? name.lastIndexOf('#') : -1;
+  const number = at > 0 ? Number(name!.slice(at + 1)) : Number.NaN;
+  return Number.isInteger(number) && number >= 0 ? { call: name!.slice(0, at), number } : null;
+}
+
+/** The function of the flow call whose time box deferred a task (`cause.time_box`); '' for the run's deadline or another cause. */
 export function deferredIn(plan: Pick<Plan, 'flow_calls'> | null | undefined, cause: DeferralCause | null | undefined): string {
-  const id = cause?.flow_call;
-  return id ? (plan?.flow_calls?.find((c) => c.id === id)?.function ?? '') : '';
+  const box = boxOf(cause?.time_box);
+  return box ? (plan?.flow_calls?.find((c) => c.id === box.call)?.function ?? '') : '';
+}
+
+/** The number, from 1, of the time box that deferred a task among the boxes its flow call entered, when that flow call entered more than one; 0 otherwise. */
+export function deferredBox(plan: Pick<Plan, 'flow_calls'> | null | undefined, cause: DeferralCause | null | undefined): number {
+  const box = boxOf(cause?.time_box);
+  const boxes = box ? (plan?.flow_calls?.find((c) => c.id === box.call)?.time_boxes ?? []) : [];
+  return box && boxes.length > 1 ? box.number + 1 : 0;
 }
 
 const isOk = (r: JournalRow) => r.ok;
@@ -56,7 +88,7 @@ export const isLaunched = (r: JournalRow): boolean => r.stop !== 'invalid_input'
  * (`invalid_input`) is not a failed attempt, so "not started, then done" is `done`.
  */
 export function outcomeOf(node: Pick<PlanNode, 'state'> | undefined, attempts: readonly JournalRow[]): Outcome {
-  if (node?.state === 'running') return 'running';
+  if (node?.state === 'running' || node?.state === 'asked' || node?.state === 'cancelled') return node.state;
   const last = attempts[attempts.length - 1];
   if (!last) return node?.state === 'blocked' ? 'not_started' : 'waiting';
   if (last.stop === 'skipped') return 'skipped';
@@ -112,12 +144,16 @@ export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<st
   }
   const nodes = new Map(plan.nodes.map((n) => [n.key, n]));
   const keys = [...new Set([...plan.nodes.map((n) => n.key), ...rows.keys()])];
-  const fnOf = new Map<string, string>();
+  const callOf = new Map<string, FlowCallNode>();
   // The first flow call of an id, as `find` in `deferredIn` takes it.
-  for (const c of plan.flow_calls ?? []) if (!fnOf.has(c.id)) fnOf.set(c.id, c.function);
+  for (const c of plan.flow_calls ?? []) if (!callOf.has(c.id)) callOf.set(c.id, c);
   const deferredBy = (cause: DeferralCause | null | undefined): string => {
-    const id = cause?.flow_call;
-    return id ? (fnOf.get(id) ?? '') : '';
+    const box = boxOf(cause?.time_box);
+    return box ? (callOf.get(box.call)?.function ?? '') : '';
+  };
+  const boxNumber = (cause: DeferralCause | null | undefined): number => {
+    const box = boxOf(cause?.time_box);
+    return box && (callOf.get(box.call)?.time_boxes ?? []).length > 1 ? box.number + 1 : 0;
   };
   const out = new Map<string, TaskOutcome>();
   for (const key of keys) {
@@ -136,6 +172,9 @@ export function taskOutcomes(journal: readonly JournalRow[], plan: Plan): Map<st
       deferred: node?.deferred ?? '',
       deferredCause: node?.deferred_cause ?? null,
       deferredIn: deferredBy(node?.deferred_cause),
+      deferredBox: boxNumber(node?.deferred_cause),
+      cancelled: node?.cancelled ?? '',
+      cancelledCause: node?.cancelled_cause ?? null,
     });
   }
   // A task that did not start: follow what it waits for to the task that actually failed.
@@ -261,7 +300,19 @@ export function problems(outcomes: ReadonlyMap<string, TaskOutcome>): Problems {
 
 /** How many tasks the run has, and how they ended. */
 export function outcomeCounts(outcomes: ReadonlyMap<string, TaskOutcome>): Record<Outcome, number> & { total: number } {
-  const c = { done: 0, recovered: 0, partial: 0, failed: 0, not_started: 0, running: 0, waiting: 0, skipped: 0, cancelled: 0, total: 0 };
+  const c = {
+    done: 0,
+    recovered: 0,
+    partial: 0,
+    failed: 0,
+    not_started: 0,
+    running: 0,
+    asked: 0,
+    waiting: 0,
+    skipped: 0,
+    cancelled: 0,
+    total: 0,
+  };
   for (const t of outcomes.values()) {
     c[t.outcome]++;
     c.total++;

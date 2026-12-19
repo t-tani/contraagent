@@ -23,12 +23,12 @@ export interface LayerMark {
   counts?: NodeCounts;
   /** A function node's mark whose flow call raised or was closed: what it raised (`<type>: <message>`), '' when not recorded. */
   error?: string;
-  /** A function node's mark whose flow call has a deadline of its own (`time_box`): when it falls (UTC ISO 8601). */
-  deadlineAt?: string;
+  /** A function node's mark whose flow call entered time boxes (`time_box`): those boxes, in order. */
+  timeBoxes?: TimeBoxRecord[];
 }
 
 export type NodeCounts = Required<
-  Pick<PlanGroup, 'total' | 'done' | 'partial' | 'failed' | 'running' | 'pending' | 'skipped' | 'blocked' | 'cancelled'>
+  Pick<PlanGroup, 'total' | 'done' | 'partial' | 'failed' | 'running' | 'asked' | 'pending' | 'skipped' | 'blocked' | 'cancelled'>
 >;
 
 export interface GraphNode {
@@ -58,7 +58,7 @@ export interface GraphNode {
   calls: number;
   /** A function node: those of its flow calls that raised or were closed. */
   errors: number;
-  /** A function node whose flow calls have a deadline of their own (`time_box`): the first one's; null otherwise. */
+  /** A function node whose flow calls entered time boxes (`time_box`): the first box of the first such flow call; null otherwise. */
   timeBox: TimeBoxRecord | null;
 }
 

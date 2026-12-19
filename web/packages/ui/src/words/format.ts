@@ -35,8 +35,12 @@ export const sentence = (s: string): string => s.charAt(0).toLocaleUpperCase(get
 /** The facts of one row, chip or line, in order, without the empty ones (for `factLine`). */
 export const factList = (...xs: (string | null | undefined | false)[]): string[] => xs.filter((x): x is string => !!x);
 
-/** Facts of one row, chip or line, in order: `attempt 1 | done | 0.2s`. Empty facts are left out. */
-export const facts = (...xs: (string | null | undefined | false)[]): string => factList(...xs).join(' | ');
+/**
+ * Facts of one row, chip or line in one string, as a reader reads them: `attempt 1, done, 0.2s`
+ * (`1 回目、完了、0.2s`), for a tooltip and a screen reader's text; on screen they stand apart by
+ * space (`factLine`, or a span each). Empty facts are left out.
+ */
+export const facts = (...xs: (string | null | undefined | false)[]): string => factList(...xs).join(getLocale() === 'ja' ? '、' : ', ');
 
 const lists = new Map<string, Intl.ListFormat>();
 

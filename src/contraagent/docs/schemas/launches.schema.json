@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `launches.jsonl` in a run directory of run format 1.",
+  "$comment": "One line of `launches.jsonl` in a run directory of run format 2.",
   "$defs": {
     "DeniedCall": {
       "description": "A tool call the coding agent refused (`denied`): the tool and the head of its input.",
@@ -20,6 +20,128 @@
         "input"
       ],
       "title": "DeniedCall",
+      "type": "object"
+    },
+    "LaunchConfinement": {
+      "description": "How a worker confined a launch (`LaunchResult.confinement`).",
+      "properties": {
+        "read": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Read",
+          "type": "array"
+        },
+        "write": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Write",
+          "type": "array"
+        },
+        "network": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Network",
+          "type": "array"
+        },
+        "mount": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "the paths of the worker's host the kind mounts, by the path of the working directory each is shown at",
+          "title": "Mount",
+          "type": "object"
+        },
+        "hide": {
+          "description": "the paths of the worker's host the kind leaves out of those its read shows",
+          "items": {
+            "type": "string"
+          },
+          "title": "Hide",
+          "type": "array"
+        },
+        "holes": {
+          "description": "the holes of the task call, filled in: each a hidden path and one name, shown all the same",
+          "items": {
+            "type": "string"
+          },
+          "title": "Holes",
+          "type": "array"
+        },
+        "add_ons": {
+          "description": "the add-ons of its coding agent the worker showed, read-only, when its kind asked: each a path of the worker's host",
+          "items": {
+            "type": "string"
+          },
+          "title": "Add Ons",
+          "type": "array"
+        },
+        "digest": {
+          "description": "the SHA-256 of what the worker enforced: its mounts, Landlock rules, refused system calls, names and variables",
+          "title": "Digest",
+          "type": "string"
+        },
+        "held": {
+          "description": "each process started inside, and no file the launch could not write changed",
+          "title": "Held",
+          "type": "boolean"
+        },
+        "why": {
+          "description": "why the confinement did not hold; empty when it held",
+          "title": "Why",
+          "type": "string"
+        },
+        "requests": {
+          "description": "the requests its egress answered",
+          "title": "Requests",
+          "type": "integer"
+        },
+        "refused": {
+          "description": "the requests its egress refused",
+          "title": "Refused",
+          "type": "integer"
+        },
+        "first_refused": {
+          "description": "the first 20 requests its egress refused",
+          "items": {
+            "$ref": "#/$defs/RefusedRequest"
+          },
+          "title": "First Refused",
+          "type": "array"
+        },
+        "egress": {
+          "description": "the egress's log on the worker's host, one JSON line per request",
+          "title": "Egress",
+          "type": "string"
+        },
+        "login": {
+          "default": "",
+          "description": "what the worker did with the launch's copy of its login: `written` over its own, `unchanged`, or kept its own because the copy is `unfit` (not a regular file it reads), `malformed`, names no account (`unnamed`) or `other_account`, or is `not_newer`, or because its own is no longer a login (`source`); empty without a copy",
+          "title": "Login",
+          "type": "string"
+        },
+        "login_why": {
+          "default": "",
+          "description": "why the worker kept its own login, in words; empty when it wrote the copy back or it was unchanged",
+          "title": "Login Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "read",
+        "write",
+        "network",
+        "digest",
+        "held",
+        "why",
+        "requests",
+        "refused",
+        "first_refused",
+        "egress"
+      ],
+      "title": "LaunchConfinement",
       "type": "object"
     },
     "LaunchQuota": {
@@ -255,6 +377,37 @@
       "title": "QuotaWindow",
       "type": "object"
     },
+    "RefusedRequest": {
+      "description": "A request a confined launch's egress refused (`403`).",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer"
+        },
+        "why": {
+          "description": "not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses",
+          "enum": [
+            "method",
+            "name",
+            "unresolved",
+            "address"
+          ],
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "port",
+        "why"
+      ],
+      "title": "RefusedRequest",
+      "type": "object"
+    },
     "SafetyStop": {
       "additionalProperties": true,
       "description": "A safety classifier that stopped part of a launch while the launch went on (Claude\nCode reports them). `response`: it stopped a response of the launch's own model, whose\nunfinished tool calls did not run; the coding agent tells the model and goes on.\n`tool`: it refused a request of a model that a tool calls (Claude Code's `WebFetch`\nsummarizes a page on a smaller model), and the tool call ended in an error. `unread`:\nthe coding agent counted one whose words its reader does not recognize. The launch\nends as it would have (`completed`, often); a refusal that ends the launch is stop\n`refused` instead.",
@@ -306,7 +459,7 @@
       "type": "object"
     },
     "Stop": {
-      "description": "Why one launch ended: exactly one per launch. A task's result (`TaskResult.stop`)\nholds one of these too, or one of a task's own: `partial` (ok: a Python task's\nplaceholder output, or what an agent task wrote before its launch was stopped,\n`agent_task(partial_on=)`), `skipped` (a resume skipped it), `deferred` (not launched),\n`cancelled` (called with `.options(cancellable=True)` and waited for by no flow call\nany longer: not launched, or its launch stopped) or `duplicate_key` (not queued: a task\nwith the same key was in flight).\n\n`completed`: ran to the end (`ok` still decides success). `timeout`: past `Limits.timeout_s`,\nkilled. `max_turns`: the coding agent stopped on its turn cap. `budget`: it stopped on\nits cost cap (`max_budget_usd`). `context_budget`: one API call's input passed\n`Limits.context_budget`. `stalled`: no transcript line for `Limits.stall_s`.\n`auth_failed`: a 401 or 403; a retry cannot fix the credential. `api_error`: the agent\nreported an API error (not a 429, a 401 or a refusal). `rate_limited`: a 429 or a\nusage-limit message. `refused`: a safety refusal. `aborted`: stopped in the middle of a\ntool call. `denied`: more permission denials than `Limits.max_denials`, or a tool call\nthat needed an approval nobody could give (agy ends its launch there). `error`: a\nnonzero exit with no result (a Python task: it raised). `no_output`: the process ended\nwith no result line. `launch_failed`: the program is missing, the launch could not\nbe set up, or the operating system refused to start it (`LaunchResult.retryable`\nFalse: the same command is refused every time). `invalid_output`: the output was\nstill off-contract after every round.\n`invalid_input`: an input the task reads is off-contract; nothing was launched.\n`credential_mismatch`: the agent reported another credential than the one chosen.",
+      "description": "Why one launch ended: exactly one per launch. A task's result (`TaskResult.stop`)\nholds one of these too, or one of a task's own: `partial` (ok: a Python task's\nplaceholder output, or what an agent task wrote before its launch was stopped,\n`agent_task(partial_on=)`), `skipped` (a resume skipped it), `deferred` (not launched),\n`cancelled` (called with `.options(cancel_unawaited=True)` and waited for by no flow call\nany longer: not launched, or its launch stopped) or `duplicate_key` (not queued: a task\nwith the same key was in flight).\n\n`completed`: ran to the end (`ok` still decides success). `timeout`: past `Limits.timeout_s`,\nkilled. `max_turns`: the coding agent stopped on its turn cap. `budget`: it stopped on\nits cost cap (`max_budget_usd`). `context_budget`: one API call's input passed\n`Limits.context_budget`. `stalled`: no transcript line for `Limits.stall_s`.\n`auth_failed`: a 401 or 403; a retry cannot fix the credential. `api_error`: the agent\nreported an API error (not a 429, a 401 or a refusal). `rate_limited`: a 429 or a\nusage-limit message. `refused`: a safety refusal. `aborted`: stopped in the middle of a\ntool call. `denied`: more permission denials than `Limits.max_denials`, or a tool call\nthat needed an approval nobody could give (agy ends its launch there). `error`: a\nnonzero exit with no result (a Python task: it raised). `no_output`: the process ended\nwith no result line. `launch_failed`: the program is missing, the launch could not\nbe set up, or the operating system refused to start it (`LaunchResult.retryable`\nFalse: the same command is refused every time). `invalid_output`: the output was\nstill off-contract after every round.\n`invalid_input`: an input the task reads is off-contract; nothing was launched.\n`credential_mismatch`: the agent reported another credential than the one chosen.",
       "enum": [
         "completed",
         "timeout",
@@ -375,6 +528,18 @@
       "title": "Worker",
       "type": "string"
     },
+    "confinement": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LaunchConfinement"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "how its worker confined it; absent for a launch not confined"
+    },
     "cli_version": {
       "title": "Cli Version",
       "type": "string"
@@ -426,7 +591,61 @@
           "type": "null"
         }
       ],
+      "description": "what the launch's rounds reported they cost, summed; null when none reported one",
       "title": "Cost Usd"
+    },
+    "cost_unknown": {
+      "default": 0,
+      "description": "how many of the launch's rounds reported no cost",
+      "title": "Cost Unknown",
+      "type": "integer"
+    },
+    "list_price_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "on a flat-rate login, what the launch's rounds would cost at the coding agent's list prices, summed: its list-price estimate, never a cost (`cost_usd` is 0); null on a metered credential or when none was reported",
+      "title": "List Price Usd"
+    },
+    "billing": {
+      "anyOf": [
+        {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "how its credential is billed: `metered`, charged money for each call, or `flat-rate`, a login charged no money for a call (`cost_usd` is 0); null when no backend judged it (a replayed launch), or when the attempt's launches were billed apart (each of its journal row's hops holds its own)",
+      "title": "Billing"
+    },
+    "billing_from": {
+      "anyOf": [
+        {
+          "enum": [
+            "declared",
+            "agent"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "where `billing` came from: `declared`, the credential's table, or `agent`, what the coding agent tells from the host; null with `billing`",
+      "title": "Billing From"
     },
     "usage": {
       "$ref": "#/$defs/LaunchUsage"
@@ -579,6 +798,11 @@
     "continuations": {
       "default": 0,
       "title": "Continuations",
+      "type": "integer"
+    },
+    "answer_rounds": {
+      "default": 0,
+      "title": "Answer Rounds",
       "type": "integer"
     },
     "round_errors": {

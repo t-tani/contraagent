@@ -20,6 +20,7 @@ import base64
 import dataclasses
 import json
 import math
+import os
 import queue
 import subprocess
 import threading
@@ -38,10 +39,21 @@ from contraagent._internal.backends.omp.backend import (
     session_args,
 )
 from contraagent._internal.backends.omp.wire import TraceReader
-from contraagent._internal.backends.process import STOPPED, LaunchError, spawn_error, stop_requested
+from contraagent._internal.backends.process import (
+    STOPPED,
+    LaunchError,
+    NotStarted,
+    Wrapped,
+    reaped,
+    spawn_error,
+    stop_group,
+    stop_requested,
+    watched,
+)
 from contraagent._internal.backends.refusal import FAILED_STOPS, Signals
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.backends.wire import EventFold, LimitsWatch, positive_int
+from contraagent._internal.platform import reaper
 from contraagent._internal.platform.commands import commands
 from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, groups
 
@@ -163,14 +175,14 @@ class OmpRpcBackend(OmpBackend):
         a += deny_args(launch)
         # Same neutral effort as the omp backend: the launch value wins
         # over the constructor default so a per-task effort reaches the CLI.
-        a += ["--thinking", launch.effort or self.thinking, "--approval-mode", "yolo", *isolation_args()]
+        a += ["--thinking", launch.effort or self.thinking, "--approval-mode", "yolo", *isolation_args(), *self._add_on_args(launch)]
         a += prompt_args(self, launch)
         # CLI-side backstop behind the loop's own abort: the process
         # dies even if our abort frame is lost.
         a += ["--max-time", str(math.ceil(launch.limits.timeout_s))]
         if launch.model:
             a += ["--model", launch.model]
-        a += self._bind_credential_in(Path(launch.cwd), launch.credential, launch.model, label=launch.label).args
+        a += self._profile_args(launch)
         return a
 
     def _as_launched(self, launch: Launch) -> Launch:
@@ -189,12 +201,15 @@ class OmpRpcBackend(OmpBackend):
         to weigh: the exit status is None."""
         assert isinstance(fold, RpcReader)
         if stop_requested():
-            raise LaunchError(STOPPED)
+            raise NotStarted(STOPPED)
         deadline = time.monotonic() + launch.limits.timeout_s
         since = live_processes.epoch()
+        started, said = Wrapped(commands.resolve(argv, env.get("PATH")), env), None
+        if reaper.AVAILABLE:  # what leaves its group stays below its reaper
+            started, said = reaped(started)
         try:
             proc = subprocess.Popen(
-                commands.resolve(argv, env.get("PATH")),
+                started.argv,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -202,13 +217,19 @@ class OmpRpcBackend(OmpBackend):
                 bufsize=1,
                 cwd=str(launch.cwd),
                 env=env,
+                pass_fds=started.fds,
                 **groups.popen_options(),
                 encoding="utf-8",
                 errors="replace",
             )
         except OSError as exc:
+            if said is not None:
+                said.close()
             raise spawn_error(exc) from exc
-        live_processes.register(proc, since=since, task=launch.label)
+        finally:
+            for fd in started.fds:
+                os.close(fd)
+        watched(proc, said, argv[0], since, launch.label)
         stderr: list[str] = []
         drain: threading.Thread | None = None
         in_time = False
@@ -231,16 +252,15 @@ class OmpRpcBackend(OmpBackend):
                 proc.wait(timeout=until - time.monotonic())
             except subprocess.TimeoutExpired:
                 groups.kill(proc)
-                until = time.monotonic() + REAP_S
                 try:
                     proc.wait(timeout=REAP_S)
                 except subprocess.TimeoutExpired:
                     pass  # stuck in the kernel; the launch still gets its result
-            live_processes.unregister(proc)
-            # The process is gone: its stderr is read to its end before the tail is taken. A
-            # process it left behind may hold the pipe open: the drain has the exit's bound.
+            stop_group(proc)  # what it left running ends with it; unregisters it
+            # No process of its group holds its stderr open any longer: the drain reads it to its
+            # end before the tail is taken, within the reap's bound for one stuck in the kernel.
             if drain is not None:
-                drain.join(timeout=max(0.0, until - time.monotonic()))
+                drain.join(timeout=REAP_S)
             # Its readers are at EOF or take a closed pipe as one.
             for pipe in (proc.stdout, proc.stderr):
                 try:

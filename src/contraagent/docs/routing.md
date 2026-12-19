@@ -1,8 +1,9 @@
 # Routing and credentials
 
-The code declares what a task is and its default budget. The TOML file decides
-where it runs: coding agent, model, effort, credential, failover chain, and
-budgets that outrank the declared ones. The demo's, whose agent `stub` is the demo's
+The code declares what a task is. The TOML file decides where it runs: coding agent,
+model, effort, credential, failover chain, and budgets. A declaration may give its kind's
+defaults as one task table, `agent_task(..., table={...})` (a `TaskTable`, under the keys of
+`[tasks.<kind>]`), which the file outranks key by key. The demo's, whose agent `stub` is the demo's
 own `Backend` that `examples/demo/run.py` registers (`contraagent check ... --stub`
 checks a config that names it):
 
@@ -11,21 +12,30 @@ checks a config that names it):
 ## Precedence
 
 Highest first: overrides (`Pipeline(overrides=...)`, e.g. from command-line
-flags), the kind's `[tasks.<kind>]` table, `agent_task(...)`, `[defaults]`, the
+flags), the kind's `[tasks.<kind>]` table, the declaration's `table=`, `[defaults]`, the
 built-in default. A credential has one more place, the task call (below): it sits
 under the overrides and over the kind's table.
 
-`[defaults]` takes the routing keys (`agent`, `model`, `effort`, `credential`,
-`model_failover`, `fallbacks`), the worker every kind without its own runs on
-(`worker`, [Workers](workers.md)), the run's own settings (`max_passes`, `preflight`,
-`claim_capacity`) and the default of every kind that gives none (`context_warn_pct`),
-nothing else. A budget (`max_turns`, `timeout_s`, `max_budget_usd`,
-`max_corrections`, ...) is a kind's: it goes in `[tasks.<kind>]` or `agent_task(...)`,
-and `[defaults]` refuses it.
+`[defaults]` takes every key of a task table. Each is the default of every kind whose task
+table, in the file or in its declaration, does not give the key: where the kind runs (`agent`,
+`model`, `effort`, `credential`, `model_failover`, the worker, [Workers](workers.md)), its
+budgets (`max_turns`, `timeout_s`, `max_spend_usd`, `max_corrections`, ...), its caps
+(`max_concurrent`, `max_notices`, `max_notice_length`, ...) and its `confinement`, under
+each kind's own, key by key. `[[defaults.fallbacks]]` is the failover chain of every kind
+without its own. A `context_warn_pct` in `[defaults]` reaches only a kind with a
+`context_budget`. A Python task's kind reads only `max_emitted`, `max_notices` and
+`max_notice_length` of it.
 
-Refused before anything launches: a kind with no turn or time budget anywhere,
-an effort the coding agent's CLI does not accept, an unknown agent in a chain,
-and any credential problem (below). A `[tasks.<name>]` table that names no task
+A key that an earlier release read and this one does not is refused with where it went:
+a worker's `grace_s` is `timeout_grace_s`, a task table's `partial_on` and
+`keep_failed_changes` are arguments of `agent_task` alone, and the settings of the whole run
+that `[defaults]` held (`max_passes`, `preflight`, `claim_capacity`, ...) are keys of
+[the run table](#the-run-table).
+
+Refused before anything launches: an effort the coding agent's CLI does not accept, an unknown agent in a chain,
+under a [spend cap or a run spend cap](#budgets) a hop on a metered credential whose coding
+agent reports no cost or a cost of 0 for every call, under a run spend cap a metered hop of a
+kind with no cost cap, and any credential problem (below). A `[tasks.<name>]` table that names no task
 of the flow is reported, not fatal: one config file often serves several flows,
 but it may be a typo.
 
@@ -38,26 +48,220 @@ contraagent never checks the keys inside; a `pipeline.<name>` that is not a tabl
 refused. Any other top-level table is refused before
 anything launches.
 
+## The run table
+
+The run table, `[run]`, holds the settings of the whole run, not those of a kind. A program
+gives them in the same shape, as a mapping, `Pipeline(config={"run": {"max_concurrent": 2}})`.
+The command line's `--preflight`, `--deadline-s` and `--deadline-from` replace the file's.
+A malformed or unknown key is refused before anything launches, with every other problem of
+the config. The docstring of `PipelineConfig.run_table` and [the reference
+file](#every-table-and-key) give each key's values and default.
+
+- `max_concurrent` (4): how many tasks run at once, across kinds
+  ([Concurrency](tasks.md#concurrency-how-many-tasks-run-at-once)). A kind's own
+  `max_concurrent` caps that kind further.
+- `max_passes` (10): how many passes a `while` loop of flow code may make
+  ([Loops and passes](tasks.md#loops-and-passes)).
+- `max_run_spend_usd`: the [run spend cap](#budgets).
+- `deadline_s`, `deadline_from`, `grace_s` and `slack_s`: the run's deadline, the grace
+  window after it, in which the tasks of a shield box still launch, and when the queue starts
+  to order for it ([time boxes](tasks.md#a-deadline-over-part-of-a-flow-time-boxes)).
+- `overdue_s`, `retry_wait_s` and `throttle_s`: how long a task that can start waits before
+  it comes first, the wait before a retry, and how long rate limits halve the tasks at once.
+- `claim_capacity`: how many tasks hold each claimed name at once, the table
+  `[run.claim_capacity]` ([Claims](tasks.md#claims-one-task-at-a-time-on-a-name)).
+- `service_cooloff_s`: how long after a service failed to start a task tries it again
+  ([Services](tasks.md#services-a-server-that-the-tasks-of-a-claim-share)).
+- `preflight`: the [preflight](#preflight) policy.
+- `keep_transcripts` (true): whether each launch writes its stream file.
+
 ## Budgets
 
-`max_turns` and `timeout_s` are required for every kind; `timeout_s` is a number of
-seconds above 0, so every launch has a deadline. `max_budget_usd` caps
-a launch's cost as the coding agent reports it: Claude Code enforces it itself;
-on omp, opencode and pi contraagent sums the cost the agent reports for each API
-call and ends the launch (`budget`) once it passes the cap; Codex and agy report no
-cost, so the cap does not hold there. [Coding agents](agents.md) has each agent's
+`max_turns` and `timeout_s` have defaults: a kind that no task table gives them runs on
+50 turns and 600 seconds a launch. `contraagent check` names each such kind, and how to
+give it its own. `timeout_s` is a number of seconds above 0, so every launch ends in a bounded time.
+
+The caps of money (`max_budget_usd`, `max_spend_usd` and `max_run_spend_usd`) count a
+launch's cost: the money its credential is charged. A **metered** credential is charged for
+each call: an `api_key`, a `gateway`, `bedrock`, `vertex`, and `ambient` when the coding agent
+finds a key. A launch on one costs what its coding agent reports. A **flat-rate** login is
+charged no money for a call: a `subscription`, Claude Code's `oauth_token`, and `ambient` when
+the coding agent finds a login. A launch on one costs 0. It runs under no cost cap, its round
+reserves 0 of a run spend cap, and no cap of money refuses its hop; the
+[quota caps](#quota-caps) bound how much of the subscription a run uses. Claude Code, omp and
+pi still report what such a launch would cost at their list prices. contraagent keeps that
+amount as the launch's list-price estimate (`list_price_usd` on the hop, the journal row and
+the launch row, summed in `RunReport.summary`), never as its cost, and the monitor shows it
+apart from the cost. Each coding agent tells which kind a credential is from what it finds on
+the host, as it does at a launch (`Backend.metered`). For `ambient`, Claude Code looks for a
+cloud provider, a gateway or an API key in its variables, then a subscription's /login; Codex
+reads the mode of its `auth.json`; opencode, pi and omp read the login they store for the
+model's provider, which is flat-rate when it is an OAuth login; agy uses its Google login
+unless its settings name the Gemini API. A credential it cannot tell is metered. An OpenCode
+key bills a model of `opencode-go` to the Go subscription, flat-rate, whose usage windows
+contraagent reads as a quota, and a model of OpenCode Zen (`opencode`) as it goes, metered.
+
+A credential's table can say which kind it is: `billing = "metered"` or
+`billing = "flat-rate"` in `[credentials.<name>]`. What it says wins over what the coding
+agent tells, and without it the coding agent decides, as above. Declare it when the coding
+agent can guess wrong: a key that it takes for a login would cost 0, and no cap of money would
+bound what the key is charged. To declare it for the host's own setup, give a table of
+`type = "ambient"` and name it as the kind's credential. A pool takes no `billing`, for each
+member is billed as its own table says.
+
+`contraagent check` shows on the line of each kind how its chain is billed: `billing: metered
+(declared)` when every hop is billed alike, else each route and credential with its own,
+such as `claude/opus@key metered (declared), claude/opus flat-rate (as claude tells)`. It warns
+once for each credential that a coding agent takes for a flat-rate login from what it found on
+the host (`ambient`, or a key), and that no table declares, however many kinds use it. Such a
+launch records a cost of 0, so the run's costs read 0 whether or not a cap of money is set. The
+warning names the table that declares it:
+
+```
+  summarize: claude/sonnet effort=medium max_turns=10 timeout_s=300; billing: flat-rate (as claude tells)
+  review: claude/sonnet effort=medium max_turns=10 timeout_s=300; billing: flat-rate (as claude tells)
+  warning: routing: credential ambient: claude takes it for a flat-rate login on this host, so each launch records a cost of 0; to declare it, add [credentials.host] with type = "ambient" and billing = "flat-rate", and set [defaults] credential = "host" (contraagent docs routing, Budgets)
+```
+
+A credential that is charged for each call although its coding agent takes it for a login
+declares `billing = "metered"` in its table instead.
+
+Each hop of the journal, each row of `launches.jsonl` and each `charged` row of `spend.jsonl`
+records which its launch was, as `billing` (`metered` or `flat-rate`), and where that came
+from, as `billing_from` (`declared`, or `agent` when the coding agent told). The monitor shows
+the cost of a hop on a flat-rate login as flat rate, not as $0, so a wrong judgement does not
+read as a launch that spent nothing.
+
+`max_budget_usd` caps a launch's cost as the coding agent reports it: Claude Code enforces it
+itself; on omp, opencode and pi contraagent sums the cost the agent reports for each API
+call and ends the launch (`budget`) once it passes the cap. Under the cap, contraagent also
+ends a launch (`budget`) the moment the agent shows spend whose cost is not known. Codex and agy
+report no cost, so the cap does not hold there on a metered credential. A metered hop that
+reports a cost of 0 for every call, or a Claude Code model that is not one of Claude's, is
+refused under the cap, which a paragraph below explains. [Coding agents](agents.md) has each agent's
 budgets in one table. Every key: the reference at the end.
 
-`max_spend_usd` (in a task table or `agent_task(...)`) caps what one task's launches cost
+`max_spend_usd` (in a task table) caps what one task's launches cost
 together, every round of every hop of every attempt: the task's spend cap. Each launch
 runs with what the task may still spend as its cost cap, when that is less than its own
 `max_budget_usd`. Once the task has spent its cap, no later round, hop or attempt of it
 launches, and the task ends on the result of its last launch, its reason naming the cap
-(`4.1 USD of the task, max_spend_usd 4`). A coding agent reads its cost after each API
-call, so a task can go past its cap by what one call costs, but no further. Codex and agy
+(`4.1 USD of the task, max_spend_usd 4`). A coding agent, or contraagent for it, reads the
+launch's cost after each API call and stops the launch past its cost cap, and contraagent
+stops a launch under a cost cap the moment the cost of some of its spend is not known. So a
+launch goes past its cost cap, and a task past its spend cap, by at most what one API call
+of the launch's own model costs, or what one subagent that the launch waits for costs, whose
+cost comes as that subagent ends. Codex and agy
 report no cost, so a kind with a `max_spend_usd` is refused before anything launches
-when a hop of its chain runs on one of them. The spend counts the attempts of one run: a
-resume that runs the task again starts its spend from nothing.
+when a hop of its chain runs on one of them with a metered credential. A metered hop whose
+calls report a cost of 0 for every call, or whose model Claude Code has no price for, is
+refused under a `max_spend_usd` or a `max_budget_usd`. A coding agent that reports a cost may still report none for one round: a
+round killed or crashed before its agent reported, a model with no price, or a subagent that
+runs on in the background or whose spend the agent's output does not show. That round's cost
+is [unknown](concepts.md), not 0, the launch ends there when it runs under a cost cap, and the
+task's spend cap is charged the cost cap the round ran under. The spend counts the attempts of
+one run: a resume that runs the task again starts its spend from nothing.
+
+`max_run_spend_usd` in [the run table](#the-run-table)
+caps what every launch of the run costs together, of every task and across every
+invocation of the run and every run it resumes from: the run spend cap. A spend cap bounds one task, so the cost of a run
+grows with the number of tasks its flow creates; the run spend cap bounds the run, and the
+two hold together. It is a number of USD above 0.
+
+The run holds the money in escrow. Before each launch round, the round reserves what it may
+spend: the smaller of what its task may still spend and its own `max_budget_usd`. When that
+fits in what the run has left, the round reserves it and launches with it as its cost cap.
+When it does not fit and other rounds hold reservations, the round waits until one of them
+ends, and asks again. When it does not fit and no other round holds a reservation, the
+round reserves all that is left and launches under it. After the round, its reservation is
+released and the run is charged what the round cost. A round of unknown cost, such as one
+whose launch raised an exception after its coding agent may have run, is charged what it
+reserved, the most it could cost but for that one call or subagent, and its `charged` row in `spend.jsonl`
+says `"unknown": true`. A round whose launch started no process, such as one refused because
+the run is stopping, cost nothing and is charged 0. A round that waits has not launched,
+so `stall_s` does not count the wait, and a cancel of its task ends the wait. Each launch
+can go past its cost cap by that one call or subagent, so the run can go past its cap by that
+much for each launch that runs at once. Across the invocations of the run, a launch that the
+end of an invocation cut, and a round of unknown cost, are counted at what they reserved
+(below), though each may have cost that much more: the run can go past its
+cap by that much more for each of them, and no further. The run spend cap counts the
+launches of the run's tasks. The [preflight](#preflight) launches before them, one turn on
+each route it probes, and its probes are not counted.
+
+Once the run has spent its cap, no round launches, and the queue starts no task: every task
+it would start then, a Python task too, is deferred, so that the run ends, with the cause `run_spend` (`the run spent its run spend cap (20.4 USD of the
+run, max_run_spend_usd 20)`). An attempt that launched before ends on the result of its
+last launch, and no fresh attempt follows. Its reason names the run spend cap where the cap
+kept a launch back: `no later hop launches: 20.4 USD of the run, max_run_spend_usd 20` for
+the next hop of the failover chain, `no later round launches: ...` for a correction or a
+continuation round, after the errors of the checks that the correction would have sent back,
+and `no fresh attempt follows: ...` for a fresh attempt. The spend cap of a task is named in
+the same way. An attempt that launched nothing is deferred. A round whose reservation cannot
+be written to the spend log does not launch, as `contraagent docs Pipeline.run` says with
+the other records that cannot be written.
+
+A deferred task runs on a resume. A resume counts what the earlier invocations of the run
+spent, from the run's spend log (`spend.jsonl`), so give the resume a larger
+`max_run_spend_usd`, or none, to let the deferred tasks run. A launch that the end of an
+invocation cut (a kill, a lost host) never reported its cost, so the resume counts it at what
+it reserved; a resume that cannot write these charges to the spend log raises
+`ContraagentError` before any task runs. An invocation with no run spend cap reserves nothing,
+so a launch that the end of such an invocation cut is not counted: a later resume with a cap
+counts only the rounds that ended. In the same way, a run directory whose earlier invocations
+wrote no spend log, of a release with no run spend cap, counts from 0. A run resumed from
+another (`--resume-from`) is a new run that starts from a copy of that run's spend log: its cap
+counts what every run of the chain spent, and so does a run resumed from it in turn. Its cap is
+its own, `max_run_spend_usd` of the new run: a larger one lets the deferred tasks run, and
+what was spent stays spent. `RunReport.summary` holds what the run spent (`run_spent_usd`), the
+runs it resumes from included, and its cap (`max_run_spend_usd`), and the monitor shows both on
+the run's page, with what of it the rounds whose cost was not known were counted at.
+
+A run spend cap needs a cost cap on every kind that runs on a metered credential, and a cost
+on every metered launch. A metered hop of a kind with neither `max_spend_usd` nor
+`max_budget_usd` is refused before anything launches, and `contraagent check` reports it: each
+round on it would reserve all that the run has left, so the run's launches would run one at a
+time. Codex and agy report no cost, so under a run spend cap a metered hop on one of them is
+refused for every kind, and so is a metered hop that reports a cost of 0 for every call. A
+hop on a flat-rate login is refused for none of these: its rounds cost 0 and reserve 0. They
+still launch only while the run has something left of its cap, as any round does. Each session's first prompt says
+what the session may spend, when its launch has a cost cap.
+
+On a metered credential a cost cap counts the cost that the coding agent reports, so a hop
+that reports a cost of 0 for every call is refused before anything launches for a kind with a
+`max_spend_usd` or a `max_budget_usd`, and for every kind under a run spend cap: the
+credential is charged for each call, so a cost of 0 for the tokens a call used is not what it
+cost. Each of its calls has an unknown cost, so a launch under a cost cap would end at its
+first call. contraagent does not price the tokens itself: that would count money that was
+never paid, or miss money that was. On a flat-rate login the same hop costs 0, and no cap
+refuses it. So is a hop of Claude Code whose
+model is not one of Claude's, `model` itself or the one an alias points to
+(`ANTHROPIC_DEFAULT_SONNET_MODEL`, ...): Claude Code's price table may not know it, and Claude
+Code says so only as the launch ends. `contraagent check` reports the refusal
+(`the task caps its spend (max_spend_usd 4), and opencode reports a cost of 0 for each call of
+openai/gpt-5.6-luna as credential ambient: ...`). opencode reports what each call cost at the
+prices of its model catalogue (`opencode models --verbose`), which contraagent reads as a
+launch with the hop's credential reads it. With a ChatGPT login of the `openai` provider, the
+catalogue prices every OpenAI model at 0; the login is flat-rate, so the hop costs 0 and runs
+under any cap of money, with the `ambient` credential and with a `subscription` credential of
+that login. With an OpenAI key (`api_key`) it prices them at their list prices, and the hop
+is accepted. The catalogue also prices opencode's free models at 0, and a model of a gateway
+whose provider opencode does not know: on a key or a gateway, such a hop is refused under a
+cap. pi with the same ChatGPT login, Claude Code on a subscription and omp on a login report
+the models' list prices, which are the launch's list-price estimate.
+
+A model of Claude's that is newer than the price table of the Claude Code CLI that runs it is
+not refused before it launches: its name is one of Claude's, and Claude Code says that it has
+no price for the model only as the launch ends. Until then, Claude Code holds the launch to its
+cost cap at a price it estimates, so the launch may spend more than its cost cap when that
+price is lower than the real one. The round's cost is then unknown, and a spend cap is charged
+as for any round of unknown cost.
+
+`max_emitted` caps the rows and the questions together that a task of a kind that emits rows
+or asks questions sends in one life, its hops and attempts together. `max_notices` and `max_notice_length` cap the notices flow code sends one task: how
+many one life of the task holds, a person's with flow code's, and how many characters one has.
+The three are keys of a task table or of `[defaults]`. A Python task's kind has a task table
+too, and it reads these three keys of it; `contraagent check` names any other key it gives,
+which bounds nothing. [The caps](tasks.md#the-caps) says what a refusal does.
 
 `max_turns` caps a launch's turns. A turn is one response of the launch's model,
 one API call, with every tool call that the response asks for, whether the tool
@@ -73,7 +277,7 @@ A launch that stopped on `max_turns` moves its task to the next hop of the failo
 chain, which starts a session of its own with the whole budget. Once the chain is
 spent, the task gets no fresh attempt by default, because the same budget would stop
 the same work in the same place. A kind whose tasks must finish can give them more
-turns in two ways, in a task table or `agent_task(...)`:
+turns in two ways, in a task table:
 
 - `max_continuations` (0 to 10, default 0) resumes the session of a launch that
   stopped on `max_turns`, with the whole budget again, before the task moves to the
@@ -94,7 +298,7 @@ The journal row records the continuation rounds (`continuations`) among its
 cache read and cache write) of its largest API call. Claude Code, opencode and agy
 launches end `context_budget` once one call passes it; omp, pi and Codex report
 each call's tokens but are not stopped. `context_warn_pct` (1 to 99, in a task
-table, `agent_task(...)` or `[defaults]`) is a percent of `context_budget` and
+table or `[defaults]`) is a percent of `context_budget` and
 stops nothing: an attempt whose peak context passed it is recorded
 (`context_warned` in the journal, beside `context_budget` and
 `usage.peak_context`) and logged (`[context] <key>: peak context ...`). The
@@ -108,24 +312,18 @@ a `context_warn_pct` but no `context_budget` is refused before anything launches
 `[defaults].context_warn_pct` applies to every kind with a `context_budget` and
 none of its own.
 
-`max_corrections` (0 to 20, default 3, in a task table or `agent_task(...)`) caps the corrections of a kind: how many times in all an output that
+`max_corrections` (0 to 20, default 3, in a task table) caps the corrections of a kind: how many times in all an output that
 fails its checks goes back to the same session, by the stop hook within a round or by a
 resume ([contracts](contracts.md#checked-twice-by-the-same-rules)).
 A value out of that range is refused before anything launches.
 
-`keep_failed_changes = true` (in a task table, which outranks `agent_task(...)`) leaves
-the files a failed attempt created under the kind's `changes` patterns in place, for
-the next attempt to start from
-([Files a task changes](tasks.md#files-a-task-changes)). A kind with no `changes`
-patterns cannot keep them, and `contraagent check` reports a table that sets it.
-
-`max_concurrent` (in a task table or `agent_task(...)`) is how many tasks of a kind
+`max_concurrent` (in a task table) is how many tasks of a kind
 run at once. The run's own limits sit beside it, and
 [Concurrency](tasks.md#concurrency-how-many-tasks-run-at-once) says how they work
 together: the run's slots, a kind's limit and the claims, and how a claim keeps long
 Python tasks from taking the agent tasks' slots.
 
-`disallowed_tools` (in a task table or `agent_task(...)`) lists tools a kind's
+`disallowed_tools` (in a task table) lists tools a kind's
 launches may not use, in Claude Code's names: a whole tool (`WebFetch`) or a
 tool with a pattern of what it is given (`Bash(rm:*)`). It narrows what the
 role's `tools:` allow. Claude Code denies both (`--disallowedTools`); opencode
@@ -157,8 +355,9 @@ Any other failure of a launch (an error, a refusal, a timeout, an output still
 off-contract after its correction rounds, ...) moves only that task to the next hop; the
 next task still starts on the primary. Two failures do not move it: an input
 that is off-contract (nothing was launched) and a launch that ran as another
-identity than its credential (`credential_mismatch`). A launch ended by a signal
-(the run is stopping) does not either.
+identity than its credential (`credential_mismatch`). A launch ended by a signal does
+not either. Once the run's stop began (on SIGTERM or SIGINT), no task moves to a later hop
+and no fresh attempt follows: the attempt ends on its last launch.
 
 A failover hop can name the stops it is for (`stops`): the stops of an earlier hop's
 launch after which a task may take it. A hop without `stops` is for every stop. A task
@@ -225,9 +424,8 @@ happens to a kind with no route left:
 | `stop` | the run raises `PreflightStopped`, naming each such kind and why each of its routes was dropped; nothing launches |
 | `off` | nothing is probed (the default) |
 
-`Pipeline(preflight="stop")`, `contraagent run --preflight stop`, or
-`preflight = "stop"` in `[defaults]`; the argument and the flag outrank the
-config. `run.json` records what the preflight did (`preflight`: the policy, the
+`preflight = "stop"` in [the run table](#the-run-table), or `contraagent run --preflight
+stop`, which replaces the file's. `run.json` records what the preflight did (`preflight`: the policy, the
 routes dropped and the kinds that held them, each kind moved from one route to
 another, each kind left as configured and why, and the kinds that stopped the
 run), and the monitor returns it with the run's plan (`Plan.preflight`).
@@ -292,7 +490,7 @@ The rule is that the narrower choice outranks the wider one, and an override
 outranks them all. The config outranks the declaration because a declaration is the
 default of a whole kind. The config has no table for one unit, so the task call is
 the only place that can name a credential for it, and it outranks the kind's
-`[tasks.<kind>]` table, `agent_task(...)` and `[defaults]`. An override
+`[tasks.<kind>]` table, the declaration's `table=` and `[defaults]`. An override
 (`Overrides(credential=...)`) is the choice of the person who runs the pipeline and
 outranks the call too: the task runs as the override's credential, and the log says so.
 
@@ -342,9 +540,7 @@ failover chain (a gateway, an API key), the reason in its journal row
 it passed over in `skipped_hops`. A task with no hop left is deferred at once:
 it spent nothing and did not fail (`RunReport.deferred`, not `failed`), a task
 that reads its output is deferred with it, and `deferred.jsonl` says why, as does the
-monitor ("not run" and the cause). A task of `finishing_kinds` still launches
-on a resting credential for `grace_s` after the rest began, as it does past a
-deadline.
+monitor ("not run" and the cause).
 
 A rest by the rule lasts until the end the rule gave with its reason, and the rule
 is not asked again before it: a daily budget rests to the next day's start, a weekly

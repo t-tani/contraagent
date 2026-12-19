@@ -22,7 +22,7 @@ function knownStopLabel(stop: Stop, reason?: string | null): string {
     case 'cancelled':
       return msg('cancelled', {
         id: 'stop-cancelled',
-        desc: 'How an attempt ended: cancelled, because no part of the pipeline waited for its result any longer',
+        desc: 'How an attempt ended: cancelled, because the flow code cancelled it or no part of the pipeline waited for its result any longer',
       });
     case 'partial':
       return msg('partly done', { id: 'stop-partial', desc: 'How an attempt ended: partial, its output a placeholder' });

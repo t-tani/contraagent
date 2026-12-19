@@ -8,10 +8,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, Task, TaskResult, agent_task
+from contraagent import Pipeline, Task, TaskResult, agent_task
 from contraagent._internal.monitor import api
 from contraagent.backends import Backend, LaunchResult, Stop
-from contraagent.config import KindConfig, QuotaReading, Route
+from contraagent.config import KindConfig, PipelineConfig, QuotaReading, Route
 from contraagent.engine import AgentRunner, CredentialRests, Deferral, Router, TaskAdapter, WorkQueue
 from contraagent.monitor import Monitor
 from contraagent.testing import StubAgent
@@ -229,16 +229,6 @@ def test_a_pool_rests_when_every_member_does(tmp_path):
     assert r2.reason("capped") == "sub-b rests: 5-hour usage 60%, max 50%"  # the pool's cap, for a member with none
 
 
-def test_finishing_kinds_launch_for_the_grace_window(tmp_path):
-    clock = [0.0]
-    r = rests(tmp_path, finishing_kinds=("report",), grace_s=600, clock=lambda: clock[0])
-    r.observe(reading(five=95))
-    assert r.reason("personal", "write") != ""
-    assert r.reason("personal", "report") == ""
-    clock[0] = 601
-    assert r.reason("personal", "report") != ""
-
-
 # --- AgentRunner ---------------------------------------------------------------
 
 
@@ -389,7 +379,7 @@ class Note(BaseModel):
     text: str
 
 
-note = agent_task("note", instructions="n", output=Note, max_turns=1, timeout_s=10)
+note = agent_task("note", instructions="n", output=Note, table={"max_turns": 1, "timeout_s": 10})
 
 
 def flow(units):
@@ -445,6 +435,7 @@ def test_with_no_hop_left_the_run_defers_and_records_why(tmp_path):
     plan = Monitor(tmp_path / "runs").plan(report.run_id)
     nodes = {n["key"]: n for n in plan["nodes"]}
     assert nodes["note-a"]["state"] == "pending" and nodes["note-a"]["deferred"] == rows[0]["reason"]
+    assert {nodes[r["key"]]["deferred_at"] for r in rows} == {r["ts"] for r in rows}  # when, for the overview's time axis
     cause = nodes["note-a"]["deferred_cause"]
     assert cause["cause"] == "rest" and cause["rests"][0]["credential"] == "personal" and cause["rests"][0]["cap"] == 90.0
     # The run's caps, and the rest that began: what the monitor shows beside the readings.

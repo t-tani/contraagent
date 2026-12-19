@@ -51,7 +51,7 @@ export class CaeBarChart extends ChartElement {
     const top = Math.max(0, ...this.bars.map((b) => b.value));
     return html`<div class="bars" role="list" aria-label=${this.label || nothing}>
       ${this.bars.map(
-        (b) => html`<div class="r" role="listitem" aria-label="${b.label} | ${this.format(b.value)}">
+        (b) => html`<div class="r" role="listitem" aria-label="${b.label}, ${this.format(b.value)}">
           <span class="l" aria-hidden="true" title=${b.label}>${b.label}</span>
           <span class="track" aria-hidden="true"><span class="bar" data-tone=${toneAttr(b.tone)}
             style="width: ${top > 0 ? (100 * Math.max(0, b.value)) / top : 0}%"></span></span>

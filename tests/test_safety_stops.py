@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, SafetyStop, Task, agent_task
+from contraagent import ConfigError, Pipeline, SafetyStop, Task, agent_task
 from contraagent._internal.backends.claude.wire import StreamReader, normalize_event
 from contraagent._internal.backends.launch import Launch, Limits
 from contraagent.backends import Backend, LaunchResult, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, PipelineConfig, Route
 from contraagent.engine import AgentRunner, Router, TaskAdapter
 from contraagent.monitor import Monitor, Period
 from contraagent.testing import StubAgent, writes
@@ -60,7 +60,7 @@ def test_a_tool_whose_request_was_flagged_is_read_with_its_category_and_ids():
     o = _read([_tool_use("t1", "WebFetch"), _tool_error("t1", text), {**RESULT, "safety_stops": 1}])
     (s,) = o.safety_stops
     assert (s.part, s.model, s.category, s.tool, s.request_id, s.message_id) == ("tool", "Model Y", "cyber", "WebFetch", "req_1", "msg_2")
-    assert normalize_event({"type": "system", "subtype": "informational", "content": "a notice"}) == {"type": "notice", "text": "a notice"}
+    assert normalize_event({"type": "system", "subtype": "informational", "content": "words"}) == {"type": "session_line", "text": "words"}
 
 
 def test_one_the_result_counts_beyond_those_read_is_unread():
@@ -155,7 +155,7 @@ def test_a_run_records_the_safety_stops_of_each_attempt_and_the_trends_count_the
         '[tasks.write]\nmax_turns = 5\ntimeout_s = 60\nsafety_stop_failover = ["tool"]\n'
         '[[tasks.write.fallbacks]]\nagent = "claude"\nmodel = "m2"\n'
     )
-    write = agent_task("write", instructions="Write.", output=Note, model="m1")
+    write = agent_task("write", instructions="Write.", output=Note, table={"model": "m1"})
     stopped = [SafetyStop(part="tool", model="Model Y", category="cyber", tool="WebFetch")]
     agent = StubAgent({"write": lambda launch: writes(Note(text="x"), safety_stops=stopped if launch.model == "m1" else ())})
     report = Pipeline(tmp_path / "pipeline.toml", runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(
@@ -176,11 +176,13 @@ def test_a_kind_names_only_the_parts_a_safety_stop_has():
     with pytest.raises(ConfigError, match=r"safety_stop_failover must be a list of 'response' and 'tool', not 'unread'"):
         PipelineConfig({"tasks": {"write": {"safety_stop_failover": ["unread"]}}}).task_tables()
     with pytest.raises(ConfigError, match="safety_stop_failover"):
-        agent_task("x", instructions="x", output=Note, safety_stop_failover=["all"], max_turns=1, timeout_s=1)  # pyright: ignore[reportArgumentType]
+        agent_task("x", instructions="x", output=Note, table={"safety_stop_failover": ["all"], "max_turns": 1, "timeout_s": 1})  # pyright: ignore[reportArgumentType]
 
 
 def test_check_warns_of_a_kind_that_fails_over_on_a_safety_stop_with_no_chain(tmp_path):
-    write = agent_task("write", instructions="Write.", output=Note, max_turns=5, timeout_s=60, safety_stop_failover=["response"])
+    write = agent_task(
+        "write", instructions="Write.", output=Note, table={"max_turns": 5, "timeout_s": 60, "safety_stop_failover": ["response"]}
+    )
     pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=StubAgent().backends(), cwd=tmp_path)
     report = pipeline.check(lambda: write("a"))
     assert any("write: safety_stop_failover = ['response']" in w and "no failover chain" in w for w in report.warnings), report.warnings

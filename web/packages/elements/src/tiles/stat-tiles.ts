@@ -20,7 +20,9 @@ const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: re
  * Its look: `columns` (fewer in a narrow element: 4 below 1100px of its
  * width, 2 below 660px, 1 below 240px), `--cae-stat-tiles-gap` (the space
  * between two tiles of a row, in whose middle the line between them stands;
- * the rows are that far apart too, 20px at most) and the parts.
+ * the rows are that far apart too, 20px at most) and the parts. `compact`
+ * sets the tiles in lines of text instead: each tile its label, its value in
+ * the text's size and its lines after it, as many tiles to a line as fit.
  *
  * @tagname cae-stat-tiles
  * @fires cae-action - `{id, action}`: a tile's link, by the tile's id and the action's id
@@ -28,7 +30,7 @@ const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: re
  * @csspart tile - each tile (`data-id` is its id, `data-tone` its tone)
  * @csspart label - a tile's label
  * @csspart value - a tile's value
- * @csspart sub - each line under the value
+ * @csspart sub - each line beside the value, or under it when there is no room beside it
  * @csspart action - a tile's link, over the whole tile
  */
 export class CaeStatTiles extends LitElement {
@@ -39,6 +41,8 @@ export class CaeStatTiles extends LitElement {
   @property({ type: Number }) columns = 5;
   /** A tile whose number changes bumps. */
   @property({ type: Boolean }) bump = true;
+  /** The tiles in lines of text: a tile's label, value and lines in one run, the tiles one after another. */
+  @property({ type: Boolean, reflect: true }) compact = false;
 
   /** The last number each tile showed. */
   private readonly prev = new Map<string, number>();
@@ -67,8 +71,10 @@ export class CaeStatTiles extends LitElement {
     const tone = t.tone ?? 'neutral';
     return html`<div class="tile" part="tile" data-tone=${toneAttr(tone)} data-id=${t.id} title=${t.tip ?? nothing}>
       <div class="label words" part="label" data-mark=${markOf(tone) ?? nothing}>${t.label}</div>
-      <div class="value" part="value">${typeof t.value === 'number' ? html`<cae-count .value=${t.value}></cae-count>` : t.value}</div>
-      ${(t.sub ?? []).map((line) => html`<div class="sub words" part="sub">${factLine(line)}</div>`)}
+      <div class="body">
+        <div class="value" part="value">${typeof t.value === 'number' ? html`<cae-count .value=${t.value}></cae-count>` : t.value}</div>
+        ${t.sub?.length ? html`<div class="subs">${t.sub.map((line) => html`<div class="sub words" part="sub">${factLine(line)}</div>`)}</div>` : nothing}
+      </div>
       ${
         t.action
           ? html`<a class="action" part="action" href="#" @click=${(e: Event) => {

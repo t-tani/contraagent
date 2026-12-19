@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `emitted/<key>.jsonl`, the log of one task, in a run directory of run format 2.",
+  "$defs": {
+    "LifeBegan": {
+      "description": "The task's life began in its emitted rows log, as the task first started in an invocation\nof the run: it is the current life until the next such line. As a resume starts the task\nagain, it may begin with a copy of each row of the life before it, each with `from`.",
+      "properties": {
+        "life": {
+          "description": "the life's number, as the task's notices log numbers it as the task starts (numbers may skip)",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "began": {
+          "const": true,
+          "title": "Began",
+          "type": "boolean"
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the task's fingerprint as it started the life; a later life copies this one's rows only when its task starts with the same fingerprint (absent: none copies them)",
+          "title": "Fingerprint"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "life",
+        "began",
+        "at"
+      ],
+      "title": "LifeBegan",
+      "type": "object"
+    },
+    "LifeEnded": {
+      "description": "The life ended, as the task ended or was deferred, before its result reached the flow. A\nlife with no such line was cut by the end of the run's process: a resume does not skip its\ntask, since it cannot tell how many rows to give the flow.",
+      "properties": {
+        "life": {
+          "description": "the life that ended",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "ended": {
+          "const": true,
+          "title": "Ended",
+          "type": "boolean"
+        },
+        "count": {
+          "description": "how many rows the life holds",
+          "minimum": 0,
+          "title": "Count",
+          "type": "integer"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "life",
+        "ended",
+        "count",
+        "at"
+      ],
+      "title": "LifeEnded",
+      "type": "object"
+    },
+    "QuestionAsked": {
+      "description": "A question the task's coding agent asked flow code in a life, through the `ask` tool,\nchecked against the model its kind declares (`agent_task(asks=)`). A question with the JSON of\none the life holds is not written again: the tool waits for the answer to that one.",
+      "properties": {
+        "life": {
+          "description": "the life it was asked in",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "asked": {
+          "const": true,
+          "title": "Asked",
+          "type": "boolean"
+        },
+        "number": {
+          "description": "its number among the questions of the life, from 0, apart from the rows",
+          "minimum": 0,
+          "title": "Number",
+          "type": "integer"
+        },
+        "attempt": {
+          "description": "the attempt of the task that asked it, from 0",
+          "minimum": 0,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "session": {
+          "description": "the session of its coding agent that asked it",
+          "title": "Session",
+          "type": "string"
+        },
+        "question": {
+          "additionalProperties": true,
+          "description": "the question's JSON, an instance of the model its kind declares",
+          "title": "Question",
+          "type": "object"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "life",
+        "asked",
+        "number",
+        "attempt",
+        "session",
+        "question",
+        "at"
+      ],
+      "title": "QuestionAsked",
+      "type": "object"
+    },
+    "RowEmitted": {
+      "description": "A row the task emitted into a life, checked against the model its kind declares\n(`agent_task(emits=)`, `@python_task(emits=)`); final once written. A row copied\ninto a new life from the life before it, as a resume started the task again, keeps the number, the attempt, the session and the\nJSON it had there, and names that life (`from`).",
+      "properties": {
+        "life": {
+          "description": "the life it was emitted into",
+          "minimum": 0,
+          "title": "Life",
+          "type": "integer"
+        },
+        "seq": {
+          "description": "its number in the life, from 0, in the order emitted",
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "attempt": {
+          "description": "the attempt of the task that emitted it, from 0",
+          "minimum": 0,
+          "title": "Attempt",
+          "type": "integer"
+        },
+        "session": {
+          "description": "the session that emitted it: of an agent task, one session of its coding agent",
+          "title": "Session",
+          "type": "string"
+        },
+        "row": {
+          "additionalProperties": true,
+          "description": "the row's JSON, an instance of the model its kind declares",
+          "title": "Row",
+          "type": "object"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "of a row copied from an earlier life, the life it was copied from, where a session emitted it; absent: a session emitted it here",
+          "title": "From"
+        },
+        "at": {
+          "description": "when the line was written, in ISO 8601",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "life",
+        "seq",
+        "attempt",
+        "session",
+        "row",
+        "at"
+      ],
+      "title": "RowEmitted",
+      "type": "object"
+    }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/LifeBegan"
+    },
+    {
+      "$ref": "#/$defs/RowEmitted"
+    },
+    {
+      "$ref": "#/$defs/LifeEnded"
+    },
+    {
+      "$ref": "#/$defs/QuestionAsked"
+    }
+  ],
+  "description": "One line of `runs/<run>/emitted/<key>.jsonl`, the rows the task of `<key>` emitted while\nit ran and the questions its coding agent asked (`<key>` as a file name:\n`runs.layout.file_name`): a life began, a row, a life ended, or a question. A reader passes\nover a line of another shape.",
+  "title": "EmittedLogRow"
+}

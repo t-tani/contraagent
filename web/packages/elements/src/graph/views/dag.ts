@@ -203,7 +203,7 @@ function statusBar(h: GraphHost, n: GraphNode, g: MarkGroup) {
   const more = g.slots.length - shown.length;
   const active = Math.min(h.active.get(g.id) ?? 0, Math.max(0, shown.length - 1));
   const words = order.filter((s) => n.counts[s]).map((s) => stateCount(h.states, s, n.counts[s] ?? 0));
-  return html`<div class="sbar" role="img" aria-label=${words.join(' | ')}>
+  return html`<div class="sbar" role="img" aria-label=${words.join(', ')}>
       ${parts.map((p) => {
         const look = h.states[p.state];
         return html`<i data-tone=${toneAttr(look?.tone)} data-shape=${look?.shape ?? nothing} style="width:${p.pct}%" title=${stateCount(h.states, p.state, p.n)}></i>`;

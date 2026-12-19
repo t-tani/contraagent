@@ -12,11 +12,12 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import ConfigError, Pipeline, agent_task
 from contraagent._internal.dispatch.python_task import make_python_task
 from contraagent._internal.dispatch.task import TaskResult
 from contraagent._internal.execution.changes import ChangesEnricher, compare, scan
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent, fails
 
@@ -57,7 +58,7 @@ def test_each_attempt_records_what_it_created_modified_and_deleted(tmp_path, plu
     (tmp_path / "topics" / "alpha" / "old.md").write_text("old", encoding="utf-8", newline="\n")
     (tmp_path / "topics" / "alpha" / "gone.md").write_text("gone", encoding="utf-8", newline="\n")
     (tmp_path / "topics" / "beta.md").write_text("not under the pattern", encoding="utf-8", newline="\n")
-    write = agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
+    write = agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60})
 
     def reply(launch):
         root = Path(launch.call.cwd) / "topics" / launch.unit
@@ -84,7 +85,9 @@ def test_each_attempt_records_what_it_created_modified_and_deleted(tmp_path, plu
 def test_a_failed_attempt_has_the_files_it_created_removed(tmp_path, plugin_dir):
     (tmp_path / "topics").mkdir()
     (tmp_path / "topics" / "kept.md").write_text("kept", encoding="utf-8", newline="\n")
-    write = agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60, retries=0)
+    write = agent_task(
+        "write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60, "retries": 0}
+    )
     report = run(tmp_path, StubAgent({"write": edits("topics/alpha/draft/x.md", "topics/alpha/y.md", fail=True)}), lambda: write("alpha"))
     assert not report.ok
     [row] = journal(report)
@@ -100,9 +103,7 @@ def test_a_kind_that_keeps_failed_changes_leaves_them_for_the_next_attempt(tmp_p
         plugin=plugin_dir,
         output=Note,
         changes=["topics/{unit}/**"],
-        max_turns=5,
-        timeout_s=60,
-        retries=1,
+        table={"max_turns": 5, "timeout_s": 60, "retries": 1},
         keep_failed_changes=True,
     )
 
@@ -120,15 +121,15 @@ def test_a_kind_that_keeps_failed_changes_leaves_them_for_the_next_attempt(tmp_p
     assert second["changes"]["created"] == [] and second["changes"]["modified"] == ["topics/alpha/log.md"]
 
 
-def test_a_task_table_turns_keeping_failed_changes_on(tmp_path, plugin_dir):
-    write = agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60, retries=0)
-    agent = StubAgent({"write": edits("topics/alpha/x.md", fail=True)})
-    config = PipelineConfig({"tasks": {"write": {"keep_failed_changes": True}}})
-    report = Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path).run(lambda: write("alpha"))
-    [row] = journal(report)
-    assert row["changes"]["kept"] == ["topics/alpha/x.md"] and (tmp_path / "topics" / "alpha" / "x.md").exists()
-    with pytest.raises(ValueError, match=r"keep_failed_changes = 'yes' is not a boolean"):
-        PipelineConfig({"tasks": {"write": {"keep_failed_changes": "yes"}}}).task_tables()
+def test_keeping_failed_changes_is_the_declaration_s_alone(tmp_path, plugin_dir):
+    """`keep_failed_changes` changes the tree the next attempt starts from, so only the
+    declaration gives it: a task table that names it is refused, saying where it went."""
+    with pytest.raises(ConfigError, match=r"'keep_failed_changes' \(moved to the declaration, agent_task\(keep_failed_changes=\)\)"):
+        PipelineConfig({"tasks": {"write": {"keep_failed_changes": True}}}).task_tables()
+    with pytest.raises(TypeError, match=r"table takes the keys of a \[tasks.<kind>\] table, and 'keep_failed_changes' is not one; give it"):
+        agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], table={"keep_failed_changes": True})  # ty: ignore[invalid-key]
+    with pytest.raises(TypeError, match="keep_failed_changes must be True or False"):
+        agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], keep_failed_changes="yes")  # ty: ignore[invalid-argument-type]
 
 
 def test_a_resume_finds_the_notes_the_example_s_failed_study_kept(tmp_path):
@@ -156,18 +157,13 @@ def test_a_resume_finds_the_notes_the_example_s_failed_study_kept(tmp_path):
     assert (tmp_path / "notes" / "alpha" / "run-2.md").read_text(encoding="utf-8") == "saw ['run-1.md']\n"
 
 
-def test_keeping_failed_changes_needs_patterns(tmp_path, plugin_dir):
+def test_keeping_failed_changes_needs_patterns(plugin_dir):
     with pytest.raises(TypeError, match="keep_failed_changes keeps the files under changes="):
-        agent_task("write", plugin=plugin_dir, output=Note, max_turns=5, timeout_s=60, keep_failed_changes=True)
-    write = agent_task("write", plugin=plugin_dir, output=Note, max_turns=5, timeout_s=60)
-    config = PipelineConfig({"tasks": {"write": {"keep_failed_changes": True}}})
-    report = Pipeline(config, runs_dir=tmp_path / "runs", backends=StubAgent({}).backends(), cwd=tmp_path).check(lambda: write("alpha"))
-    assert any("keep_failed_changes" in e and "declares no changes" in e for e in report.errors), report.errors
-    assert "tasks" in report.topics
+        agent_task("write", plugin=plugin_dir, output=Note, table={"max_turns": 5, "timeout_s": 60}, keep_failed_changes=True)
 
 
 def test_a_task_that_declares_no_changes_records_none(tmp_path, plugin_dir):
-    write = agent_task("write", plugin=plugin_dir, output=Note, max_turns=5, timeout_s=60)
+    write = agent_task("write", plugin=plugin_dir, output=Note, table={"max_turns": 5, "timeout_s": 60})
     report = run(tmp_path, StubAgent({"write": edits("topics/alpha/x.md")}), lambda: write("alpha"))
     assert report.ok
     assert journal(report)[0]["changes"] is None
@@ -175,8 +171,8 @@ def test_a_task_that_declares_no_changes_records_none(tmp_path, plugin_dir):
 
 
 def test_the_patterns_are_part_of_the_task_definition(tmp_path, plugin_dir):
-    a = agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
-    b = agent_task("write", plugin=plugin_dir, output=Note, changes=["notes/{unit}/**"], max_turns=5, timeout_s=60)
+    a = agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60})
+    b = agent_task("write", plugin=plugin_dir, output=Note, changes=["notes/{unit}/**"], table={"max_turns": 5, "timeout_s": 60})
     assert a.digest() != b.digest()
     assert a.differences(b) == ["changes"]
 
@@ -184,7 +180,7 @@ def test_the_patterns_are_part_of_the_task_definition(tmp_path, plugin_dir):
 @pytest.mark.parametrize("pattern", ["/etc/**", "C:/x/**", "\\x/**", "..\\x/**", "../x/**", "topics/{run}/**", ""])
 def test_a_pattern_outside_the_working_directory_or_naming_an_unknown_field_is_refused(plugin_dir, pattern):
     with pytest.raises((ValueError, TypeError)):
-        agent_task("write", plugin=plugin_dir, output=Note, changes=[pattern], max_turns=5, timeout_s=60)
+        agent_task("write", plugin=plugin_dir, output=Note, changes=[pattern], table={"max_turns": 5, "timeout_s": 60})
 
 
 def test_a_rewrite_at_the_same_size_within_one_mtime_tick_is_a_modification(tmp_path):
@@ -253,19 +249,21 @@ def test_a_pattern_with_a_bang_leaves_paths_out_and_its_folders_are_not_walked(t
 
 
 def test_a_task_leaves_out_what_its_bang_pattern_names(tmp_path, plugin_dir):
-    write = agent_task("write", plugin=plugin_dir, output=Note, changes=["**", "!.git/**", "!runs/**"], max_turns=5, timeout_s=60)
+    write = agent_task(
+        "write", plugin=plugin_dir, output=Note, changes=["**", "!.git/**", "!runs/**"], table={"max_turns": 5, "timeout_s": 60}
+    )
     report = run(tmp_path, StubAgent({"write": edits(".git/index", "notes/a.md")}), lambda: write("alpha"))
     assert report.ok, report.failed
     created = journal(report)[0]["changes"]["created"]
     assert "notes/a.md" in created and ".git/index" not in created
     with pytest.raises(TypeError, match="only patterns that leave paths out"):
-        agent_task("write", plugin=plugin_dir, output=Note, changes=["!.git/**"], max_turns=5, timeout_s=60)
+        agent_task("write", plugin=plugin_dir, output=Note, changes=["!.git/**"], table={"max_turns": 5, "timeout_s": 60})
     with pytest.raises(ValueError, match="not inside the working directory"):
-        agent_task("write", plugin=plugin_dir, output=Note, changes=["**", "!../x"], max_turns=5, timeout_s=60)
+        agent_task("write", plugin=plugin_dir, output=Note, changes=["**", "!../x"], table={"max_turns": 5, "timeout_s": 60})
 
 
 def test_scopes_enrichers_and_row_extras_reach_each_attempt(tmp_path, plugin_dir):
-    write = agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], max_turns=5, timeout_s=60)
+    write = agent_task("write", plugin=plugin_dir, output=Note, changes=["topics/{unit}/**"], table={"max_turns": 5, "timeout_s": 60})
     seen: list[str] = []
 
     @contextlib.contextmanager

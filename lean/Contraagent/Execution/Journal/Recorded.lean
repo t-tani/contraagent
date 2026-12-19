@@ -1,6 +1,6 @@
 import Contraagent.Execution.Journal
 import Contraagent.Execution.Run.Skip
-import Contraagent.Runs.Files.Whole
+import Contraagent.Runs.Files.Rows
 
 /-!
 # A resume goes by rows that were recorded
@@ -12,7 +12,7 @@ cut may have left with a line that is no row.
   (`journalRows_recorded`). A line that a cut write left is the first bytes of a row, and
   parses as none.
 - So a resume skips a task only on a row the run recorded for the task's key, ok and not
-  `partial`, for a task that does not rerun on resume and whose output reads
+  `partial`, for a task whose `on_resume` is not `runAgain` and whose output reads
   (`resume_skips_recorded`): never on what a crash left in the file.
 - A row that was appended whole is read after any appends that follow, cut or not, and
   whatever a cut write left before it (`recorded_read`): the task is judged by that row or
@@ -25,8 +25,9 @@ cut may have left with a line that is no row.
   then of an earlier attempt, and its output file may hold what the cut attempt wrote. A
   marker whose attempt left a row says nothing (`unfinishedKeys_row`): the run ended
   between the row and the marker's removal, and the task is judged by the row. A marker
-  that does not read, given as placed after every row, makes its task one of these
-  (`unfinishedKeys_after_every_row`).
+  that does not read, given as placed after every row when a row has its key (`readMarker`),
+  makes its task one of these (`unfinishedKeys_after_every_row`); one whose key no row has
+  gives nothing, and its task has no row to be skipped on.
 -/
 
 namespace Contraagent
@@ -43,37 +44,77 @@ theorem lastRows_subset (rows : List JournalRow) : ∀ row ∈ lastRows rows, ro
       · exact List.mem_cons_self
       · exact List.mem_cons_of_mem _ (ih row later)
 
+/-- A key's place in the journal is the place of its last row: of the row `lastRows` keeps of it. -/
+theorem places_lastRow (rows : List JournalRow) {key : Key} {row : JournalRow}
+    (found : (lastRows rows).find? (·.key == key) = some row) :
+    ∃ place, (places rows).lookup key = some place ∧ rows[place]? = some row := by
+  suffices each : ∀ (index : Nat) (rows : List JournalRow), (lastRows rows).find? (·.key == key) = some row →
+      ∃ place, (placesFrom index rows).lookup key = some (index + place) ∧ rows[place]? = some row by
+    obtain ⟨place, looked, at_⟩ := each 0 rows found
+    exact ⟨place, by rw [Nat.zero_add] at looked; exact looked, at_⟩
+  intro index rows
+  induction rows generalizing index with
+  | nil => intro found; cases found
+  | cons first rest ih =>
+    intro found
+    unfold lastRows at found
+    unfold placesFrom
+    split
+    · rename_i later
+      rw [ite_eq_left later] at found
+      obtain ⟨place, looked, at_⟩ := ih (index + 1) found
+      exact ⟨place + 1, by rw [looked]; congr 1; omega, at_⟩
+    · rename_i last
+      rw [ite_eq_right last] at found
+      rw [List.find?_cons] at found
+      by_cases its : (first.key == key) = true
+      · rw [its] at found
+        cases found
+        refine ⟨0, ?_, rfl⟩
+        have same : (key == row.key) = true := by rw [beq_iff_eq] at its ⊢; exact its.symm
+        show (match key == row.key with
+          | true => some index
+          | false => List.lookup key (placesFrom (index + 1) rest)) = _
+        rw [same]
+        rfl
+      · rw [show (first.key == key) = false by simpa using its] at found
+        obtain ⟨place, looked, at_⟩ := ih (index + 1) found
+        have differ : (key == first.key) = false := by
+          rw [beq_eq_false_iff_ne]
+          intro same
+          exact its (by rw [beq_iff_eq]; exact same.symm)
+        refine ⟨place + 1, ?_, at_⟩
+        show (match key == first.key with
+          | true => some index
+          | false => List.lookup key (placesFrom (index + 1) rest)) = _
+        rw [differ]
+        dsimp only
+        rw [looked]
+        congr 1
+        omega
+
 /-- Every row a resume reads of a journal is one the run recorded, when the journal's log
 was only appended rows the run recorded. -/
-theorem journalRows_recorded (format : RowFormat) {log : Log} {recorded : List JournalRow}
+theorem journalRows_recorded (format : RowFormat JournalRow) {log : Log} {recorded : List JournalRow}
     (reached : Log.Reachable log (recorded.map format.render)) :
-    ∀ row ∈ journalRows format log, row ∈ recorded := by
-  intro row mem
-  obtain ⟨line, isRead, parses⟩ := List.mem_filterMap.mp mem
-  obtain ⟨handed, has, starts⟩ := reached.read_given.1 line isRead
-  obtain ⟨was, wasRecorded, rfl⟩ := List.mem_map.mp has
-  by_cases all : line = format.render was
-  · rw [all, format.whole] at parses
-    cases parses
-    exact wasRecorded
-  · rw [format.cut was line starts all] at parses
-    cases parses
+    ∀ row ∈ journalRows format log, row ∈ recorded :=
+  Log.Reachable.rows_given format reached
 
 /-- A resume skips a task only on a row the run recorded for the task's key: ok, not
-`partial`, for a task that does not rerun on resume and whose output reads. -/
-theorem resume_skips_recorded (format : RowFormat) (env : ResumeEnv) {log : Log} {recorded : List JournalRow}
+`partial`, for a task whose `on_resume` is not `runAgain` and whose output reads. -/
+theorem resume_skips_recorded (format : RowFormat JournalRow) (env : ResumeEnv) {log : Log} {recorded : List JournalRow}
     (reached : Log.Reachable log (recorded.map format.render)) (s : ResumeState) (task : Task)
     (skipped : (resumeSkip env (lastRows (journalRows format log)) s task).2 = true) :
     ∃ row ∈ recorded, row.key = task.key ∧ row.ok = true ∧ row.stop ≠ Stop.«partial»
-      ∧ task.rerunOnResume = false ∧ env.reads task = true := by
-  obtain ⟨row, _, _, found, _, ok, whole, _, runsOnce, reads, _⟩ := resumeSkip_sound env _ s task skipped
+      ∧ task.onResume ≠ .runAgain ∧ env.reads task = true := by
+  obtain ⟨row, _, _, found, _, ok, whole, _, runsOnce, reads, _, _⟩ := resumeSkip_sound env _ s task skipped
   have key : row.key = task.key := by simpa using List.find?_some found
   have isLast := List.mem_of_find?_eq_some found
   exact ⟨row, journalRows_recorded format reached row (lastRows_subset _ row isLast), key, ok, whole, runsOnce, reads⟩
 
 /-- A row appended whole is among the rows a resume reads, after any appends that follow,
 cut or not, and whatever the log held before, a line that a cut write left too. -/
-theorem recorded_read (format : RowFormat) (log : Log) (row : JournalRow) (written : Nat)
+theorem recorded_read (format : RowFormat JournalRow) (log : Log) (row : JournalRow) (written : Nat)
     (all : (log.data [format.render row]).length ≤ written) (steps : List (List Line × Nat))
     (later : ∀ step ∈ steps, ∀ line ∈ step.1, newline ∉ line) :
     row ∈ journalRows format ((log.append [format.render row] written).appends steps) := by
@@ -95,7 +136,7 @@ theorem unfinished_not_skipped (env : ResumeEnv) (rows last : List JournalRow) (
   cases skips : (resumeSkip { env with unfinished := (unfinishedKeys rows markers).contains } last s task).2 with
   | false => rfl
   | true =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, finished⟩ := resumeSkip_sound _ last s task skips
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, finished, _⟩ := resumeSkip_sound _ last s task skips
     have listed : task.key ∈ unfinishedKeys rows markers := by
       refine List.mem_map.mpr ⟨(task.key, place), List.mem_filter.mpr ⟨marked, ?_⟩, rfl⟩
       simp only [Bool.not_eq_true', List.any_eq_false, beq_iff_eq]
@@ -125,7 +166,7 @@ theorem unfinishedKeys_after_every_row (rows : List JournalRow) (markers : List 
 
 /-- A journal that is read as empty is not there, or holds no line that is a row: one that
 cannot be read is not taken for empty. -/
-theorem foundRows_nil (format : RowFormat) (found : Found) (none_read : foundRows format found = some []) :
+theorem foundRows_nil (format : RowFormat JournalRow) (found : Found) (none_read : foundRows format found = some []) :
     found = .absent ∨ ∃ log, found = .present log ∧ journalRows format log = [] := by
   cases found with
   | absent => exact .inl rfl

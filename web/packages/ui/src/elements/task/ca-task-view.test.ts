@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 // One task's detail: fetched for the task shown, then its header and the pane
 // of the view chosen.
-import type { ContractSpec, JournalRow, MonitorClient, Plan, TaskDetail } from '@contraagent/api';
+import type { ContractSpec, EmittedLife, JournalRow, MonitorClient, Plan, TaskAsk, TaskDetail, TaskNotice } from '@contraagent/api';
 import { describe, expect, it, vi } from 'vitest';
 import { emptyDetail } from '../../controllers/task-detail.js';
+import { localTime } from '../../words/format.js';
 import './ca-task-view.js';
 import type { CaTaskView } from './ca-task-view.js';
 
@@ -175,16 +176,16 @@ describe('ca-task-view', () => {
     const el = await view({ client, taskKey: 'count-a', plan });
     const meta = text(root(el).querySelector('.taskmeta'));
     expect(text(root(el).querySelector('.taskmeta .stopped'))).toBe('This failure stopped review_loop at flows.py:42');
-    expect(text(root(el).querySelector('.taskmeta .rerun'))).toBe('Ran again after a resume | divergence | Changed: params divergence');
+    expect(text(root(el).querySelector('.taskmeta .rerun'))).toBe('Ran again after a resume, divergence, Changed: params divergence');
     expect(meta).toContain('divergence');
 
     el.view = 'input';
     await el.updateComplete;
     const files = [...root(el).querySelectorAll('.pane .infile')].map(text);
     expect(files).toEqual([
-      'same content at the startout/write/a.md Param note | sha256 abababababab | Output of write · a',
-      'changed before the startin/spec.md Param spec | sha256 abababababab input file in/spec.md changed after the task call',
-      'same content at the startdata: 2026/x.csv Param data | sha256 abababababab',
+      'same content at the startout/write/a.md Param note, sha256 abababababab, Output of write · a',
+      'changed before the startin/spec.md Param spec, sha256 abababababab input file in/spec.md changed after the task call',
+      'same content at the startdata: 2026/x.csv Param data, sha256 abababababab',
     ]);
     const tips = [...root(el).querySelectorAll('.pane .infile .ct-path')].map((t) => t.getAttribute('title'));
     expect(tips[2]).toBe('2026/x.csv in the input root data');
@@ -275,10 +276,10 @@ describe('ca-task-view', () => {
       "Files under the task's declared patterns that its attempts created, modified or deleted (changes)",
     );
     expect([...fold!.querySelectorAll('li')].map(text)).toEqual([
-      'Attempt 1 | t/a/x.md | created, removed after the failed attempt',
-      'Attempt 2 | t/a/y.md | created',
-      'Attempt 2 | t/a/old.md | modified',
-      'Attempt 2 | t/a/gone.md | deleted',
+      'Attempt 1, t/a/x.md, created, removed after the failed attempt',
+      'Attempt 2, t/a/y.md, created',
+      'Attempt 2, t/a/old.md, modified',
+      'Attempt 2, t/a/gone.md, deleted',
     ]);
     el.remove();
   });
@@ -298,7 +299,7 @@ describe('ca-task-view', () => {
     const { client } = fakeClient({ 'write-a': kept });
     const el = await view({ client, taskKey: 'write-a' });
     const fold = [...root(el).querySelectorAll('details.io-fold')].find((d) => text(d.querySelector('summary')) === '1 changed file');
-    expect([...fold!.querySelectorAll('li')].map(text)).toEqual(['t/a/x.md | created, kept after the failed attempt']);
+    expect([...fold!.querySelectorAll('li')].map(text)).toEqual(['t/a/x.md, created, kept after the failed attempt']);
     el.remove();
   });
 
@@ -316,16 +317,17 @@ describe('ca-task-view', () => {
     const { client } = fakeClient({ 'review-a': stopped });
     const el = await view({ client, taskKey: 'review-a' });
     const chips = [...root(el).querySelectorAll('.runchip')];
-    expect(text(chips[1])).toBe('✓passed Attempt 2 | done | 1.5s | 2 safety stops');
+    // Its facts apart by space, each a part of its own: no separators.
+    expect([...chips[1]!.querySelectorAll('.rc-f')].map(text)).toEqual(['Attempt 2', 'done', '1.5s', '2 safety stops']);
     expect(chips[1]!.className).toContain('ok');
     const fold = [...root(el).querySelectorAll('details.io-fold')].find((d) => text(d.querySelector('summary')) === '3 safety stops');
     expect(fold!.querySelector('summary')!.getAttribute('title')).toBe(
       'A safety classifier stopped part of the agent session, and the session went on (safety_stops)',
     );
     expect([...fold!.querySelectorAll('li')].map(text)).toEqual([
-      'Attempt 1 | model response | opus',
-      'Attempt 2 | tool request | haiku | cyber | WebFetch',
-      'Attempt 2 | unrecognized',
+      'Attempt 1, model response, opus',
+      'Attempt 2, tool request, haiku, cyber, WebFetch',
+      'Attempt 2, unrecognized',
     ]);
     el.remove();
   });
@@ -347,6 +349,48 @@ describe('ca-task-view', () => {
     el.remove();
   });
 
+  it('writes flat rate for the cost of sessions on a subscription: the task, each attempt and each hop, the source in the tooltip', async () => {
+    const flat = {
+      model: 'opus',
+      credential: 'plan',
+      cost_usd: 0,
+      billing: 'flat-rate',
+      billing_from: 'declared',
+      stop: 'completed',
+    } as const;
+    const metered = {
+      model: 'gpt',
+      credential: 'key',
+      cost_usd: 0.5,
+      billing: 'metered',
+      billing_from: 'agent',
+      stop: 'completed',
+    } as const;
+    const billed: TaskDetail = {
+      ...emptyDetail('write-a'),
+      rows: [
+        row('write-a', { stop: 'timeout', ok: false, attempt: 0, cost_usd: 0, list_price_usd: 0.8, hops: [{ ...flat, stop: 'timeout' }] }),
+        row('write-a', { attempt: 1, cost_usd: 0.5, hops: [{ ...flat, stop: 'rate_limited' }, metered] }),
+      ],
+    };
+    const { client } = fakeClient({ 'write-a': billed });
+    const el = await view({ client, taskKey: 'write-a', view: 'output' });
+    const fromConfig = 'Flat rate: a subscription, charged no money for each call, as declared in the config';
+    const chips = [...root(el).querySelectorAll('.runchip')];
+    expect(text(chips[0])).toContain('flat rate');
+    expect(chips[0]!.getAttribute('title')).toContain(fromConfig);
+    expect(text(chips[1])).toContain('$0.500');
+    // The task's cost holds a metered session: a cost, not flat rate.
+    expect(text(root(el).querySelector('.taskmeta'))).toContain('$0.500');
+    const cells = [...root(el).querySelectorAll('.pane tr')].map((tr) => [...tr.querySelectorAll('td')].map(text)).filter((r) => r.length);
+    const costs = cells.map((r) => r.find((v) => v === 'flat rate' || v.startsWith('$')));
+    // Attempt 1 (one hop, its own row only), attempt 2, then its two hops.
+    expect(costs).toEqual(['flat rate', '$0.500', 'flat rate', '$0.500']);
+    const flatCell = [...root(el).querySelectorAll('.pane td')].find((td) => text(td) === 'flat rate')!;
+    expect(flatCell.getAttribute('title')).toBe(fromConfig);
+    el.remove();
+  });
+
   it('switches its pane with the view: transcript, input, output, definition', async () => {
     const { client } = fakeClient({ 'review-a': review });
     const el = await view({ client, taskKey: 'review-a' });
@@ -359,7 +403,7 @@ describe('ca-task-view', () => {
       ['Definition', 'false'],
     ]);
     // No stream: the reason there is no transcript, in place of it.
-    expect(text(root(el).querySelector('.notrans b'))).toBe('No transcript | not saved (keep_transcripts = false)');
+    expect([...root(el).querySelectorAll('.notrans > *')].map(text)).toEqual(['No transcript', 'not saved (keep_transcripts = false)']);
     expect(root(el).querySelector('.pane')).toBeNull();
 
     el.view = 'input';
@@ -426,6 +470,245 @@ describe('ca-task-view', () => {
     expect(text(root(el).querySelector('.taskmeta'))).toBe('gone-x Loading…');
     await vi.waitFor(() => expect(text(root(el).querySelector('.tm-name'))).toBe('gone-x'));
     expect(text(root(el).querySelector('.tm-static'))).toBe('Waiting');
+    el.remove();
+  });
+
+  /** A life of emitted rows, one per `ids`, emitted by `attempts[i]` (0 by default), row i at second `2 * i`. */
+  const life = (n: number, ids: string[], ended: boolean, attempts: number[] = []): EmittedLife => ({
+    life: n,
+    rows: ids.map((id, seq) => ({
+      seq,
+      attempt: attempts[seq] ?? 0,
+      session: '0.a',
+      at: `2026-10-11T00:00:${String(2 * seq).padStart(2, '0')}`,
+      row: { id, where: `a.py:${seq}` },
+    })),
+    ended,
+    count: ended ? ids.length : null,
+  });
+  const notice = (n: Partial<TaskNotice>): TaskNotice => ({ number: 0, text: '', sender: 'person', life: 0, at: '', handed: [], ...n });
+  const ask = (number: number, answer: TaskAsk['answer'], extra: Partial<TaskAsk> = {}): TaskAsk => ({
+    life: 0,
+    number,
+    after: 0,
+    attempt: 0,
+    session: '0.a',
+    at: `2026-10-11T00:00:0${number}`,
+    question: { tests: `t${number}` },
+    answer,
+    ...extra,
+  });
+  /** The items of the life shown, as `row`, `ask` and `notice`, the oldest first. */
+  const items = (el: CaTaskView) => [...root(el).querySelectorAll('.erows tbody tr')].map((tr) => tr.getAttribute('data-item'));
+
+  it('shows what it sent and was sent in one column, the oldest first: its rows a column per field, a question or a notice a row each', async () => {
+    const survey: TaskDetail = {
+      ...review,
+      key: 'survey-a',
+      emitted: [life(0, ['f1', 'f2'], false)],
+      // asked after the first row, in the second the second row came
+      asks: [ask(0, null, { after: 1, at: '2026-10-11T00:00:02' })],
+      // sent between the first row and the question
+      notices: [notice({ text: 'Look at the tests too.', at: '2026-10-11T00:00:01' })],
+    };
+    const { client } = fakeClient({ 'survey-a': survey });
+    const el = await view({ client, taskKey: 'survey-a', view: 'life' });
+    expect([...root(el).querySelectorAll('.tview')].map(text)).toEqual([
+      'Transcript',
+      'Sent and received4',
+      'Input2',
+      'Output1',
+      'Definition',
+    ]);
+    expect(root(el).querySelector('.tview.sel')?.getAttribute('title')).toMatch(/\(emits, asks, notices\)$/);
+    expect([...root(el).querySelectorAll('.erows th')].map(text)).toEqual(['#Number', 'id', 'where', 'Sent at']);
+    expect(items(el)).toEqual(['row', 'notice', 'ask', 'row']);
+    const cells = () =>
+      [...root(el).querySelectorAll('.erows tbody tr[data-item="row"]')].map((tr) => [...tr.querySelectorAll('td')].slice(0, 3).map(text));
+    expect(cells()).toEqual([
+      ['1', 'f1', 'a.py:0'],
+      ['2', 'f2', 'a.py:1'],
+    ]);
+    // A question or a notice is as wide as the fields; the time's tooltip has its date, and the session that sent it.
+    expect(root(el).querySelector('tr[data-item="ask"] td.item')?.getAttribute('colspan')).toBe('2');
+    expect(root(el).querySelector('.erows td.at')?.getAttribute('title')).toMatch(/, 0\.a$/);
+    // A row the feed brings is added once; one the detail holds already is not added again.
+    el.emitted = { 'survey-a': [life(0, ['f1', 'f2', 'f3'], false)] };
+    await el.updateComplete;
+    expect(cells().map((c) => c[1])).toEqual(['f1', 'f2', 'f3']);
+    expect(text(root(el).querySelector('.tview.sel'))).toBe('Sent and received5');
+    // The life's counts, and that the run ended while the task ran: its life has no end. A single life has no choice of lives.
+    expect([...root(el).querySelectorAll('.life .meta')].map(text)).toEqual([
+      '3 emitted rows',
+      '1 question',
+      '1 notice',
+      'The run stopped before this task ended',
+    ]);
+    expect(root(el).querySelector('cae-segmented')).toBeNull();
+    el.remove();
+  });
+
+  it('shows one life at a time, the latest first, and the one the reader chooses, each start of the run named', async () => {
+    const survey: TaskDetail = {
+      ...review,
+      key: 'survey-a',
+      emitted: [life(0, ['f1'], false), life(1, ['f1', 'f2'], true, [0, 1])],
+      notices: [notice({ life: 2, text: 'Stop.' })],
+    };
+    const { client } = fakeClient({ 'survey-a': survey });
+    const el = await view({ client, taskKey: 'survey-a', view: 'life' });
+    const choice = root(el).querySelector('cae-segmented')!;
+    expect(choice.options.map((o) => o.label)).toEqual(['First run', 'Resumed run 1', 'Resumed run 2']);
+    expect(choice.value).toBe('2');
+    expect(items(el)).toEqual(['notice']);
+    choice.dispatchEvent(new CustomEvent('cae-change', { detail: { value: '1' } }));
+    await el.updateComplete;
+    expect(root(el).querySelector('cae-segmented')?.value).toBe('1');
+    expect([...root(el).querySelectorAll('.erows th')].map(text)).toEqual(['#Number', 'id', 'where', 'Attempt', 'Sent at']);
+    expect([...root(el).querySelectorAll('.erows tbody td.n')].map(text)).toEqual(['1', '1', '2', '2']);
+    // The first run has no end: the run stopped in it, a life that is not the task's current one.
+    choice.dispatchEvent(new CustomEvent('cae-change', { detail: { value: '0' } }));
+    await el.updateComplete;
+    expect(text(root(el).querySelector('.life .cut'))).toBe('The run stopped before this task ended');
+    el.remove();
+  });
+
+  it('marks the rows a resumed run carried, with the time and the session of the row a session emitted', async () => {
+    const resumed = life(1, ['f1', 'f2'], true, [0, 1]);
+    resumed.rows[0] = { ...resumed.rows[0]!, at: '2026-10-12T00:00:00', session: '1.b', carried_from: 0 };
+    const survey: TaskDetail = { ...review, key: 'survey-a', emitted: [life(0, ['f1'], false), resumed] };
+    const { client } = fakeClient({ 'survey-a': survey });
+    const el = await view({ client, taskKey: 'survey-a', view: 'life' });
+    const times = [...root(el).querySelectorAll('.erows tbody td.at')];
+    expect(times.map((td) => td.querySelector('.carried') !== null)).toEqual([true, false]);
+    expect(text(times[0]!.querySelector('.carried'))).toBe('carried');
+    expect(times[0]!.querySelector('.carried')?.getAttribute('title')).toBe('Emitted in First run (carried_from)');
+    // Its time and session are those of the row of the first run.
+    expect(times[0]!.getAttribute('title')).toMatch(/, 0\.a$/);
+    el.remove();
+  });
+
+  it('has no life view for a task that sent nothing and was sent nothing, and opens on its transcript when asked for one', async () => {
+    const { client } = fakeClient({ 'review-a': review });
+    const el = await view({ client, taskKey: 'review-a', view: 'life' });
+    expect([...root(el).querySelectorAll('.tview')].map(text)).toEqual(['Transcript', 'Input2', 'Output1', 'Definition']);
+    expect(text(root(el).querySelector('.tview.sel'))).toBe('Transcript');
+    el.remove();
+  });
+
+  it('shows each notice sent to it: who sent it, and where it was handed or why it was not sent', async () => {
+    const handed = (point: string, session: string) => ({ session, point, at: '2026-10-11T00:00:05' });
+    const notices = [
+      notice({ text: 'Look at the tests too.', at: '2026-10-11T00:00:01', handed: [handed('turn', '0.a'), handed('start', '1.b')] }),
+      notice({ number: null, text: 'f2 is no', sender: 'flow', refused: 'long', length: 40, id: { call: '0', number: 0 } }),
+      notice({ number: 1, text: 'Stop after f3.', sender: 'flow', id: { call: '0', number: 1 } }),
+    ];
+    const { client } = fakeClient({ 'review-a': { ...review, notices } });
+    const el = await view({ client, taskKey: 'review-a', view: 'life' });
+    expect(text(root(el).querySelector('.tview.sel'))).toBe('Sent and received3');
+    const rows = () => [...root(el).querySelectorAll('tr[data-item="notice"]')];
+    // No rows: no column of numbers, and no header.
+    expect(root(el).querySelector('.erows thead')).toBeNull();
+    expect(rows().map((tr) => tr.getAttribute('data-state'))).toEqual(['handed', 'refused', 'waiting']);
+    expect(rows().map((tr) => text(tr.querySelector('.l1')))).toEqual([
+      'Notice Look at the tests too.',
+      'Notice f2 is no…',
+      'Notice Stop after f3.',
+    ]);
+    // Who sent it, then the first session it was handed to (+1 for each other), each handing in the tooltip: when, where,
+    // which session; never "sent" for one that was not. A position is no id of flow code's naming: not shown.
+    expect(rows().map((tr) => text(tr.querySelector('.l2')))).toEqual([
+      'From a person ✓ handed after tool calls +1',
+      'From flow code ✕ not sent: length limit (40 characters)',
+      'From flow code ◌ not handed',
+    ]);
+    expect(rows()[0]!.querySelector('.nout')?.getAttribute('title')?.split('\n')).toHaveLength(2);
+    expect(rows()[0]!.querySelector('.nout')?.getAttribute('title')).toContain('1.b');
+    expect(text(rows()[0]!.querySelector('td.at'))).toBe(localTime(notices[0]!.at));
+    // The run feed's notices replace the detail's: the notice was handed since.
+    el.notices = { 'review-a': [notices[0]!, notices[1]!, { ...notices[2]!, handed: [handed('final', '1.b')] }] };
+    await el.updateComplete;
+    expect(text(rows()[2]!.querySelector('.nout'))).toBe('✓ handed as the agent was about to stop');
+    el.remove();
+  });
+
+  it('shows the id flow code gave a notice, and what became of it as flow code reads it, while the run goes on', async () => {
+    const notices = [
+      notice({ text: 'Look at f1.', sender: 'flow', id: 'f1-hint', outcome: 'untaken' }),
+      notice({ number: null, text: 'Look at f2.', sender: 'flow', id: 'f1-hint', refused: 'reused', outcome: 'reused' }),
+      notice({ number: 1, text: 'Stop after f3.', sender: 'flow', id: { call: '0.1', number: 0 }, outcome: null }),
+      notice({ number: 2, text: 'Look at the tests too.' }),
+    ];
+    const plan = { nodes: [{ key: 'review-a', kind: 'review', unit: 'a', after: [], state: 'running' }], groups: [] } as unknown as Plan;
+    const { client } = fakeClient({ 'review-a': { ...review, rows: [], notices } });
+    const el = await view({ client, taskKey: 'review-a', view: 'life', plan, live: true });
+    const rows = [...root(el).querySelectorAll('tr[data-item="notice"]')];
+    // A decided outcome holds while the task goes on: its life ended before a session took it. An id flow code reused
+    // with another text is its own refusal, never a length limit.
+    expect(rows.map((tr) => text(tr.querySelector('.l2')))).toEqual([
+      'From flow code id f1-hint ◌ not handed',
+      'From flow code id f1-hint ✕ not sent: id reused',
+      'From flow code ◌ not handed yet',
+      'From a person ◌ not handed yet',
+    ]);
+    expect(rows[1]!.querySelector('.nid')?.getAttribute('title')).toBe('Pending.notify(id=)');
+    expect(rows[2]!.querySelector('.nid')).toBeNull();
+    el.remove();
+  });
+
+  it('shows each question it asked with its answer and whether a session was handed it, while the task waits for one', async () => {
+    const at = (s: number) => `2026-10-11T00:00:0${s}`;
+    const handed = (session: string, s: number) => ({ session, at: at(s) });
+    const asks = [
+      ask(0, { number: 0, value: { passed: true }, at: at(1), handed: [handed('0.a', 2), handed('1.b', 3)] }),
+      ask(1, { number: 1, value: null, no_value: 'no_reader', at: at(2), handed: [handed('0.a', 3)] }),
+      ask(2, { number: 2, value: { passed: false }, at: at(3), handed: [] }),
+      ask(3, null),
+    ];
+    // The run lives and the task waits for the answer to its fourth question.
+    const plan = { nodes: [{ key: 'review-a', kind: 'review', unit: 'a', after: [], state: 'asked' }], groups: [] } as unknown as Plan;
+    const { client } = fakeClient({ 'review-a': { ...review, rows: [], asks } });
+    const el = await view({ client, taskKey: 'review-a', view: 'life', plan, live: true });
+    expect([...root(el).querySelectorAll('.tview')].map(text)).toEqual([
+      'Transcript',
+      'Sent and received4',
+      'Input2',
+      'Output1',
+      'Definition',
+    ]);
+    expect(text(root(el).querySelector('.tm-state'))).toBe('Waiting for an answer');
+    expect(text(root(el).querySelector('.verdict'))).toBe('Question #4, {"tests":"t3"}');
+    const lines = () =>
+      [...root(el).querySelectorAll('tr[data-item="ask"]')].map((tr) => [text(tr.querySelector('.l1')), text(tr.querySelector('.l2'))]);
+    expect(lines()).toEqual([
+      ['Question #1 {"tests":"t0"}', 'Answer {"passed":true} ✓ handed +1'],
+      ['Question #2 {"tests":"t1"}', 'Answer no reader ✓ handed'],
+      ['Question #3 {"tests":"t2"}', 'Answer {"passed":false} ◌ not handed yet'],
+      ['Question #4 {"tests":"t3"}', 'Answer ◌ waiting for an answer'],
+    ]);
+    // The whole JSON in a tooltip; each session the answer was handed to, in the handing's tooltip.
+    const first = root(el).querySelector('tr[data-item="ask"]')!;
+    expect(first.querySelector('.l2 .ev')?.getAttribute('title')).toBe('{\n  "passed": true\n}');
+    expect(first.querySelector('.l2 .st')?.getAttribute('title')?.split('\n')).toHaveLength(2);
+    // The run feed's questions replace the detail's: the answer came, and the task is queued to go on.
+    el.asks = { 'review-a': [...asks.slice(0, 3), ask(3, { number: 3, value: { passed: true }, at: at(4), handed: [] }), ask(4, null)] };
+    el.live = false;
+    await el.updateComplete;
+    expect(text(root(el).querySelector('.tview.sel'))).toBe('Sent and received5');
+    // The run is over: an answer no session was handed stays so, and a question with no answer has none.
+    expect(lines().slice(3)).toEqual([
+      ['Question #4 {"tests":"t3"}', 'Answer {"passed":true} ◌ not handed'],
+      ['Question #5 {"tests":"t4"}', 'Answer —'],
+    ]);
+    el.remove();
+  });
+
+  it('says why an answer was not sent', async () => {
+    const refused = ask(0, { number: null, value: { passed: false }, at: '', handed: [], refused: 'ended' }, { at: '' });
+    const { client } = fakeClient({ 'review-a': { ...review, asks: [refused] } });
+    const el = await view({ client, taskKey: 'review-a', view: 'life' });
+    expect(text(root(el).querySelector('tr[data-item="ask"] .l2 .st'))).toBe('✕ not sent: task ended');
+    expect(root(el).querySelector('tr[data-item="ask"] .ev.refused')).not.toBeNull();
     el.remove();
   });
 

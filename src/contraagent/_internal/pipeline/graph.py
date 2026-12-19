@@ -22,13 +22,18 @@ Every node records where it was created (`Origin`, see `origin.py`) and how it
 is numbered:
 
 * its key is `<kind>-<unit>` (`python:` first for a Python task), or the `key` of
-  its call options (`.options(key=)`);
-  the n-th task a flow call creates under one key is `<key>~n` (n >= 2), and
-  its output file `<stem>~n<suffix>`. The output file is its kind's `output_name`
+  its call options (`.options(key=)`). A key of the call options names one task in an
+  invocation: the first call with it creates the task under the key itself, and a later
+  call with it, in any flow call, gives that task's `Pending` for the same call (the same
+  declaration, unit, params, by the JSON its fingerprint holds, and call options; `_again`)
+  and raises `ValueError`, which names what differs, for another, and it creates no task.
+  Without one, the n-th task a flow call creates under `<kind>-<unit>` is
+  `<kind>-<unit>~n` (n >= 2), and its output file `<stem>~n<suffix>`; such a key used by
+  two flow calls raises `ValueError` at the second: `.options(key=)` tells them apart.
+  The output file is its kind's `output_name`
   under `<out>`, filled in (default `<out>/<kind>/<unit>.json`, `.md` for a text
   output), `{unit}` being the key when its call options give one, so tasks of one kind
-  and unit with different keys never write one file. A key used by two flow calls
-  raises `ValueError` at the second: `.options(key=)` tells them apart;
+  and unit with different keys never write one file;
 * one output file, one writer: two kinds whose `output_name` templates name one
   file, or a task given a file another task writes (but by `output_of`), raise
   `ValueError` when the flow reaches the second (`layout`, `add`). A task that fills
@@ -85,7 +90,7 @@ import math
 import os
 import re
 import string
-from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -94,10 +99,12 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from pydantic import BaseModel, RootModel, ValidationError
 from pydantic_core import PydanticSerializationError, to_jsonable_python
 
+from contraagent._internal.backends.launch import Confinement, fill_confinement
 from contraagent._internal.contracts.contract import OutputContract, check_file
 from contraagent._internal.contracts.input_file import BINDINGS, OUT, Bound, InputFile, bind, changed
 from contraagent._internal.contracts.rows import RowsFile, is_rows, row_of, rows_text
-from contraagent._internal.dispatch.flow import TaskFailed, result_or_raise
+from contraagent._internal.dispatch import steps
+from contraagent._internal.dispatch.flow import SentNotice, TaskFailed, result_or_raise
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.python_task import PythonTaskPayload
 from contraagent._internal.dispatch.records import Frame
@@ -105,6 +112,7 @@ from contraagent._internal.dispatch.task import (
     PYTHON_KEY_PREFIX,
     STOP_DUPLICATE_KEY,
     STOP_INVALID_OUTPUT,
+    OnResume,
     Origin,
     Partial,
     Task,
@@ -116,6 +124,8 @@ from contraagent._internal.errors import ContraagentError
 from contraagent._internal.execution.changes import overlap
 from contraagent._internal.pipeline import origin as origins
 from contraagent._internal.pipeline.loops import LoopCounter, bound, counting, is_while
+from contraagent._internal.remote.confine import names_git
+from contraagent._internal.routing.config import MAX_PASSES
 
 if TYPE_CHECKING:
     from contraagent._internal.dispatch.flow import FlowCall, FlowDriver
@@ -123,9 +133,6 @@ if TYPE_CHECKING:
 Out = TypeVar("Out")
 
 _logger = logging.getLogger(__name__)
-
-#: How many passes a `while` loop of flow code may make, by default.
-MAX_PASSES = 10
 
 _current: ContextVar[Graph | None] = ContextVar("contraagent_graph", default=None)
 
@@ -146,7 +153,18 @@ class Pending[Out]:
     """A task's future output. Await it in an async flow (its checked output, or
     `TaskFailed` / `TaskDeferred`) and pass the value on, give it in another task's
     `.options(after=[...])` for an order with no output passed on, or read `.output` after
-    the run. A task is never given a `Pending` among its params: that raises TypeError."""
+    the run. A task is never given a `Pending` among its params: at any depth (in a list, a
+    dict or a model) that raises TypeError at the task call, which says how to write it, and a
+    field of a params model whose type is not `Any` refuses one as the model is built, with
+    pydantic's `ValidationError`, to which `contraagent run` and `contraagent check` add the
+    same advice. A task is given values: its params are copied as JSON at the call, so what the
+    flow does with a value afterwards does not reach the task. A task called and never awaited,
+    given in no `after=` and never returned runs all the same (an unawaited task: information,
+    never an error).
+
+    While the task runs, an async flow reads the rows it emits and the questions it asks with
+    `async for item in pending` (for a kind that declares `emits=` or `asks=`), answers each
+    question (`Ask.answer`), sends it notices (`notify`) and cancels it (`cancel`)."""
 
     _node: Node
     _graph: Graph
@@ -212,7 +230,12 @@ class Pending[Out]:
     @property
     def output(self) -> Out:
         """The checked output: the schema instance, the text, the rows (a `Rows`, a list), or
-        the Python task's return value."""
+        the Python task's return value. ValueError for a task with no output, one that finished
+        and did not succeed (a cancelled one too, whatever its last attempt ended with), and one
+        whose output does not pass its checks."""
+        failure = self._failure()
+        if failure:
+            raise ValueError(f"{self.key} has no output: it ended {failure}")
         if self._value is _UNSET:
             node = self._node
             if node.output_path is None:
@@ -224,11 +247,165 @@ class Pending[Out]:
             self._value = value
         return self._value
 
+    def __aiter__(self) -> AsyncIterator[Any]:
+        """The rows the task emits and the questions it asks while it runs, for flow code to read
+        as they come: `async for item in pending` gives each once, in the order the task sent
+        them, from the first, and ends once the task's result is given, whatever the task ended
+        with; `await pending` then gives its output, or raises `TaskFailed` / `TaskDeferred`. A
+        row is an instance of the model its kind emits (`agent_task(emits=)`,
+        `@python_task(emits=)`); a question is an `Ask`, whose `question` is an instance of the
+        model its kind asks with (`agent_task(asks=)`) and whose `answer(...)` sends the answer.
+        The rows a task emitted before it failed stay emitted, and flow code may use them. Each
+        `async for` is a new reader, which reads every item from the first, whatever another one
+        read; it queues the task, as an await does. Read it in the flow call that began it.
+
+        A reader is open until it ended or its flow call ended; a `break` leaves it open. While
+        one is open, the task's questions wait for an answer, and it is a wait for the task (a task
+        called with `.options(cancel_unawaited=True)` is not cancelled). A question that comes
+        while no reader of its task is open, nor an `Arrivals` with the task as a source, is
+        answered at once with no value. When every flow call waits and every task the flow created
+        that has not given its result yet, queued or running, has a question with no answer, the
+        run answers every question with no answer with no value. To stop reading early, read it
+        through `async with contraagent.arrivals(pending)`, whose end cancels a task called with
+        `.options(cancel_unawaited=True)` that no flow call waits for any more; any task stops at
+        `pending.cancel(reason)`. On a resume, a task that is skipped gives the rows and questions
+        of its recorded run, in their order, before its result; a task that runs again sends them
+        anew. `contraagent docs tasks` says more.
+
+        The run's queue looks for new rows and questions at each pass of its loop, once a second
+        at least while the task runs, and gives them to flow code before the results that came
+        with them. A task that waits for its retry does not run, so its rows come once it runs
+        again, or with its result. A row or a question reaches the flow call that reads it as a
+        result does: what the flow call creates after it is created from the task's key. An
+        emitted rows log that the queue cannot read is a warning line and a count in
+        `RunReport.summary["record_failures"]`, and the queue reads it again at its next pass.
+
+        TypeError for a task whose kind declares neither `emits` nor `asks` (await it);
+        RuntimeError outside the code of an async flow that a run drives."""
+        spec = self._node.spec
+        if getattr(spec, "emits", None) is None and getattr(spec, "asks", None) is None:
+            raise TypeError(
+                f"{self.key}: its kind {spec.kind!r} emits no rows and asks no questions, so there is nothing to read with "
+                "async for; await it for its output"
+            )
+        driver = self._graph.driver
+        if driver is None:
+            raise RuntimeError(f"{self.key}: rows and questions can be read only in an async flow that Pipeline.run runs")
+        return driver.read(self)
+
+    def notify(self, text: str, *, id: str | None = None) -> SentNotice:
+        """Send the task a notice from flow code: `text`, which each session of its coding agent is
+        handed at its next turn (`contraagent docs concepts`, notice), or its Python function when
+        it next asks (`contraagent.notices()`). It returns at once a `SentNotice`, and `await sent`
+        gives what became of the notice: `handed` once a session took it, `untaken` once the
+        task's life ended before any session took it, or the refusal it got as it was sent,
+        `ended`, `full`, `long` or `reused` (`SentNotice`). The outcome is decided once, and stays;
+        flow code that awaits it waits for the task, as an await of the task does, and may add the
+        `SentNotice` to an `Arrivals` to read it in the order things arrive.
+
+        A notice sent before the task started in the run's invocation is held, and written as it
+        starts, in the order sent; a task that ends before it starts (skipped by a resume,
+        cancelled while queued, deferred) refuses it `ended`. A notice is under its kind's caps,
+        the config keys `max_notices` (the notices of one life of the task, of flow code and of a
+        person together; 100 by default) and `max_notice_length` (the characters of one notice;
+        4000 by default), in `[defaults]` or the kind's task table. The task's notices log records
+        each notice, and a refused one with why and its first `max_notice_length` characters. A
+        refusal raises nothing.
+
+        Every notice has an id, which takes effect once in a life of the task: by default its
+        position, the flow call that sends it and its number among that flow call's notices to the
+        task; `id` gives it a name in its place. A second notice of the same id and text adds
+        nothing and gives the first's outcome, and one of the same id with another text is refused
+        `reused`. On a resume, flow code that runs again sends its notices again, each with the
+        same position: to a task the resume skips, a notice whose id its recorded life holds, of
+        the same text, gives the outcome that life gave it, any other is refused `ended`; to a task
+        that runs again, it is a new notice of the new life. A notice of flow code is handed only
+        in the run's invocation that sent it.
+
+        Each session of the task's coding agent is handed every notice once, in the order sent. A
+        session is the first round of a hop with the rounds that resume it; a fresh hop or attempt
+        is a new session, handed the notices sent so far after its prompt, and a later round of a
+        session is handed those it was not handed yet before its prompt. A notice sent while the
+        agent works reaches its model at the model's next call: after the tool calls of the turn,
+        or, when the agent was about to stop, before it stops, and the agent goes on working; a
+        tool call that runs long holds it back until the call ends. A light launch (`tools=()`)
+        loads no hook, so it is handed only the notices sent before it starts. The prompt of each
+        session says that notices may come and which line begins one, a line with a mark of the
+        session's own that no file or tool output can know; a notice is never put in a tool's
+        output. A notice counts as handed once a hook of the coding agent took it, in another
+        process, so the run learns of it as its queue reads the notices log; whether the model
+        followed it, the records do not say. A notice is no correction: it does not count against
+        `max_corrections`.
+
+        TypeError for a text that is not a string or is empty, and for an id that is not a
+        non-empty string; OSError when the notice could not be written (a full disk): no notice
+        was sent, and flow code may send it again; RuntimeError outside a flow a run drives."""
+        if not isinstance(text, str) or not text.strip():
+            raise TypeError(f"{self.key}: a notice is a text with something in it, not {text!r}")
+        if id is not None and (not isinstance(id, str) or not id):
+            raise TypeError(f"{self.key}: a notice's id is a string with something in it, not {id!r}")
+        driver = self._graph.driver
+        if driver is None:
+            raise RuntimeError(f"{self.key}: notices can be sent only in a flow that Pipeline.run runs")
+        return driver.notify(self._graph.task_of(self._node), text, id)
+
+    def cancel(self, reason: str) -> bool:
+        """Cancel the task for `reason`, a line of text that says why: the run records the cancel
+        in its cancels log (`cancels.jsonl`), on disk, before it stops the task. A task that is
+        queued leaves the queue and never starts. A running agent task is stopped, every process
+        of its launch, before its result comes; a running Python task runs to its end, for its
+        function runs on a thread that nothing can stop, and its notices close, so that its
+        reading of them (`contraagent.notices()`) ends. `await pending` then raises `TaskFailed`
+        with stop `cancelled`, and `pending.result.reason` is `reason`, whatever the task's last
+        attempt ended with: an attempt that ended ok as the cancel came is journaled as it ended,
+        and its output never reaches flow code (`pending.output` raises, as for any task that
+        failed). A running agent task stops within a second, and no other hop, correction round
+        or attempt of it launches; a backend that does not run its process through contraagent's
+        `run_process` cannot be stopped, and its result is kept when it returns. A task that waits
+        for an answer ends its attempt with no launch. The journal row of an attempt that ended
+        `cancelled` holds the reason, and the files a cancelled task created under its `changes`
+        are removed, as those of a failed attempt are.
+
+        A resume follows one rule (`contraagent docs tasks`, "What a resume does"): a cancel that
+        the flow call made after it had received a result that a resume redoes, a deferred, failed
+        or partial one among them, holds in this invocation only, and a resume runs the task again
+        (cause `redone` in the log); every other cancel holds in every later invocation, and flow
+        code that awaits the task there gets the same cancel with the recorded reason (cause
+        `flow`). A resume does not start a task whose cancel holds again: it gives flow code the
+        rows the task emitted before the cancel, in their order, through `async for` or an
+        `Arrivals`, then the cancel. When the run ended while a cancelled task still ran, as a
+        Python task does to its end, the resume first records that attempt in the journal as the
+        cancel and ends the life of the rows it emitted; when it cannot write them (a full disk),
+        it stops with an error before it starts any task or runs flow code. What the end of a run
+        stops is no cancel: a task no flow call waits for as the run ends is not cancelled, and a
+        resume runs it.
+
+        True when the cancel holds, recorded now or by an earlier cancel of the task in force,
+        whose reason and cause stay: a second cancel records nothing, and a cancel of a task the
+        run recorded a cancel of answers True in every invocation in which that cancel holds; one
+        of cause `redone` is in force in its invocation only, and a cancel of the task in a later
+        invocation is recorded anew. False when it changes nothing: the task's result came first,
+        as it does on a resume for a task the resume skips because it finished, or the run is
+        stopping (an interrupt, or the end of the run), which records no cancel, so a resume runs
+        the task again. The task need not be called with `.options(cancel_unawaited=True)`, which
+        is the cancel the run makes by itself, for the reason `unawaited`, of a task no flow call
+        waits for any more, by the same rule.
+
+        TypeError for a reason that is not a string or is empty; OSError when the cancel could not
+        be recorded (a full disk): nothing was cancelled, the task goes on, and flow code may
+        cancel it again; RuntimeError outside a flow a run drives."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise TypeError(f"{self.key}: a cancel's reason is a text with something in it, not {reason!r}")
+        driver = self._graph.driver
+        if driver is None:
+            raise RuntimeError(f"{self.key}: a task can be cancelled only in a flow that Pipeline.run runs")
+        return driver.cancel(self.key, reason)
+
     def __await__(self) -> Generator[Any, None, Out]:
         """Wait for the task in an async flow: its checked output (`Graph.answer`)."""
         driver = self._graph.driver
         if driver is None:
-            raise RuntimeError(f"{self.key}: a Pending is awaited in an async flow that Pipeline.run runs")
+            raise RuntimeError(f"{self.key}: a Pending can be awaited only in an async flow that Pipeline.run runs")
         return driver.wait(self).__await__()
 
     def __repr__(self) -> str:
@@ -250,6 +427,9 @@ class Node:
     output_path: Path | None
     #: Its `changes` patterns, with `{unit}`, `{key}` and `{kind}` filled in.
     changes: tuple[str, ...] = ()
+    #: The values of `{unit}` (its unit, else its key's base), `{key}` (its key's base) and
+    #: `{kind}` that its `changes` and its kind's confinement name.
+    fields: dict[str, str] = field(default_factory=dict)
     #: The names it claims: its kind's `claims` with `{unit}`, `{key}`, `{kind}` and
     #: `{params.<name>}` filled in.
     claims: tuple[str, ...] = ()
@@ -257,8 +437,8 @@ class Node:
     priority: float = 0.0
     #: Its call options' `credential`; empty: its kind's. Not part of its fingerprint.
     credential: str = ""
-    #: Its call options' `cancellable` (`Task.cancellable`). Not part of its fingerprint.
-    cancellable: bool = False
+    #: Its call options' `cancel_unawaited` (`Task.cancel_unawaited`). Not part of its fingerprint.
+    cancel_unawaited: bool = False
     #: An agent task's working directory, absolute, when its call options name one; None: the
     #: run's (`Graph.cwd`). Not part of its fingerprint.
     cwd: Path | None = None
@@ -279,7 +459,13 @@ class Node:
     outside_error: str = ""
     #: The input files among its params, as its task call hashed them.
     input_files: tuple[Bound, ...] = ()
+    #: The keys its call named in `after` (`_again` compares them; `after` adds the task it fills in after).
+    call_after: tuple[str, ...] = ()
+    #: Its call options gave its key (`.options(key=)`): a later call of the key gives its task (`_again`).
+    keyed: bool = False
     task: Task | None = field(default=None, repr=False)
+    #: What its task call returned, which a later call of the key of its call options returns again (`_again`).
+    pending: Pending[Any] | None = field(default=None, repr=False)
 
     @property
     def output_schema(self) -> type[BaseModel] | None:
@@ -323,6 +509,14 @@ def _unnumbered(name: str) -> str:
     return _NUMBERED.sub("", stem) + suffix
 
 
+def on_resume_of(spec: Any) -> OnResume:
+    """What a resume does with a task of the declaration `spec` (`Task.on_resume`): its
+    `on_resume`, but `start_over` for an agent task with `changes` that declares `keep`, as the
+    rows its cut attempt emitted may rest on files that attempt left."""
+    declared: OnResume = getattr(spec, "on_resume", "keep")
+    return "start_over" if declared == "keep" and getattr(spec, "changes", ()) else declared
+
+
 def _writes_output(spec: Any) -> bool:
     """An agent task with an output, or a Python task that returns one: a task with an output file."""
     return spec.output_format is not None and (spec.executor == "agent" or spec.output_schema is not None)
@@ -364,8 +558,16 @@ class Graph:
         #: working directory it names (None: the run's), empty: it can; None while the kinds
         #: are not routed yet.
         self.check_credential: Callable[[str, str, Path | None], list[str]] | None = None
+        #: The confinement of a kind as its config gives it (None: none); a task call whose values
+        #: cannot fill its paths in raises.
+        self.confinement_of: Callable[[str], Confinement | None] | None = None
         #: The run-wide override's credential (`Overrides.credential`): it outranks a task call's.
         self.credential_override = ""
+        #: The config file's task tables by kind (`[tasks.<kind>]`), and `[defaults]`, under each
+        #: of them, of which a Python task's kind reads `max_emitted`, the cap of its rows
+        #: (`python_max_emitted`).
+        self.task_tables: Mapping[str, Mapping[str, Any]] = {}
+        self.default_table: Mapping[str, Any] = {}
         self.tail: Callable[[Task], float | None] | None = None
         self.stub: Any = None
         self.run_id = ""
@@ -446,8 +648,37 @@ class Graph:
         params: dict[str, Any] | BaseModel,
         priority: float = 0.0,
         credential: str = "",
-        cancellable: bool = False,
+        cancel_unawaited: bool = False,
         cwd: str | None = None,
+    ) -> Pending[Any]:
+        """A task call of flow code, a step of the run (`steps`, `call`): the task it creates, the
+        `Pending` flow code gets of it (`_add`)."""
+        with steps.noted("call", graph=self, spec=spec, unit=unit, key=key, after=after) as note:
+            note.answer = self._add(
+                spec,
+                unit=unit,
+                key=key,
+                after=after,
+                params=params,
+                priority=priority,
+                credential=credential,
+                cancel_unawaited=cancel_unawaited,
+                cwd=cwd,
+            )
+            return note.answer
+
+    def _add(
+        self,
+        spec: Any,
+        *,
+        unit: str,
+        key: str | None,
+        after: Sequence[Pending[Any] | str],
+        params: dict[str, Any] | BaseModel,
+        priority: float,
+        credential: str,
+        cancel_unawaited: bool,
+        cwd: str | None,
     ) -> Pending[Any]:
         with not_flow_code():  # contraagent's own work, not the flow step's (`FlowLoop.slow_s`)
             call = self.driver.current if self.driver is not None else None
@@ -455,6 +686,10 @@ class Graph:
             stem: str = f"{spec.kind}-{unit}" if unit else spec.kind
             given = key  # the key of its call options, when they give one
             base = key or (f"{PYTHON_KEY_PREFIX}{stem}" if spec.executor == "python" else stem)
+            if given and (found := self._by_key.get(base)) is not None:
+                return self._again(
+                    found, spec, unit, after, params, priority=priority, credential=credential, cancel_unawaited=cancel_unawaited, cwd=cwd
+                )
             owner, n = self._bases.get(base, (call_id, 0))
             if owner != call_id:
                 raise ValueError(
@@ -480,6 +715,10 @@ class Graph:
             base_dir = own or self.cwd
             params, fingerprinted, files = _params_json(spec, unit, params, lambda file: bind(file, base_dir, self.roots))
             claims = _expand_claims(spec, unit, key, params)  # before the key is taken: a raise leaves no gap in ~n
+            fields = {"unit": unit or base, "key": base, "kind": spec.kind}
+            if self.confinement_of is not None and spec.executor == "agent":
+                if why := fill_refusal(self.confinement_of(spec.kind), fields, key, unit):
+                    raise ValueError(f"{key}: {why}")
             out, writer = None, None
             if _writes_output(spec):
                 # A task given a key writes a file of its own: two keys on one unit never share one.
@@ -505,6 +744,7 @@ class Graph:
                         )
             self._bases[base] = (call_id, n)
             deps = [(a.key if isinstance(a, Pending) else str(a)) for a in after]
+            called_after = tuple(dict.fromkeys(deps))
             if writer is not None and writer not in deps:
                 deps.append(writer)
             origin = Origin(
@@ -523,13 +763,16 @@ class Graph:
                 output_path=out,
                 origin=origin,
                 changes=tuple(p.format(**filled) for p in getattr(spec, "changes", ())),
+                fields=fields,
                 claims=claims,
                 priority=priority,
                 credential=credential,
-                cancellable=cancellable,
+                cancel_unawaited=cancel_unawaited,
                 cwd=own,
                 fingerprinted=fingerprinted,
                 input_files=files,
+                call_after=called_after,
+                keyed=bool(given),
             )
             node.at_start = getattr(spec, "outside_state", None) is not None or getattr(spec, "output_of", None) is not None
             node.fingerprint = self._fingerprint(node)
@@ -541,7 +784,53 @@ class Graph:
                 self._fillers.setdefault(out, key)
             if self.driver is not None:
                 self.driver.add(self.task_of(node))
-            return Pending._of(node, self)
+            node.pending = Pending._of(node, self)
+            return node.pending
+
+    def _again(
+        self,
+        found: Node,
+        spec: Any,
+        unit: str,
+        after: Sequence[Pending[Any] | str],
+        params: dict[str, Any] | BaseModel,
+        *,
+        priority: float,
+        credential: str,
+        cancel_unawaited: bool,
+        cwd: str | None,
+    ) -> Pending[Any]:
+        """A call whose options give the key of `found`, a task the flow created already: its
+        `Pending` when the call is the one that created it, the same declaration, unit, params
+        (the JSON its fingerprint holds, the hash of each input file included), keys in `after`
+        and call options, its key among them; else `ValueError`, which names what differs. It
+        creates no task."""
+        own = Path(os.path.abspath(self.cwd / cwd)) if cwd is not None else None
+        _, fingerprinted, _ = _params_json(spec, unit, params, lambda file: bind(file, own or self.cwd, self.roots))
+        keys = tuple(dict.fromkeys((a.key if isinstance(a, Pending) else str(a)) for a in after))
+        same = (
+            ("key option", found.keyed),
+            ("declaration", found.spec is spec or (found.spec.kind == spec.kind and self._digest(found.spec) == self._digest(spec))),
+            ("unit", found.unit == unit),
+            ("params", found.fingerprinted == fingerprinted),
+            ("after", found.call_after == keys),
+            ("priority", found.priority == priority),
+            ("credential", found.credential == credential),
+            ("cancel_unawaited", found.cancel_unawaited == cancel_unawaited),
+            ("cwd", found.cwd == own),
+        )
+        if differs := [name for name, equal in same if not equal]:
+            raise ValueError(
+                f"task key {found.key!r} is called again with other {', '.join(differs)} than the call that created its task; "
+                "a key names one task in an invocation: give this call another key"
+            )
+        return found.pending if found.pending is not None else Pending._of(found, self)
+
+    def _digest(self, spec: Any) -> str:
+        """The digest of `spec`'s definition, worked out once for each declaration."""
+        if id(spec) not in self._digests:
+            self._digests[id(spec)] = spec.digest()
+        return self._digests[id(spec)]
 
     def agent_specs(self) -> dict[str, Any]:
         """kind -> AgentTask, for every agent kind created or reached so far: the declaration
@@ -555,7 +844,10 @@ class Graph:
         """`task` as it is about to start, the tasks it waits for finished: for one whose
         fingerprint is complete only then (`Task.fingerprint_at_start`), its outside state
         worked out now and its fingerprint again, with the content of the file it fills in
-        (`output_of`) now. Any other task as it is."""
+        (`output_of`) now. Any other task as it is. The queue asks it once a task's
+        dependencies are done, for a resume's `skip`, and as the task's first attempt in the
+        invocation starts; a retry runs with the task that first start made, so every attempt
+        of the task in the invocation has the fingerprint its life of emitted rows began with."""
         node = self._by_key.get(task.key)
         if node is None or not node.at_start:
             return task
@@ -620,6 +912,54 @@ class Graph:
         """The file that holds `task`'s output; None for a task that has none."""
         node = self._by_key.get(task.key)
         return node.output_path if node is not None else None
+
+    def emits(self, task: Task) -> bool:
+        """Whether `task`'s kind declares emitted rows (`agent_task(emits=)`, `@python_task(emits=)`)
+        or questions (`agent_task(asks=)`), which its emitted rows log holds too: a life of them
+        begins as it first starts in an invocation, named by the task's life (journal `life`)."""
+        return self.emits_model(task.key) is not None or self.asks_model(task.key) is not None
+
+    def max_emitted_of(self, task: Task, kind_config: Callable[[Task], Any]) -> int | None:
+        """The most rows a life of the emitted rows of `task` may hold (`max_emitted`, as
+        `kind_config` resolves it for an agent task; None: no cap), which a carry copies under as
+        the task begins its life. None for a key of no task of the graph, and for a kind that
+        emits no rows."""
+        node = self._by_key.get(task.key)
+        if node is None or getattr(node.spec, "emits", None) is None:
+            return None
+        if node.spec.executor == "python":
+            return self.python_max_emitted(node.spec.kind)
+        return kind_config(task).max_emitted
+
+    def python_max_emitted(self, kind: str) -> int | None:
+        """The most rows a task of the Python kind `kind` may emit in one life: its task table's
+        `max_emitted` (`task_tables`), else `[defaults]`'s; None: no cap."""
+        cap = self.task_tables.get(kind, {}).get("max_emitted", self.default_table.get("max_emitted"))
+        return cap if isinstance(cap, int) else None
+
+    def spec_of(self, key: str) -> Any:
+        """The declaration of the task of `key` (an `AgentTask` or a `PythonTask`); None for a
+        key of no task of the graph."""
+        node = self._by_key.get(key)
+        return node.spec if node is not None else None
+
+    def emits_model(self, key: str) -> type[BaseModel] | None:
+        """The model of the rows the task of `key` emits; None for a kind that emits none, or a
+        key of no task of the graph."""
+        node = self._by_key.get(key)
+        return getattr(node.spec, "emits", None) if node is not None else None
+
+    def asks_model(self, key: str) -> type[BaseModel] | None:
+        """The model of the questions the task of `key` asks; None for a kind that asks none, or
+        a key of no task of the graph."""
+        node = self._by_key.get(key)
+        return getattr(node.spec, "asks", None) if node is not None else None
+
+    def answers_model(self, key: str) -> type[BaseModel] | None:
+        """The model of the answers to the questions the task of `key` asks; None for a kind
+        that asks none, or a key of no task of the graph."""
+        node = self._by_key.get(key)
+        return getattr(node.spec, "answers", None) if node is not None else None
 
     def output_reads(self, task: Task) -> bool:
         """Whether `task`'s output file reads under its current output schema, as the flow
@@ -723,7 +1063,7 @@ class Graph:
                     further = (
                         f"a larger @max_passes(n) on {frame.function}"
                         if own is not None
-                        else f"@max_passes(n) on {frame.function}, Pipeline(max_passes=) or [defaults] max_passes"
+                        else f"@max_passes(n) on {frame.function}, or [run] max_passes"
                     )
                     raise TooManyPasses(
                         f"{what}: pass {loop.pass_} of the loop at {frame.file}:{loop.line} is more than {whose} "
@@ -736,6 +1076,11 @@ class Graph:
         if node.task is None:
             node.task = self._task(node)
         return node.task
+
+    def task_of_key(self, key: str) -> Task | None:
+        """The task of the node of `key` (`task_of`); None for a key the graph holds no node of."""
+        node = self._by_key.get(key)
+        return self.task_of(node) if node is not None else None
 
     def reached(self, spec: Any) -> None:
         """Make a reachable agent kind one of the run's (`agent_specs`) before any task of it
@@ -821,9 +1166,7 @@ class Graph:
         file it fills in, for an `output_of` task, as it was when the task was about to start
         (before, empty), which stands for the task that wrote it last."""
         spec = node.spec
-        if id(spec) not in self._digests:
-            self._digests[id(spec)] = spec.digest()
-        parts = {"definition": self._digests[id(spec)], "params": hashlib.sha256(node.fingerprinted.encode()).hexdigest()}
+        parts = {"definition": self._digest(spec), "params": hashlib.sha256(node.fingerprinted.encode()).hexdigest()}
         if node.input_files:
             files = sorted([*([bound.root] if bound.root is not None else []), bound.shown, bound.sha256] for bound in node.input_files)
             parts["input_files"] = hashlib.sha256(_canonical(files).encode()).hexdigest()
@@ -861,9 +1204,9 @@ class Graph:
             claims=node.claims,
             priority=node.priority,
             credential=self._credential_of(node),
-            cancellable=node.cancellable,
+            cancel_unawaited=node.cancel_unawaited,
             cwd=node.cwd,
-            rerun_on_resume=getattr(node.spec, "rerun_on_resume", False),
+            on_resume=on_resume_of(node.spec),
             base_kind=getattr(node.spec, "base_kind", ""),
             payload=node,
         )
@@ -906,8 +1249,46 @@ class Graph:
                 retries=node.spec.retries,
                 retry_on=node.spec.retry_on,
                 params=copy.deepcopy(node.params),
+                emits=node.spec.emits,
+                max_emitted=self.python_max_emitted(node.spec.kind),
             ),
         )
+
+
+def fill_refusal(confinement: Confinement | None, fields: Mapping[str, str], key: str, unit: str) -> str:
+    """Why a task call's values (`fields`: its unit, else its key's base, its key's base and its
+    kind) cannot fill in its kind's confinement (`fill_confinement`): a value that does not fit, a
+    filled path that names a git directory (`names_git`), or, for the n-th task under one key
+    (`key`, `~n` included), paths that its task's own unit and key (`TaskAdapter.confinement`)
+    would fill in otherwise than its key's base; '' when they can, or the kind has none."""
+    if confinement is None:
+        return ""
+    try:
+        filled = fill_confinement(confinement, unit=fields["unit"], key=fields["key"], kind=fields["kind"])
+        own = fill_confinement(confinement, unit=unit or key, key=key, kind=fields["kind"])
+    except ValueError as exc:
+        return str(exc)
+    if (git := names_git(filled)) is not None:
+        return (
+            f"its kind's confinement, filled in, names a git directory in {git!r}: a launch never sees or writes one, as its"
+            " hooks and config would run outside the confinement"
+        )
+    if own != filled:
+        return (
+            f"its kind's confinement names its key, which for the task {key} is not the key {fields['key']} that its "
+            "changes name: give it a key of its own with .options(key=)"
+        )
+    return ""
+
+
+def unfilled(nodes: Iterable[Node], confinement_of: Callable[[str], Confinement | None]) -> list[str]:
+    """Each agent task call of `nodes` whose values cannot fill in its kind's confinement
+    (`confinement_of`, `fill_refusal`), as the call would raise it."""
+    return [
+        f"{node.key}: {why}"
+        for node in nodes
+        if node.spec.executor == "agent" and (why := fill_refusal(confinement_of(node.spec.kind), node.fields, node.key, node.unit))
+    ]
 
 
 def called_as(credential: str, cwd: Path | None) -> str:

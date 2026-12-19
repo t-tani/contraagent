@@ -5,9 +5,10 @@ import { feedReady } from './monitor.js';
 
 test('the tasks tab counts and lists as many tasks as the header', async ({ page }) => {
   await page.goto('/?run=docs&tab=tasks');
-  const line = page.locator('header .runbtn .rs');
-  await expect(line).toContainText(/\d+ of \d+ tasks done/);
-  const total = Number(/\d+ of (\d+) tasks done/.exec((await line.textContent()) ?? '')?.[1]);
+  // The header says the run's state; its tooltip counts the tasks.
+  const line = page.locator('header .runbtn .rs[data-ready]');
+  await expect(line).toHaveAttribute('title', /\d+ of \d+ tasks done/);
+  const total = Number(/\d+ of (\d+) tasks done/.exec((await line.getAttribute('title')) ?? '')?.[1]);
   expect(total).toBeGreaterThan(0);
   await expect(page.getByRole('tab', { name: /Tasks/ }).locator('.badge')).toHaveText(String(total));
   // The badge counts every task; the bar counts only while a filter is on: the rows shown of all.
@@ -87,7 +88,7 @@ test('a partly done task: its reason in its header, its own status in the tasks 
   await expect(view.locator('div.verdict')).toHaveAttribute('data-tone', 'attention');
   await expect(view.locator('.runchip.part')).toContainText('partly done');
   await page.goto('/?run=docs&tab=overview');
-  await expect(page.locator('ca-overview .fl', { hasText: 'score · epsilon' })).toContainText('partly done');
+  await expect(page.locator('ca-overview .prob', { hasText: 'score · epsilon' })).toContainText('partly done');
 });
 
 test("a failed task names the flow call it stopped and where, and an earlier task's lineage", async ({ page }) => {
@@ -104,4 +105,58 @@ test("a failed task names the flow call it stopped and where, and an earlier tas
   const score = view.locator('.upstream', { hasText: 'score · gamma' }).locator('.lineage');
   await expect(score).toHaveText(['created after result']);
   await expect(score).toHaveAttribute('title', /created_from/);
+});
+
+test('what a task sent and was sent is one column: its emitted rows, a column per field, and the notices sent to it', async ({ page }) => {
+  await page.goto('/?run=survey&tab=stream&key=survey-billing');
+  await feedReady(page);
+  const view = page.locator('ca-task-view');
+  const tab = view.getByRole('tab', { name: /Sent and received/ });
+  await expect(tab.locator('.badge')).toHaveText('5');
+  await tab.click();
+  await expect(page).toHaveURL(/view=life/);
+  // The rows in the order emitted, a column per field; a notice a row as wide as the fields.
+  const rows = view.locator('.erows tbody tr[data-item="row"]');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first().locator('td').nth(1)).toHaveText('f1');
+  await expect(view.locator('.erows thead th')).toHaveText(['#Number', 'id', 'where', 'summary', 'Sent at']);
+  await expect(view.locator('.lifeview .life .meta')).toHaveText(['3 emitted rows', '2 notices']);
+  // The person's notice was handed after a turn; the flow's, of the id of the finding, came after the survey ended.
+  const notices = view.locator('.erows tbody tr[data-item="notice"]');
+  const person = notices.filter({ hasText: 'From a person' });
+  await expect(person.locator('.nid')).toHaveCount(0);
+  await expect(person.locator('.nout')).toContainText('✓ handed after tool calls');
+  const flow = view.locator('.erows tbody tr').last();
+  await expect(flow.locator('.nfrom')).toContainText('From flow code');
+  await expect(flow.locator('.nid')).toHaveText('id f2');
+  await expect(flow.locator('.nout')).toHaveText('✕ not sent: task ended');
+  // A task that emitted no rows, asked nothing and was sent no notice has no such view.
+  await page.goto('/?run=survey&tab=stream&key=verify-f1');
+  await expect(view.getByRole('tab', { name: 'Input' })).toBeVisible();
+  await expect(view.getByRole('tab', { name: /Sent and received/ })).toHaveCount(0);
+});
+
+test("a task's questions are in the same column, each with its answer, and its answers are no notices", async ({ page }) => {
+  await page.goto('/?run=asks&tab=stream&key=review-cache');
+  await feedReady(page);
+  const view = page.locator('ca-task-view');
+  const tab = view.getByRole('tab', { name: /Sent and received/ });
+  await expect(tab.locator('.badge')).toHaveText('2');
+  // Its answer rounds are no corrections, and no attempts of their own.
+  await expect(view.locator('.tm-static .tm-state')).toHaveText('Done');
+  await expect(view.locator('.runchip')).toHaveCount(1);
+  await tab.click();
+  await expect(page).toHaveURL(/view=life/);
+  // The oldest question first: the flow code's answer, handed to the session that asked.
+  const asks = view.locator('.erows tbody tr');
+  await expect(asks).toHaveCount(2);
+  await expect(asks.first()).toHaveAttribute('data-item', 'ask');
+  await expect(asks.nth(1).locator('.l1')).toHaveText('Question #2 {"tests":"tests/test_cache.py::test_eviction"}');
+  await expect(asks.nth(1).locator('.l2')).toContainText('"passed":false');
+  await expect(asks.nth(1).locator('.l2 .st')).toContainText('✓ handed');
+  // No flow call read the questions of the other review: the run answered with no value.
+  await page.goto('/?run=asks&tab=stream&key=review-docs&view=life');
+  const none = view.locator('.erows tbody tr .l2 .jdim');
+  await expect(none).toHaveText('no reader');
+  await expect(none).toHaveAttribute('title', 'no_reader');
 });

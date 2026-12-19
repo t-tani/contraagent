@@ -389,6 +389,79 @@ def test_a_new_run_uid_sends_the_run_again(runs):
     assert_same_views(hub, runs)
 
 
+def write_task_logs(run: Path, key: str) -> tuple[Path, Path]:
+    """Task `key`'s emitted rows (two, one life still going) and notices (one handed, one of
+    flow code refused), as a run writes them, its call file saying that its kind emits rows;
+    their paths."""
+    call = run / layout.task_entry(layout.CALLS, key)
+    call.write_text(json.dumps({**json.loads(call.read_text()), "emits": {"log": "", "json_schema": {}}}))
+    rows, notices = run / layout.emitted(key), run / layout.notices(key)
+    rows.parent.mkdir(exist_ok=True)
+    notices.parent.mkdir(exist_ok=True)
+    rows.write_text(
+        '{"life": 0, "began": true, "at": "2026-10-13T00:00:01+00:00"}\n'
+        '{"life": 0, "seq": 0, "attempt": 0, "session": "0.a1", "row": {"id": "f1"}, "at": "2026-10-13T00:00:02+00:00"}\n'
+        '{"life": 0, "seq": 1, "attempt": 0, "session": "0.a1", "row": {"id": "f2"}, "at": "2026-10-13T00:00:03+00:00"}\n',
+        newline="\n",
+    )
+    notices.write_text(
+        '{"sent": "Look at the tests too.", "sender": "person", "at": "2026-10-13T00:00:02+00:00"}\n'
+        '{"handed": [0], "session": "0.a1", "point": "turn", "at": "2026-10-13T00:00:04+00:00"}\n'
+        '{"refused": "long", "text": "f2 is no", "length": 40, "at": "2026-10-13T00:00:05+00:00"}\n',
+        newline="\n",
+    )
+    return rows, notices
+
+
+def test_a_task_s_emitted_rows_and_notices_reach_the_hub_s_monitor(runs):
+    hub = new_hub()
+    rec = Recording(DirectClient(hub))
+    key = "classify-east-0"
+    rows, notices = write_task_logs(first(runs), key)
+    r = relay(rec, runs)
+    assert r.pass_once()
+    assert {layout.emitted(key), layout.notices(key)} <= {log for log, _ in rec.lines()}
+    detail = hub_monitor(hub).task_detail("analyse@h1", key)
+    assert [[row["row"] for row in life["rows"]] for life in detail["emitted"]] == [[{"id": "f1"}, {"id": "f2"}]]
+    assert [(n["number"], n["refused"] if "refused" in n else n["handed"][0]["point"]) for n in detail["notices"]] == [
+        (0, "turn"),
+        (None, "long"),
+    ]
+    assert_same_views(hub, runs)
+    # Each later pass sends only the lines written since.
+    rec.clear()
+    with open(rows, "a", newline="\n") as f:
+        f.write('{"life": 0, "ended": true, "count": 2}\n')
+    assert r.pass_once()
+    assert rec.lines() == [(layout.emitted(key), '{"life": 0, "ended": true, "count": 2}')]
+    assert hub_monitor(hub).task_detail("analyse@h1", key)["emitted"][0] | {"rows": []} == {
+        "life": 0,
+        "rows": [],
+        "ended": True,
+        "count": 2,
+    }
+
+
+def test_the_fast_path_ships_a_running_task_s_rows_and_notices_between_passes(runs):
+    hub = new_hub()
+    key = "classify-east-0"
+    rows, notices = write_task_logs(first(runs), key)
+    snap = {"run": "analyse", "alive": True, "launches": [{"key": key}], "tree": [], "python_tasks": []}
+    rec = Recording(DirectClient(hub))
+    r = relay(rec, runs, liveness=StaticLiveness(DirectorySource(runs), live=["analyse"], snapshots={"analyse": snap}))
+    assert r.pass_once() and r.heartbeat_once()
+    rec.clear()
+    row = '{"life": 0, "seq": 2, "attempt": 0, "session": "0.a1", "row": {"id": "f3"}, "at": "2026-10-13T00:00:06+00:00"}'
+    with open(rows, "a", newline="\n") as f:
+        f.write(row + "\n")
+    sent = '{"sent": "Stop after f3.", "sender": "person", "at": "2026-10-13T00:00:07+00:00"}'
+    with open(notices, "a", newline="\n") as f:
+        f.write(sent + "\n")
+    assert r.fast_once()
+    assert sorted(rec.lines()) == [(layout.emitted(key), row), (layout.notices(key), sent)]
+    assert [n["text"] for n in hub_monitor(hub).task_detail("analyse@h1", key)["notices"]][-1] == "Stop after f3."
+
+
 def test_the_progress_file_is_next_to_the_runs_directory(tmp_path):
     assert default_progress_path(tmp_path / "runs") == tmp_path / "runs.relay.json"
 

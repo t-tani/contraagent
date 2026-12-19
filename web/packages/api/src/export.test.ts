@@ -33,7 +33,7 @@ const FILES: Record<string, unknown> = {
   'runs/r1/cursor.json': {},
   'runs/r1/definitions.json': [{ kind: 'review', role: 'reviewer' }, { kind: 'report' }],
   'runs/r1/tasks/review-a.json': { key: 'review-a', rows: [], launches: [], definition: null, io: {}, stream: null },
-  'runs/r1/tasks/python_report.json': { key: 'python:report', rows: [], launches: [], definition: null, io: {}, stream: null },
+  'runs/r1/tasks/python_report~8f798dc9.json': { key: 'python:report', rows: [], launches: [], definition: null, io: {}, stream: null },
   'runs/r1/panels/p.json': { n: 3 },
 };
 
@@ -90,12 +90,18 @@ describe('taskFileName', () => {
     // The pairs tests/test_run_files.py checks against file_name.
     const names: [string, string][] = [
       ['summarize-alpha', 'summarize-alpha'],
-      ['python:prepare-alpha', 'python_prepare-alpha'],
-      ['review-a~2', 'review-a_2'],
-      ['x/../y', 'x____y'],
-      ['.hidden', '_hidden'],
-      ['a@h.1', 'a_h.1'],
-      ['é/ü', 'é_ü'],
+      ['pair_x', 'pair_x'],
+      ['python:prepare-alpha', 'python_prepare-alpha~ea2e0c13'],
+      ['pair:x', 'pair_x~ba45220b'],
+      ['Pair_X', 'Pair_X~89f83096'],
+      ['review-a~2', 'review-a_2~fe7f3093'],
+      ['x/../y', 'x____y~cb660a78'],
+      ['.hidden', '_hidden~4747f185'],
+      ['a@h.1', 'a_h.1~44a770fd'],
+      ['é/ü', 'é_ü~5155a1d5'],
+      ['con', '_con~f08dd14b'],
+      ['a.', 'a_~01248e26'],
+      ['x'.repeat(97), `${'x'.repeat(96)}~fba61b07`],
     ];
     for (const [key, name] of names) expect(taskFileName(key)).toBe(name);
   });

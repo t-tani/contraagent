@@ -19,6 +19,8 @@ const POST = [];
 
 type Hook = { tool?: string; match?: string; script: string };
 type Input = Record<string, unknown>;
+// A Claude Code tool call: the tool's name and its input.
+type Call = [string, Input];
 
 // A path as Claude Code passes it: absolute, a relative one taken from the session's directory.
 function absolute(path: string, cwd: string): string {
@@ -47,16 +49,21 @@ function claudeInput(toolName: string, input: unknown, cwd: string): Input {
   return out;
 }
 
-function applies(h: Hook, toolName: string, input: Input): boolean {
-  if (h.tool && (HOOK_TOOL[h.tool] ?? h.tool) !== (CLAUDE_TOOL[toolName] ?? toolName)) return false;
+// The Claude Code tool calls one call of omp's amounts to, each with its input in Claude Code's shape.
+function claudeCalls(toolName: string, input: unknown, cwd: string): Call[] {
+  return [[CLAUDE_TOOL[toolName] ?? toolName, claudeInput(toolName, input, cwd)]];
+}
+
+function applies(h: Hook, name: string, input: Input): boolean {
+  if (h.tool && (HOOK_TOOL[h.tool] ?? h.tool) !== name) return false;
   return !h.match || String(input.command ?? "").includes(h.match);
 }
 
-function run(h: Hook, toolName: string, input: Input, cwd: string) {
+function run(h: Hook, name: string, input: Input, cwd: string) {
   return spawnSync(process.env.CONTRAAGENT_BASH || "bash", [join(ROOT, h.script)], {
     cwd,
     encoding: "utf8",
-    input: JSON.stringify({ tool_name: CLAUDE_TOOL[toolName] ?? toolName, tool_input: input }),
+    input: JSON.stringify({ tool_name: name, tool_input: input }),
     env: { ...process.env, CLAUDE_PLUGIN_ROOT: ROOT, CLAUDE_PROJECT_DIR: cwd },
   });
 }
@@ -75,28 +82,30 @@ function stopCommands(): string[] {
 export default function (pi: HookAPI): void {
   if (PRE.length) {
     pi.on("tool_call", async (event, ctx) => {
-      const input = claudeInput(event.toolName, event.input, ctx.cwd);
-      for (const h of PRE as Hook[]) {
-        if (!applies(h, event.toolName, input)) continue;
-        const r = run(h, event.toolName, input, ctx.cwd);
-        // exit 2 blocks the call and the agent sees the reason, as with Claude Code
-        if (r.status === 2) return { block: true, reason: (r.stderr || "blocked by a task hook").trim() };
+      for (const [name, input] of claudeCalls(event.toolName, event.input, ctx.cwd)) {
+        for (const h of PRE as Hook[]) {
+          if (!applies(h, name, input)) continue;
+          const r = run(h, name, input, ctx.cwd);
+          // exit 2 blocks the call and the agent sees the reason, as with Claude Code
+          if (r.status === 2) return { block: true, reason: (r.stderr || "blocked by a task hook").trim() };
+        }
       }
     });
   }
   if (POST.length) {
     pi.on("tool_result", async (event, ctx) => {
       if (event.isError) return;
-      const input = claudeInput(event.toolName, event.input, ctx.cwd);
       const said: string[] = [];
-      for (const h of POST as Hook[]) {
-        if (!applies(h, event.toolName, input)) continue;
-        try {
-          const r = run(h, event.toolName, input, ctx.cwd);
-          // exit 2: what the script says goes back to the agent with the result, as with Claude Code
-          if (r.status === 2) said.push((r.stderr || r.stdout || "").trim() || "a task hook objected");
-        } catch {
-          // fail-open: a hook crash never blocks the pipeline
+      for (const [name, input] of claudeCalls(event.toolName, event.input, ctx.cwd)) {
+        for (const h of POST as Hook[]) {
+          if (!applies(h, name, input)) continue;
+          try {
+            const r = run(h, name, input, ctx.cwd);
+            // exit 2: what the script says goes back to the agent with the result, as with Claude Code
+            if (r.status === 2) said.push((r.stderr || r.stdout || "").trim() || "a task hook objected");
+          } catch {
+            // fail-open: a hook crash never blocks the pipeline
+          }
         }
       }
       if (said.length) return { content: [...event.content, { type: "text", text: `A task hook objected to this call (exit 2):\n${said.join("\n")}` }] };

@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from contraagent import Pipeline, Task, TaskResult, agent_task, python_task
 from contraagent._internal.pipeline.graph import Graph
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent.engine import WorkQueue
 from contraagent.testing import StubAgent
 
@@ -42,8 +43,11 @@ class Reading(BaseModel):
     note: str
 
 
-def pipeline(tmp_path, agent, log=None, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log or (lambda line: None), **kw)
+def pipeline(tmp_path, agent, progress=None, **kw) -> Pipeline:
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline(
+        {"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=progress or (lambda line: None), **kw
+    )
 
 
 def keys(agent) -> list[str]:
@@ -70,11 +74,11 @@ class Agent(StubAgent):
 
 
 def doc_task(kind: str, instructions: str = "Write."):
-    return agent_task(kind, instructions=instructions, output=Doc, max_turns=3, timeout_s=30)
+    return agent_task(kind, instructions=instructions, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
 
 def doc_task_of[P: BaseModel](kind: str, params: type[P]):
-    return agent_task(kind, instructions="Write.", params=params, output=Doc, max_turns=3, timeout_s=30)
+    return agent_task(kind, instructions="Write.", params=params, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
 
 # --- the order the results of skipped tasks are given in ------------------------------------
@@ -153,7 +157,7 @@ def test_changed_params_for_the_same_outputs_are_a_divergence_and_a_warning(tmp_
     agent.launches.clear()
     state["note"] = "b"  # what a clock or randomness gives the flow
     lines: list[str] = []
-    rep = pipeline(tmp_path, agent, log=lines.append).run(reading(state), run_id="r", resume=True)
+    rep = pipeline(tmp_path, agent, progress=lines.append).run(reading(state), run_id="r", resume=True)
     assert rep.ok and keys(agent) == ["check-u"]
     why = reruns(rep)["check-u"]
     assert why.startswith("divergence: the flow gave it other params for the same outputs") and why.endswith("changed: its params")
@@ -178,8 +182,8 @@ def outline(unit: str) -> Report:
     return Report(items=[Item(id=f"{unit}-1"), Item(id=f"{unit}-2")])
 
 
-fill = agent_task("fill", instructions="Summarize.", output=Report, output_of=outline, max_turns=3, timeout_s=30)
-polish = agent_task("polish", instructions="Polish.", output=Report, output_of=outline, max_turns=3, timeout_s=30)
+fill = agent_task("fill", instructions="Summarize.", output=Report, output_of=outline, table={"max_turns": 3, "timeout_s": 30})
+polish = agent_task("polish", instructions="Polish.", output=Report, output_of=outline, table={"max_turns": 3, "timeout_s": 30})
 
 
 def filling():
@@ -265,7 +269,7 @@ def test_a_task_that_fills_in_a_file_names_only_what_changed_when_it_runs_again(
     agent = filler()
 
     def flow(instructions: str):
-        task = agent_task("fill", instructions=instructions, output=Report, output_of=outline, max_turns=3, timeout_s=30)
+        task = agent_task("fill", instructions=instructions, output=Report, output_of=outline, table={"max_turns": 3, "timeout_s": 30})
 
         def filled():
             outline("a")
@@ -283,8 +287,8 @@ def sheet(unit: str) -> Report:
     return Report(items=[Item(id="1"), Item(id="2")])  # the same for every unit
 
 
-draft = agent_task("draft", instructions="Summarize.", output=Report, output_of=sheet, max_turns=3, timeout_s=30)
-finish = agent_task("finish", instructions="Polish.", output=Report, output_of=sheet, max_turns=3, timeout_s=30)
+draft = agent_task("draft", instructions="Summarize.", output=Report, output_of=sheet, table={"max_turns": 3, "timeout_s": 30})
+finish = agent_task("finish", instructions="Polish.", output=Report, output_of=sheet, table={"max_turns": 3, "timeout_s": 30})
 
 
 def two_sheets():

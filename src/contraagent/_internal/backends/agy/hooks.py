@@ -3,7 +3,7 @@
 `contraagent plugin render` writes `agy/hooks.json` in Claude Code's hook format
 (`{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": ...}]}]}}`), each command
 one that reads Claude Code's input on stdin and objects by exiting 2. agy's own hooks
-differ (checked against agy 1.5.9): a `hooks.json` holds named hooks, a hook reads agy's
+differ (checked against agy 1.5.9 and 1.5.30): a `hooks.json` holds named hooks, a hook reads agy's
 input (`hookEventName`, `toolCall`, camelCase) and answers with JSON on stdout
 (`{"decision": "deny", "reason": ...}` before a tool, `{"decision": "continue", "reason":
 ...}` at a stop), and a hook that exits nonzero fails the tool call it was asked about.

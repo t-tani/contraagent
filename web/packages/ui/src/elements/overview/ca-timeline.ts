@@ -34,7 +34,7 @@ export class CaTimeline extends LitElement {
     const live = this.live ? liveActivities(this.procs).map((a) => ({ kind: a.kind, cls: a.cls, t0: starts.at(a.id, a.ageS, now) })) : [];
     const tl = lanesFromJournal(this.journal, live, deriveRun(this.journal, this.plan).outcomes, this.run);
     if (!tl)
-      return html`<div class="blank" style="padding:28px"><span class="ic" aria-hidden="true">⏱</span>${
+      return html`<div class="blank" style="padding:28px">${
         this.live ? msg('No finished attempts yet') : msg('No finished attempts')
       }</div>`;
     const strings: Partial<LanesStrings> = {

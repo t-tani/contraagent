@@ -24,13 +24,16 @@ structure ScenarioKind where
   outputOf : Option Nat
   deriving FromJson
 
-/-- `after`: the places of earlier calls, whose tasks this one names in `after`. -/
+/-- `after`: the places of earlier calls, whose tasks this one names in `after`. `params`: what the
+call gives that the description leaves out (`GraphNode.params`), as the scenario names it, a Python
+task's parameter. -/
 structure ScenarioCall where
   kind : Nat
   unit : String
   key : Option String
   after : List Nat
   flowCall : String
+  params : Option String := none
   deriving FromJson
 
 structure Scenario where
@@ -51,6 +54,7 @@ def refusalName : GraphRefusal → String
   | .outside => "outside"
   | .oneWriter _ => "one_writer"
   | .filledBefore _ => "filled_before"
+  | .calledOtherwise _ => "called_otherwise"
 
 def optJson : Option String → Json
   | some text => text
@@ -68,7 +72,9 @@ def runScenario (text : String) : Json :=
         | none => (state, keys.push none, answers.push (Json.mkObj [("refused", "no such kind")]))
         | some decl =>
           let after := call.after.filterMap fun place => (keys[place]?).join
-          match addTask state decl call.unit call.key after call.flowCall with
+          let params := call.params.getD ""
+          let added := addCall state decl call.unit call.key after call.flowCall params
+          match added with
           | (state, .ok node) =>
             (state, keys.push (some node.key),
               answers.push (Json.mkObj [("key", node.key), ("after", ToJson.toJson node.after),

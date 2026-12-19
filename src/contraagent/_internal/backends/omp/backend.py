@@ -10,14 +10,19 @@ stdout (`wire.TextReader`), with no usage or cost.
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import sqlite3
 import subprocess
 import threading
+from contextlib import closing
 from pathlib import Path
 from types import ModuleType
 
 from contraagent._internal.backends import opencode_key, plugin_files
-from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ModelChains, preamble_in_prompt
+from contraagent._internal.backends.base import PARENT_SESSION_ENV, Backend, ModelChains, installed, preamble_in_prompt, url_names
+from contraagent._internal.backends.claude.backend import ANTHROPIC_API, LOGIN_NAMES
+from contraagent._internal.backends.codex.backend import CHATGPT_NAMES
 from contraagent._internal.backends.credentials import (
     SECRET_NAME_RE,
     SENSITIVE,
@@ -36,11 +41,12 @@ from contraagent._internal.backends.credentials import (
     scrubbed,
     secret_value,
 )
-from contraagent._internal.backends.launch import ACCOUNT_UUID, Launch, account_digest
+from contraagent._internal.backends.launch import ACCOUNT_UUID, Launch, Login, Needs, account_digest
 from contraagent._internal.backends.omp import catalogue, deny
 from contraagent._internal.backends.omp import wire as omp_wire
 from contraagent._internal.backends.omp.config import OmpModelChains, load_model_chains
-from contraagent._internal.backends.process import via_stdin
+from contraagent._internal.backends.omp.login import OmpLogin, read_omp_login
+from contraagent._internal.backends.process import confined_state, via_stdin
 from contraagent._internal.backends.refusal import Signals
 from contraagent._internal.backends.wire import EventFold
 from contraagent._internal.dispatch.records import QuotaReading, QuotaWindow
@@ -109,13 +115,15 @@ _OMP_WINDOWS = {"5h": "five_hour", "7d": "seven_day"}
 #: runs them at omp's `session_stop`.
 HOOKS_FILE = "omp/hooks.json"
 
-#: What a task agent may see beyond its plugin and call file: nothing (`isolation/config.yml`).
+#: What a task agent may see beyond its plugin and call file: the extensions of installed
+#: plugins, and nothing else (`isolation/config.yml`).
 ISOLATION = Path(__file__).resolve().parent / "isolation"
 
 
 def isolation_args() -> list[str]:
     """omp's discovery of project and user files (AGENTS.md, CLAUDE.md, skills, rules,
-    hooks, MCP servers, ...) turned off, all but the `--plugin-dir` plugin."""
+    hooks, extensions, MCP servers, ...) turned off, all but the `--plugin-dir` plugin. The
+    extensions of installed plugins load all the same."""
     return ["--config", str(ISOLATION / "config.yml")]
 
 
@@ -137,6 +145,75 @@ _KEY_ENV = {
     "gemini": "GEMINI_API_KEY",
     "azure-openai": "AZURE_OPENAI_API_KEY",
 }
+
+
+#: The names a confined launch on an omp provider connects to, by provider: its model's API
+#: (`api_key`, `oauth_token`) and, for a login of the provider (`subscription`, `ambient`), the
+#: names of its login too (`CONFINED_LOGIN_NAMES`). A key of a provider not here does not run
+#: confined; a login of one does, with no name of its own: an omp extension's provider calls
+#: hosts only the extension knows, which the kind's `confinement.network` lists.
+CONFINED_NAMES: dict[str, tuple[str, ...]] = {
+    "anthropic": (ANTHROPIC_API,),
+    "openai": ("api.openai.com",),
+    # A ChatGPT login: its model route (`chatgpt.com/backend-api/codex`) and its refresh
+    # (`auth.openai.com/oauth/token`), as for Codex.
+    "openai-codex": CHATGPT_NAMES,
+    # OpenCode's Zen and Go, at `opencode.ai/zen` and `opencode.ai/zen/go`.
+    "opencode-zen": ("opencode.ai",),
+    "opencode-go": ("opencode.ai",),
+}
+#: The names a login of a provider adds to its model's API: an Anthropic login is Claude Code's,
+#: refreshed and signed in at the names Claude Code's is.
+CONFINED_LOGIN_NAMES: dict[str, tuple[str, ...]] = {"anthropic": LOGIN_NAMES}
+
+
+#: Where a confined launch's omp looks for its installed plugins: `.omp/plugins` of its home,
+#: the state directory (its agent directory is moved, so it reads no `XDG_DATA_HOME`).
+PLUGINS_LINK = ".omp/plugins"
+#: The folders of omp's agent directory that hold the extensions and skills a user put there.
+#: omp finds them by its `native` discovery, which also reads the project's `.omp/`; a confined
+#: launch that asks for its add-ons names them in an overlay of its own instead
+#: (`OmpBackend._add_on_args`).
+AGENT_ADD_ONS = ("extensions", "skills")
+#: The files of omp's agent directory that hold its secrets: its logins (`agent.db`, with the
+#: files SQLite keeps beside it) and its config files.
+SECRETS = ("agent.db", "agent.db-wal", "agent.db-shm", "agent.db-journal", "config.yml", "config.yaml", "models.yml", "models.json")
+
+
+def agent_dir(env: dict[str, str], profile: str = "") -> Path:
+    """omp's agent directory, which holds its `agent.db`: the profile's, `profiles/<profile>/agent`
+    of its config root (`PI_CONFIG_DIR`, else `~/.omp`), for a profile; else
+    `PI_CODING_AGENT_DIR`, else `agent` of its config root."""
+    home = Path(env.get("HOME") or Path.home())
+    root = home / (env.get("PI_CONFIG_DIR") or ".omp")
+    if profile:
+        return root / "profiles" / profile / "agent"
+    return Path(env["PI_CODING_AGENT_DIR"]).expanduser() if env.get("PI_CODING_AGENT_DIR") else root / "agent"
+
+
+def launch_profile(launch: Launch) -> str:
+    """The omp profile whose agent directory a confined launch's login and add-ons come from: its
+    `subscription`'s, else none."""
+    c = launch.credential
+    return (c.profile or "") if isinstance(c, Subscription) else ""
+
+
+def plugins_dir(env: dict[str, str], profile: str = "") -> Path:
+    """omp's directory of installed plugins (`omp plugin install`, `omp plugin link`), whose
+    extensions it loads, a provider's among them: `plugins` of its data directory. That is `omp`
+    of `XDG_DATA_HOME` (with `profiles/<profile>` for a profile) when it exists and the agent
+    directory is not moved by `PI_CODING_AGENT_DIR`, else its config root (`PI_CONFIG_DIR`, else
+    `~/.omp`, with `profiles/<profile>`)."""
+    home = Path(env.get("HOME") or Path.home())
+    root = home / (env.get("PI_CONFIG_DIR") or ".omp")
+    config = root / "profiles" / profile if profile else root
+    moved = bool(env.get("PI_CODING_AGENT_DIR")) and not profile and agent_dir(env) != root / "agent"
+    if env.get("XDG_DATA_HOME") and not moved:
+        data = Path(env["XDG_DATA_HOME"]) / "omp"
+        data = data / "profiles" / profile if profile else data
+        if data.is_dir():
+            return data / "plugins"
+    return config / "plugins"
 
 
 def provider_base_url_env(provider: str) -> str:
@@ -182,6 +259,25 @@ def dotenv_credentials(env: dict[str, str], args: tuple[str, ...], cwd: Path, na
             if wanted and value and not env.get(name) and name not in found:
                 found[name] = f
     return found
+
+
+def stored_login_type(env: dict[str, str], provider: str) -> str | None:
+    """The type of the login omp keeps for `provider` in its default profile (`auth_credentials`
+    of `agent.db` in its agent directory), the first one not disabled: `oauth` for a
+    subscription's login, else the type omp names; None when it keeps none or the store cannot
+    be read."""
+    store = agent_dir(env) / "agent.db"
+    if not store.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"{store.resolve().as_uri()}?mode=ro", uri=True, timeout=2.0)) as db:
+            row = db.execute(
+                "SELECT credential_type FROM auth_credentials WHERE provider = ? AND disabled_cause IS NULL ORDER BY id LIMIT 1",
+                (provider,),
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    return str(row[0]) if row else None
 
 
 def plugin_extension_args(plugin_dirs) -> list[str]:
@@ -256,9 +352,11 @@ class OmpBackend(Backend):
     plugins, is the agent's `CLAUDE_CONFIG_DIR`, so the user's installed Claude Code
     plugins are not loaded either. The overlay also turns off what omp keeps of the user's
     own sessions: a launch reads none of its memories or of the skills it learned, nor the
-    hosts of the SSH config, and teaches it nothing. omp takes MCP servers from the
-    plugin's `.mcp.json` only: a launch with servers of its own (`Launch.mcp_config`,
-    another file) loads a copy of the plugin whose `.mcp.json` holds them.
+    hosts of the SSH config, and teaches it nothing. A confined launch whose kind asks for its
+    add-ons also loads the extensions and skills of omp's agent directory on the worker
+    (`_add_on_args`). omp takes MCP servers from the plugin's `.mcp.json` only: a launch
+    with servers of its own (`Launch.mcp_config`, another file) loads a copy of the plugin
+    whose `.mcp.json` holds them.
 
     No text of the task is on the command line: `Launch.system_prompt` and
     `append_system_prompt` are files of the launch's scratch directory (`prompt_args`),
@@ -283,9 +381,15 @@ class OmpBackend(Backend):
                            alone or followed by more words, `npm * build` any words for
                            the `*`, anything else the command exactly
         Read               read; a pattern holds the path read
-        Write              write; a pattern holds the path written
-        Edit, MultiEdit    edit and ast_edit; a pattern holds the path of edit and write,
-                           and denies ast_edit whole (it edits every file its glob finds)
+        Write              write; a pattern holds the path written, and each file an edit
+                           creates: one its `apply_patch` mode adds (`*** Add File`), one
+                           its `patch` mode creates (`op: "create"`), and the path to which
+                           any mode moves a file
+        Edit, MultiEdit    edit and ast_edit; a pattern holds the path of write and each
+                           file of edit: its `path` and the path its `patch` moves the file
+                           to (`rename`), or each file its `input` text names in the edit
+                           modes that give it one, and denies ast_edit whole (it edits
+                           every file its glob finds)
         Glob               glob and find
         Grep               grep and ast_grep
         WebSearch          web_search
@@ -377,6 +481,31 @@ class OmpBackend(Backend):
             reading = reading.model_copy(update={"account": account})
         return reading
 
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """A `subscription` (a login stored in an omp profile) and an `oauth_token` are flat-rate;
+        an API key and a gateway are metered. `ambient` is what omp picks for the model's
+        provider, as it does in this process's current directory: for `anthropic`,
+        `ANTHROPIC_OAUTH_TOKEN` (a subscription's token) first; a key in the environment or in a
+        `.env` file omp reads (`dotenv_credentials`) is metered; else the login stored in its
+        default profile (`stored_login_type`) is flat-rate when it is an OAuth login; else
+        metered. An OpenCode key on a model of `opencode-go` bills the Go subscription:
+        flat-rate. omp reports a list-price cost on an OAuth login too: its list-price estimate."""
+        provider = model_provider(model)
+        if opencode_key.go_subscription(credential, provider):
+            return False
+        if not isinstance(credential, Ambient) or not provider:
+            return super().metered(credential, model)
+        env = self._base_env
+        token = "ANTHROPIC_OAUTH_TOKEN" if provider == "anthropic" else ""
+        keys = {provider_key_env(provider), *(("ANTHROPIC_API_KEY",) if provider == "anthropic" else ())}
+        found = {n for n in (token, *keys) if n and env.get(n)}
+        found |= set(dotenv_credentials(env, (), Path.cwd(), frozenset(n for n in (token, *keys) if n)))
+        if token in found:
+            return False
+        if found & keys:
+            return True
+        return stored_login_type(env, provider) != "oauth"
+
     def account(self, credential: Credential, model: str = "") -> str:
         """The account omp's usage report names for the model's provider (`metadata.accountId`,
         from `omp usage --json`, which reads what omp kept of the account's last response).
@@ -437,6 +566,65 @@ class OmpBackend(Backend):
         env = child_env(self._base_env, launch.credential, binding, launch.env, drop=(*PARENT_SESSION_ENV, deny.DENY_ENV))
         rules = deny.env(launch.limits.disallowed_tools, Path(launch.cwd)) if deny_args(launch) else {}
         return {**env, "CLAUDE_CONFIG_DIR": str(ISOLATION), **rules}
+
+    # --- confinement -------------------------------------------------------
+
+    def confined(self, launch: Launch) -> Needs | None:
+        """What omp needs to run `launch` confined: its install (`~/.local/bin/omp` and the one
+        program it leads to), the `PATH` of their directories, its config overlay
+        (`CLAUDE_CONFIG_DIR`, `isolation_args`) and its tool rules (`CONTRAAGENT_OMP_DENY`), and
+        the names of its model's provider (`CONFINED_NAMES`): for an `api_key` or an
+        `oauth_token`, its API; for a login (`subscription`, and `ambient`, the worker's own
+        login of the model's provider), with the login's names (`CONFINED_LOGIN_NAMES`), and no
+        name for a provider not there, such as one an omp extension adds, whose names the kind's
+        `confinement.network` lists; the `base_url`'s for a `gateway` (as this host reads an
+        `env:` one). Its state is the launch's state directory: its agent directory
+        (`PI_CODING_AGENT_DIR`), where it reads its logins, takes the place of any profile
+        (`--profile` is left out), and its native addon is unpacked there (`PI_NATIVES_DIR`). A
+        login's row of `agent.db` (of the profile's agent directory, else of
+        `PI_CODING_AGENT_DIR` or `~/.omp/agent`) is copied into a new `agent.db` there
+        (`OmpLogin`), whatever its provider. Its secrets are that agent directory's `agent.db`
+        and its config files. Its add-ons, when the kind asks for them, are the plugins installed
+        for the profile (`plugins_dir`), which omp loads as it does outside: `.omp/plugins` of
+        the state directory, where its omp looks, leads to them; and the `extensions` and
+        `skills` of that agent directory (`AGENT_ADD_ONS`), which the launch's own overlay names
+        (`_add_on_args`). None for a key of a provider not in `CONFINED_NAMES`, an `ambient`
+        launch on a model that names no provider, and any other credential."""
+        c = launch.credential
+        login: OmpLogin | None = None
+        profile = launch_profile(launch)
+        match c:
+            case Gateway():
+                names = url_names(lambda: c.endpoint(self._base_env))
+            case ApiKey() if c.provider in CONFINED_NAMES:
+                names = CONFINED_NAMES[c.provider]
+            case OAuthToken() if c.provider == "anthropic":
+                names = (ANTHROPIC_API,)
+            case Subscription() | Ambient():
+                provider = LOGIN_PROVIDERS.get(c.provider, c.provider) if isinstance(c, Subscription) else model_provider(launch.model)
+                if not provider:
+                    return None
+                names = (*CONFINED_NAMES.get(provider, ()), *CONFINED_LOGIN_NAMES.get(provider, ()))
+                login = OmpLogin(agent_dir(self._base_env, profile) / "agent.db", provider)
+            case _:
+                return None
+        found = installed(self.binary, self._base_env.get("PATH"))
+        rules = deny.env(launch.limits.disallowed_tools, Path(launch.cwd)) if deny_args(launch) else {}
+        env = {"CLAUDE_CONFIG_DIR": str(ISOLATION), **rules}
+        agent = agent_dir(self._base_env, profile)
+        secrets = tuple(str(agent / name) for name in SECRETS)
+        asked = launch.confinement is not None and launch.confinement.add_ons
+        plugins = plugins_dir(self._base_env, profile)
+        add_ons = (str(plugins), *(str(agent / d) for d in AGENT_ADD_ONS)) if asked else ()
+        links = ((PLUGINS_LINK, str(plugins)),) if asked else ()
+        return Needs(
+            install=found.paths, env=(*env.items(), *found.env()), names=names, login=login, secrets=secrets, add_ons=add_ons, links=links
+        )
+
+    def read_login(self, data: bytes) -> Login | None:
+        """The `data` of a login's row (`read_omp_login`): its `accountId` with its `email`, and its
+        `expires`."""
+        return read_omp_login(data)
 
     # --- credentials -------------------------------------------------------
     #
@@ -574,6 +762,33 @@ class OmpBackend(Backend):
         line it would be a message of its own, which omp sends before the prompt's."""
         return preamble_in_prompt(super()._as_launched(launch))
 
+    def _profile_args(self, launch: Launch) -> tuple[str, ...]:
+        """The credential's arguments (`--profile`); none for a confined launch, whose agent
+        directory is its state directory, which holds no login but the launch's copy."""
+        if confined_state() is not None:
+            return ()
+        return self._bind_credential_in(Path(launch.cwd), launch.credential, launch.model, label=launch.label).args
+
+    def _add_on_args(self, launch: Launch) -> list[str]:
+        """A confined launch's own config overlay (`--config`, a file of its scratch directory)
+        when its kind asks for its add-ons (`Confinement.add_ons`): it names the `extensions` and
+        `skills` of omp's agent directory on the worker (`AGENT_ADD_ONS`), which the worker shows
+        read-only at their own path, and omp loads them as its own discovery of that directory
+        does (`extensions`, `skills.customDirectories`), with nothing of the project's `.omp/`.
+        Nothing for any other launch, or when neither folder is there."""
+        if confined_state() is None or launch.confinement is None or not launch.confinement.add_ons:
+            return []
+        agent = agent_dir(self._base_env, launch_profile(launch))
+        extensions, skills = (os.path.realpath(agent / d) for d in AGENT_ADD_ONS)
+        overlay: dict[str, object] = {}
+        if os.path.isdir(extensions):
+            overlay["extensions"] = [extensions]
+        if os.path.isdir(skills):
+            overlay["skills"] = {"customDirectories": [skills]}
+        if not overlay:
+            return []
+        return ["--config", str(self._text_file(launch, "add-ons.yml", json.dumps(overlay)))]
+
     def argv(self, launch: Launch) -> list[str]:
         launch = self._as_launched(launch)
         a = [self.binary]
@@ -587,13 +802,13 @@ class OmpBackend(Backend):
         # `Launch.effort` was read only by the claude backend and an
         # --omp-only run silently ignored it. `self.thinking` stays as the
         # constructor default for a launch that sets no effort.
-        a += ["-p", "--thinking", launch.effort or self.thinking, "--approval-mode", "yolo", *isolation_args()]
+        a += ["-p", "--thinking", launch.effort or self.thinking, "--approval-mode", "yolo", *isolation_args(), *self._add_on_args(launch)]
         a += prompt_args(self, launch)
         if self.trace:
             a += ["--mode", "json"]
         if launch.model:
             a += ["--model", launch.model]
-        a += self._bind_credential_in(Path(launch.cwd), launch.credential, launch.model, label=launch.label).args
+        a += self._profile_args(launch)
         a += session_args(launch)
         a += [f"@{f}" for f in launch.context_files]
         # A prompt over the per-argument limit cannot go on argv at all:

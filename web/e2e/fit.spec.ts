@@ -1,7 +1,7 @@
 // The monitor's page fits the width it is given: at 360, 600, 900 and 1280 px no box
 // is wider than its own content box allows, except the boxes meant to scroll
 // sideways (`data-scroll="x"`, e2e/fit.ts). Checked over the demo runs on every tab,
-// the task detail's views, the trends page and a hub's hosts page. The live elements
+// the task detail's views (a task's emitted rows, notices and questions among them), the trends page and a hub's hosts page. The live elements
 // of the documentation site are site/fit.spec.ts's.
 import { expect, test, type Page } from '@playwright/test';
 import { overflows, settle } from './fit.js';
@@ -15,6 +15,8 @@ const PLACES = [
   ...['overview', 'tasks', 'journal', 'outputs', 'definitions', 'procs'].map((tab) => `/?run=docs&tab=${tab}`),
   '/?run=analyse&tab=overview',
   ...['transcript', 'input', 'output', 'definition'].map((view) => `/?run=docs&tab=stream&key=review-gamma&view=${view}`),
+  '/?run=survey&tab=stream&key=survey-billing&view=life',
+  '/?run=asks&tab=stream&key=review-cache&view=life',
   '/?page=trends',
 ];
 

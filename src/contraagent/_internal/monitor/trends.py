@@ -42,10 +42,11 @@ from contraagent._internal.monitor.aggregate import TOKENS, add_model_usage, mod
 from contraagent._internal.runs import layout
 from contraagent._internal.runs.files import parse_rows
 from contraagent._internal.runs.source import RunSource
+from contraagent._internal.runs.spend import CostTotal
 from contraagent._internal.runs.times import parse_iso
 
 #: Bumped when a digest's shape changes: a kept digest of another version is made again.
-DIGEST_VERSION = 13
+DIGEST_VERSION = 14
 
 #: A task's last attempt in a digest's `tasks` pairs, when its result was `partial` (1: passed, 0: not).
 PARTIAL = 2
@@ -169,13 +170,30 @@ def run_info(source: RunSource, run: str, infos: dict[str, Any] | None = None) -
     return info if isinstance(info, dict) else {}
 
 
+def _kind_sums() -> dict[str, Any]:
+    """A kind's sums in a slot of a digest, before its first attempt."""
+    return {"n": 0, "ok": 0, "partial": 0, "wall": 0.0, "cost": None, "unknown": 0, "tokens": [0] * len(TOKENS), "stops": {}, "walls": []}
+
+
+def _cost_of(k: Mapping[str, Any]) -> CostTotal:
+    """A kind's cost in a slot of a digest."""
+    return CostTotal(k["cost"], k["unknown"])
+
+
+def _add_cost(k: dict[str, Any], cost: CostTotal) -> None:
+    """Add `cost` to a kind's sums in a slot of a digest."""
+    both = _cost_of(k) + cost
+    k["cost"], k["unknown"] = both.cost, both.unknown
+
+
 def digest(source, run: str) -> dict[str, Any]:
     """What a run did, by 15-minute slot of UTC (`SLOT_S`), as much as its trends need.
 
-    `slots`: `[slot, {"last_ts", "kinds": {kind: {n, ok, partial, wall, cost, tokens, stops, walls}},
+    `slots`: `[slot, {"last_ts", "kinds": {kind: {n, ok, partial, wall, cost, unknown, tokens, stops, walls}},
     "models": [...]}]`, oldest first: per kind its attempts, how many passed and how many
     were `partial` (ok, and counted apart from those that passed), their wall
-    time, cost (null when none reported one), tokens (`aggregate.TOKENS` order), outcomes, and their
+    time, cost (null when none reported one), the launch rounds that reported no cost
+    (`unknown`), tokens (`aggregate.TOKENS` order), outcomes, and their
     wall times, sorted (a median over a period stays exact, and joining runs is a list's
     `extend` and one sort); per model what its hops spent (`model_usage`, in order of first use).
     `kinds`: per kind its executor, its tasks, and the tasks whose last attempt passed
@@ -218,19 +236,16 @@ def digest(source, run: str) -> dict[str, Any]:
                 safety[at] = safety.get(at, 0) + 1
         partial = e.get("stop") == "partial"  # ok, and counted apart: not passed, not failed
         ok = bool(e.get("ok")) and not partial
-        wall, cost, usage = number(e.get("wall_s")) or 0.0, number(e.get("cost_usd")), token_counts(e.get("usage"))
+        wall, cost, usage = number(e.get("wall_s")) or 0.0, CostTotal.read(e), token_counts(e.get("usage"))
         executor = e.get("executor") or "agent"
         s = slots.setdefault(slot, {"last_ts": "", "kinds": {}})
         s["last_ts"] = max(s["last_ts"], str(e.get("ts", "")))
-        k = s["kinds"].setdefault(
-            kind, {"n": 0, "ok": 0, "partial": 0, "wall": 0.0, "cost": None, "tokens": [0] * len(TOKENS), "stops": {}, "walls": []}
-        )
+        k = s["kinds"].setdefault(kind, _kind_sums())
         k["n"] += 1
         k["ok"] += ok
         k["partial"] += partial
         k["wall"] += wall
-        if cost is not None:
-            k["cost"] = (k["cost"] or 0.0) + cost
+        _add_cost(k, cost)
         for i, name in enumerate(TOKENS):
             k["tokens"][i] += int((usage or {}).get(name, 0))
         stop = str(e.get("stop", ""))
@@ -244,7 +259,7 @@ def digest(source, run: str) -> dict[str, Any]:
         else:
             pairs += [slot, end]
         hops = [
-            {"agent": h.get("agent", ""), "model": h.get("model", ""), "cost_usd": number(h.get("cost_usd")),
+            {"agent": h.get("agent", ""), "model": h.get("model", ""), **CostTotal.read(h).fields(),
              "wall_s": number(h.get("wall_s")) or 0.0, "usage": token_counts(h.get("usage")),
              "other_models": h.get("other_models") if isinstance(h.get("other_models"), dict) else {}}
             for h in e.get("hops") or () if isinstance(h, dict)
@@ -263,15 +278,12 @@ def digest(source, run: str) -> dict[str, Any]:
         total["last_ts"] = max(total["last_ts"], s["last_ts"])
         for kind, k in s["kinds"].items():
             k["walls"].sort()
-            t = total["kinds"].setdefault(
-                kind, {"n": 0, "ok": 0, "partial": 0, "wall": 0.0, "cost": None, "tokens": [0] * len(TOKENS), "stops": {}, "walls": []}
-            )
+            t = total["kinds"].setdefault(kind, _kind_sums())
             t["n"] += k["n"]
             t["ok"] += k["ok"]
             t["partial"] += k["partial"]
             t["wall"] += k["wall"]
-            if k["cost"] is not None:
-                t["cost"] = (t["cost"] or 0.0) + k["cost"]
+            _add_cost(t, _cost_of(k))
             t["tokens"] = [a + b for a, b in zip(t["tokens"], k["tokens"], strict=True)]
             for stop, c in k["stops"].items():
                 t["stops"][stop] = t["stops"].get(stop, 0) + c
@@ -359,9 +371,12 @@ def from_kept(dg: dict[str, Any]) -> dict[str, Any]:
 
 
 def in_period(info: Mapping[str, Any], period: Period) -> bool:
-    """Whether a run may have done something in `period`, by its `run.json` alone: started
-    before it closes, and not finished before it opens. A run that does not say is kept."""
-    started, finished = parse_iso(info.get("started_at")), parse_iso(info.get("finished_at"))
+    """Whether a run may have done something in `period`, by its `run.json` alone: first
+    started before it closes (`first_started_at`, the start of its first invocation, else
+    `started_at` for a run of an earlier release), and not finished before it opens. A run
+    that does not say is kept."""
+    started = parse_iso(info.get("first_started_at") or info.get("started_at"))
+    finished = parse_iso(info.get("finished_at"))
     if started is not None and started >= period.closes:
         return False
     return not (finished is not None and finished < period.opens)
@@ -425,7 +440,8 @@ def aggregate(digests: Iterable[dict[str, Any]], period: Period, groups: Mapping
     peaks: dict[tuple[str, str, str], dict[str, Any]] = {}
     rests, deferred, runs = [], [], []
     starts = [[0] * 24 for _ in _WEEKDAYS]
-    totals = {"runs": 0, "attempts": 0, "ok": 0, "partial": 0, "cost_usd": None, "wall_s": 0.0, "tokens": dict.fromkeys(TOKENS, 0)}
+    totals = {"runs": 0, "attempts": 0, "ok": 0, "partial": 0, "cost_usd": None, "cost_unknown": 0, "wall_s": 0.0}
+    totals["tokens"] = dict.fromkeys(TOKENS, 0)
     for dg in digests:
         run = dg["run"]
         span = dg["span"]
@@ -438,7 +454,7 @@ def aggregate(digests: Iterable[dict[str, Any]], period: Period, groups: Mapping
             continue
         if started is not None:
             starts[started.weekday()][started.hour] += 1
-        cost: float | None = None
+        cost = CostTotal()
         n = ok = partial = 0
         wall = 0.0
         last = ""
@@ -452,19 +468,18 @@ def aggregate(digests: Iterable[dict[str, Any]], period: Period, groups: Mapping
                 d["partial"] += k["partial"]
                 if k["cost"] is not None:
                     d["cost_usd"][group] = round(d["cost_usd"].get(group, 0.0) + k["cost"], 6)
-                    cost = (cost or 0.0) + k["cost"]
+                cost += _cost_of(k)
                 into = kinds.setdefault(
                     kind,
                     {"kind": kind, "group": group, "executor": dg["kinds"][kind]["executor"], "tasks": 0, "tasks_ok": 0,
                      "tasks_partial": 0, "attempts": 0, "ok": 0, "partial": 0, "wall_s": 0.0, "wall_s_median": 0.0, "cost_usd": None,
-                     "tokens": dict.fromkeys(TOKENS, 0)},
+                     "cost_unknown": 0, "tokens": dict.fromkeys(TOKENS, 0)},
                 )  # fmt: skip
                 into["attempts"] += k["n"]
                 into["ok"] += k["ok"]
                 into["partial"] += k["partial"]
                 into["wall_s"] += k["wall"]
-                if k["cost"] is not None:
-                    into["cost_usd"] = (into["cost_usd"] or 0.0) + k["cost"]
+                into.update((CostTotal.read(into) + _cost_of(k)).fields())
                 for i, name in enumerate(TOKENS):
                     into["tokens"][name] += k["tokens"][i]
                     totals["tokens"][name] += k["tokens"][i]
@@ -501,8 +516,7 @@ def aggregate(digests: Iterable[dict[str, Any]], period: Period, groups: Mapping
                 kinds[kind]["tasks"] += counted
                 kinds[kind]["tasks_ok"] += passed
                 kinds[kind]["tasks_partial"] += partly
-        if cost is not None:
-            totals["cost_usd"] = (totals["cost_usd"] or 0.0) + cost
+        totals.update((CostTotal.read(totals) + cost).fields())
         totals["attempts"] += n
         totals["ok"] += ok
         totals["partial"] += partial
@@ -538,7 +552,7 @@ def aggregate(digests: Iterable[dict[str, Any]], period: Period, groups: Mapping
                 "attempts": n,
                 "ok": ok,
                 "partial": partial,
-                "cost_usd": _round(cost),
+                **cost.fields(),
                 "wall_s": round(wall, 1),
                 "stub": dg["stub"],
             }
@@ -620,7 +634,12 @@ def bodies(view: dict[str, Any]) -> dict[str, dict[str, Any]]:
     overview = {
         "type": "tiles",
         "tiles": [
-            {"id": "cost", "label": "Cost", "value": _usd(t["cost_usd"]), "sub": [[f"{_usd(per_day)} a day"]]},
+            {
+                "id": "cost",
+                "label": "Cost",
+                "value": "not reported" if t["cost_usd"] is None and t["cost_unknown"] else _usd(t["cost_usd"]),
+                "sub": [[f"{_usd(per_day)} a day", *([f"{t['cost_unknown']} not reported"] if t["cost_unknown"] else [])]],
+            },
             {"id": "attempts", "label": "Attempts", "value": str(attempts), "sub": [[f"{t['runs']} runs"]]},
             {"id": "passed", "label": "Passed", "value": _pct(t["ok"] / attempts if attempts else None)},
             {

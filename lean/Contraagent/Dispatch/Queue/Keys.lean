@@ -569,9 +569,10 @@ theorem keysOnce_deferClosed (cfg : QueueConfig) (env : QueueEnv) (now : Time)
   unfold deferClosed
   apply keysOnce_deferAll env limbo s _ _ h
   intro e tw eq
-  simp at eq
-  obtain ⟨why, _, rfl⟩ := eq
-  rfl
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 /-- Going down the order keeps the keys once: a task that starts leaves the queue as it
 joins those that run, with the key it had. -/
@@ -647,9 +648,11 @@ theorem keysOnce_done (cfg : QueueConfig) (env : QueueEnv) (now : Time)
     rw [ide] at out
     dsimp only
     split
+    · exact keysOnce_limbo_enqueue e.task _ rfl (keysOnce_of_report _ out)
+    split
     · apply keysOnce_settle env
       refine keysOnce_limbo_push e.task _ _ ?_ ?_
-      · rfl
+      · split <;> rfl
       · exact keysOnce_of_report _ out
     · split
       · refine keysOnce_limbo_enqueue e.task _ ?_ ?_
@@ -659,9 +662,20 @@ theorem keysOnce_done (cfg : QueueConfig) (env : QueueEnv) (now : Time)
           exact keysOnce_of_report _ out
       · apply keysOnce_settle env
         refine keysOnce_limbo_push e.task _ _ ?_ ?_
-        · rfl
+        · split <;> rfl
         · apply keysOnce_countThrottle
           exact keysOnce_of_report _ out
+
+/-- An answer that reaches queued tasks changes no task, so it keeps the keys once. -/
+theorem keysOnce_wake (limbo : List Task) (s : QueueState) (key : Key) (question : Nat)
+    (h : KeysOnce s limbo) : KeysOnce (wake s key question) limbo := by
+  intro k
+  have := h k
+  unfold wake
+  rw [keyCount_map_queued]
+  · exact this
+  · intro e
+    split <;> rfl
 
 theorem map_eq_filterMap_some {α β : Type} (f : α → β) (l : List α) :
     l.map f = l.filterMap fun a => some (f a) := by
@@ -671,19 +685,14 @@ theorem map_eq_filterMap_some {α β : Type} (f : α → β) (l : List α) :
 
 theorem keysOnce_giveUp (env : QueueEnv) (limbo : List Task) (s : QueueState)
     (h : KeysOnce s limbo) : KeysOnce (giveUp env s) limbo := by
-  unfold giveUp
+  unfold giveUp giveUpList
   dsimp only
-  split
-  · rw [map_eq_filterMap_some]
-    apply keysOnce_deferAll env limbo s _ _ h
-    intro e tw eq
-    simp at eq
-    rw [← eq]
-  · apply keysOnce_deferAll env limbo s _ _ h
-    intro e tw eq
-    repeat' split at eq
-    all_goals simp at eq
-    all_goals rw [← eq]
+  apply keysOnce_deferAll env limbo s _ _ h
+  intro e tw eq
+  split at eq
+  · cases eq
+  · obtain ⟨why, _, rfl⟩ := Option.map_eq_some_iff.mp eq
+    rfl
 
 /-! ## Every state the queue reaches -/
 
@@ -703,6 +712,7 @@ theorem Reachable.keysOnce {cfg : QueueConfig} {s : QueueState} (reached : Reach
   | passed env now s _ ih => exact keysOnce_pass _ env now [] s ih
   | ended env now s id outcome waitS _ ih => exact keysOnce_done _ env now [] s id outcome waitS ih
   | gaveUp env s _ ih => exact keysOnce_giveUp env [] s ih
+  | woken s key question _ ih => exact keysOnce_wake [] s key question ih
 
 theorem nodup_of_countP_le_one (l : List Key) (h : ∀ key, l.countP (· == key) ≤ 1) : l.Nodup := by
   induction l with

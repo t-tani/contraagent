@@ -11,7 +11,7 @@ codex's `exec --json` items and agy's `--output-format stream-json` steps. A str
 text mode narrates in plain text). `register_normalizer` adds a format of its own.
 
 Every `normalize_event` emits the *same* renderable shape
-(`message_update`/`tool_execution_start`/`notice`/...) that a monitor UI already
+(`message_update`/`tool_execution_start`/`session_line`/...) that a monitor UI already
 understands, so adding a backend needs no frontend change.
 
 omp-rpc's RPC-only protocol frames (ready, negotiate_protocol, rpc_chunk, response,
@@ -53,7 +53,7 @@ def register_normalizer(
     (usually the coding agent's name).
 
     `normalize_event(dict) -> dict | list[dict] | None` maps one parsed JSON event to the
-    renderable shape (a list when one line holds several) (`message_update` / `tool_execution_start` / `notice` ...),
+    renderable shape (a list when one line holds several) (`message_update` / `tool_execution_start` / `session_line` ...),
     or `{"type": "skip"}`. `plaintext(str) -> dict | None` handles a line that
     is not JSON (an agent that narrates in plain text); omit it to drop those.
     """

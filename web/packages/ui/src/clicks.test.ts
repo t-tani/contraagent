@@ -12,7 +12,6 @@ const ROOTS = ['packages/ui/src', 'packages/elements/src'];
 
 /** Clickable elements that are not themselves keyboard targets, by `file|tag.class`, and why that is right. */
 const ALLOWED: Record<string, string> = {
-  'packages/ui/src/elements/overview/ca-overview.ts|div.fl': 'a problem row: its name is a button that opens the same task',
   'packages/ui/src/elements/lists/ca-procs-view.ts|div.fl': 'a launch row: its name is a button that opens the same task',
   'packages/ui/src/elements/shell/ca-run-picker.ts|div.':
     'an option of a listbox: the focus stays on the search field (a combobox), which names the active option with aria-activedescendant',

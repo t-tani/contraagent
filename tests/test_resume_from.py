@@ -10,9 +10,12 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
+import contraagent
 from contraagent import EarlierRunError, Pipeline, RunExists, agent_task
 from contraagent._internal.cli import main
-from contraagent.testing import StubAgent
+from contraagent._internal.routing.config import RUN_KEYS
+from contraagent._internal.runs import layout, notices
+from contraagent.testing import StubAgent, writes
 
 
 class Doc(BaseModel):
@@ -43,13 +46,14 @@ class Agent(StubAgent):
 
 
 def pipeline(tmp_path, agent, **kw) -> Pipeline:
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def passing_on(instructions: str = "Write."):
     """`check` is given the output of `write` the flow received."""
-    write = agent_task("write", instructions=instructions, output=Doc, max_turns=3, timeout_s=30)
-    check = agent_task("check", instructions="Check.", params=Given, output=Doc, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions=instructions, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    check = agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
     async def flow():
         await check("u", Given(doc=await write("u")))
@@ -153,8 +157,8 @@ def test_the_new_run_resumes_and_is_resumed_from_as_any_run(tmp_path):
 def in_finishing_order():
     """A flow whose params depend on the order its tasks finish in: `y` is called with the
     higher priority, so with one slot it finishes first."""
-    write = agent_task("write", instructions="Write.", output=Doc, max_turns=3, timeout_s=30)
-    report = agent_task("report", instructions="Write.", params=Order, output=Doc, max_turns=3, timeout_s=30)
+    write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    report = agent_task("report", instructions="Write.", params=Order, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
     async def flow():
         order: list[str] = []
@@ -232,3 +236,117 @@ def test_an_import_names_the_tasks_the_run_took_over(tmp_path):
     report = import_recording(rep.run_dir, tmp_path / "recordings")
     assert report.imported == ("write-u",)
     assert "took it over from run old" in report.not_imported["check-u"]
+
+
+# --- a chain of runs, each resumed from the one before ----------------------------------------
+
+
+class Finding(BaseModel):
+    id: str
+
+
+class Chain(Agent):
+    """`Agent`, and a `survey` that emits two rows."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.script["survey"] = lambda launch: writes(Doc(unit=launch.unit, text="surveyed"), emits=[Finding(id=n) for n in "xy"])
+
+
+def chained(reach: bool):
+    """A flow that leaves a record in every log a run takes over: a time box, a cancel of flow
+    code, the rows a task emitted, the order of an `Arrivals`; and, when it reaches them, a
+    `write` and the `check` given its output, which the run that resumes from the first does not."""
+    write = agent_task("write", instructions="Write.", output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    check = agent_task("check", instructions="Check.", params=Given, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+    survey = agent_task("survey", instructions="Survey.", output=Doc, emits=Finding, table={"max_turns": 3, "timeout_s": 30})
+
+    async def flow():
+        async with contraagent.time_box(3600):  # its deadline: a row of the deadlines log
+            pass
+        write("dropped").cancel("not needed")
+        surveyed = survey("s")
+        found = [finding.id async for finding in surveyed]
+        await surveyed
+        first = [done.unit async for _, done in contraagent.arrivals(write("x"), write("y"))]
+        if reach:
+            await check("u", Given(doc=await write("u")))
+        return found, first
+
+    return flow
+
+
+def lines(run_dir: Path, name: str) -> list[str]:
+    path = run_dir / name
+    return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+
+def test_a_chain_of_three_runs_carries_each_record_the_compatibility_table_lists(tmp_path):
+    """Run `a`, then `b` resumed from `a`, which does not reach `write-u` and `check-u`, then `c`
+    resumed from `b`, which does: each record that `compatibility.md` says a run takes over
+    reaches `c`, and `c` skips what `a` finished, `b` reached it or not."""
+    agent = Chain()
+    a = pipeline(tmp_path, agent, deadline_from="chain").run(chained(True), run_id="a")
+    assert a.ok and {launch.key for launch in agent.launches} == {"survey-s", "write-x", "write-y", "write-u", "check-u"}
+    notices.send(notices.path_of(a.run_dir, "write-u"), "Keep it short.", sender="person")
+    agent.launches.clear()
+    b = pipeline(tmp_path, agent, deadline_from="chain").run(chained(False), run_id="b", resume_from="a")
+    c = pipeline(tmp_path, agent, deadline_from="chain").run(chained(True), run_id="c", resume_from="b")
+    assert b.ok and c.ok and agent.launches == []
+    # The journal: what `a` finished is skipped in `c`, `write-u` and `check-u` too, which `b` never reached.
+    assert c.value == a.value and a.value[0] == ["x", "y"] and sorted(a.value[1]) == ["x", "y"]  # the arrival order a recorded
+    assert {key: r.stop for key, r in c.results.items() if key != "write-dropped"} == dict.fromkeys(
+        ("survey-s", "write-x", "write-y", "write-u", "check-u"), "skipped"
+    )
+    copied = [json.loads(line) for line in lines(c.run_dir, layout.RESUMED_FROM)]
+    assert [(r["key"], r["attempt_id"]) for r in copied] == [(r["key"], r["attempt_id"]) for r in rows(a)]
+    taken = ("write-dropped", "survey-s", "write-x", "write-y", "write-u", "check-u")
+    assert {r["key"]: r["resumed_from"] for r in rows(c)} == dict.fromkeys(taken, "b")
+    # Copied, the cut last line of each ended: the emitted rows, the notices, the arrivals, the
+    # cancels, the deadlines (`deadline_from = "chain"`) and the spend; and the chain start.
+
+    for name in ("emitted/survey-s.jsonl", "notices/write-u.jsonl", layout.ARRIVALS, layout.CANCELS, layout.DEADLINES, layout.SPEND):
+        assert lines(a.run_dir, name) and lines(c.run_dir, name)[: len(lines(a.run_dir, name))] == lines(a.run_dir, name), name
+    assert [json.loads(line)["key"] for line in lines(c.run_dir, layout.CANCELS)] == ["write-dropped"]
+    assert c.results["write-dropped"].stop == "cancelled"
+    info = {run.run_dir.name: json.loads((run.run_dir / layout.RUN_INFO).read_text()) for run in (a, b, c)}
+    assert info["a"]["first_started_at"] == info["b"]["chain_started_at"] == info["c"]["chain_started_at"]
+    # The spend: `c`, which launched nothing, holds each charge of `a` once.
+    assert lines(c.run_dir, layout.SPEND) == lines(b.run_dir, layout.SPEND) == lines(a.run_dir, layout.SPEND)
+
+
+def test_a_task_whose_attempt_the_first_run_s_end_cut_runs_again_in_a_later_run_of_the_chain(tmp_path):
+    """`a` finished `write-u`, ran it again for an output that no longer read, and ended while that
+    attempt ran. `b`, resumed from `a`, does not reach it, and keeps its marker; `c`, resumed from
+    `b`, runs it again and says why."""
+    agent = Chain()
+    first = pipeline(tmp_path, agent).run(chained(True), run_id="a")
+    assert first.ok
+    (first.run_dir / "out/write/u.json").write_text("{}")
+    dying = Dies()
+    dying.script["survey"] = agent.script["survey"]
+    with pytest.raises(KeyboardInterrupt):
+        pipeline(tmp_path, dying).run(chained(True), run_id="a", resume=True)
+    b = pipeline(tmp_path, agent).run(chained(False), run_id="b", resume_from="a")
+    assert b.ok and (b.run_dir / "inflight/write-u.json").is_file()
+    agent.launches.clear()
+    c = pipeline(tmp_path, agent).run(chained(True), run_id="c", resume_from="b")
+    assert c.ok and [launch.key for launch in agent.launches] == ["write-u"]  # check-u is taken over: the same output again
+    [row] = [r for r in rows(c) if r["key"] == "write-u"]
+    assert row["rerun"] == "an attempt after its last finished one did not finish"
+
+
+def test_a_resume_of_a_run_that_ended_before_it_reached_a_task_takes_that_task_over(tmp_path):
+    """`b`, resumed from `a` with `write` changed, ends while `write` runs, before it reaches
+    `check`. Its resume skips `check`, which `a` finished, by the row it copied of `a`'s journal,
+    and journals the task as taken over from `a`."""
+    agent = Agent()
+    assert pipeline(tmp_path, agent).run(passing_on(), run_id="a").ok
+    dying = Dies()
+    with pytest.raises(KeyboardInterrupt):
+        pipeline(tmp_path, dying).run(passing_on("Write more."), run_id="b", resume_from="a")
+    agent.launches.clear()
+    again = pipeline(tmp_path, agent).run(passing_on("Write more."), run_id="b", resume=True)
+    assert again.ok and keys(agent) == ["write-u"]  # it writes the first output again: check-u is taken over
+    by_key = {r["key"]: r for r in rows(again)}
+    assert by_key["check-u"]["stop"] == "skipped" and by_key["check-u"]["resumed_from"] == "a"

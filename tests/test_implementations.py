@@ -6,10 +6,11 @@ import re
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
 from contraagent._internal.pipeline.reach import reachable
 from contraagent._internal.pipeline.spec import Implementations
 from contraagent._internal.routing.plan import check_task_tables
+from contraagent.config import PipelineConfig
 from contraagent.engine import RoutingPlan
 from contraagent.monitor import Monitor, Period
 from contraagent.plugins import new_plugin
@@ -33,8 +34,7 @@ def declare(plugins, **config):
         "review",
         implementations={"py": plugins / "review-py", "go": plugins / "review-go"},
         output=Review,
-        max_turns=20,
-        timeout_s=600,
+        table={"max_turns": 20, "timeout_s": 600},
         **config,
     )
 
@@ -156,8 +156,8 @@ async def reached_only(review, other):  # `other` is reachable, never created
 
 def test_a_kind_that_is_a_base_kind_or_an_implementation_kind_of_another_declaration_is_refused(tmp_path, plugins):
     review = declare(plugins)
-    plain = agent_task("review", plugin=plugins / "review-py", output=Review, max_turns=5, timeout_s=60)
-    twin = agent_task("review-go", plugin=plugins / "review-go", output=Review, max_turns=5, timeout_s=60)
+    plain = agent_task("review", plugin=plugins / "review-py", output=Review, table={"max_turns": 5, "timeout_s": 60})
+    twin = agent_task("review-go", plugin=plugins / "review-go", output=Review, table={"max_turns": 5, "timeout_s": 60})
 
     @python_task(kind="review-py")
     def same_name(unit: str) -> None:

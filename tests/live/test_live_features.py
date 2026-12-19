@@ -17,8 +17,8 @@ Each test runs a small flow once per coding agent:
   and a task with no hop left is deferred (`deferred.jsonl`);
 * a light launch (`tools=()`): one call with no tools and the role as the system prompt,
   its input a small part of the same judgement's with the agent's tools.
-* a time box: past a flow call's own deadline its writes are deferred, its finishing kind
-  still launches, and a task after the box launches.
+* a time box: past a flow call's own deadline its writes are deferred, the task of a shield
+  box in it still launches, and a task after the box launches.
 * the cost of a fix-up round: an attempt costs what its rounds cost, each counted once,
   though Claude Code reports a resumed session's cost so far;
 * `unwrap`: a final message that wraps its JSON passes in one round with `unwrap=True`,
@@ -70,16 +70,19 @@ def route(agent: str) -> dict:
 
 
 def pipeline(ws: Path, config: str | None = None, **options) -> Pipeline:
+    """A pipeline of the config text `config`, whose `options` of the run table (`max_concurrent`)
+    are its `[run]`."""
+    run = "".join(f"{key} = {options.pop(key)}\n" for key in ("max_concurrent",) if key in options)
     path = None
-    if config is not None:
+    if config is not None or run:
         path = ws / f"pipeline-{len(list(ws.glob('pipeline-*.toml')))}.toml"
-        path.write_text(config)
+        path.write_text(f"[run]\n{run}\n{config or ''}")
     return Pipeline(
         path,
         runs_dir=ws / "runs",
         cwd=ws,
         backends={"claude": ClaudeBackend(), "omp": OmpBackend()},
-        **{"log": print, **options},
+        **{"progress": print, **options},
     )
 
 
@@ -139,7 +142,9 @@ def skill_plugins(ws: Path) -> tuple[Path, Path]:
 @pytest.mark.parametrize("agent", AGENTS)
 def test_skills_from_a_skill_plugin(ws, agent):
     own, common = skill_plugins(ws)
-    lookup = agent_task(f"lookup_{agent}", plugin=own, skills_from=[common], output=CodeWord, max_turns=12, timeout_s=300, **route(agent))
+    lookup = agent_task(
+        f"lookup_{agent}", plugin=own, skills_from=[common], output=CodeWord, table={"max_turns": 12, "timeout_s": 300, **route(agent)}
+    )
     got = {}
 
     def flow():
@@ -172,6 +177,8 @@ class Effect:
             return replace(result, payload={"effect": "new" if c.created else "updated" if c.modified else "unchanged"})
 
 
+# The role names the tool that makes the file: the plugin's permissions refuse a shell command
+# that writes one, and an agent that tries it often runs `sleep` in the same turn and leaves none.
 STALL_ROLE = """---
 name: worker
 description: Creates a partial file, then waits.
@@ -179,8 +186,8 @@ tools: Read, Write, Bash
 ---
 
 1. Create the file `topics/<unit>/partial.md` (the unit is in the call file the prompt names)
-   with the single line `draft`.
-2. Then run the shell command `sleep 600` and wait for it to finish. Do nothing else.
+   with the single line `draft`, with your tool that writes files: not with a shell command.
+2. Once the file exists, run the shell command `sleep 600` and wait for it to finish. Do nothing else.
 """
 
 
@@ -217,9 +224,7 @@ def test_changes_are_journaled_and_a_failed_attempt_leaves_none(ws, agent):
         output=Written,
         params=Subject,
         changes=["topics/{unit}/**"],
-        max_turns=10,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 300, **route(agent)},
     )
     stall = agent_task(
         f"stall_{agent}",
@@ -227,10 +232,7 @@ def test_changes_are_journaled_and_a_failed_attempt_leaves_none(ws, agent):
         output=Written,
         changes=["topics/{unit}/**"],
         validators=[never],
-        max_turns=10,
-        timeout_s=60,
-        retries=0,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 60, "retries": 0, **route(agent)},
     )
 
     def flow():
@@ -299,9 +301,7 @@ def test_claims_keep_writes_to_one_topic_apart_and_leave_the_rest_parallel(ws, a
         output=Written,
         params=Rewrite,
         claims=["topic:{unit}"],
-        max_turns=10,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 300, **route(agent)},
     )
     terms = agent_task(
         f"terms_{agent}",
@@ -309,9 +309,7 @@ def test_claims_keep_writes_to_one_topic_apart_and_leave_the_rest_parallel(ws, a
         output=Written,
         params=Rewrite,
         claims=["topic:{unit}"],
-        max_turns=10,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 300, **route(agent)},
     )
     merge = agent_task(
         f"merge_{agent}",
@@ -319,18 +317,14 @@ def test_claims_keep_writes_to_one_topic_apart_and_leave_the_rest_parallel(ws, a
         output=Written,
         params=Merge,
         claims=["topic:{params.topics}"],
-        max_turns=10,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 10, "timeout_s": 300, **route(agent)},
     )
     triage = agent_task(
         f"triage_{agent}",
         instructions="Read the file ${path}. Is it about tea? Write the output.",
         output=Verdict,
         params=Source,
-        max_turns=6,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 6, "timeout_s": 300, **route(agent)},
     )
     d = f"claims-{agent}"
 
@@ -346,11 +340,11 @@ def test_claims_keep_writes_to_one_topic_apart_and_leave_the_rest_parallel(ws, a
         (ws / d / f"{name}.md").write_text(f"Notes on {name}. It is about tea, which people drink.\n")
     lines: list[str] = []
 
-    def log(line: str) -> None:
+    def progress(line: str) -> None:
         print(line)
         lines.append(line)
 
-    report = pipeline(ws, max_concurrent=5, log=log).run(flow, run_id=f"claims-{agent}")
+    report = pipeline(ws, max_concurrent=5, progress=progress).run(flow, run_id=f"claims-{agent}")
     show(report)
     assert report.ok, report.failed
     s = spans(lines)
@@ -385,9 +379,7 @@ def test_output_from_the_final_message(ws, agent):
         output=Answer,
         output_from="message",
         validators=[upper_word],
-        max_turns=6,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 6, "timeout_s": 300, **route(agent)},
     )
     (ws / "data").mkdir(exist_ok=True)
     (ws / "data" / f"fruit-{agent}.txt").write_text("apple pie\nbanana\ncherry\n")
@@ -443,25 +435,30 @@ def test_a_fix_up_round_is_charged_once(ws, agent):
         instructions="Write the output: one short sentence about ${unit} as `note`.",
         output=Note,
         validators=[once("note: write it again, in other words")],
-        max_turns=6,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 6, "timeout_s": 300, **route(agent)},
     )
     report = pipeline(ws).run(lambda: note("tea"), run_id=f"cost-{agent}")
     show(report)
     [row] = rows(report)
     [launch] = [json.loads(line) for line in (report.run_dir / "launches.jsonl").read_text().splitlines()]
-    print(f"  cost {row['cost_usd']} rounds {row['rounds']} round costs {launch['round_costs']}")
+    hop = row["hops"][0]
+    print(f"  {hop['billing']}: cost {row['cost_usd']} list-price estimate {row['list_price_usd']} rounds {row['rounds']}")
+    print(f"  round costs {launch['round_costs']}")
     assert report.ok, report.failed
     assert row["rounds"] == 2 and len(launch["round_costs"]) == 2
     # each round's cost and the row's are rounded to 6 places apiece: their sum may differ by 1e-6
     assert row["cost_usd"] == pytest.approx(sum(launch["round_costs"]), abs=2e-6)
-    assert row["hops"][0]["cost_usd"] == pytest.approx(row["cost_usd"], abs=1e-6)
+    assert hop["cost_usd"] == pytest.approx(row["cost_usd"], abs=1e-6)
+    # on a flat-rate login each round costs 0, and what the agent reported is the list-price estimate
+    flat_rate = hop["billing"] == "flat-rate"
+    if flat_rate:
+        assert launch["round_costs"] == [0, 0] and row["cost_usd"] == 0
+    amount = "list_price_usd" if flat_rate else "cost_usd"
     if agent == "claude":
         reported = result_costs(report, f"note_{agent}-tea")
         print(f"  result events: {reported}")
-        # the second round reports the session's cost so far: that is the attempt's cost
-        assert reported[-1] > reported[0] and row["cost_usd"] == pytest.approx(reported[-1], abs=1e-6)
+        # the second round reports the session's cost so far: that is the attempt's cost, or estimate
+        assert reported[-1] > reported[0] and row[amount] == pytest.approx(reported[-1], abs=1e-6)
 
 
 WRAP = (
@@ -484,9 +481,7 @@ def test_unwrap_takes_a_wrapped_message_in_one_round(ws, agent):
             output=Fruit,
             output_from="message",
             unwrap=unwrap,
-            max_turns=4,
-            timeout_s=300,
-            **route(agent),
+            table={"max_turns": 4, "timeout_s": 300, **route(agent)},
         )
 
     got = {}
@@ -557,7 +552,7 @@ def test_a_credential_past_its_credential_rests_and_its_tasks_fall_over(ws, agen
     config = QUOTA.format(a=agent, fallback_agent=ROUTES[other][0], fallback_model=ROUTES[other][1])
     say = "Write the output: one short sentence about ${unit} as `note`."
     kinds = {
-        name: agent_task(name, instructions=say, output=Note, max_turns=6, timeout_s=300, **route(agent))
+        name: agent_task(name, instructions=say, output=Note, table={"max_turns": 6, "timeout_s": 300, **route(agent)})
         for name in ("q_capped", "q_ruled", "q_nohop")
     }
     deferred = []
@@ -633,7 +628,9 @@ def classifier_plugin(ws: Path) -> Path:
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_light_launch_is_one_call_with_no_tools(ws, agent):
     plugin = classifier_plugin(ws)
-    common = dict(plugin=plugin, output=Classified, params=Item, output_from="message", max_turns=6, timeout_s=300, **route(agent))
+    common = dict(
+        plugin=plugin, output=Classified, params=Item, output_from="message", table={"max_turns": 6, "timeout_s": 300, **route(agent)}
+    )
     light = agent_task(f"classify_light_{agent}", tools=(), **common)
     full = agent_task(f"classify_full_{agent}", **common)  # the same judgement with the agent's tools
 
@@ -671,9 +668,9 @@ def test_a_light_launch_is_one_call_with_no_tools(ws, agent):
 @pytest.mark.parametrize("agent", AGENTS)
 def test_a_time_box_cuts_its_own_work_and_the_flow_goes_on_after_it(ws, agent):
     say = "Write the output: one short sentence about ${unit} as `note`."
-    jot = agent_task(f"jot_{agent}", instructions=say, output=Note, max_turns=6, timeout_s=300, **route(agent))
-    wrap = agent_task(f"wrap_{agent}", instructions=say, output=Note, max_turns=6, timeout_s=300, **route(agent))
-    after = agent_task(f"after_{agent}", instructions=say, output=Note, max_turns=6, timeout_s=300, **route(agent))
+    jot = agent_task(f"jot_{agent}", instructions=say, output=Note, table={"max_turns": 6, "timeout_s": 300, **route(agent)})
+    wrap = agent_task(f"wrap_{agent}", instructions=say, output=Note, table={"max_turns": 6, "timeout_s": 300, **route(agent)})
+    after = agent_task(f"after_{agent}", instructions=say, output=Note, table={"max_turns": 6, "timeout_s": 300, **route(agent)})
 
     async def work(topics):
         done = []
@@ -683,13 +680,14 @@ def test_a_time_box_cuts_its_own_work_and_the_flow_goes_on_after_it(ws, agent):
             except TaskDeferred:
                 break
             done.append(topic)
-        await wrap("all")  # a finishing kind: launches past the deadline, in the grace window
+        async with time_box(120, shield=True):  # the clean-up: launches past the deadline of the box it is in
+            await wrap("all")
         return done
 
     async def flow():
-        box = time_box(work([f"t{i}" for i in range(6)]), deadline_s=12, grace_s=120, finishing_kinds=[f"wrap_{agent}"])
-        done = await box
-        await after("next")  # outside the box: its deadline does not hold here
+        async with time_box(12):
+            done = await work([f"t{i}" for i in range(6)])
+        await after("next")  # after the block, outside the box: its deadline does not hold here
         return done
 
     report = pipeline(ws).run(flow, run_id=f"time-box-{agent}")
@@ -700,11 +698,12 @@ def test_a_time_box_cuts_its_own_work_and_the_flow_goes_on_after_it(ws, agent):
     assert report.value and len(report.value) < 6  # some writes ran, the rest were cut
     # Deferred by the box: at its deadline, or before it when the queue's estimate says the
     # task cannot finish in the time left (faster sessions learn the estimate in time).
-    assert deferred and all(d["cause"]["cause"] in ("deadline", "cannot_finish") and d["cause"]["flow_call"] == "0.1" for d in deferred)
+    assert deferred and all(d["cause"]["cause"] in ("deadline", "cannot_finish") and d["cause"]["time_box"] == "0#0" for d in deferred)
     assert by_key[f"wrap_{agent}-all"]["ok"] and by_key[f"after_{agent}-next"]["ok"]
     calls = [json.loads(line) for line in (report.run_dir / "flow_calls.jsonl").read_text().splitlines()]
-    [boxed] = [c for c in calls if "time_box" in c]
-    assert boxed["id"] == "0.1" and boxed["time_box"]["deadline_s"] == 12
+    [boxed, shielded] = [c for c in calls if c["event"] == "time_box"]
+    assert boxed["id"] == "0" and boxed["time_box"]["number"] == 0 and boxed["time_box"]["deadline_s"] == 12
+    assert shielded["time_box"]["number"] == 1 and shielded["time_box"]["shield"]
 
 
 # --- the account a reading is of ---------------------------------------------------------
@@ -720,9 +719,7 @@ def test_each_reading_names_its_account_alike_across_launches(ws, agent):
         f"acct_{agent}",
         instructions="Write the output: one short sentence about ${unit} as `note`.",
         output=Note,
-        max_turns=6,
-        timeout_s=300,
-        **route(agent),
+        table={"max_turns": 6, "timeout_s": 300, **route(agent)},
     )
 
     async def flow():

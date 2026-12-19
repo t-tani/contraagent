@@ -26,9 +26,10 @@ from pathlib import Path
 from types import GeneratorType
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from contraagent._internal.backends.base import temp_root
+from contraagent._internal.backends.base import is_metered, temp_root
+from contraagent._internal.backends.credentials import Credential, OAuthToken, Pool, Subscription
 from contraagent._internal.contracts.calls import schema_ref_of
 from contraagent._internal.contracts.contract import example
 from contraagent._internal.contracts.input_file import missing_roots
@@ -42,10 +43,16 @@ from contraagent._internal.execution.changes import overlap
 from contraagent._internal.execution.pipeline_files import writing_into
 from contraagent._internal.execution.services import env_clashes
 from contraagent._internal.pipeline.adapter import SpecAdapter
-from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance
-from contraagent._internal.pipeline.reach import reachable
+from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance, unfilled
+from contraagent._internal.pipeline.reach import walk
+from contraagent._internal.pipeline.reads import WHAT, Read, flow_reads
+from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
-from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables
+from contraagent._internal.remote.confine import confined_workers
+from contraagent._internal.remote.refusals import add_on_notes, check_messages, git_messages, kind_specs, link_messages, unnamed_messages
+from contraagent._internal.routing.kind_config import default_budgets
+from contraagent._internal.routing.plan import RoutingError, RoutingPlan, check_task_tables, resolved_task_tables
+from contraagent._internal.routing.router import Route
 
 if TYPE_CHECKING:
     from contraagent._internal.pipeline.pipeline import Pipeline
@@ -81,8 +88,17 @@ class CheckReport:
     built: bool = True
     #: How each kind will run: agent/model, effort, budget, failover hops.
     routes: dict[str, str] = field(default_factory=dict)
+    #: Each kind that runs on a default budget (`max_turns` 50, `timeout_s` 600, as no task
+    #: table gives it one), and how to give it its own: one line each.
+    defaults: list[str] = field(default_factory=list)
     #: An async flow's reachable kinds that its first step did not create, in the order found.
     later_kinds: list[str] = field(default_factory=list)
+    #: The workers that the kinds name, each once: those that `contraagent check --workers`
+    #: starts to read their hello, which says the user each runs as.
+    workers: list[str] = field(default_factory=list)
+    #: The workers among them that a kind with a confinement names: those whose canary
+    #: `contraagent check --workers` reads, and which must confine.
+    confined_workers: list[str] = field(default_factory=list)
     #: The pointer of each error, once: its own (`POINTER`), else its check's topic.
     _pointers: list[str] = field(default_factory=list, init=False, repr=False, compare=False)
 
@@ -116,6 +132,7 @@ class CheckReport:
             head = "✗ the flow raised" if not self.built else "✗ the flow added no task"
         lines = [head]
         lines += [f"  {kind}: {route}" for kind, route in self.routes.items()]
+        lines += [f"  default: {d}" for d in self.defaults]
         lines += [f"  error: {e}" for e in self.errors]
         lines += [f"  warning: {w}" for w in self.warnings]
         lines += [f"  read: {' '.join(self._pointers)}"] if self._pointers else []
@@ -126,7 +143,8 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     report = CheckReport()
     report.add("tasks", [f"Pipeline(input_roots=): {problem}" for problem in missing_roots(pipeline.input_roots)])
     with tempfile.TemporaryDirectory(prefix="check-", dir=temp_root()) as tmp:
-        graph = Graph(Path(tmp) / "out", max_passes=pipeline.max_passes, cwd=pipeline.cwd, input_roots=pipeline.input_roots)
+        passes = pipeline.config.run_table([])["max_passes"]  # a malformed one: the routing plan says
+        graph = Graph(Path(tmp) / "out", max_passes=passes, cwd=pipeline.cwd, input_roots=pipeline.input_roots)
         driver = FlowDriver(waits_for=graph.waits_for, answer=graph.answer, on_flow_call=graph.on_flow_call)
         graph.driver = driver
         name = f"{getattr(flow, '__module__', '')}.{getattr(flow, '__qualname__', repr(flow))}"
@@ -160,7 +178,11 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     for node in graph.nodes:
         report.kinds[node.spec.kind] = report.kinds.get(node.spec.kind, 0) + 1
     specs = {node.spec.kind: node.spec for node in graph.nodes}
-    found = reachable(flow, *args, *kwargs.values()) if driven else []
+    reached, functions = walk(flow, *args, *kwargs.values())
+    found = reached if driven else []
+    reads = [read for read in flow_reads(functions) if not read.allowed]
+    report.add("tasks", [_read_message(read) for read in reads if not read.by_name])
+    report.warnings += [_read_message(read) for read in reads if read.by_name]
     report.add("tasks", _kind_clashes([*dict.fromkeys(node.spec for node in graph.nodes), *found]))
     if driven:
         _add_reachable(specs, found, report)
@@ -169,7 +191,8 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     report.add("tasks", [f"{n.key}: after={dep!r} names no task of this run" for n in graph.nodes for dep in n.after if dep not in keys])
     agent_specs = {kind: spec for kind, spec in specs.items() if spec.executor == "agent"}
     report.add("tasks", _outside_state_errors(graph))
-    report.add("contracts", _schema_errors(agent_specs) + _example_errors(specs) + _validator_errors(list(specs.values())))
+    contracts = _schema_errors(agent_specs) + _emits_errors(agent_specs) + _example_errors(specs)
+    report.add("contracts", contracts + _validator_errors(list(specs.values())))
     report.add("plugins", _plugin_errors(agent_specs) + _mcp_errors(pipeline, graph, Path(tmp)))
     _check_services(pipeline.services, graph, [*specs.values(), *found], report)
     _check_task_tables(pipeline, specs, report)
@@ -240,13 +263,54 @@ def _check_services(services: dict[str, Any], graph: Graph, declarations: list[A
 
 def _check_task_tables(pipeline: Pipeline, specs: dict[str, Any], report: CheckReport) -> None:
     """The task tables against the run's kinds, created and reachable (a warning each, as a
-    run logs them): one naming no kind, and one naming a Python task kind, whose
-    `max_concurrent` would bound nothing."""
+    run logs them): one naming no kind, one naming a Python task kind, whose
+    `max_concurrent` would bound nothing, and one whose `max_emitted` caps a kind that emits no
+    rows and asks no questions."""
     python = {kind for kind, spec in specs.items() if spec.executor == "python"}
     agents = {kind: spec for kind, spec in specs.items() if spec.executor == "agent"}
+    tables = pipeline.config.task_tables([])
     with _warnings_of("contraagent") as warnings:
-        check_task_tables(pipeline.config.task_tables([]), agents, {kind: spec.base_kind for kind, spec in agents.items()}, python=python)
+        check_task_tables(tables, agents, {kind: spec.base_kind for kind, spec in agents.items()}, python=python)
     report.warnings += ["routing: " + _LOG_TAG.sub("", w) for w in warnings]
+    report.warnings += [
+        f"routing: [tasks.{name}] max_emitted caps the rows and questions a task sends, and kind {kind} declares "
+        "neither (agent_task(emits=, asks=)); ignored"
+        for kind, spec in agents.items()
+        if spec.emits is None and spec.asks is None
+        for name in dict.fromkeys((kind, spec.base_kind))
+        if name and "max_emitted" in tables.get(name, {})
+    ]
+
+
+#: What a read of flow code does, by what it reads (`reads.WHAT`).
+_READS = {
+    "clock": "reads the clock",
+    "file": "reads a file",
+    "environment": "reads the environment",
+    "randomness": "draws a random value",
+    "sleep": "sleeps",
+    "thread": "starts a thread",
+}
+
+
+def _read_message(read: Read) -> str:
+    """What `check` says of a read of flow code that no comment allows (`reads.flow_reads`): a
+    resume may find it otherwise, so it may take another path than the run took. An error for a
+    read resolved to the call it makes; a warning for one matched by a method's name alone, on a
+    value whose type the check cannot tell."""
+    comment = f"; the comment there does not allow it: {read.malformed}" if read.malformed else ""
+    allow = f"'# contraagent: allow {read.what}: <reason>' on its line{comment} (contraagent docs tasks, What flow code keeps to)"
+    if read.by_name:
+        return (
+            f"flow: {read.file}:{read.line}: {read.function} calls {read.name} on a value whose type the check cannot "
+            f"tell, matched by its name as a method of pathlib.Path that {_READS[read.what]}, which a resume may find "
+            f"otherwise and so take another path: {WHAT[read.what]}; when it is no path, give it as a parameter annotated "
+            f"with its type, or allow it with {allow}"
+        )
+    return (
+        f"flow: {read.file}:{read.line}: {read.function} {_READS[read.what]} ({read.name}), which a resume may find "
+        f"otherwise and so take another path: {WHAT[read.what]}; when the path does not depend on it, allow it with {allow}"
+    )
 
 
 def _kind_clashes(declarations: list[Any]) -> list[str]:
@@ -338,30 +402,61 @@ def _mcp_errors(pipeline: Pipeline, graph: Graph, run_dir: Path) -> list[str]:
     return errs
 
 
+#: Who imports a model of an agent task in a process of its own, by the part it is the model of.
+_IMPORTER = {
+    "output": "the in-session hook",
+    "emits": "contraagent's MCP server",
+    "asks": "contraagent's MCP server",
+    "answers": "flow code's answers",
+}
+#: Between a kind and the part in the name of a model the import probe is given (`<kind>\t<part>`).
+_PART = "\t"
+
+
 def _schema_errors(specs: dict[str, Any]) -> list[str]:
-    """Output schemas the call file cannot carry, or the in-session hook cannot import."""
+    """Output schemas, and schemas of the rows a task emits (`emits`) and of its questions and
+    answers (`asks`, `answers`), that the call file cannot carry, or that the in-session hook or
+    contraagent's MCP server cannot import."""
     errs: list[str] = []
     refs: dict[str, dict[str, Any]] = {}
     for kind, spec in specs.items():
-        schema: type[BaseModel] | None = spec.output_schema
-        if schema is None:
-            continue
-        try:
-            schema.model_json_schema()
-        except Exception as exc:
-            errs.append(f"{kind}: output {schema.__name__} has no JSON Schema: {exc}")
-            continue
-        ref = schema_ref_of(schema)
-        if ref is None:
-            model = row_of(schema)  # a rows output is imported by its row
-            errs.append(
-                f"{kind}: output {model.__qualname__} is defined in {model.__module__}, where the in-session "
-                "hook cannot import it; define it at the top level of an importable module"
-            )
-        else:
-            refs[kind] = ref.model_dump()
+        parts = ("emits", "asks", "answers")
+        for part, schema in (("output", spec.output_schema), *((part, getattr(spec, part, None)) for part in parts)):
+            if schema is None:
+                continue
+            try:
+                schema.model_json_schema()
+            except Exception as exc:
+                errs.append(f"{kind}: {part} {schema.__name__} has no JSON Schema: {exc}")
+                continue
+            ref = schema_ref_of(schema)
+            if ref is None:
+                model = row_of(schema)  # a rows output is imported by its row
+                errs.append(
+                    f"{kind}: {part} {model.__qualname__} is defined in {model.__module__}, where {_IMPORTER[part]} "
+                    "cannot import it; define it at the top level of an importable module"
+                )
+            else:
+                refs[f"{kind}{_PART}{part}"] = ref.model_dump()
     if refs:
-        errs += [f"{kind}: {msg}" for kind, msg in _import_in_fresh_interpreter(refs).items()]
+        errs += [f"{name.partition(_PART)[0]}: {msg}" for name, msg in _import_in_fresh_interpreter(refs).items()]
+    return errs
+
+
+def _emits_errors(specs: dict[str, Any]) -> list[str]:
+    """Kinds that emit rows (`emits`) or ask questions (`asks`) on a launch that cannot: a light
+    launch, which has no MCP server, or a role that names its tools without the `emit` or the
+    `ask` tool."""
+    errs: list[str] = []
+    for kind, spec in specs.items():
+        emits, asks = getattr(spec, "emits", None) is not None, getattr(spec, "asks", None) is not None
+        if not (emits or asks):
+            continue
+        if spec.light and emits:
+            errs.append(f"{kind}: emits rows, and tools=() (a light launch) has no MCP server to emit them through")
+        elif spec.plugin is not None and spec.role is not None:
+            if problem := role_tools_problem(spec.plugin, spec.role, emits=emits, asks=asks):
+                errs.append(f"{kind}: {problem}")
     return errs
 
 
@@ -407,19 +502,23 @@ _IMPORT_PROBE = """
 import json, sys
 from pathlib import Path
 from contraagent._internal.contracts.calls import SchemaRef, import_schema
+importer = {"output": "the in-session hook", "emits": "contraagent's MCP server"}
 out = {}
-for kind, ref in json.loads(sys.stdin.read()).items():
+for name, ref in json.loads(sys.stdin.read()).items():
     if import_schema(SchemaRef(**ref)) is None:
-        out[kind] = f"output {ref['module']}.{ref['qualname']} cannot be imported from {ref['search_path']} by the in-session hook"
+        part = name.partition("\\t")[2]
+        out[name] = f"{part} {ref['module']}.{ref['qualname']} cannot be imported from {ref['search_path']} by {importer[part]}"
 Path(sys.argv[1]).write_text(json.dumps(out), encoding="utf-8")
 """
 
 
 def _import_in_fresh_interpreter(refs: dict[str, dict[str, Any]]) -> dict[str, str]:
-    """What the hook (`contraagent call validate`, same interpreter) would fail to import:
-    one probe for all `refs`. It has no time limit, as the hook has none: a module that
-    blocks at import blocks the hook too, and the caller of `contraagent check` stops it.
-    The probe writes its answer to a file, since a module it imports may print."""
+    """What the hook (`contraagent call validate`) and contraagent's MCP server (`contraagent
+    call serve`), each in the same interpreter, would fail to import: one probe for all
+    `refs`, each named `<kind>\t<part>` (`output`, `emits`). It has no time limit, as the
+    hook has none: a module that blocks at import blocks the hook too, and the caller of
+    `contraagent check` stops it. The probe writes its answer to a file, since a module it
+    imports may print."""
     try:
         with tempfile.TemporaryDirectory(prefix="probe-", dir=temp_root()) as tmp:
             answer = Path(tmp) / "answer.json"
@@ -434,10 +533,10 @@ def _import_in_fresh_interpreter(refs: dict[str, dict[str, Any]]) -> dict[str, s
             if done.returncode != 0:
                 lines = done.stderr.strip().splitlines()
                 cause = lines[-1] if lines else f"exit status {done.returncode}"
-                return {kind: f"output import not checked: the probe failed: {cause}" for kind in refs}
+                return {name: f"{name.partition(_PART)[2]} import not checked: the probe failed: {cause}" for name in refs}
             return json.loads(answer.read_text(encoding="utf-8"))
     except (ValueError, OSError) as exc:
-        return {kind: f"output import not checked: {exc}" for kind in refs}
+        return {name: f"{name.partition(_PART)[2]} import not checked: {exc}" for name in refs}
 
 
 def _validator_errors(specs: list[Any]) -> list[str]:
@@ -470,7 +569,8 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     """The routing plan of `specs`, and the credential and the working directory each task
     call of `nodes` names (the `credential` and `cwd` of its call options): a credential
     that does not exist, or a route of its kind that cannot carry the call in its
-    directory. With the plan's kinds, the tasks whose changes may overlap (`_changes_warnings`)."""
+    directory; and each task call whose values cannot fill in its kind's confinement. With the
+    plan's kinds, the tasks whose changes may overlap (`_changes_warnings`)."""
     calls = [n for n in nodes if n.credential or n.cwd is not None]
     if not specs:
         return
@@ -491,13 +591,17 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
         except RoutingError as exc:
             report.add("routing", [f"routing: {e}" for e in exc.errors])
             plan = None
-        except (ContraagentError, ValueError) as exc:  # a malformed [credentials] or [defaults] table
+        except (ContraagentError, ValueError) as exc:  # a malformed [credentials] table
             report.add("routing", [f"routing: {exc}"])
             plan = None
     report.warnings += ["routing: " + _LOG_TAG.sub("", w) for w in warnings]
     if plan is None:
         return
     report.routes = plan.routes()
+    billing, guessed = _billing(plan, pipeline.config.run_table([])["max_run_spend_usd"])
+    for kind, said in billing.items():
+        report.routes[kind] += f"; billing: {said}"
+    report.warnings += guessed
     if not pipeline.overrides.credential:  # an override outranks every call's credential
         for kind, keys in _call_credentials(calls).items():
             report.routes[kind] += "".join(f"; credential={c} for {', '.join(ks)}, by their task calls" for c, ks in keys.items())
@@ -507,15 +611,20 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
         for p in plan._call_problems(n.spec.kind, n.credential, n.cwd)
     ]
     report.add("routing", refused)
-    report.add("contracts", _partial_errors(specs, plan))
-    report.add(
-        "tasks",
-        [
-            f"{kind}: keep_failed_changes keeps the files under changes=, and agent_task({kind!r}) declares no changes"
-            for kind, rc in plan.configs.items()
-            if rc.keep_failed_changes and kind in specs and not specs[kind].changes
-        ],
-    )
+    report.add("workers", unfilled(nodes, lambda kind: plan.configs[kind].confinement if kind in plan.configs else None))
+    changes = {kind: spec.changes for kind, spec in specs.items()}
+    report.add("workers", check_messages(plan, changes, pipeline.cwd))
+    report.warnings += unnamed_messages(plan) + git_messages(plan) + link_messages(plan)
+    for kind, shown in add_on_notes(plan).items():
+        report.routes[kind] = report.routes.get(kind, "") + f"; add-ons shown: {', '.join(shown)}"
+    kinds = kind_specs(plan, changes, pipeline.cwd)
+    report.workers = list(dict.fromkeys(k.worker for k in kinds if k.worker is not None))
+    report.confined_workers = confined_workers(kinds)
+    tables = pipeline.config.task_tables([])
+    bases = {kind: spec.base_kind for kind, spec in specs.items() if spec.base_kind}
+    declared = {k: s.config for k, s in specs.items()}
+    resolved = resolved_task_tables(tables, specs, declared, bases, pipeline.config.defaults([]))
+    report.defaults = default_budgets(plan.configs, resolved)
     report.warnings += _changes_warnings(pipeline, nodes, plan.configs)
     report.warnings += [
         f"routing: {kind}: safety_stop_failover = {list(rc.safety_stop_failover)} moves a launch to its next hop, "
@@ -531,6 +640,61 @@ def _check_routing(pipeline: Pipeline, specs: dict[str, Any], report: CheckRepor
     _check_models(pipeline, plan, report)
 
 
+def _billing(plan: RoutingPlan, run_cap: float | None) -> tuple[dict[str, str], list[str]]:
+    """How the chain of each kind is billed, by kind name: of each route and each credential it
+    launches with (a pool's members), metered or flat-rate, and why: as the credential's table
+    declares (`billing`), else as the route's coding agent tells from the host
+    (`Backend.metered`); one word for the chain when every hop is billed alike for one reason.
+    And one warning for each credential that a coding agent takes for a flat-rate login from
+    what it found, where no table declares it, however many kinds and routes use it: a
+    `subscription` and an `oauth_token` are logins by their type, but an `ambient` credential or
+    a key that the agent takes for a login records a cost of 0 for every launch, and under a cap
+    of money no cap bounds what it is charged."""
+    said: dict[str, str] = {}
+    guessed: dict[str, tuple[Credential, list[str], bool]] = {}  # by credential: it, the agents, whether a cap of money is over it
+    for kind, rc in plan.configs.items():
+        capped = rc.max_spend_usd is not None or rc.max_budget_usd is not None or run_cap is not None
+        router = plan.routers.get(kind)
+        routes = router.routes if router is not None else [Route(rc.agent, rc.model, rc.credential)]
+        parts: dict[str, tuple[str, str]] = {}
+        for route in routes:
+            backend = plan.backends.get(route.agent)
+            credential = plan.credentials.get(route.credential or rc.credential)
+            if backend is None or credential is None:
+                continue  # refused, or a backend of no route: the routing check says so
+            members = [plan.credentials[m] for m in credential.members] if isinstance(credential, Pool) else [credential]
+            for member in members:
+                hop = str(Route(route.agent, route.model, member.label))
+                metered = is_metered(backend, member, route.model)
+                why = "declared" if member.billing is not None else f"as {route.agent} tells"
+                parts[hop] = ("metered" if metered else "flat-rate", why)
+                if not metered and member.billing is None and not isinstance(member, (Subscription, OAuthToken)):
+                    _, agents, before = guessed.get(member.label, (member, [], False))
+                    guessed[member.label] = (member, [*agents, route.agent] if route.agent not in agents else agents, before or capped)
+        if len(set(parts.values())) == 1:
+            billing, why = next(iter(parts.values()))
+            said[kind_name(kind)] = f"{billing} ({why})"
+        elif parts:
+            said[kind_name(kind)] = ", ".join(f"{hop} {billing} ({why})" for hop, (billing, why) in parts.items())
+    return said, [_guessed_flat_rate(member, agents, capped) for member, agents, capped in guessed.values()]
+
+
+def _guessed_flat_rate(member: Credential, agents: list[str], capped: bool) -> str:
+    """The one warning of a credential that `agents` take for a flat-rate login from what they
+    found on this host, where no table declares its billing (`_billing`): with the table that
+    declares it."""
+    who = " and ".join(agents)
+    bounds = ", and no cap of money bounds it" if capped else ""
+    if member.type == "ambient" and member.label == "ambient":
+        declare = 'add [credentials.host] with type = "ambient" and billing = "flat-rate", and set [defaults] credential = "host"'
+    else:
+        declare = f'add billing = "flat-rate" to [credentials.{member.label}]'
+    return (
+        f"routing: credential {member.label}: {who} {'take' if len(agents) > 1 else 'takes'} it for a flat-rate login on "
+        f"this host, so each launch records a cost of 0{bounds}; to declare it, {declare} (contraagent docs routing, Budgets)"
+    )
+
+
 def _changes_warnings(pipeline: Pipeline, nodes: list[Node], configs: Mapping[str, Any]) -> list[str]:
     """The tasks whose `changes` patterns may cover the same files (`overlap`, each relative
     to its working directory) and that would otherwise run at once: neither after the
@@ -539,7 +703,7 @@ def _changes_warnings(pipeline: Pipeline, nodes: list[Node], configs: Mapping[st
     for each pair of kinds, with the first two such tasks and their patterns."""
     by_key = {n.key: n for n in nodes}
     cwd = Path(pipeline.cwd) if pipeline.cwd is not None else Path.cwd()
-    capacity = pipeline.queue_options.get("claim_capacity") or {}
+    capacity = pipeline.config.run_table([])["claim_capacity"]
     earlier: dict[str, set[str]] = {}
 
     def before(key: str) -> set[str]:
@@ -587,23 +751,6 @@ def _call_credentials(calls: list[Node]) -> dict[str, dict[str, list[str]]]:
     for node in (n for n in calls if n.credential):
         out.setdefault(kind_name(node.spec.kind), {}).setdefault(node.credential, []).append(node.key)
     return out
-
-
-def _partial_errors(specs: dict[str, Any], plan: RoutingPlan) -> list[str]:
-    """Kinds whose `partial_on` (given in code or in `[tasks.<kind>]`) can keep nothing: no
-    output, or an output in the final message, which a stopped launch never gives."""
-    errs: list[str] = []
-    for kind, spec in specs.items():
-        rc = plan.configs.get(kind)
-        if rc is None or not rc.partial_on:
-            continue
-        if spec.output is None or spec.output_from != "file":
-            what = "has no output" if spec.output is None else 'gives its output in its final message (output_from="message")'
-            errs.append(
-                f"{kind}: partial_on = {list(rc.partial_on)} keeps the output file a stopped launch wrote, and the task {what}; "
-                f"drop partial_on from agent_task({kind!r}) or [tasks.{kind}]"
-            )
-    return errs
 
 
 def _check_models(pipeline: Pipeline, plan: RoutingPlan, report: CheckReport) -> None:

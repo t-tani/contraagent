@@ -8,7 +8,8 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import Pipeline, agent_task, python_task
+from contraagent.config import PipelineConfig
 from contraagent.plugins import new_plugin
 from contraagent.testing import StubAgent
 
@@ -57,7 +58,7 @@ def make_item(unit: str) -> Item:
 def run(tmp_path, flow, agent: StubAgent | None = None, **kwargs):
     seen.clear()
     backends = agent.backends() if agent is not None else None
-    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=backends, log=lambda line: None)
+    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=backends, progress=lambda line: None)
     return pipeline.run(flow, **kwargs)
 
 
@@ -110,7 +111,7 @@ def test_an_annotation_without_a_json_schema_is_refused_where_the_task_is_declar
 
 def test_outputs_of_other_tasks_count_as_their_values(tmp_path):
     new_plugin(tmp_path / "plugins" / "w")
-    write = agent_task("write", plugin=tmp_path / "plugins" / "w", output=str, max_turns=5, timeout_s=60)
+    write = agent_task("write", plugin=tmp_path / "plugins" / "w", output=str, table={"max_turns": 5, "timeout_s": 60})
     agent = StubAgent({"write": "# text\n"})
 
     async def flow():
@@ -140,7 +141,7 @@ def test_a_type_defined_after_the_function_resolves_at_the_first_call(tmp_path):
 
 def test_a_stub_run_refuses_what_a_run_refuses(tmp_path):
     seen.clear()
-    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, stub=StubAgent(), log=lambda line: None)
+    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", cwd=tmp_path, stub=StubAgent(), progress=lambda line: None)
     report = pipeline.run(lambda: take_item(item={"name": "a"}))  # pyright: ignore[reportArgumentType]
     [failed] = report.failed
     assert failed.stop == "invalid_input" and failed.reason == "invalid input: parameter item.size: Field required"

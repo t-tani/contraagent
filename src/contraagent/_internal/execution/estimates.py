@@ -113,6 +113,20 @@ class JournalEstimates:
     medians (`estimate`, `tail`), and the chance that a task's work fits in a time
     (`finish_chance`).
 
+    The queue starts first the ready tasks with the longest work after them. In an async flow
+    that work is not queued yet, so it is estimated, a task's tail: the median, over the tasks
+    of the same kind created by the same functions in the same passes of their loops (pass 3
+    and later counted as one: the tail key), of the longest chain of wall times that followed
+    them. The samples come from the `recent` (10) most recent runs and from this run as its
+    flow calls return, and only from chains that ran to their end: one cut short by a failure,
+    a deferral or a flow error would be too short. A task's own wall time is the median of its
+    kind's completed attempts, in this run once one has finished, else in the recent runs. A
+    median, as a rare long launch does not move it. The 100 most recent samples of each kind
+    and of each tail key are kept, for the order near a deadline (`finish_chance`). A task's
+    `priority` (`AgentTask.options`) breaks ties only: a task with longer work after it still
+    starts first, so does one that has waited past `overdue_s`, and near a deadline so does
+    the shortest remaining work; a priority is not part of the fingerprint.
+
     `observe_plan(row)`, `observe_attempt(row)` and `flow_call_ended(call_id, state)` take
     this run's `plan.jsonl` rows, journal rows and flow call ends as they are written (`Run`
     passes them). Safe from worker threads."""
@@ -360,7 +374,7 @@ def run_shape(plan: list[dict[str, Any]], journal: list[dict[str, Any]], loop_ca
         part["tasks"] += 1
         part["wall_s"] += walls.get(key, 0.0)
         if key in costs:
-            part["cost_usd"] = (part["cost_usd"] or 0.0) + costs[key]
+            part["cost_usd"] = costs[key] if part["cost_usd"] is None else part["cost_usd"] + costs[key]
     return shape
 
 

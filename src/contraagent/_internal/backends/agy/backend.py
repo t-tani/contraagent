@@ -4,13 +4,18 @@ One launch is one `agy -p` in the launch's cwd, its events read as they arrive
 (`wire.StreamReader`). agy has no flag for a plugin, a system prompt or an MCP server: it
 finds them in the `.agents/` directory of each folder of its workspace. So a launch gets a
 directory of its own, made afresh in its scratch directory and added to the workspace
-(`--add-dir`), whose `.agents/` holds what the task gives it (checked against agy 1.5.9):
+(`--add-dir`), whose `.agents/` holds what the task gives it (checked against agy 1.5.9 and 1.5.30):
 
 - `skills/<name>/`: a copy of each skill of the launch's plugins. agy does not follow a
   symbolic link to a skill, and does not read a `skills.json` of an added folder.
 - `hooks.json`: the plugins' rendered hooks, each run through a bridge (`hooks.py`).
 - `mcp_config.json`: the launch's MCP servers (`Launch.mcp_config`), each allowed by a
-  permission rule, since nobody answers a prompt.
+  permission rule, since nobody answers a prompt. agy keeps the description of each MCP tool
+  in a folder named after its server that every conversation shares
+  (`~/.gemini/antigravity-cli/mcp/<server>/<tool>.json`), and the tools of contraagent's own
+  server differ from task to task (their schemas are the kind's rows and questions). So that
+  launch's server is named apart, `contraagent-<session>` (`server_name`), the prompt of the
+  session's first launch says so, and the folder is removed as the launch ends.
 - `agents/contraagent.md`: the system prompt of a light launch (`Launch.tools == ()`), as
   an agent of agy's own (`--agent`) with no tools, which takes none of the workspace's
   customizations.
@@ -27,7 +32,7 @@ directory and of the directories above it up to the repository's root (`AGENTS.m
 light launch.
 
 A launch runs in agy's `auto` mode, set in the settings of the launch alone (`agentMode`),
-whatever mode the user saved (checked against agy 1.5.9). In `auto` mode agy edits files
+whatever mode the user saved (checked against agy 1.5.9 and 1.5.30). In `auto` mode agy edits files
 without asking, runs each command in its terminal sandbox, and reviews a command that
 asks to leave the sandbox itself: one it lets through runs. agy's sandbox has no network
 by itself, and gets the domains a permission rule lets agy read (`read_url`). A launch
@@ -49,8 +54,8 @@ launch's scratch directory.
 `Limits.max_turns` and `context_budget` are enforced by contraagent, from the tokens each
 response reports; agy reports no cost, so `max_budget_usd` is not enforced.
 
-A model id names its reasoning level (`gemini-3.8-flash-high`), or lacks one and takes
-`Launch.effort` (`gemini-3.8-flash` and `--effort high`). agy refuses an effort beside an
+A model id names its reasoning level (`gemini-4-neon-low`), or lacks one and takes
+`Launch.effort` (`gemini-4-neon` and `--effort low`). agy refuses an effort beside an
 id that names a level, so `effort` is passed only with an id that names none (`_effort`).
 """
 
@@ -124,6 +129,9 @@ ACTION_OF = {
 _RULE_RE = re.compile(r"^(\w+)(?:\((.*)\))?$")
 #: An agy conversation id, before it is joined into a path.
 _CONVERSATION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{0,63}$")
+#: The file in a kept conversation's directory (`brain/<id>/`) that lists the conversations
+#: its subagents ran in, one id a line: `discard_session` removes them with it.
+SUBAGENTS_FILE = ".contraagent-subagents"
 #: How long agy may take to report the plan's usage, in seconds.
 USAGE_TIMEOUT_S = 30.0
 #: How long one usage report serves the launches that start, in seconds: the report is the
@@ -192,6 +200,22 @@ def mcp_config(path: str) -> dict[str, dict]:
             continue
         out[name] = server
     return out
+
+
+def server_name(launch: Launch) -> str | None:
+    """The name of contraagent's own MCP server (`plugin_files.SERVER`) in a launch of a
+    session of contraagent's runner: the name and the session's id (`CONTRAAGENT_SESSION`), so
+    that the folder in which agy keeps the descriptions of its tools is the session's own. The
+    rounds of one session name it alike. None outside such a session: a server of that name is
+    then left as it is."""
+    session = launch.env.get(envvars.SESSION, "")
+    suffix = re.sub(r"[^0-9A-Za-z]+", "-", session).strip("-")
+    return f"{plugin_files.SERVER}-{suffix}" if suffix else None
+
+
+def server_words(name: str) -> str:
+    """What the first prompt of a session says of the name of contraagent's MCP server in it."""
+    return f"In this session, the MCP server `{plugin_files.SERVER}` is named `{name}`: call its tools under that name."
 
 
 def agent_file(system_prompt: str, added: str | None, structured: bool = False) -> str:
@@ -311,6 +335,19 @@ class AgyBackend(ResumeById, Backend):
             case _:
                 raise CredentialError(f"agy cannot use {c.type} credentials")
 
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """agy's Google login (`subscription`) is flat-rate; a Gemini API key is metered.
+        `ambient` is the Google login, unless agy's own settings (`settings.json` in its data
+        directory) name the Gemini API (`modelProvider` `gemini`): metered. agy reports no
+        cost: a launch on its Google login costs 0, and has no list-price estimate."""
+        if not isinstance(credential, Ambient):
+            return super().metered(credential, model)
+        try:
+            settings = json.loads((self._data_dir() / "settings.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(settings, dict) and settings.get("modelProvider") == "gemini"
+
     def env(self, launch: Launch) -> dict[str, str]:
         """The child environment (`child_env`): the parent's minus the parent-session
         variables, no self-update, and `launch.env`; for any credential but `ambient`, every
@@ -350,7 +387,19 @@ class AgyBackend(ResumeById, Backend):
         return self.scratch(launch.label, "hooks")
 
     def _mcp_servers(self, launch: Launch) -> dict[str, dict]:
-        return mcp_config(launch.mcp_config) if launch.mcp_config and launch.tools != () else {}
+        """The launch's MCP servers, contraagent's own named apart (`server_name`); none for a
+        light launch."""
+        servers = mcp_config(launch.mcp_config) if launch.mcp_config and launch.tools != () else {}
+        own = server_name(launch)
+        if own is not None and plugin_files.SERVER in servers:
+            servers = {own if name == plugin_files.SERVER else name: spec for name, spec in servers.items()}
+        return servers
+
+    def _own_server(self, launch: Launch) -> str | None:
+        """The name contraagent's own MCP server has in the launch (`server_name`), when the
+        launch brings that server; else None."""
+        own = server_name(launch)
+        return own if own is not None and own in self._mcp_servers(launch) else None
 
     def _light(self, launch: Launch) -> bool:
         """Whether `launch` runs with no tools, as the agent whose file is its system prompt."""
@@ -395,20 +444,43 @@ class AgyBackend(ResumeById, Backend):
         return Path(self._base_env.get("HOME") or Path.home()) / ".gemini" / "antigravity-cli"
 
     def discard_session(self, launch: Launch, session_id: str) -> None:
-        """Remove the conversation agy saved for a launch. A caller who asked for persistence
-        keeps it."""
+        """Remove the conversation agy saved for a launch, and those of its subagents. A caller
+        who asked for persistence keeps them."""
         if not launch.persist_session:
             self._remove_conversation(session_id)
 
+    def _transcript(self, session_id: str) -> Path:
+        """The transcript agy writes of one conversation (`agy_wire.transcript_calls`)."""
+        return self._data_dir() / "brain" / session_id / ".system_generated" / "logs" / "transcript.jsonl"
+
+    def _keep_subagents(self, session_id: str, subagents: list[str]) -> None:
+        """Note the conversations of a kept conversation's subagents in it (`SUBAGENTS_FILE`),
+        with those its earlier launches noted."""
+        if not subagents or not _CONVERSATION_RE.match(session_id or ""):
+            return
+        known = self._kept_subagents(session_id)
+        path = self._data_dir() / "brain" / session_id / SUBAGENTS_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(f"{c}\n" for c in [*known, *(c for c in subagents if c not in known)]), encoding="utf-8", newline="\n")
+
+    def _kept_subagents(self, session_id: str) -> list[str]:
+        """The conversations of a kept conversation's subagents (`SUBAGENTS_FILE`)."""
+        try:
+            lines = (self._data_dir() / "brain" / session_id / SUBAGENTS_FILE).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            return []
+        return [c for c in lines if _CONVERSATION_RE.match(c) and c != session_id]
+
     def _remove_conversation(self, session_id: str) -> None:
-        """Remove what agy keeps of one conversation alone: its database, its transcript
-        directory and the lock file of the process that ran it."""
+        """Remove what agy keeps of one conversation and of the subagents' noted in it: the
+        database of each, its transcript directory and the lock file of the process that ran it."""
         if not _CONVERSATION_RE.match(session_id or ""):
             return
         root = self._data_dir()
-        (root / "conversations" / f"{session_id}.db").unlink(missing_ok=True)
-        (root / "presence" / f"{session_id}.lock").unlink(missing_ok=True)
-        shutil.rmtree(root / "brain" / session_id, ignore_errors=True)
+        for conversation in [*self._kept_subagents(session_id), session_id]:
+            (root / "conversations" / f"{conversation}.db").unlink(missing_ok=True)
+            (root / "presence" / f"{conversation}.lock").unlink(missing_ok=True)
+            shutil.rmtree(root / "brain" / conversation, ignore_errors=True)
 
     # --- argv --------------------------------------------------------------
 
@@ -420,14 +492,17 @@ class AgyBackend(ResumeById, Backend):
         if self._light(launch):
             return context_in_prompt(launch, append=False)
         launch = context_in_prompt(launch)
+        own = self._own_server(launch)
+        if own is not None and not launch.resume:
+            launch = dataclasses.replace(launch, prompt=f"{launch.prompt}\n\n{server_words(own)}")
         if launch.system_prompt is None or launch.resume:
             return launch
         return dataclasses.replace(launch, prompt=f"{launch.system_prompt}\n\n{launch.prompt}", system_prompt=None)
 
     def _effort(self, launch: Launch) -> str | None:
         """The `--effort` a launch takes, or None. agy names a model's reasoning level in its
-        id (`gemini-3.8-flash-high`) or takes it beside the id that lacks one
-        (`gemini-3.8-flash` and `--effort high`), and refuses an effort beside an id that
+        id (`gemini-4-neon-low`) or takes it beside the id that lacks one
+        (`gemini-4-neon` and `--effort low`), and refuses an effort beside an id that
         names a level, or beside a model that has none (checked against agy 1.5.9). So
         `Launch.effort` is passed only with a model id that names no level, and not for one
         `agy models` lists as it is, with no level to choose."""
@@ -478,7 +553,10 @@ class AgyBackend(ResumeById, Backend):
         """The process run to its end, with a prompt past `STDIN_THRESHOLD` given as one JSON
         message on stdin. The hooks' state starts empty, and a launch that keeps no session
         leaves no conversation behind; nor does one that was to continue a conversation agy
-        did not find, of the conversation agy started instead."""
+        did not find, of the conversation agy started instead, nor of its subagents'; a kept
+        conversation notes its subagents' (`SUBAGENTS_FILE`), which `discard_session` removes
+        with it. The calls of the launch's subagents are read from their transcripts once it
+        ended."""
         state = self._hook_state(launch)
         for name in (OBJECTIONS, PENDING):
             (state / name).unlink(missing_ok=True)
@@ -487,13 +565,24 @@ class AgyBackend(ResumeById, Backend):
             return fold.feed_line(raw) or watch()
 
         message = json.dumps({"event": "user", "message": {"content": launch.prompt}}, ensure_ascii=False) + "\n"
+        own = self._own_server(launch)
         try:
             return run_process(argv, env, launch, sink=sink, stderr_sink=self.watch_stderr(launch), stdin_text=message)
         finally:
-            if isinstance(fold, agy_wire.StreamReader) and fold.resume_missed:
+            if own is not None:  # the descriptions agy wrote of its tools: no other launch reads them
+                shutil.rmtree(self._data_dir() / "mcp" / own, ignore_errors=True)
+            listed = fold.subagents if isinstance(fold, agy_wire.StreamReader) else []
+            subagents = [c for c in listed if _CONVERSATION_RE.match(c)]  # an id, never a path
+            for conversation in subagents:
+                for call in agy_wire.transcript_calls(self._transcript(conversation)):
+                    fold.add_call(call)
+            removed = (isinstance(fold, agy_wire.StreamReader) and fold.resume_missed) or not launch.persist_session
+            if removed:
+                for conversation in subagents:
+                    self._remove_conversation(conversation)
                 self._remove_conversation(fold.session_id)
             else:
-                self.discard_session(launch, fold.session_id)
+                self._keep_subagents(fold.session_id, subagents)
 
     # --- what agy says about itself ---------------------------------------------
 
@@ -508,7 +597,7 @@ class AgyBackend(ResumeById, Backend):
 
     def read_models(self) -> dict[str, int | None] | None:
         """The model ids `agy models` lists for the login, each also without its reasoning
-        level (`--model gemini-3.8-flash --effort high`); None when it cannot be read. agy
+        level (`--model gemini-4-neon --effort low`); None when it cannot be read. agy
         lists no context window."""
         labels = self._labels()
         return dict.fromkeys(catalogue.model_ids(labels)) if labels else None

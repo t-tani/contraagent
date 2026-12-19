@@ -13,8 +13,9 @@ import sys
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent.backends import ClaudeBackend, OmpBackend
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 from fake_cli import write_fake_cli
 
@@ -30,7 +31,7 @@ class Seen(BaseModel):
     params_in_env: bool
 
 
-echo = agent_task("echo", params=Note, output=Seen, instructions="Repeat the note.", max_turns=1, timeout_s=60)
+echo = agent_task("echo", params=Note, output=Seen, instructions="Repeat the note.", table={"max_turns": 1, "timeout_s": 60})
 
 #: Reads its call file and writes what it found there to its output file.
 ECHO_CLAUDE = r"""
@@ -62,13 +63,11 @@ def run(tmp_path, backends, config=None, note="a note"):
     work = tmp_path / "work"
     work.mkdir(exist_ok=True)
     pipeline = Pipeline(
-        PipelineConfig(config or {}),
+        PipelineConfig({**(config or {}), "run": {"retry_wait_s": 0}}),
         runs_dir=tmp_path / "runs",
         backends=backends,
         cwd=work,
-        preflight="off",
-        retry_wait_s=0,
-        log=lambda line: None,
+        progress=lambda line: None,
     )
     handle = {}
     report = pipeline.run(lambda: handle.setdefault("echo", echo("u", Note(text=note))))
@@ -126,7 +125,7 @@ def test_a_launch_failure_that_may_pass_is_still_retried(tmp_path, monkeypatch):
     calls = []
 
     def popen(argv, *args, **kwargs):
-        if any(str(a).endswith("claude") for a in argv[:1]) and "--version" not in argv:
+        if any(str(a).endswith("claude") for a in argv) and "--version" not in argv:  # under its reaper too
             calls.append(argv)
             raise FileNotFoundError(errno.ENOENT, "No such file or directory", argv[0])
         return real(argv, *args, **kwargs)

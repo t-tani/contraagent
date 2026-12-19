@@ -2,7 +2,8 @@
 
 `tests/fixtures/agy/<version>/` holds a launch (`json.jsonl`), a launch that resumed its
 conversation (`resume.jsonl`) and one whose task denied a command (`denied.jsonl`), slimmed
-by `fixtures/agy/record.py`. A newer agy gets a new directory recorded the same way; the
+by `fixtures/agy/record.py`; 1.5.30 also a launch that started one subagent (`subagent.jsonl`)
+and the subagent's transcript (`subagent-transcript.jsonl`). A newer agy gets a new directory recorded the same way; the
 tests run on every recording. The refusals below are what agy 1.5.9 printed in live runs.
 """
 
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from contraagent._internal.backends.agy import hooks as agy_hooks
-from contraagent._internal.backends.agy.wire import StreamReader, call_usage, normalize_event, resets_in
+from contraagent._internal.backends.agy.wire import StreamReader, call_usage, normalize_event, resets_in, transcript_calls
 from contraagent._internal.backends.streams import normalize_stream_line
 from contraagent.backends import AgyBackend, Launch, LaunchResult, LimitsWatch, Stop
 from contraagent.config import Limits
@@ -123,7 +124,7 @@ def test_a_denied_tool_call_is_a_permission_denial(version):
 def test_the_monitor_renders_a_recording(version):
     lines = [json.dumps(ev) for ev in events(version, "json")]
     shown = [e for line in lines for e in normalize_stream_line("agy", line)]
-    assert shown[0]["type"] == "notice" and shown[0]["text"].startswith("session started: ")
+    assert shown[0]["type"] == "session_line" and shown[0]["text"].startswith("session started: ")
     starts = [e for e in shown if e["type"] == "tool_execution_start"]
     ends = [e for e in shown if e["type"] == "tool_execution_end"]
     assert [e["tool"] for e in starts] == ["read_file", "run_command"]
@@ -185,10 +186,40 @@ def test_the_answer_is_the_last_response_that_has_text():
     assert r.result_text == '{"title": "x"}\n' and r.num_turns == 3 and r.tool_uses == {"read_file": 1}
 
 
-def test_a_step_of_another_conversation_is_no_turn_and_no_tool_call_of_the_launch():
+def test_a_recorded_subagent_s_steps_do_not_show_and_its_calls_are_in_its_transcript():
+    """agy 1.5.30's `subagent` recording: the `subagent` step names the conversation the
+    subagent ran in, and the wire prints none of that conversation's steps; the result's
+    tokens are the launch's own responses'. The subagent's response is in its transcript,
+    which `AgyBackend.exchange` reads once the launch ended. agy reports no cost."""
+    evs = events("1.5.30", "subagent")
+    launch = evs[0]["conversation_id"]
+    (sub,) = {
+        s["subagent_info"]["subagents"][0]["conversation_id"] for s in (e["step_update"] for e in evs[1:-1]) if s["step_type"] == "subagent"
+    }
+    assert {e["step_update"]["conversation_id"] for e in evs if e["event"] == "step_update"} == {launch} != {sub}
+    fold = StreamReader()
+    for ev in evs:
+        fold.feed_line(json.dumps(ev))
+    assert fold.subagents == [sub]
+    r = fold.result(LAUNCH, "agy", exit_code=0, killed=None)
+    total = evs[-1]["result"]["usage"]
+    assert r.ok and r.result_text.endswith("done\n") and r.num_turns == 3 and r.tool_uses == {} and r.cost_usd is None
+    assert (sum(c.input for c in r.usage.calls), sum(c.output for c in r.usage.calls)) == (total["input_tokens"], total["output_tokens"])
+    (answer,) = [e for e in events("1.5.30", "subagent-transcript") if e["type"] == "PLANNER_RESPONSE"]
+    calls = transcript_calls(FIXTURES / "1.5.30" / "subagent-transcript.jsonl")
+    assert [(c.model, c.input, c.cache_read, c.output) for c in calls] == [
+        (answer["model"], answer["input_tokens"], answer["cache_read_tokens"], answer["output_tokens"])
+    ]
+    assert transcript_calls(FIXTURES / "1.5.30" / "none.jsonl") == []
+
+
+def test_a_step_of_another_conversation_is_no_turn_no_tool_call_and_no_call_of_the_launch():
+    """Should the wire print a subagent's steps (synthetic: agy 1.5.30 prints none), its calls
+    still come from its transcript alone."""
     evs = [
         init(),
         step(1, "agent_response", usage=usage(10, 5)),
+        step(0, "agent_response", "ACTIVE", conversation="sub", text_delta="partial"),
         step(0, "agent_response", conversation="sub", usage=usage(900, 50)),
         step(1, "tool", "ACTIVE", conversation="sub", tool_name="run_command", tool_info={"name": "run_command", "parameters": {}}),
         step(2, "agent_response", text_delta="ok", usage=usage(11, 5)),
@@ -196,6 +227,7 @@ def test_a_step_of_another_conversation_is_no_turn_and_no_tool_call_of_the_launc
     ]
     r = read(evs)
     assert r.num_turns == 2 and r.tool_uses == {} and [c.input for c in r.usage.calls] == [10, 11]
+    assert r.result_text == "ok" and r.cost_usd is None
 
 
 def test_a_web_search_s_query_is_kept():

@@ -5,10 +5,11 @@ defaultTargets = ["Contraagent", "Conformance", "contraagent-lean"]
 autoImplicit = false
 
 # The specification. Every file under Contraagent/ is a module of the library and is built,
-# whether another file imports it or not: no proof is left unchecked.
+# whether another file imports it or not: no proof is left unchecked. Contraagent.lean, the
+# module another Lake project imports, is one too.
 [[lean_lib]]
 name = "Contraagent"
-globs = ["Contraagent.+"]
+globs = ["Contraagent.*"]
 
 # What plays a scenario on the specification, for the tests that play the same scenario on
 # the code.

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `cancels.jsonl` in a run directory of run format 2.",
+  "description": "One line of `runs/<run>/cancels.jsonl`, the run's cancels log (`runs.cancels`): the run\ncancelled the task of `key` for `reason`, flow code's (`Pending.cancel(reason)`) or `unawaited`\n(a task called with `.options(cancel_unawaited=True)` that no flow call waits for any more), of\n`cause`. The run appends it before it tells the queue. A line of cause `flow` holds in every\nlater invocation of the run, which cancels the task of the key as it is queued, so it never\nstarts again: the log holds one such line of a key at most, and a reader takes a key's first\none. A line of cause `redone` holds in its invocation only, and a resume runs the task again;\nthe log holds one line of a key in each invocation at most. A reader passes over a line of\nanother shape.",
+  "properties": {
+    "key": {
+      "description": "the key of the task cancelled",
+      "minLength": 1,
+      "title": "Key",
+      "type": "string"
+    },
+    "reason": {
+      "description": "why: the reason flow code gave, or `unawaited`",
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    },
+    "cause": {
+      "description": "what a resume does with the cancel, by one rule for a `Pending.cancel` and an `unawaited` cancel alike: `redone`, the flow call that made the cancel had received a result that a resume redoes, a deferred, failed or partial result, the result of a task declared `on_resume=\"run_again\"`, or the cancel of another task of this cause, so the cancel holds in its invocation only and a resume runs the task again; `flow`, every other cancel, which holds in every later invocation. The flow call that makes a `Pending.cancel` is the one whose code calls it; those that make an `unawaited` cancel created the task or waited for it",
+      "enum": [
+        "flow",
+        "redone"
+      ],
+      "title": "Cause",
+      "type": "string"
+    },
+    "at": {
+      "description": "when the line was written, in ISO 8601",
+      "title": "At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "key",
+    "reason",
+    "cause",
+    "at"
+  ],
+  "title": "CancelsLogRow",
+  "type": "object"
+}

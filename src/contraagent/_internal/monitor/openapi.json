@@ -3,7 +3,7 @@
   "info": {
     "title": "contraagent monitor",
     "description": "Read-only views over a contraagent runs directory. Models: contraagent.monitor.api.",
-    "version": "3.9.0"
+    "version": "4.0.0"
   },
   "paths": {
     "/api/info": {
@@ -976,6 +976,12 @@
             "title": "Worker",
             "description": "the worker that runs it (`[workers.<name>]`), whose host's processes `pid` and `children` are, as the worker last reported them; empty for this host",
             "default": ""
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At",
+            "description": "when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second for a run of an earlier release); empty when no marker holds it",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -994,6 +1000,185 @@
         ],
         "title": "AgentProcess",
         "description": "One live agent launch: the topmost process of a coding-agent CLI, found by its\n`CONTRAAGENT_*` environment; for a launch on a worker, the topmost process the worker\nreports, on the worker's host (`worker`); or, for an agent behind a library-call\nbackend (no child process), the run's own process, from its in-flight marker, with\nempty `cmd`, `full_cmd`, `role`, `model` and `plugin`."
+      },
+      "AnswerHanding": {
+        "properties": {
+          "session": {
+            "type": "string",
+            "title": "Session",
+            "description": "the session: one session of the task's coding agent"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when (ISO 8601); empty when its line records no time"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "session",
+          "at"
+        ],
+        "title": "AnswerHanding",
+        "description": "One time a session of the task was handed an answer, as its `ask` tool asked for it (an\n`answered` row)."
+      },
+      "ArrivalDeadline": {
+        "properties": {
+          "call": {
+            "type": "string",
+            "title": "Call",
+            "description": "the id of the flow call whose code entered the time box (`contraagent.time_box`), or took the run's box"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "the number of the time box among the boxes of that flow call, from 0"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "call",
+          "number"
+        ],
+        "title": "ArrivalDeadline",
+        "description": "A time box's deadline an `Arrivals` gave the flow code: the box by its flow call and its number there."
+      },
+      "ArrivalOrder": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "its number among the `Arrivals` its flow call created, from 0"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ArrivalOrderItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "the items it gave, in order"
+          },
+          "chosen_anew": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen Anew",
+            "description": "the place, from 0, of the first item that a resume chose anew in the order the items arrived, because the recorded item at that place could not come from the tasks it skipped; null when no resume did"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "items"
+        ],
+        "title": "ArrivalOrder",
+        "description": "The arrival order of one `Arrivals` of a flow call (`contraagent.arrivals`): the items it gave,\nin the order it gave them, as the run recorded it (`arrivals.jsonl`) and a resume follows it."
+      },
+      "ArrivalOrderItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "the key of the task the item is of; empty for a time box's deadline, which is of no task"
+          },
+          "row": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row",
+            "description": "the number of the row the task emitted, from 0; null for the task's result and any other item"
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice",
+            "description": "of the outcome of a notice flow code sent the task, the notice's place among the notices flow code sent the task in the invocation, from 0; null for any other item"
+          },
+          "ask": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ask",
+            "description": "of a question the task asked, its number among the questions of its life, from 0; null for any other item"
+          },
+          "deadline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArrivalDeadline"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of a time box's deadline (`contraagent.time_box`), which box; null for any other item"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark",
+            "description": "what the item is of: of a result, the `attempt_id` of its journal row; of a row or a question, the life of the task's emitted rows it is in; of an outcome, the ticket of its notice: its number in the task's notices log, or the refusal it got as it was sent; of a time box's deadline, the box's number; null when the run knew none"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "ArrivalOrderItem",
+        "description": "An item an `Arrivals` gave the flow code (`arrivals.jsonl`): a row a task emitted, a question\nit asked, the outcome of a notice flow code sent the task, the task's result, or a time box's deadline."
+      },
+      "AsksMessage": {
+        "additionalProperties": false,
+        "description": "A task's questions with their answers, whole: on connect those of each task that asked\nany, then a task's again each time they changed (a question asked, or an answer sent,\nrefused or handed to a session).",
+        "properties": {
+          "event": {
+            "const": "asks",
+            "title": "Event",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TaskAsks"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "AsksMessage",
+        "type": "object"
       },
       "BlocksBody": {
         "properties": {
@@ -1588,7 +1773,7 @@
               }
             ],
             "title": "Rounds",
-            "description": "rounds it took to pass, when the journal recorded it"
+            "description": "rounds of checks it took to pass, the first and each correction round (not the continuation rounds and the answer rounds), when the journal recorded it"
           },
           "errors": {
             "items": {
@@ -1829,7 +2014,7 @@
             "title": "Left S",
             "description": "`cannot_finish`: the time left before the deadline, in seconds"
           },
-          "flow_call": {
+          "time_box": {
             "anyOf": [
               {
                 "type": "string"
@@ -1838,8 +2023,8 @@
                 "type": "null"
               }
             ],
-            "title": "Flow Call",
-            "description": "`deadline`, `grace_window`, `cannot_finish`: the flow call whose time box it is; null for the run's deadline"
+            "title": "Time Box",
+            "description": "`deadline`, `grace_window`, `cannot_finish`: the time box whose deadline it is, `<flow call>#<number>` (`TimeBox.name`), which catches the deferral; null for the run's"
           },
           "rests": {
             "items": {
@@ -1868,7 +2053,7 @@
           "cause"
         ],
         "title": "DeferralCause",
-        "description": "Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,\n`grace_window` (past the deadline's grace window), `cannot_finish` (`need_s`, `left_s`),\n`dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim\ncapacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for\neach other, or for it), `dependency_deferred` (written by releases before 0.7: a task\nwhose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:\n`rests`), or a runner's own name. A field a cause does not have is left unset, and\n`deferred.jsonl` records only the fields set."
+        "description": "Why a task was deferred, as data (`Deferral.cause`). `cause`: `deadline`,\n`grace_window` (a task of a shield box past the run's grace window), `cannot_finish` (`need_s`, `left_s`),\n`dependency_not_queued` (a task it comes after was never queued), `no_capacity` (a claim\ncapacity or its kind's cap is 0), `dependency_cycle` (the tasks it comes after wait for\neach other, or for it), `dependency_deferred` (written by releases before 0.7: a task\nwhose output it read was deferred, `dependency`), `rest` (the credential of every hop it could take rests:\n`rests`), `run_spend` (the run spent its run spend cap, `max_run_spend_usd`), or a runner's\nown name. A field a cause does not have is left unset, and `deferred.jsonl` records only\nthe fields set."
       },
       "DefinitionFile": {
         "properties": {
@@ -2048,6 +2233,121 @@
         "title": "EmbedBody",
         "description": "A page of its own, shown in a frame: one of the monitor's apps (`Monitor(apps=)`)\nby a path relative to the monitor (`apps/<name>/?run=<id>`, no leading `/`, so it\nholds behind any base path), or an http(s) URL. The frame's URL gets `theme`, `dark`\nor `light` as the monitor is shown. `height` is the frame's height in pixels; None:\nthe height of the screen under the monitor's header."
       },
+      "EmittedLife": {
+        "properties": {
+          "life": {
+            "type": "integer",
+            "title": "Life",
+            "description": "the life's number, from 0, as the task's notices log numbers it (numbers may skip)"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/EmittedRow"
+            },
+            "type": "array",
+            "title": "Rows",
+            "description": "its rows, in the order emitted"
+          },
+          "ended": {
+            "type": "boolean",
+            "title": "Ended",
+            "description": "the life ended, as the task ended or was deferred; false while the task runs in it, and for a life the end of the run's process cut"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count",
+            "description": "how many rows the life holds, as its end counted them; null while it has not ended"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "life",
+          "rows",
+          "ended",
+          "count"
+        ],
+        "title": "EmittedLife",
+        "description": "The rows the task emitted in one of its lives: the task in one invocation of the run,\nevery attempt of it in that invocation included. A life's questions are `TaskAsk`s and its\nnotices `TaskNotice`s, which name it by the same number."
+      },
+      "EmittedMessage": {
+        "additionalProperties": false,
+        "description": "A task's emitted rows: on connect every row of each task that emits rows, then the\nrows each one emits after the previous message of it, under their lives, with each\nlife's `ended` and `count` as they are then. A reader adds each row it does not hold\n(by `life` and `seq`) to its life, and loses none when a connection starts over.",
+        "properties": {
+          "event": {
+            "const": "emitted",
+            "title": "Event",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TaskEmitted"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "EmittedMessage",
+        "type": "object"
+      },
+      "EmittedRow": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "title": "Seq",
+            "description": "its number in its life, from 0, in the order emitted; a question is numbered apart (`TaskAsk.number`)"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt",
+            "description": "the attempt of the task that emitted it, from 0"
+          },
+          "session": {
+            "type": "string",
+            "title": "Session",
+            "description": "the session that emitted it: of an agent task, one session of its coding agent"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when it was written into its life (ISO 8601); empty when its line records no time"
+          },
+          "row": {
+            "title": "Row",
+            "description": "the row's JSON, an instance of the model its kind declares"
+          },
+          "carried_from": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carried From",
+            "description": "of a row copied into this life from an earlier one as the task started again, the life it came from; null for a row a session emitted into this life"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "seq",
+          "attempt",
+          "session",
+          "at",
+          "row"
+        ],
+        "title": "EmittedRow",
+        "description": "A row the task emitted (`emitted/<key>.jsonl`): its number in its life, the attempt and\nthe session that emitted it, when, and its JSON; of a row copied into its life from an earlier\none, the life a session emitted it in."
+      },
       "ExportInfo": {
         "properties": {
           "exported_at": {
@@ -2216,16 +2516,13 @@
             "title": "Raised By",
             "description": "for one that raised: the key of the failed task the exception is, the same in every flow call it passes through; null for an exception of flow code's own"
           },
-          "time_box": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/TimeBoxRecord"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "its own deadline, for a flow call started through `time_box`; else null"
+          "time_boxes": {
+            "items": {
+              "$ref": "#/components/schemas/TimeBoxRecord"
+            },
+            "type": "array",
+            "title": "Time Boxes",
+            "description": "the time boxes its code entered (`async with contraagent.time_box(seconds)`), in that order, each with its number and the deadline it fixed; empty for none"
           },
           "unawaited": {
             "items": {
@@ -2234,6 +2531,14 @@
             "type": "array",
             "title": "Unawaited",
             "description": "for a top flow call that ended: the keys of the tasks created in it or in the flow calls it started that nothing awaited, waited for with `after=` or returned; they ran all the same"
+          },
+          "arrivals": {
+            "items": {
+              "$ref": "#/components/schemas/ArrivalOrder"
+            },
+            "type": "array",
+            "title": "Arrivals",
+            "description": "the arrival order of each `Arrivals` its code created that gave an item the run recorded, by number"
           }
         },
         "additionalProperties": false,
@@ -2740,6 +3045,16 @@
             "title": "Worker",
             "default": ""
           },
+          "confinement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HopConfinement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "stop": {
             "type": "string",
             "title": "Stop",
@@ -2794,6 +3109,52 @@
             ],
             "title": "Cost Usd"
           },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "default": 0
+          },
+          "list_price_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price Usd"
+          },
+          "billing": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "metered",
+                  "flat-rate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billing"
+          },
+          "billing_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "declared",
+                  "agent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billing From"
+          },
           "usage": {
             "anyOf": [
               {
@@ -2816,6 +3177,37 @@
         "type": "object",
         "title": "Hop",
         "description": "One launch of an attempt on one route of its failover chain: where it ran and how\nit ended."
+      },
+      "HopConfinement": {
+        "properties": {
+          "held": {
+            "type": "boolean",
+            "title": "Held"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests"
+          },
+          "refused": {
+            "type": "integer",
+            "title": "Refused"
+          },
+          "first_refused": {
+            "items": {
+              "$ref": "#/components/schemas/RefusedRequest"
+            },
+            "type": "array",
+            "title": "First Refused"
+          }
+        },
+        "type": "object",
+        "required": [
+          "held",
+          "requests",
+          "refused"
+        ],
+        "title": "HopConfinement",
+        "description": "How its worker confined a hop's launch: whether the confinement held, the requests its\negress answered and refused, and the first of those it refused (`launches.jsonl` holds the\nrest of the record, `LaunchConfinement`)."
       },
       "HostSummary": {
         "properties": {
@@ -2922,6 +3314,12 @@
           "age_s": {
             "type": "integer",
             "title": "Age S"
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At",
+            "description": "when the task's attempt started (its in-flight marker), ISO 8601, to the millisecond (to the second for a run of an earlier release); empty when no marker holds it",
+            "default": ""
           }
         },
         "additionalProperties": false,
@@ -3029,7 +3427,8 @@
         "properties": {
           "ts": {
             "type": "string",
-            "title": "Ts"
+            "title": "Ts",
+            "description": "when the attempt ended, ISO 8601, to the millisecond (to the second in a row of an earlier release)"
           },
           "run_id": {
             "type": "string",
@@ -3169,6 +3568,7 @@
           "reason": {
             "type": "string",
             "title": "Reason",
+            "description": "why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel (`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it",
             "default": ""
           },
           "rounds": {
@@ -3185,6 +3585,11 @@
           "continuations": {
             "type": "integer",
             "title": "Continuations",
+            "default": 0
+          },
+          "answer_rounds": {
+            "type": "integer",
+            "title": "Answer Rounds",
             "default": 0
           },
           "round_errors": {
@@ -3238,6 +3643,22 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "default": 0
+          },
+          "list_price_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price Usd"
           },
           "quota": {
             "items": {
@@ -3335,6 +3756,27 @@
             "title": "Output Of File",
             "default": ""
           },
+          "notified": {
+            "type": "boolean",
+            "title": "Notified",
+            "default": false
+          },
+          "life": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Life"
+          },
+          "attempt_id": {
+            "type": "string",
+            "title": "Attempt Id",
+            "default": ""
+          },
           "flow_call": {
             "anyOf": [
               {
@@ -3365,6 +3807,17 @@
             "type": "string",
             "title": "Resumed From",
             "default": ""
+          },
+          "raised": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Raised"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of a Python task whose function raised: the exception's class and message, and the last line of the function's body it passed through, in the function's source file as its kind's definition names it (`Raised`); null for any other attempt, and in a row of a release before it was recorded"
           }
         },
         "additionalProperties": true,
@@ -3702,6 +4155,12 @@
             "title": "Cost Usd",
             "description": "what the coding agent reported; null when no session on it reported a cost"
           },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
+          },
           "wall_s": {
             "type": "number",
             "title": "Wall S",
@@ -3813,26 +4272,75 @@
         "title": "NoteBody",
         "description": "Text beside the figures: what a part shows, how to read a number. `text` is\nmarkdown (paragraphs, lists, emphasis, code, http(s) links; any markup in it is shown\nas text). `tone` marks a note that warns (`attention`) or reports a failure (`failed`)."
       },
-      "NoticeEvent": {
+      "NoticeHanding": {
         "properties": {
-          "type": {
+          "session": {
             "type": "string",
-            "const": "notice",
-            "title": "Type"
+            "title": "Session",
+            "description": "the session: of an agent task, one session of its coding agent; of a Python task, an attempt"
           },
-          "text": {
+          "point": {
             "type": "string",
-            "title": "Text"
+            "title": "Point",
+            "description": "where: `start` and `resume` with a round's prompt, `turn` after a turn's tool calls, `final` as the agent would stop, `read` as a Python task read them (`contraagent.notices()`); a later release may add another"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when (ISO 8601)"
           }
         },
-        "additionalProperties": true,
+        "additionalProperties": false,
         "type": "object",
         "required": [
-          "type",
-          "text"
+          "session",
+          "point",
+          "at"
         ],
-        "title": "NoticeEvent",
-        "description": "A line of session bookkeeping: init, a retry, a rate-limit status, a custom message."
+        "title": "NoticeHanding",
+        "description": "One time a session of the task was handed a notice."
+      },
+      "NoticePosition": {
+        "properties": {
+          "call": {
+            "type": "string",
+            "title": "Call",
+            "description": "the flow call that sent it (`FlowCallNode.id`); empty for one sent outside every flow call"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "its number among the notices that flow call sent to the task, from 0"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "call",
+          "number"
+        ],
+        "title": "NoticePosition",
+        "description": "The id a notice of flow code has when flow code names none: the flow call that sent it\nand its number among the notices that flow call sent to the task."
+      },
+      "NoticesMessage": {
+        "additionalProperties": false,
+        "description": "A task's notices, whole: on connect those of each task sent any, then a task's again\neach time they changed (a notice sent or refused, or handed to a session).",
+        "properties": {
+          "event": {
+            "const": "notices",
+            "title": "Event",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/TaskNotices"
+          }
+        },
+        "required": [
+          "event",
+          "data"
+        ],
+        "title": "NoticesMessage",
+        "type": "object"
       },
       "OtherEvent": {
         "properties": {
@@ -4224,6 +4732,17 @@
               }
             ],
             "description": "what the run's preflight did (`run.json`); null when its run.json records none"
+          },
+          "run_spend": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunSpendCap"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the run's run spend cap and what the run spent of it; null when it has none"
           }
         },
         "additionalProperties": false,
@@ -4265,6 +4784,11 @@
           "running": {
             "type": "integer",
             "title": "Running"
+          },
+          "asked": {
+            "type": "integer",
+            "title": "Asked",
+            "default": 0
           },
           "pending": {
             "type": "integer",
@@ -4324,7 +4848,7 @@
           "ts": {
             "type": "string",
             "title": "Ts",
-            "description": "when it was queued (absent for a node rebuilt from the journal)",
+            "description": "when it was queued, to the millisecond (to the second in a row of an earlier release); absent for a node rebuilt from the journal",
             "default": ""
           },
           "key": {
@@ -4436,11 +4960,24 @@
             "description": "an implementation kind's base kind (`agent_task(implementations=)`), its group unless `groups` lists it; else empty",
             "default": ""
           },
+          "max_concurrent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent",
+            "description": "its kind's own cap of tasks running at once (`[tasks.<kind>] max_concurrent`), as the queue read it when it accepted the task; absent when the kind has none, and in a row of a release before it was recorded"
+          },
           "state": {
             "type": "string",
             "enum": [
               "pending",
               "running",
+              "asked",
               "done",
               "partial",
               "failed",
@@ -4496,6 +5033,34 @@
             ],
             "description": "the same as data; null when it was not deferred, or the run recorded no cause"
           },
+          "deferred_at": {
+            "type": "string",
+            "title": "Deferred At",
+            "description": "when the queue deferred it (`deferred.jsonl`), ISO 8601; empty when it was not",
+            "default": ""
+          },
+          "cancelled": {
+            "type": "string",
+            "title": "Cancelled",
+            "description": "why the run cancelled it (`cancels.jsonl`): the reason flow code gave (`Pending.cancel`), or `unawaited` (called with `.options(cancel_unawaited=True)`, and no flow call waited for it any longer); empty when it was not",
+            "default": ""
+          },
+          "cancelled_cause": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "flow",
+                  "redone"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled Cause",
+            "description": "the cause of that cancel (`cancels.jsonl`), what a resume does with it: `flow`, it holds in every later invocation; `redone`, its flow call had received a result that a resume redoes (a deferral, a failure) before it, so it held in its invocation only, and a resume runs the task again; null when it was not cancelled"
+          },
           "rerun": {
             "type": "string",
             "title": "Rerun",
@@ -4550,7 +5115,7 @@
               "off"
             ],
             "title": "Policy",
-            "description": "`Pipeline(preflight=)`; `off`: no route was probed"
+            "description": "the run table's `preflight`; `off`: no route was probed"
           },
           "dropped": {
             "items": {
@@ -4993,6 +5558,42 @@
         "title": "QuotaWindow",
         "description": "One window of a reading: its utilization (%) and when it resets (ISO 8601)."
       },
+      "Raised": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          },
+          "file": {
+            "type": "string",
+            "title": "File",
+            "default": ""
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "Raised",
+        "description": "The exception a Python task's function raised in one attempt: its class (`type`, with\nits module unless a builtin) and message, and the last line of the function's own body\nthe exception passed through (`file`, `line`): the line that raised it, or the call that\nled to the line that did. `file` is the function's source file as its kind's definition\nnames it (relative to the run's working directory when under it); empty, with `line`\nNone, when no frame of the function is known (a function without source)."
+      },
       "ReadyMessage": {
         "additionalProperties": false,
         "description": "Sent once per connection, after the first round of messages: the journal\nreplayed so far and the current value of every other view. A row that\narrives after it is new, not part of the replay.",
@@ -5012,6 +5613,37 @@
         ],
         "title": "ReadyMessage",
         "type": "object"
+      },
+      "RefusedRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "port": {
+            "type": "integer",
+            "title": "Port"
+          },
+          "why": {
+            "type": "string",
+            "enum": [
+              "method",
+              "name",
+              "unresolved",
+              "address"
+            ],
+            "title": "Why",
+            "description": "not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "port",
+          "why"
+        ],
+        "title": "RefusedRequest",
+        "description": "A request a confined launch's egress refused (`403`)."
       },
       "RetryEvent": {
         "properties": {
@@ -5066,6 +5698,15 @@
             "$ref": "#/components/schemas/CursorMessage"
           },
           {
+            "$ref": "#/components/schemas/EmittedMessage"
+          },
+          {
+            "$ref": "#/components/schemas/NoticesMessage"
+          },
+          {
+            "$ref": "#/components/schemas/AsksMessage"
+          },
+          {
             "$ref": "#/components/schemas/PanelMessage"
           },
           {
@@ -5074,6 +5715,34 @@
         ],
         "title": "RunEvent",
         "description": "One message of /events?run="
+      },
+      "RunSpendCap": {
+        "properties": {
+          "max_run_spend_usd": {
+            "type": "number",
+            "title": "Max Run Spend Usd",
+            "description": "the run spend cap of the run's latest invocation (`run.json`): the most every launch of the run may cost together, in USD"
+          },
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd",
+            "description": "what every launch of the run cost, every invocation's and every run's it resumes from (`resume_from`), as its spend log counts it (`spend.jsonl`, its `charged` rows), in USD"
+          },
+          "unknown_usd": {
+            "type": "number",
+            "title": "Unknown Usd",
+            "description": "of `spent_usd`, what the launch rounds whose cost was not known were counted at, each its reservation (`spend.jsonl`, its `charged` rows marked `unknown`), in USD",
+            "default": 0.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_run_spend_usd",
+          "spent_usd"
+        ],
+        "title": "RunSpendCap",
+        "description": "A run's run spend cap and what the run spent of it."
       },
       "RunSummary": {
         "properties": {
@@ -5122,6 +5791,24 @@
             ],
             "title": "Cost Usd",
             "description": "what the coding agents reported the run cost, in USD; null when none reported"
+          },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
+          },
+          "list_price_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "List Price Usd",
+            "description": "what the run's launches on flat-rate logins would cost at the coding agents' list prices, in USD: their list-price estimate, never part of `cost_usd`; null when none reported one"
           },
           "tokens": {
             "$ref": "#/components/schemas/TokenUsage",
@@ -5323,7 +6010,8 @@
                 "type": "string",
                 "enum": [
                   "run_end",
-                  "interrupted"
+                  "interrupted",
+                  "restart"
                 ]
               },
               {
@@ -5348,6 +6036,27 @@
         ],
         "title": "ServiceSpan",
         "description": "One start of the service a claim name stands for (`services.jsonl`), with its stop."
+      },
+      "SessionLineEvent": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "session_line",
+            "title": "Type"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "title": "SessionLineEvent",
+        "description": "A session line: a line about the coding agent's session, not its conversation (its\nstart, a retry, a rate-limit status, an error, a hook's feedback, a custom message)."
       },
       "SkippedHop": {
         "properties": {
@@ -5595,7 +6304,7 @@
                   "$ref": "#/components/schemas/MessageEvent"
                 },
                 {
-                  "$ref": "#/components/schemas/NoticeEvent"
+                  "$ref": "#/components/schemas/SessionLineEvent"
                 },
                 {
                   "$ref": "#/components/schemas/RetryEvent"
@@ -5809,6 +6518,167 @@
         "title": "TableColumn",
         "description": "A column of a table body: `id` names the key of each row it shows. `bar`: a bar in\nthe cell, as long as the value against the column's largest. `link`: the key of each\nrow that holds the URL the cell leads to (http or https; any other is no link)."
       },
+      "TaskAnswer": {
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "its number among the task's notices, from 0; null for a refused one"
+          },
+          "value": {
+            "title": "Value",
+            "description": "flow code's answer, an instance of the model its kind is answered with; null for an answer with no value"
+          },
+          "no_value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "no_reader",
+                  "no_answer"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Value",
+            "description": "why the run sent it with no value: `no_reader`, no flow call read the task's questions as it came; `no_answer`, nothing else would answer it; null for flow code's answer"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when it was sent or refused (ISO 8601); empty when its line records no time"
+          },
+          "handed": {
+            "items": {
+              "$ref": "#/components/schemas/AnswerHanding"
+            },
+            "type": "array",
+            "title": "Handed",
+            "description": "each session it was handed to, in the order handed"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ended",
+                  "full",
+                  "long",
+                  "reused"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refused",
+            "description": "why it was not sent: `ended`, the life that asked had ended; null for an answer sent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "at"
+        ],
+        "title": "TaskAnswer",
+        "description": "The answer to a question (`notices/<key>.jsonl`): flow code's, the run's with no value,\nor one refused."
+      },
+      "TaskAsk": {
+        "properties": {
+          "life": {
+            "type": "integer",
+            "title": "Life",
+            "description": "the life of the task it was asked in, from 0 (`EmittedLife.life`)"
+          },
+          "number": {
+            "type": "integer",
+            "title": "Number",
+            "description": "its number among the questions of its life, from 0, in the order asked"
+          },
+          "after": {
+            "type": "integer",
+            "title": "After",
+            "description": "how many rows of its life the task emitted before it: its place among them, in the order the task sent them"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt",
+            "description": "the attempt of the task that asked it, from 0"
+          },
+          "session": {
+            "type": "string",
+            "title": "Session",
+            "description": "the session that asked it: one session of the task's coding agent"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when it was asked (ISO 8601); empty when its line records no time"
+          },
+          "question": {
+            "title": "Question",
+            "description": "the question's JSON, an instance of the model its kind asks with"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "its answer; null while none was sent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "life",
+          "number",
+          "after",
+          "attempt",
+          "session",
+          "at",
+          "question"
+        ],
+        "title": "TaskAsk",
+        "description": "A question the task's coding agent asked flow code (an `asked` row of\n`emitted/<key>.jsonl`), with its answer."
+      },
+      "TaskAsks": {
+        "additionalProperties": false,
+        "description": "Every question of one task, each with its answer.",
+        "properties": {
+          "key": {
+            "description": "the task's key",
+            "title": "Key",
+            "type": "string"
+          },
+          "asks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskAsk"
+            },
+            "title": "Asks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "asks"
+        ],
+        "title": "TaskAsks",
+        "type": "object"
+      },
       "TaskCounts": {
         "properties": {
           "total": {
@@ -5836,6 +6706,12 @@
           "running": {
             "type": "integer",
             "title": "Running",
+            "default": 0
+          },
+          "asked": {
+            "type": "integer",
+            "title": "Asked",
+            "description": "queued in a live run, waiting for the answer to a question it asked (plan state `asked`); not in `waiting`",
             "default": 0
           },
           "waiting": {
@@ -5868,7 +6744,7 @@
           "skipped"
         ],
         "title": "TaskCounts",
-        "description": "A run's tasks (not attempts) by how they ended. `not_started`: refused for\nan input, or waiting behind a task that failed; `running`: running now (in a\nlive run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a\nrun that is no longer live (it will not run); `cancelled`: cancelled once no flow\ncall waited for it (called with `.options(cancellable=True)`)."
+        "description": "A run's tasks (not attempts) by how they ended. `not_started`: refused for\nan input, or waiting behind a task that failed; `running`: running now (in a\nlive run); `waiting`: queued in a live run; `not_run`: deferred, or queued in a\nrun that is no longer live (it will not run); `cancelled`: cancelled by flow code\n(`Pending.cancel`), or once no flow call waited for it (called with\n`.options(cancel_unawaited=True)`)."
       },
       "TaskDefinition": {
         "properties": {
@@ -6199,6 +7075,30 @@
             "title": "Row Extras",
             "description": "the columns of `rows` that are the pipeline's own (`Run(row_extras=)`), in the order they first appear"
           },
+          "emitted": {
+            "items": {
+              "$ref": "#/components/schemas/EmittedLife"
+            },
+            "type": "array",
+            "title": "Emitted",
+            "description": "the rows it emitted, by life; empty for a task whose kind emits none (the run feed's `emitted`)"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/TaskNotice"
+            },
+            "type": "array",
+            "title": "Notices",
+            "description": "the notices sent to it and those of flow code refused, in the order of the log, but the answers (the run feed's `notices`)"
+          },
+          "asks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskAsk"
+            },
+            "type": "array",
+            "title": "Asks",
+            "description": "the questions it asked, in the order of the log, each with its answer and its place among the rows of its life (`after`); empty for a task whose kind asks none (the run feed's `asks`)"
+          },
           "task_detail_error": {
             "anyOf": [
               {
@@ -6223,6 +7123,30 @@
         ],
         "title": "TaskDetail",
         "description": "One task, by its key. Open: the `task_detail` callback merges its own keys\nin (a failing one leaves `task_detail_error` instead)."
+      },
+      "TaskEmitted": {
+        "additionalProperties": false,
+        "description": "Rows one task emitted, under their lives.",
+        "properties": {
+          "key": {
+            "description": "the task's key",
+            "title": "Key",
+            "type": "string"
+          },
+          "lives": {
+            "items": {
+              "$ref": "#/components/schemas/EmittedLife"
+            },
+            "title": "Lives",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "lives"
+        ],
+        "title": "TaskEmitted",
+        "type": "object"
       },
       "TaskIO": {
         "properties": {
@@ -6475,6 +7399,154 @@
         "title": "TaskLaunch",
         "description": "A live launch of the task (a child process, a launch on a worker as the worker reports it, or an\nin-process marker with empty plugin/model/role/cmd)."
       },
+      "TaskNotice": {
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number",
+            "description": "its number, from 0 in the order sent; null for a refused one"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "its text; of a refused one longer than the cap, its first characters (`length`)"
+          },
+          "sender": {
+            "type": "string",
+            "enum": [
+              "person",
+              "flow"
+            ],
+            "title": "Sender",
+            "description": "who sent it: `person` (`contraagent notice send`) or `flow` (`Pending.notify`)"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/NoticePosition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "of a notice of flow code, its id: the name flow code gave it (`Pending.notify(id=)`), else its position; null for a person's notice"
+          },
+          "life": {
+            "type": "integer",
+            "title": "Life",
+            "description": "the life of the task it was sent or refused in, from 0 (`EmittedLife.life`)"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "when it was sent or refused (ISO 8601); empty when its line records no time"
+          },
+          "handed": {
+            "items": {
+              "$ref": "#/components/schemas/NoticeHanding"
+            },
+            "type": "array",
+            "title": "Handed",
+            "description": "each session it was handed to, in the order handed"
+          },
+          "refused": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ended",
+                  "full",
+                  "long",
+                  "reused"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refused",
+            "description": "why it was not sent: `ended`, the task's life had ended; `full`, the life held `max_notices` notices; `long`, it was longer than `max_notice_length`; `reused`, the life held a notice of its id with another text; null for a notice sent"
+          },
+          "length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length",
+            "description": "a refused text's whole length in characters, when `text` holds only its first ones"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "handed",
+                  "untaken",
+                  "ended",
+                  "full",
+                  "long",
+                  "reused"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome",
+            "description": "of a notice of flow code, what became of it, as `await sent` gives it (`SentNotice`): `handed` once a session of the task took it, `untaken` once its life ended before any session took it, or its refusal; null while neither happened, and for a person's notice"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "number",
+          "text",
+          "sender",
+          "life",
+          "at"
+        ],
+        "title": "TaskNotice",
+        "description": "A notice sent to the task (`notices/<key>.jsonl`), or one of flow code that was\nrefused; in the order of the log. An answer to a question is not one: it is the\nquestion's (`TaskAsk.answer`)."
+      },
+      "TaskNotices": {
+        "additionalProperties": false,
+        "description": "Every notice of one task, in the order of its log.",
+        "properties": {
+          "key": {
+            "description": "the task's key",
+            "title": "Key",
+            "type": "string"
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/TaskNotice"
+            },
+            "title": "Notices",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "notices"
+        ],
+        "title": "TaskNotices",
+        "type": "object"
+      },
       "TilesBody": {
         "properties": {
           "title": {
@@ -6531,45 +7603,43 @@
       },
       "TimeBoxRecord": {
         "properties": {
-          "started_at": {
+          "number": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Number",
+            "description": "its number among the time boxes of its flow call, from 0"
+          },
+          "deadline": {
             "type": "string",
-            "title": "Started At",
-            "description": "when the flow call started, where its deadline counts from (UTC ISO 8601)"
+            "title": "Deadline",
+            "description": "when it passes, fixed as the flow call entered it (UTC ISO 8601)"
           },
           "deadline_s": {
             "type": "number",
             "title": "Deadline S",
-            "description": "seconds from `started_at` to the deadline"
+            "description": "the seconds it was made with"
           },
-          "grace_s": {
-            "type": "number",
-            "title": "Grace S",
-            "description": "seconds past the deadline its `finishing_kinds` still launch"
+          "shield": {
+            "type": "boolean",
+            "title": "Shield",
+            "description": "a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes outside it, up to its own and the end of the run's grace window",
+            "default": false
           },
-          "slack_s": {
-            "type": "number",
-            "title": "Slack S",
-            "description": "seconds before the deadline from which its tasks are ordered for it"
-          },
-          "finishing_kinds": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Finishing Kinds",
-            "description": "the kinds that still launch past the deadline",
-            "default": []
+          "expired": {
+            "type": "boolean",
+            "title": "Expired",
+            "description": "it caught the deferral of a task it deferred, which ended its block; the box's row is written again then",
+            "default": false
           }
         },
         "type": "object",
         "required": [
-          "started_at",
-          "deadline_s",
-          "grace_s",
-          "slack_s"
+          "number",
+          "deadline",
+          "deadline_s"
         ],
         "title": "TimeBoxRecord",
-        "description": "A flow call's own deadline (`time_box`, `TimeBox`), as `flow_calls.jsonl` records it."
+        "description": "A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as\n`flow_calls.jsonl` records it."
       },
       "TokenUsage": {
         "properties": {
@@ -7268,6 +8338,12 @@
             ],
             "title": "Cost Usd"
           },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
+          },
           "tokens": {
             "$ref": "#/components/schemas/TokenUsage"
           }
@@ -7550,6 +8626,12 @@
             ],
             "title": "Cost Usd"
           },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
+          },
           "wall_s": {
             "type": "number",
             "title": "Wall S"
@@ -7714,6 +8796,12 @@
             ],
             "title": "Cost Usd",
             "description": "what the coding agents reported; null when no attempt reported a cost"
+          },
+          "cost_unknown": {
+            "type": "integer",
+            "title": "Cost Unknown",
+            "description": "the launch rounds that reported no cost (an unknown cost): with any, `cost_usd` is a lower bound",
+            "default": 0
           },
           "wall_s": {
             "type": "number",

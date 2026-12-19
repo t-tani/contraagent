@@ -2,6 +2,7 @@ import type { ColumnsBody, HeatmapBody, LinesBody, TableBody, TilesBody, Trends 
 import { describe, expect, it } from 'vitest';
 import { trendsQuery } from '../lib/trends.js';
 import { trendSections } from './trends.js';
+import { bodyColumns, type BodyRow } from './panel-body.js';
 
 const usage = { input: 100, output: 20, cache_read: 1000, cache_creation: 50, calls: 3 };
 
@@ -164,6 +165,39 @@ describe('trendSections', () => {
     expect(tiles[2]!.sub).toEqual([['$0.750 a day']]);
   });
 
+  it('counts the sessions that reported no cost beside each cost, and orders and draws by the cost reported', () => {
+    const t = {
+      ...TRENDS,
+      totals: { ...TRENDS.totals, cost_unknown: 4 },
+      kinds: [
+        { ...TRENDS.kinds[0]!, cost_usd: null, cost_unknown: 3 },
+        { ...TRENDS.kinds[1]!, cost_unknown: 1 },
+      ],
+      models: [{ ...TRENDS.models[0]!, cost_unknown: 4 }],
+      runs: [{ ...TRENDS.runs[0]!, cost_unknown: 4 }, TRENDS.runs[1]!],
+    } as Trends;
+    const of = (id: string) => trendSections(t, 'en').find((s) => s.id === id)?.body;
+    const cost = (of('totals') as TilesBody).tiles[2]!;
+    expect([cost.value, cost.sub]).toEqual(['$1.50', [['$0.750 a day', '4 not reported']]]);
+    expect(cost.tip).toContain('the cost is the sum of the others');
+    const columns = bodyColumns(of('kinds') as TableBody);
+    const kinds = (of('kinds') as TableBody).rows as BodyRow[];
+    const text = (rows: BodyRow[], cols: typeof columns) => rows.map((r) => cols.find((c) => c.id === 'cost')!.text!(r));
+    // The value stays the cost reported: the kind no session reported a cost for comes last, with no bar.
+    expect(kinds.map((r) => [r['kind'], r['cost']])).toEqual([
+      ['writer', 1],
+      ['triage', null],
+    ]);
+    expect(text(kinds, columns)).toEqual(['$1.00, 1 not reported', 'not reported']);
+    expect(columns.find((c) => c.id === 'cost')!.tip).toContain('Not reported');
+    const runs = of('runs') as TableBody;
+    expect(text(runs.rows as BodyRow[], bodyColumns(runs))).toEqual(['$0.300, 4 not reported', '$1.20']);
+    const models = of('models') as TableBody;
+    expect(text(models.rows as BodyRow[], bodyColumns(models))).toEqual(['$1.50, 4 not reported']);
+    // Every session reported a cost: no mark, no tooltip.
+    expect(bodyColumns(by('kinds') as TableBody).find((c) => c.id === 'cost')!.tip).toBeUndefined();
+  });
+
   it('marks a kind with a task that did not pass, and lists the kinds by cost', () => {
     const t = by('kinds') as TableBody;
     expect(t.rows.map((r) => [r['kind'], r['_tone'] ?? null])).toEqual([
@@ -173,7 +207,7 @@ describe('trendSections', () => {
   });
 
   it('draws utilization as fractions, a day with no reading empty, and run starts on a weekday grid', () => {
-    expect((by('usage') as LinesBody).series[0]).toMatchObject({ name: 'default | weekly', values: [0.9, null] });
+    expect((by('usage') as LinesBody).series[0]).toMatchObject({ name: 'default weekly', values: [0.9, null] });
     const h = by('starts') as HeatmapBody;
     expect(h.y[0]).toBe('Mon');
     expect(h.values[1]![10]).toBe(2);
@@ -191,8 +225,8 @@ describe('trendSections', () => {
     ];
     const s = trendSections({ ...TRENDS, quota, rests }, 'en');
     const names = (s.find((x) => x.id === 'usage')!.body as LinesBody).series.map((x) => x.name);
-    expect(names).toEqual(['sub | account aaaaaa | weekly', 'sub | account bbbbbb | weekly (opus)', 'other | 5-hour']);
-    expect((s.find((x) => x.id === 'rests')!.body as TableBody).rows[0]).toMatchObject({ identity: 'sub | account bbbbbb' });
+    expect(names).toEqual(['sub (account aaaaaa) weekly', 'sub (account bbbbbb) weekly (opus)', 'other 5-hour']);
+    expect((s.find((x) => x.id === 'rests')!.body as TableBody).rows[0]).toMatchObject({ identity: 'sub (account bbbbbb)' });
   });
 
   it('lists the safety stops after the denied tool calls, only when the period has any', () => {
@@ -208,7 +242,7 @@ describe('trendSections', () => {
     expect(body.columns.map((c) => c.label)).toEqual(['Stopped part', 'Model', 'Safety stops', 'Kinds']);
     expect(body.columns.find((c) => c.id === 'count')).toMatchObject({ bar: true, format: 'number' });
     expect(body.rows).toEqual([
-      { part: 'tool request', model: 'haiku', count: 3, kinds: 'writer 2 | triage 1' },
+      { part: 'tool request', model: 'haiku', count: 3, kinds: 'writer 2, triage 1' },
       { part: 'model response', model: '—', count: 1, kinds: 'writer 1' },
     ]);
     expect(by('safety-stops')).toBeUndefined();

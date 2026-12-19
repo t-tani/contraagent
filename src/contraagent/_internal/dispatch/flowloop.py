@@ -114,7 +114,7 @@ class OnSlow(Protocol):
 def no_clock(what: str) -> TypeError:
     return TypeError(
         f"{what} needs a clock, and flow code has none: an async flow waits only for task calls and flow calls. "
-        f"Give a flow call a deadline with time_box(); put waiting, polling and I/O in a Python task {_TOPIC}"
+        f"Give part of a flow a deadline with `async with time_box(seconds)`; put waiting, polling and I/O in a Python task {_TOPIC}"
     )
 
 
@@ -309,6 +309,18 @@ class FlowLoop(asyncio.AbstractEventLoop):
             yield
         finally:
             self._cause = ()
+
+    @contextlib.contextmanager
+    def led_by(self, cause: Cause) -> Generator[None]:
+        """Within the block, a callback scheduled has `cause`, in `drain()` or outside it; then the
+        cause in force before the block is again: a callback that wakes a flow call other than its
+        own gives it a cause of that flow call's own."""
+        before = self._cause
+        self._cause = cause
+        try:
+            yield
+        finally:
+            self._cause = before
 
     def set_cause(self, cause: Cause) -> None:
         """Within the callback running now, a callback scheduled from here on has `cause`."""

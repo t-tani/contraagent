@@ -1,0 +1,31 @@
+{
+  "call": "examples/deadline/flow.py:review_in_time",
+  "config": false,
+  "flow": "deadline.review_in_time",
+  "kwargs": {
+    "change": "c1",
+    "seconds": 600
+  },
+  "outputs": {
+    "review/c1.json": "092bb88973166b42e39d2969657fbd1eb0e6df3f0803176f91ddcea5a0d218cc"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "stub",
+  "tasks": {
+    "review-c1": {
+      "kind": "review",
+      "stop": "completed",
+      "unit": "c1"
+    }
+  },
+  "value": {
+    "approved": false,
+    "note": "The new test covers the empty list."
+  }
+}

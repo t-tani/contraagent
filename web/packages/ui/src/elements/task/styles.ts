@@ -31,6 +31,7 @@ export const taskViewStyles = css`
   .tm-facts { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums;
     white-space: nowrap; }
   .tm-state { font-weight: 600; color: var(--text); }
+  .tm-fig { margin-inline-start: 10px; }
   .tm-state[data-tone='failed'], .tm-state[data-tone='attention'] { color: var(--tone); }
   .tm-state[data-tone='muted'] { color: var(--text-muted); }
   .tm-toggle { background: none; border: 0; padding: 2px 0; cursor: pointer; font: inherit; font-size: var(--font-size-xs); text-align: start; }
@@ -61,12 +62,13 @@ export const taskViewStyles = css`
   }
   .verdict[data-tone='failed'], .verdict[data-tone='attention'] { color: var(--tone); }
   .verdict[data-tone='muted'] { color: var(--text-muted); }
-  .whos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+  .whos { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; }
   /* the attempts: a line each, its mark in its status colour */
-  .runchips { display: grid; gap: 2px; margin-top: 10px; }
-  .spend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: var(--font-size-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .runchips { display: grid; gap: 0; margin-top: 6px; }
+  .spend { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 4px; font-size: var(--font-size-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .spend.quota { flex-direction: column; gap: 0; }
   .usage-wrap { overflow-x: auto; margin: 4px 0 12px; }
+  .confined { margin: 4px 0 8px; }
   /* sized to its content (a full-width table spreads a few numbers far apart); the wrap scrolls when it is wider */
   .usage { width: auto; border-collapse: collapse; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
   .usage th { text-align: right; font-weight: 600; color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap;
@@ -80,6 +82,7 @@ export const taskViewStyles = css`
   .usage tr.hop td { padding-top: 4px; padding-bottom: 4px; color: var(--text-muted); }
   .usage tr.hop td:first-child { padding-left: 28px; }
   .runchip { font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
+  .runchip .rc-f + .rc-f { margin-inline-start: 10px; }
   .runchip > [aria-hidden] { display: inline-block; width: 1.2em; font-weight: 700; }
   .runchip.ok > [aria-hidden] { color: var(--status-done); }
   .runchip.part > [aria-hidden] { color: var(--status-attention); }
@@ -91,7 +94,7 @@ export const taskViewStyles = css`
   .qlink { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-align: left; font: inherit; }
   .qlink:hover { text-decoration: underline; }
 
-  .tviews { flex: none; display: flex; flex-wrap: wrap; gap: 0 20px; margin: 4px 0 12px; border-bottom: 1px solid var(--line); }
+  .tviews { flex: none; display: flex; flex-wrap: wrap; gap: 0 20px; margin: 2px 0 8px; border-bottom: 1px solid var(--line); }
   /* a phone: the view tabs stay on one line, and scroll sideways when they do not fit */
   @container (max-width: 480px) {
     .tm-line { font-size: var(--font-size-md); }
@@ -117,4 +120,50 @@ export const taskViewStyles = css`
   details.upstream > summary::-webkit-details-marker { display: none; }
   .params td { vertical-align: top; }
   .from { color: var(--text-muted); white-space: nowrap; }
+
+  /* The life view: a line with the choice of the life, its counts and that the run stopped in it; then one table, the oldest
+     item first, a column per field of the rows, a question or a notice a row as wide as the fields: a label, its JSON or its
+     text two lines at most, then a line of facts (its answer, who sent it, what became of it), each mark in its status colour. */
+  .lifeview .life { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 6px; }
+  .lifeview .life cae-segmented { --cae-segmented-height: 22px; --cae-segmented-font-size: var(--font-size-xs); --cae-segmented-padding: 0 10px; }
+  .erows { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
+  .erows th { text-align: left; font-weight: 600; color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap;
+    padding: 4px 8px; border-bottom: 1px solid var(--line2); vertical-align: bottom; }
+  .erows td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; color: var(--text); }
+  .erows th:first-child, .erows td:first-child { padding-left: 2px; }
+  .erows .n, .erows .at { color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .erows .n { text-align: right; width: 1%; }
+  .erows .at { width: 1%; }
+  .erows .carried { margin-right: 6px; padding: 0 4px; border: 1px solid var(--line2); border-radius: var(--radius-sm); }
+  .erows .ev.jmono { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+  .erows td.item { line-height: 1.4; }
+  .item .l1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .item .l2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; color: var(--text-2); font-size: var(--font-size-xs);
+    font-variant-numeric: tabular-nums; }
+  .item .l2 > span { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .item .lbl { flex: none; color: var(--text-muted); font-size: var(--font-size-xs); font-weight: 600; }
+  .item .ev.jmono, .item .ntext { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+    overflow: hidden; }
+  .item .ev.refused, tr[data-state='refused'] .ntext { color: var(--text-2); }
+  .item .nid { overflow-wrap: anywhere; }
+  .item .st .mk { font-weight: 700; }
+  .item .st[data-state='handed'] .mk { color: var(--status-done); }
+  .item .st[data-state='refused'] .mk { color: var(--status-failed); }
+  .item .st[data-state='waiting'] .mk { color: var(--text-muted); }
+  .item .st[data-state='asked'] .mk { color: var(--status-attention); }
+  /* a phone: each row a block, its number and time on the first line, then a line per field, its name before its value;
+     a question or a notice its block under its time */
+  @container (max-width: 560px) {
+    .erows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .erows, .erows tbody { display: block; }
+    .erows tr { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; padding: 8px 2px;
+      border-bottom: 1px solid var(--line); }
+    .erows td { display: block; padding: 0; border: 0; }
+    .erows td.n { grid-column: 1; text-align: left; width: auto; }
+    .erows td.at { grid-row: 1; grid-column: 2; justify-self: end; width: auto; }
+    .erows td.item { grid-column: 1 / -1; }
+    .erows td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 8px; }
+    .erows td[data-label]::before { content: attr(data-label); color: var(--text-muted); font-size: var(--font-size-xs); font-family: var(--mono);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 0.15em; }
+  }
 `;

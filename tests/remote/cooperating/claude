@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""A coding agent for the tests of what reaches a task's agent on a worker, in the place of
+Claude Code. FAKE_DO names what it does before it writes its output, whose `summary` is what it
+got: `emit` emits a row through the `emit` tool of contraagent's MCP server (`--mcp-config`);
+`ask` asks a question through the `ask` tool, and ends its turn with no output while no answer
+came; `hook` runs its plugins' `PostToolBatch` hooks (`--plugin-dir`) until one hands it a
+notice, for at most 15 seconds; `prompt` takes its prompt. FAKE_COST is the cost it reports
+(`none`: it reports none). FAKE_FOREIGN is a directory of the run's host that the worker's host
+does not have: a path under it that an MCP server or a hook is given is missing here, as on
+another host."""
+
+import json
+import os
+import select
+import subprocess
+import sys
+import time
+
+if "--version" in sys.argv:
+    print("2.1.300 (Claude Code)")
+    sys.exit(0)
+
+FOREIGN = os.environ.get("FAKE_FOREIGN", "")
+
+
+def here(text: str) -> str:
+    """`text` as this host has it: a path under FAKE_FOREIGN is not here."""
+    return text.replace(FOREIGN, "/nonexistent-on-this-host") if FOREIGN else text
+
+
+def option(name: str) -> list[str]:
+    return [sys.argv[i + 1] for i, a in enumerate(sys.argv[:-1]) if a == name]
+
+
+def call_tool(tool: str, arguments: dict) -> tuple[bool, str]:
+    """Call a tool of contraagent's MCP server: whether it answered without an error, and its text."""
+    if not option("--mcp-config"):
+        return False, "no MCP config"
+    server = json.load(open(option("--mcp-config")[0]))["mcpServers"].get("contraagent")
+    if server is None:
+        return False, "no contraagent server"
+    env = {**os.environ, **{k: here(v) for k, v in server.get("env", {}).items()}}
+    messages = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fake", "version": "1"}},
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
+    ]
+    try:
+        done = subprocess.run(
+            [here(server["command"]), *map(here, server.get("args", []))],
+            input="".join(json.dumps(m) + "\n" for m in messages),
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=60,
+        )
+    except OSError as exc:
+        return False, f"the server did not start: {exc}"
+    for line in done.stdout.splitlines():
+        message = json.loads(line)
+        if message.get("id") == 2:
+            result = message.get("result") or {}
+            text = " ".join(c.get("text", "") for c in result.get("content", [])) or json.dumps(message.get("error"))
+            return not result.get("isError") and "error" not in message, text
+    return False, f"no answer (exit {done.returncode}): {done.stderr[-300:]}"
+
+
+def hooks(point: str) -> str:
+    """What the plugins' hooks at `point` print, together."""
+    said = []
+    for plugin in option("--plugin-dir"):
+        path = os.path.join(plugin, "hooks", "hooks.json")
+        if not os.path.isfile(path):
+            continue
+        for group in json.load(open(path))["hooks"].get(point, []):
+            for hook in group["hooks"]:
+                env = {k: here(v) for k, v in os.environ.items()}
+                env["CLAUDE_PLUGIN_ROOT"] = plugin
+                event = json.dumps({"session_id": "s1", "hook_event_name": point})
+                ran = subprocess.run(["sh", "-c", hook["command"]], input=event, capture_output=True, text=True, env=env, timeout=60)
+                said.append(ran.stdout.strip())
+    return " ".join(s for s in said if s)
+
+
+def prompt() -> str:
+    text = " ".join(sys.argv[1:])
+    if select.select([sys.stdin], [], [], 0.5)[0]:
+        text += sys.stdin.read()
+    return text
+
+
+do = os.environ.get("FAKE_DO", "")
+summary = "done"
+write = True
+if do == "emit":
+    ok, text = call_tool("emit", {"text": "a row"})
+    summary = f"emit {'ok' if ok else 'failed'}: {text}"
+elif do == "ask":
+    ok, text = call_tool("ask", {"text": "which one?"})
+    write = ok and "end your turn" not in text.lower()
+    summary = f"ask {'ok' if ok else 'failed'}: {text}"
+elif do == "hook":
+    summary = "no notice"
+    for _ in range(75):
+        got = hooks("PostToolBatch")
+        if got:
+            summary = got
+            break
+        time.sleep(0.2)
+elif do == "prompt":
+    summary = prompt()
+
+call = json.load(open(os.environ["CONTRAAGENT_CALL"]))
+if write:
+    out = call["output"]["path"]
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w") as f:
+        json.dump({"summary": summary}, f)
+cost = os.environ.get("FAKE_COST", "0.001")
+result = {"type": "result", "subtype": "success", "is_error": False, "result": summary, "session_id": "s1", "num_turns": 1}
+if cost != "none":
+    result["total_cost_usd"] = float(cost)
+result["usage"] = {"input_tokens": 3, "output_tokens": 2}
+print(json.dumps({"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-sonnet-5-5", "tools": []}), flush=True)
+print(json.dumps(result), flush=True)

@@ -5,7 +5,8 @@ import { customElement, property, query, state } from 'lit/decorators.js';
 import { emit } from '../../core/events.js';
 import type { Page } from '../../core/view-route.js';
 import { trendsTitle, trendsTip } from '../../words/trends.js';
-import { facts, fmtDur, localTime, relAgo, usd } from '../../words/format.js';
+import { facts, fmtDur, localTime, relAgo } from '../../words/format.js';
+import { costFact, listPriceFact, listPriceTip } from '../../words/cost.js';
 import { runMark, stateCount } from '../../words/index.js';
 import { accountsLine, accountsTip } from '../../words/quota.js';
 import { hostFact, noReportLabel, hostStateSince, hostsLine, lastReport, runCount } from '../../words/hosts.js';
@@ -28,7 +29,7 @@ const composing = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 
 const optionId = (i: number) => `run-${i}`;
 
 /** The tasks a run's line counts after those done, by how they ended. */
-const COUNTED = ['failed', 'not_started', 'partial', 'skipped', 'cancelled', 'running', 'waiting', 'not_run'] as const;
+const COUNTED = ['failed', 'not_started', 'partial', 'skipped', 'cancelled', 'running', 'asked', 'waiting', 'not_run'] as const;
 
 const ago = (r: RunSummary) => {
   const t = Date.parse(r.last_ts || '');
@@ -256,7 +257,7 @@ export class CaRunPicker extends LitElement {
     </select>`;
   }
 
-  /** Tasks by how they ended, as the run's own page counts them, and how long it took: one line. */
+  /** Tasks by how they ended, as the run's own page counts them, how long it took, its cost and its list-price estimate: one line. */
   private counts(r: RunSummary): string {
     const t = r.tasks;
     const parts = [msg(str`${t.done} of ${t.total} tasks done`)];
@@ -266,7 +267,7 @@ export class CaRunPicker extends LitElement {
     }
     const s = took(r);
     if (s != null) parts.push(msg(str`took ${fmtDur(s)}`));
-    if (r.cost_usd !== null && r.cost_usd !== undefined) parts.push(usd(r.cost_usd));
+    parts.push(costFact(r.cost_usd, r.cost_unknown), listPriceFact(r.list_price_usd));
     const usage = accountsLine(r.quota ?? []);
     if (usage) parts.push(usage);
     return facts(...parts);
@@ -302,7 +303,7 @@ export class CaRunPicker extends LitElement {
       ${this.when(r)}
       <span class="sub">
         ${r.run_group && r.run_group !== runIdOf(r) ? html`<span>${msg(str`Run group ${r.run_group}`)}</span>` : nothing}
-        <span title=${accountsTip(r.quota ?? [])}>${this.counts(r)}</span>
+        <span title=${[accountsTip(r.quota ?? []), listPriceTip(r.list_price_usd)].filter(Boolean).join('\n\n')}>${this.counts(r)}</span>
       </span>`;
   }
 

@@ -6,14 +6,16 @@ import json
 import re
 import sys
 import types
+from pathlib import Path
 
 import pytest
 from pydantic import BaseModel, Field, field_validator
 
-from contraagent import CommandValidator, ConfigError, Pipeline, PipelineConfig, agent_task, python_task
+from contraagent import CommandValidator, ConfigError, Pipeline, agent_task, python_task
 from contraagent._internal.cli import main
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.pipeline.reach import reachable
+from contraagent.config import PipelineConfig
 from contraagent.docs.examples.review import flow as example
 from contraagent.engine import RoutingPlan
 from contraagent.monitor.api import PreflightRecord
@@ -63,7 +65,7 @@ def pipeline(config: dict | None = None) -> Pipeline:
 
 
 def test_a_sound_flow_passes_and_counts_its_tasks(tmp_path, plugin_dir):
-    summarize = agent_task("summarize", plugin=plugin_dir, params=Doc, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, params=Doc, output=Summary, table={"max_turns": 5, "timeout_s": 60})
 
     @python_task
     def total(summaries: list[Summary]) -> int:
@@ -92,8 +94,7 @@ def test_what_a_run_would_find_one_launch_at_a_time_is_reported_at_once(plugin_d
         params=Doc,
         output=local_model(),
         validators=[CommandValidator(["no-such-linter-xyz"])],
-        max_turns=5,
-        timeout_s=60,
+        table={"max_turns": 5, "timeout_s": 60},
     )
     review = agent_task("review", plugin=plugin_dir, output=str)  # no budget
 
@@ -107,12 +108,18 @@ def test_what_a_run_would_find_one_launch_at_a_time_is_reported_at_once(plugin_d
     assert "review-a: after='python:nowhere' names no task of this run" in text
     assert "where the in-session hook cannot import it" in text
     assert "no-such-linter-xyz is not on PATH" in text
-    assert "kind review has no budget (max_turns, timeout_s): set it in agent_task('review', max_turns=..., timeout_s=...)" in text
+    assert report.defaults == [
+        "kind review runs on the default max_turns = 50, timeout_s = 600: "
+        'set it in [tasks.review], or agent_task(\'review\', table={"max_turns": ..., "timeout_s": ...})'
+    ]
     assert any("[tasks.sumarize] is not a kind of this run" in w for w in report.warnings)  # a typo, said out loud
+    # A budget of `[defaults]` is no built-in default: the kind names the other one only.
+    report = pipeline({"defaults": {"max_turns": 20}}).check(flow)
+    assert [d.split(":")[0] for d in report.defaults] == ["kind review runs on the default timeout_s = 600"]
 
 
 def test_parameters_are_validated_at_the_call(plugin_dir):
-    summarize = agent_task("summarize", plugin=plugin_dir, params=Named, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, params=Named, output=Summary, table={"max_turns": 5, "timeout_s": 60})
 
     def flow():
         summarize("c", Named(n=1, name="c"))
@@ -126,7 +133,7 @@ def test_parameters_are_validated_at_the_call(plugin_dir):
 
 
 def test_a_flow_that_raises_is_reported_at_the_callers_line(plugin_dir):
-    summarize = agent_task("summarize", plugin=plugin_dir, params=Doc, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, params=Doc, output=Summary, table={"max_turns": 5, "timeout_s": 60})
 
     def flow():
         summarize("a", Doc.model_construct(path="a.md"))  # words missing
@@ -138,9 +145,31 @@ def test_a_flow_that_raises_is_reported_at_the_callers_line(plugin_dir):
 
 def test_a_broken_plugin_is_linted(plugin_dir):
     (plugin_dir / "hooks.toml").write_text("", encoding="utf-8", newline="\n")
-    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
     report = pipeline().check(lambda: summarize("a"))
     assert any(e.startswith(f"plugin {plugin_dir.resolve()}: hooks.toml: no stop hook") for e in report.errors)
+
+
+def test_a_run_does_not_refuse_a_plugin_whose_rendered_files_an_earlier_release_wrote(tmp_path, plugin_dir):
+    """A check reports a rendered file that is out of date; a run launches the task all the
+    same, with the plugin's files as they are."""
+    rendered = plugin_dir / "omp" / "index.ts"
+    earlier = rendered.read_text(encoding="utf-8") + "// as an earlier release rendered it\n"
+    rendered.write_text(earlier, encoding="utf-8", newline="\n")
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
+
+    async def flow():
+        return (await summarize("a")).points
+
+    report = pipeline().check(flow)
+    assert any(e.startswith(f"plugin {plugin_dir.resolve()}: omp/index.ts: out of date") for e in report.errors), report.errors
+    agent = StubAgent({"summarize": {"points": ["p"]}})
+    ran = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+    result = ran.run(flow)
+    assert result.ok and result.value == ["p"]
+    [launch] = agent.launches
+    assert plugin_dir.resolve() in [Path(p).resolve() for p in launch.launch.plugin_dirs]
+    assert rendered.read_text(encoding="utf-8") == earlier  # the run rendered nothing again
 
 
 def test_the_command_line_imports_a_flow_file_as_the_hook_would(tmp_path, plugin_dir, capsys, monkeypatch, flow_module):
@@ -149,7 +178,7 @@ def test_the_command_line_imports_a_flow_file_as_the_hook_would(tmp_path, plugin
         "from pydantic import BaseModel\n"
         "from contraagent import agent_task\n"
         "class Summary(BaseModel):\n    points: list[str]\n"
-        "summarize = agent_task('summarize', plugin='plugins/summarize', output=Summary, max_turns=5, timeout_s=60)\n"
+        "summarize = agent_task('summarize', plugin='plugins/summarize', output=Summary, table={'max_turns': 5, 'timeout_s': 60})\n"
         "def flow(units):\n    for u in units:\n        summarize(u)\n",
         encoding="utf-8",
         newline="\n",
@@ -176,7 +205,7 @@ def test_a_flow_module_that_prints_when_imported_passes_the_output_import_check(
         "from pydantic import BaseModel\n"
         "from contraagent import agent_task\n"
         "class Summary(BaseModel):\n    points: list[str]\n"
-        "summarize = agent_task('summarize', plugin='plugins/summarize', output=Summary, max_turns=5, timeout_s=60)\n"
+        "summarize = agent_task('summarize', plugin='plugins/summarize', output=Summary, table={'max_turns': 5, 'timeout_s': 60})\n"
         "def flow():\n    summarize('a')\n",
         encoding="utf-8",
         newline="\n",
@@ -189,7 +218,7 @@ def test_a_flow_module_that_prints_when_imported_passes_the_output_import_check(
 
 
 def test_every_routing_problem_is_reported_in_one_check(plugin_dir):
-    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
     review = agent_task("review", plugin=plugin_dir, output=Summary)  # no budget
     config = {
         "defaults": {"max_turnz": 3, "effort": "ultra"},
@@ -204,17 +233,15 @@ def test_every_routing_problem_is_reported_in_one_check(plugin_dir):
 
     errors = Pipeline(PipelineConfig(config)).check(flow).errors
     assert [e.split("; expected")[0].split("; claude takes")[0].split("; known:")[0] for e in errors] == [
-        "routing: <config>: [defaults] has unknown keys 'max_turnz' (max_turns is a [tasks.<kind>] key, or an agent_task argument)",
+        "routing: <config>: [defaults] has unknown keys 'max_turnz' (did you mean max_turns?)",
         "routing: <config>: [tasks.summarize] has unknown keys 'max_turn' (did you mean max_turns?)",
-        "routing: kind review has no budget (max_turns, timeout_s): "
-        "set it in agent_task('review', max_turns=..., timeout_s=...) or in [tasks.review]",
         "routing: effort 'ultra' for kinds review, summarize on agent claude is not accepted",
         "routing: <config> [[tasks.review.fallbacks]]: block 1 (hop 2) names unknown agent 'clade' (did you mean claude?)",
     ]
 
 
 def test_a_pipeline_table_passes_check_unread_and_table_returns_it(plugin_dir, tmp_path):
-    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
     f = tmp_path / "pipeline.toml"
     f.write_text('[pipeline.report]\ntitle = "Weekly"\nany_key = [1, 2]\n\n[pipeline.index]\nport = 8080\n', encoding="utf-8", newline="\n")
     config = PipelineConfig.load(f)
@@ -233,7 +260,7 @@ def test_another_top_level_table_is_refused_with_where_a_pipeline_table_goes():
     PipelineConfig({"report": {"title": "x"}, "defualts": {}}).unknown_tables(errors)
     assert errors == [
         "<config>: the file has unknown keys 'defualts' (did you mean defaults?), 'report'; "
-        "expected credentials, defaults, pipeline, tasks, workers; a pipeline's own table goes under [pipeline.<name>]"
+        "expected credentials, defaults, pipeline, run, tasks, workers; a pipeline's own table goes under [pipeline.<name>]"
     ]
 
 
@@ -257,18 +284,20 @@ def test_a_call_file_validator_on_a_python_task_is_reported():
 
 
 def test_an_unknown_primary_agent_is_refused_with_the_closest_name(plugin_dir):
-    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
     errors = pipeline({"tasks": {"summarize": {"agent": "opm"}}}).check(lambda: summarize("a")).errors
     known = "claude, omp, omp-rpc, opencode, pi, codex, agy, stub"
     assert errors == [f"routing: kind summarize names unknown agent 'opm' (did you mean omp?); known: {known}"]
 
 
 def test_the_report_shows_each_kinds_route_and_a_flow_error_at_the_flows_line(plugin_dir, tmp_path):
-    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
     report = pipeline({"tasks": {"summarize": {"model": "m1", "fallbacks": [{"agent": "omp", "model": "m2"}]}}}).check(
         lambda: summarize("a")
     )
-    assert report.routes == {"summarize": "claude/m1 effort=medium max_turns=5 timeout_s=60; on a 429: omp/m2"}
+    # The home is the tests' own, with no login: claude and omp take `ambient` for a key.
+    billing = "billing: claude/m1 metered (as claude tells), omp/m2 metered (as omp tells)"
+    assert report.routes == {"summarize": f"claude/m1 effort=medium max_turns=5 timeout_s=60; on a 429: omp/m2; {billing}"}
 
     def flow():
         (tmp_path / "missing.txt").read_text(encoding="utf-8")  # raises inside pathlib
@@ -283,7 +312,7 @@ def test_the_report_shows_each_kinds_route_and_a_flow_error_at_the_flows_line(pl
     ids=["sleep", "to_thread"],
 )
 def test_a_flow_call_that_awaits_a_clock_or_a_thread_is_reported_at_its_line(plugin_dir, refused, words):
-    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
 
     async def per_unit(u):
         await refused()
@@ -294,9 +323,11 @@ def test_a_flow_call_that_awaits_a_clock_or_a_thread_is_reported_at_its_line(plu
 
     line = per_unit.__code__.co_firstlineno + 1
     report = pipeline().check(flow)
-    [error] = report.errors
+    [error, read] = report.errors
     assert error.startswith("flow call 0.1 ") and f"{__file__}:{line}: TypeError: " in error and words in error
     assert report.kinds == {"summarize": 1}  # the other item of the gather went on to its task
+    # The call is found in the code too, also where no run of the check reaches it (`pipeline/reads.py`).
+    assert read.startswith(f"flow: {__file__}:{refused.__code__.co_firstlineno}: ") and "(asyncio." in read
 
 
 def test_run_takes_what_check_takes_and_exits_by_the_outcome(tmp_path, capsys, monkeypatch, flow_module):
@@ -324,9 +355,9 @@ def test_run_takes_what_check_takes_and_exits_by_the_outcome(tmp_path, capsys, m
 
 
 def test_a_model_the_coding_agent_does_not_list_is_reported(plugin_dir):
-    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
-    review = agent_task("review", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
-    lint = agent_task("lint", plugin=plugin_dir, output=Summary, max_turns=5, timeout_s=60)
+    summarize = agent_task("summarize", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
+    review = agent_task("review", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
+    lint = agent_task("lint", plugin=plugin_dir, output=Summary, table={"max_turns": 5, "timeout_s": 60})
     tasks = {
         "summarize": {"agent": "omp", "model": "anthropic/claude-haiku-5"},
         "review": {"agent": "omp", "model": "claude-haiku-5-5:low"},
@@ -360,7 +391,7 @@ async def summarize_via_module(unit):
 
 
 def test_reachable_follows_globals_module_attributes_closures_and_containers():
-    later = agent_task("later", instructions="l", output=Summary, max_turns=5, timeout_s=60)
+    later = agent_task("later", instructions="l", output=Summary, table={"max_turns": 5, "timeout_s": 60})
     table = {"later": later}
 
     def helper(u):  # a closure holding a dict that holds a declaration
@@ -391,7 +422,7 @@ def test_reachable_does_not_run_a_modules_getattr():
 
 
 def test_a_reachable_kinds_routing_is_checked_before_any_task_of_it_exists():
-    late = agent_task("late", instructions="l", params=example.ReviewParams, output=Summary)  # no budget
+    late = agent_task("late", instructions="l", params=example.ReviewParams, output=Summary, table={"worker": "far"})
 
     async def flow():
         summary = await example.summarize("a", example.SummarizeParams(path="x"))
@@ -399,7 +430,7 @@ def test_a_reachable_kinds_routing_is_checked_before_any_task_of_it_exists():
 
     report = pipeline().check(flow)
     assert report.kinds == {"summarize": 1} and report.later_kinds == ["late"]
-    assert any("kind late has no budget" in e for e in report.errors)
+    assert any("kind late runs on worker 'far', which no" in e for e in report.errors), report.errors
 
 
 async def review_twice(unit, revise=example.revise):
@@ -410,7 +441,9 @@ async def review_twice(unit, revise=example.revise):
 
 
 def test_two_reachable_declarations_of_one_kind_that_differ_are_a_warning():
-    terse = agent_task("revise", instructions="be terse", params=example.ReviseParams, output=example.Summary, max_turns=5, timeout_s=60)
+    terse = agent_task(
+        "revise", instructions="be terse", params=example.ReviseParams, output=example.Summary, table={"max_turns": 5, "timeout_s": 60}
+    )
 
     async def flow():
         return await review_twice("a", revise=terse)
@@ -425,7 +458,7 @@ def test_two_reachable_declarations_of_one_kind_that_differ_are_a_warning():
 
 
 def test_the_first_steps_params_and_flow_call_errors_are_reported(plugin_dir):
-    named = agent_task("named", plugin=plugin_dir, params=Named, output=Summary, max_turns=5, timeout_s=60)
+    named = agent_task("named", plugin=plugin_dir, params=Named, output=Summary, table={"max_turns": 5, "timeout_s": 60})
 
     async def part(u):
         await named(u, Named.model_construct(n=0, name=u))
@@ -516,7 +549,13 @@ def test_the_preflight_probes_every_reachable_kind(tmp_path, monkeypatch):
 
     monkeypatch.setattr(RoutingPlan, "preflight", preflight)
     agent = StubAgent({"summarize": {"unit": "a", "points": ["p"]}, "review": {"approved": True, "note": ""}})
-    p = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, preflight="substitute", log=lambda line: None)
+    p = Pipeline(
+        {"run": {"preflight": "substitute"}},
+        runs_dir=tmp_path / "runs",
+        backends=agent.backends(),
+        cwd=tmp_path,
+        progress=lambda line: None,
+    )
     assert p.run(example.docs, units=["a"]).ok
     assert probed == [["review", "revise", "summarize"]]  # revise never ran, and was probed
 
@@ -533,9 +572,9 @@ class Draft(BaseModel):
     draft: str
 
 
-start = agent_task("start", instructions="s", output=str, max_turns=5, timeout_s=60)
-refine = agent_task("refine", instructions="r", output=str, max_turns=5, timeout_s=60)
-polish = agent_task("polish", instructions="p", params=Draft, output=str, max_turns=5, timeout_s=60)
+start = agent_task("start", instructions="s", output=str, table={"max_turns": 5, "timeout_s": 60})
+refine = agent_task("refine", instructions="r", output=str, table={"max_turns": 5, "timeout_s": 60})
+polish = agent_task("polish", instructions="p", params=Draft, output=str, table={"max_turns": 5, "timeout_s": 60})
 """
 
 EDIT_BOARD = """
@@ -679,7 +718,7 @@ def test_a_python_task_call_the_run_could_not_make_is_refused_at_the_call_and_re
 
 
 def test_a_python_task_whose_function_takes_a_credential_parameter_is_given_it(tmp_path):
-    p = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, log=lambda line: None)
+    p = Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, progress=lambda line: None)
     report = p.run(lambda: signed("a", credential="team"))
     assert report.ok, report.failed
     assert json.loads((report.run_dir / "out" / "signed" / "a.json").read_text())["path"] == "team"
@@ -718,11 +757,11 @@ def test_two_tasks_that_run_one_at_a_time_for_the_same_files_are_warned_of():
     is attributed to the task that ran when it changed. Two tasks whose patterns may cover
     one file therefore run one at a time, and the check says so of those that would
     otherwise run at once."""
-    budget = {"instructions": "Write.", "output": Page, "max_turns": 1, "timeout_s": 30}
-    shared = agent_task("shared", changes=["docs/**"], **budget)
-    own = agent_task("own", changes=["docs/{unit}/**"], **budget)
-    held = agent_task("held", changes=["notes/**"], claims=["notes"], **budget)
-    ordered = agent_task("ordered", changes=["drafts/*.md"], **budget)
+    budget = {"max_turns": 1, "timeout_s": 30}
+    shared = agent_task("shared", instructions="Write.", output=Page, changes=["docs/**"], table=budget)
+    own = agent_task("own", instructions="Write.", output=Page, changes=["docs/{unit}/**"], table=budget)
+    held = agent_task("held", instructions="Write.", output=Page, changes=["notes/**"], claims=["notes"], table=budget)
+    ordered = agent_task("ordered", instructions="Write.", output=Page, changes=["drafts/*.md"], table=budget)
 
     def flow():
         for unit in ("a", "b", "c"):

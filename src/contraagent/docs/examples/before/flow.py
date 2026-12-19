@@ -42,8 +42,7 @@ grow = agent_task(
     output=Backlog,
     output_of=start,  # the file start wrote for the same unit
     validators=[adds_an_idea],
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 

@@ -7,12 +7,13 @@ import json
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, RoutingError, agent_task
+from contraagent import ConfigError, Pipeline, RoutingError, agent_task
 from contraagent._internal.backends.launch import Spend
 from contraagent.backends import ClaudeBackend, CodexBackend, OmpBackend, Stop
-from contraagent.config import Limits
+from contraagent.config import AMBIENT, Limits, PipelineConfig
 from contraagent.engine import RoutingPlan
 from contraagent.testing import StubAgent, writes
+from test_opencode_backend import ZERO_COST, priced_by_login
 
 BUDGET = {"max_turns": 5, "timeout_s": 60}
 
@@ -22,7 +23,7 @@ class Count(BaseModel):
 
 
 def count(**options):
-    return agent_task("count", instructions="Count.", output=Count, **{**BUDGET, **options})
+    return agent_task("count", instructions="Count.", output=Count, table={**BUDGET, **options})
 
 
 def run(tmp_path, task, reply, config: dict | None = None):
@@ -39,13 +40,20 @@ def test_a_spend_gives_each_launch_what_the_task_may_still_spend():
     own = Limits(timeout_s=60, max_budget_usd=2.0)
     spend = Spend(cap=3.0)
     assert spend.admits() and spend.limits(own).max_budget_usd == 2.0
-    spend.charge(2.5)
+    spend.settle(2.5, 2.0)  # a round may pass its cost cap by what one API call costs
     assert spend.admits() and spend.limits(own).max_budget_usd == pytest.approx(0.5)
     assert spend.reached() == ""
-    spend.charge(None)  # a launch that reports no cost
-    spend.charge(1.0)
+    spend.settle(1.0, 0.5)
     assert not spend.admits() and spend.reached() == "3.5 USD of the task, max_spend_usd 3"
     assert Spend().admits() and Spend().limits(own) is own  # no cap: each launch under its own
+
+
+def test_a_round_whose_cost_is_not_known_is_charged_the_cost_cap_it_ran_under():
+    spend = Spend(cap=3.0)
+    spend.settle(None, 2.0)  # a launch killed before its coding agent reported
+    assert spend.spent == pytest.approx(2.0)
+    spend.settle(None, None)  # one that ran under no cost cap is charged nothing
+    assert spend.spent == pytest.approx(2.0)
 
 
 def test_a_correction_round_launches_only_while_the_task_may_spend(tmp_path):
@@ -104,6 +112,114 @@ def test_routing_refuses_a_coding_agent_that_reports_no_cost_on_any_hop():
     ):
         RoutingPlan.build(config, ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})
     RoutingPlan.build(config, ["w"], backends, declared={"w": BUDGET})  # no cap: every hop is fine
+
+
+#: A kind on opencode whose failover hop is a model opencode's catalogue prices at 0 under
+#: the stored ChatGPT login (`priced_by_login`), and the same model with an OpenAI key.
+ZERO_HOP = {
+    "defaults": {"agent": "opencode", "model": "opencode/gpt-5.6-luna"},
+    "tasks": {"w": {"fallbacks": [{"agent": "opencode", "model": "openai/gpt-5.6-luna"}]}},
+    "credentials": {"key": {"type": "api_key", "provider": "openai", "key": "env:K"}},
+}
+
+
+#: Why a metered route that reports a cost of 0 is refused, after the zero cost itself.
+CHARGED = "; ambient is charged for each call, so what a call cost is not known"
+
+
+def test_routing_refuses_a_metered_route_that_reports_a_cost_of_0_under_a_spend_cap_or_a_cost_cap(tmp_path):
+    """The stored login of `openai` is a key (metered) on which opencode's catalogue prices the
+    model at 0 (as a free model, or a gateway's unknown model): each call's cost is unknown."""
+    backend, _ = priced_by_login(tmp_path, stored="api")
+    backends = {"opencode": backend}
+    with pytest.raises(RoutingError) as raised:
+        RoutingPlan.build(PipelineConfig(ZERO_HOP), ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})
+    assert raised.value.errors == [
+        f"w hop 2/2 opencode/openai/gpt-5.6-luna: the task caps its spend (max_spend_usd 5), and {ZERO_COST}{CHARGED}"
+    ]
+    # A launch's cost cap does not hold there either: a launch under one ends at its first call, whose cost is not known.
+    with pytest.raises(RoutingError) as raised:
+        RoutingPlan.build(PipelineConfig(ZERO_HOP), ["w"], backends, declared={"w": {**BUDGET, "max_budget_usd": 5}})
+    capped = "the task caps a launch's cost (max_budget_usd 5)"
+    assert raised.value.errors == [f"w hop 2/2 opencode/openai/gpt-5.6-luna: {capped}, and {ZERO_COST}{CHARGED}"]
+    RoutingPlan.build(PipelineConfig(ZERO_HOP), ["w"], backends, declared={"w": BUDGET})  # no cap: every hop is fine
+    keyed = {**ZERO_HOP, "tasks": {"w": {"fallbacks": [{"agent": "opencode", "model": "openai/gpt-5.6-luna", "credential": "key"}]}}}
+    RoutingPlan.build(PipelineConfig(keyed), ["w"], backends, declared={"w": {**BUDGET, "max_spend_usd": 5}})  # the list price
+
+
+@pytest.mark.parametrize("cap", [{"max_spend_usd": 5}, {"max_budget_usd": 5}, {}])
+def test_a_route_on_a_flat_rate_login_that_reports_a_cost_of_0_is_accepted_under_every_cap(tmp_path, cap):
+    """opencode's ChatGPT login prices every OpenAI model at 0, and charges no money for a call:
+    the launch costs 0, so no cap of money refuses the route, the run's either."""
+    backend, _ = priced_by_login(tmp_path)
+    assert not backend.metered(AMBIENT, "openai/gpt-5.6-luna") and backend.zero_cost_problem(AMBIENT, "openai/gpt-5.6-luna")
+    config = PipelineConfig({"run": {"max_run_spend_usd": 5}, "defaults": {"agent": "opencode", "model": "openai/gpt-5.6-luna"}})
+    RoutingPlan.build(config, ["w"], {"opencode": backend}, declared={"w": {**BUDGET, **cap}})
+
+
+def test_check_reports_a_metered_route_that_reports_a_cost_of_0_under_a_spend_cap_or_a_cost_cap(tmp_path):
+    backend, _ = priced_by_login(tmp_path, stored="api")
+    task = count(max_spend_usd=1)
+    config = PipelineConfig({"defaults": {"agent": "opencode", "model": "openai/gpt-5.6-luna"}})
+    report = Pipeline(config, backends={"opencode": backend}, cwd=tmp_path).check(lambda: task("a"))
+    refusal = f"routing: count hop 1/1 opencode/openai/gpt-5.6-luna: the task caps its spend (max_spend_usd 1), and {ZERO_COST}{CHARGED}"
+    assert not report.ok and refusal in report.errors, report.errors
+    assert not Pipeline(config, backends={"opencode": backend}, cwd=tmp_path).check(lambda: count(max_budget_usd=1)("a")).ok
+    assert Pipeline(config, backends={"opencode": backend}, cwd=tmp_path).check(lambda: count()("a")).ok
+    flat, _ = priced_by_login(tmp_path / "login")  # the ChatGPT login: flat-rate
+    assert Pipeline(config, backends={"opencode": flat}, cwd=tmp_path).check(lambda: task("a")).ok
+
+
+def test_check_shows_how_each_credential_is_billed_and_warns_of_a_flat_rate_guess_with_a_cap_or_without(tmp_path):
+    """opencode takes `ambient` for its ChatGPT login: flat-rate, from what it found. Each launch
+    then records a cost of 0, so that is a warning until a table declares it, under a cap of money
+    or under none; the kind's line says which it is, and why."""
+    backend, _ = priced_by_login(tmp_path)
+    defaults = {"agent": "opencode", "model": "openai/gpt-5.6-luna"}
+
+    def check(config: dict, **cap):
+        return Pipeline(PipelineConfig(config), backends={"opencode": backend}, cwd=tmp_path).check(lambda: count(**cap)("a"))
+
+    guessed = check({"defaults": defaults}, max_spend_usd=1)
+    assert guessed.ok and guessed.routes["count"].endswith("; billing: flat-rate (as opencode tells)")
+    (warning,) = [w for w in guessed.warnings if "flat-rate" in w]
+    assert warning == (
+        "routing: credential ambient: opencode takes it for a flat-rate login on this host, so each launch records a cost of 0, "
+        'and no cap of money bounds it; to declare it, add [credentials.host] with type = "ambient" and billing = "flat-rate", '
+        'and set [defaults] credential = "host" (contraagent docs routing, Budgets)'
+    )
+    uncapped = check({"defaults": defaults})  # no cap of money: the costs still read 0
+    assert uncapped.ok and uncapped.routes["count"].endswith("; billing: flat-rate (as opencode tells)")
+    (warning,) = [w for w in uncapped.warnings if "flat-rate" in w]
+    assert "each launch records a cost of 0;" in warning and "no cap of money" not in warning
+    printed = str(uncapped).splitlines()  # as `contraagent check` prints it
+    assert "  count: opencode/openai/gpt-5.6-luna " in printed[1] and printed[1].endswith("; billing: flat-rate (as opencode tells)")
+    assert f"  warning: {warning}" in printed
+    host = {"credentials": {"host": {"type": "ambient", "billing": "flat-rate"}}, "defaults": {**defaults, "credential": "host"}}
+    declared = check(host, max_spend_usd=1)
+    assert declared.ok and not [w for w in declared.warnings if "billing" in w]
+    assert declared.routes["count"].endswith("; billing: flat-rate (declared)")
+    named = check({**host, "credentials": {"host": {"type": "ambient"}}})  # a table that declares no billing: the fix names it
+    (warning,) = [w for w in named.warnings if "flat-rate" in w]
+    assert warning.startswith("routing: credential host: opencode takes it for a flat-rate login on this host, ")
+    assert warning.endswith('to declare it, add billing = "flat-rate" to [credentials.host] (contraagent docs routing, Budgets)')
+    mixed = {
+        "credentials": {"key": {"type": "api_key", "provider": "openai", "key": "env:NO_SUCH_KEY", "billing": "metered"}},
+        "defaults": defaults,
+        "tasks": {"count": {"fallbacks": [{"agent": "opencode", "model": "openai/gpt-5.6-luna", "credential": "key"}]}},
+    }
+    many = {**mixed, "tasks": {"count": mixed["tasks"]["count"], "other": {"fallbacks": [{"agent": "opencode", "model": "m2"}]}}}
+    other = agent_task("other", instructions="Count.", output=Count, table=BUDGET)
+    several = Pipeline(PipelineConfig(many), backends={"opencode": backend}, cwd=tmp_path).check(lambda: [count()("a"), other("b")])
+    # One credential that two kinds and three routes take for a login: one warning.
+    assert len([w for w in several.warnings if "for a flat-rate login" in w]) == 1, several.warnings
+    each = check(mixed).routes["count"]  # hops billed apart: each with its own
+    assert each.endswith(
+        "; billing: opencode/openai/gpt-5.6-luna flat-rate (as opencode tells), opencode/openai/gpt-5.6-luna@key metered (declared)"
+    ), each
+    metered = {"credentials": {"host": {"type": "ambient", "billing": "metered"}}, "defaults": {**defaults, "credential": "host"}}
+    refused = check(metered, max_spend_usd=1)  # each call reports 0 on a credential declared metered: its cost is not known
+    assert not refused.ok and any("host is charged for each call" in e for e in refused.errors), refused.errors
 
 
 def test_check_shows_the_kind_s_spend_cap(tmp_path):

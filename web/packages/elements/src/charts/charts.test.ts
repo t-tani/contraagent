@@ -144,7 +144,7 @@ describe('cae-heatmap', () => {
     key(el, 'ArrowDown');
     key(el, 'ArrowDown');
     await el.updateComplete;
-    expect(tipLines(el)).toEqual(['Tue | 0', '—']);
+    expect(tipLines(el)).toEqual(['Tue, 0', '—']);
   });
 });
 
@@ -204,10 +204,10 @@ describe('cae-state-grid', () => {
     key(el, 'ArrowRight');
     key(el, 'ArrowRight');
     await el.updateComplete;
-    expect(tipLines(el)).toEqual(['Mon | 01', 'failed', 'run 0312']);
+    expect(tipLines(el)).toEqual(['Mon, 01', 'failed', 'run 0312']);
     key(el, 'ArrowDown');
     await el.updateComplete;
-    expect(tipLines(el)).toEqual(['Tue | 01', 'done']);
+    expect(tipLines(el)).toEqual(['Tue, 01', 'done']);
   });
 
   it('shows every state in words in its table', async () => {
@@ -231,7 +231,7 @@ describe('cae-bar-chart', () => {
       ],
     });
     const items = [...root(el).querySelectorAll('[role="listitem"]')].map((r) => r.getAttribute('aria-label'));
-    expect(items).toEqual(['collected | 200', 'kept | 50']);
+    expect(items).toEqual(['collected, 200', 'kept, 50']);
     const bars = [...root(el).querySelectorAll<HTMLElement>('.bar')];
     expect(bars.map((b) => b.style.width)).toEqual(['100%', '25%']);
     expect(bars[1]!.dataset['tone']).toBe('attention');

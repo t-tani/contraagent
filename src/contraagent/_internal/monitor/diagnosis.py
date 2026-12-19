@@ -46,6 +46,7 @@ from contraagent._internal.execution.schemas import JournalRow
 from contraagent._internal.runs import layout
 from contraagent._internal.runs.files import parse_rows
 from contraagent._internal.runs.source import DirectorySource, RunSource
+from contraagent._internal.runs.spend import CostTotal
 
 
 class DiagnosisError(ValueError):
@@ -150,6 +151,8 @@ class KindDiagnosis:
     cancelled: int = 0
     #: What the coding agent reported the tasks' attempts cost, in USD; None when none reported one.
     cost_usd: float | None = None
+    #: The launch rounds of the tasks' attempts that reported no cost: with any, `cost_usd` is a lower bound.
+    cost_unknown: int = 0
     signs: list[Sign] = field(default_factory=list)
 
 
@@ -265,9 +268,12 @@ class _Task:
 
     @property
     def cost_usd(self) -> float | None:
-        """The cost of its attempts; None when one of them reported none."""
+        """The cost of its attempts; None when one of them reported none, or a launch round of one
+        reported no cost."""
         costs = [row.cost_usd for row in self.attempts]
-        return sum(c for c in costs if c is not None) if costs and None not in costs else None
+        if not costs or None in costs or any(row.cost_unknown for row in self.attempts):
+            return None
+        return sum(c for c in costs if c is not None)
 
     @property
     def turns(self) -> int | None:
@@ -353,7 +359,7 @@ def _sent_back(row: JournalRow) -> list[list[str]]:
     """The errors each correction of an attempt sent back: every objection of the stop hook,
     and the errors of each correction round (`round_errors` holds one more list after an
     attempt that failed its checks for good, or whose last launch failed)."""
-    rounds = (row.rounds or 1) - 1 - row.continuations
+    rounds = (row.rounds or 1) - 1 - row.continuations - row.answer_rounds
     return [*row.hook_errors, *row.round_errors[: max(rounds, 0)]]
 
 
@@ -471,7 +477,7 @@ def _outliers(tasks: list[_Task]) -> list[Sign]:
         return []
     costs, turns = [t.cost_usd for t in agent], [t.turns for t in agent]
     if None not in costs and any(costs):
-        values, unit = [c or 0.0 for c in costs], "cost"
+        values, unit = [c for c in costs if c is not None], "cost"
     elif None not in turns and any(turns):
         values, unit = [float(n or 0) for n in turns], "turns"
     else:
@@ -490,7 +496,7 @@ def _outliers(tasks: list[_Task]) -> list[Sign]:
 
 def _with_transcript(run: _Run, sign: Sign) -> Sign:
     for key in sign.keys:
-        if run.source.stat(run.name, stream := layout.stream(key)) is not None:
+        if run.source.stat(run.name, stream := layout.stream(key, layout.read_format(run.info))) is not None:
             return replace(sign, transcript=stream)
     return sign
 
@@ -516,7 +522,7 @@ def diagnose(run_dir: str | Path, against: str | Path | None = None) -> Diagnosi
             by_kind.setdefault(task.kind, []).append(task)
     for kind, tasks in by_kind.items():
         outcomes = [t.outcome for t in tasks]
-        costs = [row.cost_usd for t in tasks for row in t.attempts if row.cost_usd is not None]
+        cost = CostTotal.sum(CostTotal(row.cost_usd, row.cost_unknown) for t in tasks for row in t.attempts)
         out.kinds[kind] = KindDiagnosis(
             kind,
             tasks=len(tasks),
@@ -525,7 +531,8 @@ def diagnose(run_dir: str | Path, against: str | Path | None = None) -> Diagnosi
             failed=outcomes.count("failed"),
             deferred=outcomes.count("deferred"),
             cancelled=outcomes.count("cancelled"),
-            cost_usd=sum(costs) if costs else None,
+            cost_usd=cost.cost,
+            cost_unknown=cost.unknown,
             signs=[_with_transcript(run, sign) for sign in _kind_signs(tasks)],
         )
     if against is not None:
@@ -550,7 +557,7 @@ def _total_cost(tasks: Iterable[_Task]) -> float | None:
     costs = [t.cost_usd for t in tasks if t.agent]
     if not costs or None in costs:
         return None
-    return sum(c or 0.0 for c in costs)
+    return sum(c for c in costs if c is not None)
 
 
 def _both(values: tuple[float | None, float | None]) -> tuple[float, float] | None:
@@ -561,7 +568,7 @@ def _outputs(run: _Run, key: str) -> dict[str, Any]:
     """The outputs task `key` wrote, by their path under the run directory: a JSON
     document as its value, any other file as its bytes. An output outside the run
     directory is left out: another run may have written it since."""
-    text = run.source.document(run.name, layout.task_entry(layout.CONTRACTS, key))
+    text = run.source.document(run.name, layout.task_entry(layout.CONTRACTS, key, layout.read_format(run.info)))
     root = run.source.dir(run.name)
     if text is None or root is None:
         return {}
@@ -630,11 +637,15 @@ def _compare(run: _Run, earlier: _Run) -> Comparison:
 # --- the text ------------------------------------------------------------------
 
 
-def _tally(n: int, outcomes: dict[str, int], cost: float | None) -> str:
-    """`5 tasks: 4 passed, 1 failed, $0.31`."""
+def _tally(n: int, outcomes: dict[str, int], cost: CostTotal) -> str:
+    """`5 tasks: 4 passed, 1 failed, $0.31`; with launch rounds that reported no cost,
+    `$0.31 and 2 launch rounds with no cost reported`."""
     shown = [f"{v} {o}" for o, v in outcomes.items() if v or o == "passed"]
-    if cost is not None:
-        shown.append(f"${cost:.2f}")
+    unknown = f"{cost.unknown} launch round{'' if cost.unknown == 1 else 's'} with no cost reported" if cost.unknown else ""
+    if cost.cost is not None:
+        shown.append(f"${cost.cost:.2f}" + (f" and {unknown}" if unknown else ""))
+    elif unknown:
+        shown.append(unknown)
     return f"{n} task{'' if n == 1 else 's'}: {', '.join(shown)}"
 
 
@@ -643,9 +654,9 @@ _OUTCOMES = ("passed", "partial", "failed", "deferred", "cancelled")
 
 def _lines(d: Diagnosis) -> list[str]:
     kinds = list(d.kinds.values())
-    costs = [k.cost_usd for k in kinds if k.cost_usd is not None]
+    cost = CostTotal.sum(CostTotal(k.cost_usd, k.cost_unknown) for k in kinds)
     outcomes = {o: sum(getattr(k, o) for k in kinds) for o in _OUTCOMES}
-    tally = _tally(sum(k.tasks for k in kinds), outcomes, sum(costs) if costs else None)
+    tally = _tally(sum(k.tasks for k in kinds), outcomes, cost)
     head = f"{'✓' if d.ok else '✗'} {d.run}, {len(kinds)} kind{'' if len(kinds) == 1 else 's'}, {tally}"
     if d.taken_over:
         head += f"; {d.taken_over} taken over from {d.resumed_from or 'an earlier run'}"
@@ -657,7 +668,7 @@ def _lines(d: Diagnosis) -> list[str]:
         if not k.signs:
             quiet.append(k.kind)
             continue
-        lines.append(f"  {k.kind}, {_tally(k.tasks, {o: getattr(k, o) for o in _OUTCOMES}, k.cost_usd)}")
+        lines.append(f"  {k.kind}, {_tally(k.tasks, {o: getattr(k, o) for o in _OUTCOMES}, CostTotal(k.cost_usd, k.cost_unknown))}")
         for sign in k.signs:
             lines += [f"    {sign.what}", f"      tasks: {_shown(sign.keys)}"]
             lines += [f"      transcript: {d.run_dir}/{sign.transcript}"] if sign.transcript else []

@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from contraagent._internal.dispatch.records import TokenUsage
+from contraagent._internal.runs.spend import CostTotal
 
 #: The token counts of a `TokenUsage` that add up, in its order.
 TOKENS: tuple[str, ...] = tuple(name for name, f in TokenUsage.model_fields.items() if f.annotation is int)
@@ -57,7 +58,7 @@ def add_model_usage(models: dict[tuple[str, str], dict], m: Mapping) -> None:
         if f in ("agent", "model") or v is None:
             continue
         if f == "cost_usd":
-            into[f] = round((into[f] or 0.0) + v, 6)
+            into[f] = round(v if into[f] is None else into[f] + v, 6)
         elif f in PEAKS:
             into[f] = max(into.get(f) or 0, v)
         elif f == "wall_s":
@@ -66,7 +67,7 @@ def add_model_usage(models: dict[tuple[str, str], dict], m: Mapping) -> None:
             into[f] += v
 
 
-def _spent(agent: str, model: str, usage: object, cost: float | None, sessions: int, wall_s: float) -> dict:
+def _spent(agent: str, model: str, usage: object, cost: CostTotal, sessions: int, wall_s: float) -> dict:
     """One hop's spend on one model, as an `api.ModelUsage` dict."""
     u = usage if isinstance(usage, Mapping) else {}
     peaks = {k: v if isinstance(v := u.get(k), int) and not isinstance(v, bool) else None for k in PEAKS}
@@ -75,7 +76,7 @@ def _spent(agent: str, model: str, usage: object, cost: float | None, sessions: 
         "model": model,
         "sessions": sessions,
         **{k: int(number(u.get(k)) or 0) for k in TOKENS},
-        "cost_usd": round(cost, 6) if cost is not None else None,
+        **cost.fields(),
         "wall_s": round(wall_s, 1),
         **peaks,
     }
@@ -85,7 +86,8 @@ def model_usage(rows: list[dict]) -> list[dict]:
     """What the agent sessions of journal `rows` spent per model (`api.ModelUsage`), in order
     of first use: each hop on its own model (its agent, tokens, cost and time), and what it
     spent on other models (`Hop.other_models`) on each of them, taken out of its own model's
-    cost. A row of one hop with no tokens of its own gives the hop the row's. `peak_context`
+    cost. A hop's launch rounds that reported no cost count on its own model
+    (`cost_unknown`). A row of one hop with no tokens of its own gives the hop the row's. `peak_context`
     and `context_window` are the largest of its hops'. Python rows and hops that never launched (`skipped_hops`)
     are not counted."""
     out: dict[tuple[str, str], dict] = {}
@@ -98,12 +100,12 @@ def model_usage(rows: list[dict]) -> list[dict]:
             if not model:
                 continue
             usage = h.get("usage") if isinstance(h.get("usage"), dict) else (row.get("usage") if len(hops) == 1 else None)
-            cost = number(h.get("cost_usd"))
+            cost = CostTotal.read(h)
             given = h.get("other_models")
             others = {str(n): spent for n, spent in given.items() if isinstance(spent, dict)} if isinstance(given, dict) else {}
             parts = [p for spent in others.values() if (p := number(spent.get("cost_usd"))) is not None]
-            own = max(0.0, cost - sum(parts)) if cost is not None else None
+            own = CostTotal(max(0.0, cost.cost - sum(parts)) if cost.cost is not None else None, cost.unknown)
             add_model_usage(out, _spent(agent, model, usage, own, 1, number(h.get("wall_s")) or 0.0))
             for name, spent in others.items():
-                add_model_usage(out, _spent(agent, name, spent, number(spent.get("cost_usd")), 0, 0.0))
+                add_model_usage(out, _spent(agent, name, spent, CostTotal(number(spent.get("cost_usd"))), 0, 0.0))
     return list(out.values())

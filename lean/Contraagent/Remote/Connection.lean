@@ -16,7 +16,13 @@ directory, while an earlier launch of the same is not released by the worker's `
 
 A function here is one method of the code. It takes what the method reads from outside: the
 clock's reading and the frame. What the connection writes to the worker and what it tells
-the runner is part of the state (`log`). Left out: the frames that carry a launch's
+the runner is part of the state (`log`).
+
+The worker also relays the requests of a launch's coding agent (`request` frames: contraagent's
+MCP server and notice hooks on the worker's host, `Remote/Client.lean`). The connection decides
+which task such a request is of (`requestOf`): the task of the launch the worker names, while
+that launch runs on an open connection; none once the connection is cut or the launch ended.
+Left out: the frames that carry a launch's
 transcript lines, its files and the fields of its result, which decide nothing here; the
 bytes it carries and their framing; the hello that matches the versions of the two sides;
 and the threads that wait on it for a launch's end.
@@ -60,7 +66,7 @@ inductive ConnectionEvent where
   deriving DecidableEq, Repr
 
 /-- One launch the connection sent (`_Launch`). `deadline`: when the connection stops waiting for
-the worker's end, the launch's `timeout_s` and the connection's grace after it was sent.
+the worker's end, the launch's `timeout_s` and the connection's timeout grace after it was sent.
 `stop`: its end as the runner gets it, `none` while it runs. `released`: the worker said
 its group ended. `reported`: the end it has is the worker's, whose `ended` came before the
 connection ended the launch itself; the runner takes a launch's outputs and changes only from
@@ -78,12 +84,22 @@ structure RemoteLaunch where
   deriving DecidableEq, Repr
 
 /-- What `Connection` is built with: how long past a launch's `timeout_s` it waits for the
-worker's end (`grace_s`), and how long after it ends a launch itself it waits for the
-worker's `ended` before it is cut (`kill_grace_s`). -/
+worker's end (`timeout_grace_s`), how long after it ends a launch itself it waits for the worker's
+`ended` before it is cut (`kill_grace_s`), and how long the worker goes on with no frame from
+the run before it stops its launches as at the end of its connection (`lease_s`, which the
+run's hello tells the worker; the run writes a frame at least four times within it). -/
 structure ConnectionConfig where
-  grace : Duration
+  timeoutGrace : Duration
   killGrace : Duration
+  lease : Duration := 0
   deriving Repr
+
+/-- `free_after(lost_at)`: from when the run starts another attempt of a task whose launch, not
+released, was on a connection the run lost at `lostAt`: once the worker, hearing nothing for
+`lease`, has asked the launch's group to stop, and `killGrace` has let it kill what was left.
+The hello of the next connection to the worker says as much sooner (`Worker/Alone.lean`). -/
+def ConnectionConfig.freeAfter (c : ConnectionConfig) (lostAt : Time) : Time :=
+  lostAt + c.lease + c.killGrace
 
 /-- A connection: its launches in the order it sent them, the number of the next, whether it
 is cut, and what it reported, the latest first. -/
@@ -158,7 +174,7 @@ def launch (c : ConnectionConfig) (now : Time) (key : Key) (workspace : String) 
     match s.launches.find? (blocks key workspace) with
     | some l => (.waits l.id, s)
     | none =>
-      let l : RemoteLaunch := { id := s.next, key, workspace, deadline := now + timeout + c.grace }
+      let l : RemoteLaunch := { id := s.next, key, workspace, deadline := now + timeout + c.timeoutGrace }
       (.sent s.next,
         { s with
           launches := s.launches ++ [l]
@@ -221,6 +237,17 @@ def tick (c : ConnectionConfig) (now : Time) (s : ConnectionState) : ConnectionS
     match s'.launches.find? (RemoteLaunch.unreleasedAt now) with
     | some l => s'.cut (.unresponsive l.id)
     | none => s'
+
+/-- `request(id)`, for the worker's `request` frame of launch `id`: the task the request is
+recorded as of, the launch's own, while the launch runs on an open connection; `none` (the
+request is refused) once the connection is cut, and for a launch it never sent or one that
+ended. -/
+def requestOf (id : LaunchId) (s : ConnectionState) : Option Key :=
+  if s.closed then none
+  else
+    match s.find id with
+    | some l => if l.stop.isNone then some l.key else none
+    | none => none
 
 end ConnectionState
 

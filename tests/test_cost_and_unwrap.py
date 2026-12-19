@@ -5,9 +5,10 @@ import json
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.contracts.contract import unwrap_json
 from contraagent.backends import Stop
+from contraagent.config import PipelineConfig
 from contraagent.testing import Reply, StubAgent, writes
 
 
@@ -35,9 +36,13 @@ def launches(report) -> list[dict]:
     return [json.loads(line) for line in (report.run_dir / "launches.jsonl").read_text().splitlines()]
 
 
-def run(tmp_path, agent, flow, config=None, log=None):
+def run(tmp_path, agent, flow, config=None, progress=None):
     return Pipeline(
-        PipelineConfig(config or {}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=log or (lambda line: None)
+        PipelineConfig(config or {}),
+        runs_dir=tmp_path / "runs",
+        backends=agent.backends(),
+        cwd=tmp_path,
+        progress=progress or (lambda line: None),
     ).run(flow)
 
 
@@ -48,7 +53,9 @@ def run(tmp_path, agent, flow, config=None, log=None):
 def test_a_fix_up_round_is_counted_once_however_the_coding_agent_reports_its_cost(tmp_path, name):
     """Claude Code reports a resumed session's cost so far, omp each launch's own: either way
     the attempt costs what its two rounds cost, $0.01 each."""
-    review = agent_task("review", instructions="Review.", output=Verdict, validators=[once_short()], agent=name, max_turns=3, timeout_s=60)
+    review = agent_task(
+        "review", instructions="Review.", output=Verdict, validators=[once_short()], table={"agent": name, "max_turns": 3, "timeout_s": 60}
+    )
     stub = StubAgent({"review": writes({"approved": True, "note": "ok"}, cost_usd=0.01)})
     report = run(tmp_path, stub, lambda: review("a"))
     assert report.ok, report.failed
@@ -62,7 +69,7 @@ def test_a_fix_up_round_is_counted_once_however_the_coding_agent_reports_its_cos
 
 def test_failover_hops_are_separate_sessions_and_add_up(tmp_path):
     """Each hop is a session of its own: a failed hop's cost adds to the next hop's."""
-    review = agent_task("review", instructions="Review.", output=Verdict, agent="claude", max_turns=3, timeout_s=60)
+    review = agent_task("review", instructions="Review.", output=Verdict, table={"agent": "claude", "max_turns": 3, "timeout_s": 60})
     config = {"tasks": {"review": {"fallbacks": [{"agent": "omp", "model": "m2"}]}}}
 
     def reply(launch):
@@ -77,20 +84,60 @@ def test_failover_hops_are_separate_sessions_and_add_up(tmp_path):
     assert row["cost_usd"] == pytest.approx(0.03)
 
 
+@pytest.mark.parametrize("name", ["claude", "omp"])
+def test_a_round_that_reports_no_cost_leaves_the_known_part_as_a_lower_bound(tmp_path, name):
+    """The first round reports no cost (killed before its coding agent reported, say), the
+    fix-up round $0.01: the attempt cost at least $0.01, and one round's cost is not known."""
+    review = agent_task(
+        "review", instructions="Review.", output=Verdict, validators=[once_short()], table={"agent": name, "max_turns": 3, "timeout_s": 60}
+    )
+    rounds: list[int] = []
+
+    def reply(launch):
+        rounds.append(1)
+        return writes({"approved": True, "note": "ok"}, cost_usd=None if len(rounds) == 1 else 0.01)
+
+    report = run(tmp_path, StubAgent({"review": reply}), lambda: review("a"))
+    assert report.ok, report.failed
+    [row] = journal(report)
+    assert row["rounds"] == 2 and row["cost_usd"] == pytest.approx(0.01) and row["cost_unknown"] == 1
+    assert row["hops"][0]["cost_usd"] == pytest.approx(0.01) and row["hops"][0]["cost_unknown"] == 1
+    [launch] = launches(report)
+    assert launch["round_costs"] == [None, pytest.approx(0.01)] and launch["cost_unknown"] == 1
+    assert report.summary["cost_usd"] == pytest.approx(0.01) and report.summary["cost_unknown"] == 1
+
+
+def test_a_hop_that_reports_no_cost_is_counted_apart_from_the_costs_reported(tmp_path):
+    review = agent_task("review", instructions="Review.", output=Verdict, table={"agent": "claude", "max_turns": 3, "timeout_s": 60})
+    config = {"tasks": {"review": {"fallbacks": [{"agent": "omp", "model": "m2"}]}}}
+
+    def reply(launch):
+        if launch.model == "m2":
+            return writes({"approved": True, "note": "ok"}, cost_usd=0.02)
+        return Reply(stop=Stop.ERROR, reason="broke")  # no cost reported
+
+    report = run(tmp_path, StubAgent({"review": reply}), lambda: review("a"), config)
+    [row] = journal(report)
+    assert [(h["cost_usd"], h["cost_unknown"]) for h in row["hops"]] == [(None, 1), (pytest.approx(0.02), 0)]
+    assert row["cost_usd"] == pytest.approx(0.02) and row["cost_unknown"] == 1
+
+
 # --- a JSON output taken out of a final message ----------------------------------------
 
 WRAPPED = 'Here is the final output.\n\n```json\n{"approved": true, "note": "fine"}\n```\n\nLet me know if anything else is needed.'
 
 
 def classify(**options):
-    return agent_task("classify", instructions="Classify.", output=Verdict, output_from="message", max_turns=2, timeout_s=60, **options)
+    return agent_task(
+        "classify", instructions="Classify.", output=Verdict, output_from="message", table={"max_turns": 2, "timeout_s": 60}, **options
+    )
 
 
 def test_unwrap_takes_the_document_out_of_the_message_in_one_round(tmp_path):
     task = classify(unwrap=True)
     handle = {}
     lines: list[str] = []
-    report = run(tmp_path, StubAgent({"classify": WRAPPED}), lambda: handle.setdefault("a", task("a")), log=lines.append)
+    report = run(tmp_path, StubAgent({"classify": WRAPPED}), lambda: handle.setdefault("a", task("a")), progress=lines.append)
     assert report.ok, report.failed
     assert handle["a"].output == Verdict(approved=True, note="fine")
     path = handle["a"].path
@@ -106,7 +153,7 @@ def test_without_unwrap_the_wrapped_message_goes_back_and_the_end_line_says_why(
     task = classify()
     lines: list[str] = []
     stub = StubAgent({"classify": [WRAPPED, '{"approved": true, "note": "fine"}']})
-    report = run(tmp_path, stub, lambda: task("a"), log=lines.append)
+    report = run(tmp_path, stub, lambda: task("a"), progress=lines.append)
     assert report.ok, report.failed
     [row] = journal(report)
     assert row["rounds"] == 2
@@ -116,9 +163,9 @@ def test_without_unwrap_the_wrapped_message_goes_back_and_the_end_line_says_why(
 
 def test_unwrap_needs_a_json_output_from_the_message_and_enters_the_definition():
     with pytest.raises(TypeError, match="unwrap takes a JSON output"):
-        agent_task("x", instructions="x", output=Verdict, unwrap=True, max_turns=1, timeout_s=1)
+        agent_task("x", instructions="x", output=Verdict, unwrap=True, table={"max_turns": 1, "timeout_s": 1})
     with pytest.raises(TypeError, match="unwrap takes a JSON output"):
-        agent_task("x", instructions="x", output=str, output_from="message", unwrap=True, max_turns=1, timeout_s=1)
+        agent_task("x", instructions="x", output=str, output_from="message", unwrap=True, table={"max_turns": 1, "timeout_s": 1})
     assert classify(unwrap=True).digest() != classify().digest()
     assert "unwrap" not in classify()._defined()  # an existing task keeps its fingerprint
 
@@ -146,6 +193,6 @@ def test_the_end_line_names_the_cause_whatever_the_run_directory_s_path(tmp_path
     task = classify()
     lines: list[str] = []
     stub = StubAgent({"classify": [WRAPPED, '{"approved": true, "note": "fine"}']})
-    run(deep, stub, lambda: task("a"), log=lines.append)
+    run(deep, stub, lambda: task("a"), progress=lines.append)
     [end] = [line for line in lines if line.startswith("[end]")]
     assert "round 1: out/classify/" in end and "not valid JSON" in end and str(deep) not in end

@@ -45,20 +45,27 @@ function byIdentity<T extends Rest>(rests: readonly T[]): T[] {
 
 /**
  * Why the queue deferred a task, in words: `Past the deadline`, `Past the deadline of topic_work`,
- * `Identity personal paused | ...`. `recorded`: the run's own sentence, for a cause these words do
- * not name. `fn`: the function (`module.qualname`) of the flow call whose own deadline it was
- * (`deferredIn`); '' for the run's. '' for none.
+ * `Past deadline 2 of topic_work`, `Identity personal paused | ...`. `recorded`: the run's own
+ * sentence, for a cause these words do not name. `fn`: the function (`module.qualname`) of the flow
+ * call whose time box it was (`deferredIn`); '' for the run's. `box`: the box's number from 1 when
+ * that flow call entered more than one (`deferredBox`), else 0. '' for none.
  */
-export function deferredText(cause: DeferralCause | null | undefined, recorded = '', fn = ''): string {
+export function deferredText(cause: DeferralCause | null | undefined, recorded = '', fn = '', box = 0): string {
   const own = fn ? fn.slice(fn.lastIndexOf('.') + 1) : '';
   switch (cause?.cause) {
     case 'deadline':
+      if (own && box) return msg(str`Past deadline ${box} of ${own}`);
       return own ? msg(str`Past the deadline of ${own}`) : msg('Past the deadline');
     case 'grace_window':
+      if (own && box) return msg(str`Past deadline ${box} of ${own} and its finishing time`);
       return own ? msg(str`Past the deadline of ${own} and its finishing time`) : msg('Past the deadline and its finishing time');
     case 'cannot_finish':
       return facts(
-        own ? msg(str`Cannot finish before the deadline of ${own}`) : msg('Cannot finish before the deadline'),
+        own && box
+          ? msg(str`Cannot finish before deadline ${box} of ${own}`)
+          : own
+            ? msg(str`Cannot finish before the deadline of ${own}`)
+            : msg('Cannot finish before the deadline'),
         cause.need_s != null ? msg(str`needs ${fmtDur(cause.need_s)}`) : '',
         cause.left_s != null ? msg(str`${fmtDur(cause.left_s)} left`) : '',
       );
@@ -70,6 +77,8 @@ export function deferredText(cause: DeferralCause | null | undefined, recorded =
       return msg('Its earlier tasks wait for each other');
     case 'dependency_deferred':
       return msg('An earlier task was not run');
+    case 'run_spend':
+      return msg('Run cost limit reached');
     case 'rest': {
       const rests = byIdentity(cause.rests ?? []);
       if (!rests.length) return recorded;

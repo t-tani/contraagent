@@ -3,8 +3,9 @@ import type { PlanNode, TaskState } from '@contraagent/api';
 import type { NodeCounts } from './types.js';
 
 export const SEVERITY: Record<TaskState, number> = {
-  failed: 7,
-  running: 6,
+  failed: 8,
+  running: 7,
+  asked: 6,
   blocked: 5,
   partial: 4,
   pending: 3,
@@ -27,6 +28,7 @@ export const noCounts = (): NodeCounts => ({
   partial: 0,
   failed: 0,
   running: 0,
+  asked: 0,
   pending: 0,
   skipped: 0,
   blocked: 0,

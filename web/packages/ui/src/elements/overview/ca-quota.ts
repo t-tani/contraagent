@@ -88,7 +88,7 @@ export class CaQuota extends LitElement {
     const cls = to >= 100 || (cap != null && to >= cap) ? 'full' : to >= 80 ? 'hot' : '';
     const limit = cap != null ? capLabel(cap) : '';
     return html`<span class="name">${name}</span>
-      <span class="bar ${cls}" title=${limit ? `${pct(a)} → ${pct(b)} | ${limit}` : `${pct(a)} → ${pct(b)}`}>
+      <span class="bar ${cls}" title=${limit ? `${pct(a)} → ${pct(b)}, ${limit}` : `${pct(a)} → ${pct(b)}`}>
         <i class="before" style="width:${from}%"></i>
         <i class="during" style="left:${from}%;width:${to - from}%"></i>
         ${cap != null ? html`<i class="cap" style="left:${Math.min(100, cap)}%" aria-hidden="true"></i>` : nothing}

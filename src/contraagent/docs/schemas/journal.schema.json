@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `journal.jsonl` in a run directory of run format 1.",
+  "$comment": "One line of `journal.jsonl` in a run directory of run format 2.",
   "$defs": {
     "Changes": {
       "additionalProperties": true,
@@ -79,6 +79,17 @@
           "title": "Worker",
           "type": "string"
         },
+        "confinement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HopConfinement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "stop": {
           "default": "",
           "title": "Stop",
@@ -137,6 +148,55 @@
           "default": null,
           "title": "Cost Usd"
         },
+        "cost_unknown": {
+          "default": 0,
+          "title": "Cost Unknown",
+          "type": "integer"
+        },
+        "list_price_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "List Price Usd"
+        },
+        "billing": {
+          "anyOf": [
+            {
+              "enum": [
+                "metered",
+                "flat-rate"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Billing"
+        },
+        "billing_from": {
+          "anyOf": [
+            {
+              "enum": [
+                "declared",
+                "agent"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Billing From"
+        },
         "usage": {
           "anyOf": [
             {
@@ -157,6 +217,37 @@
         }
       },
       "title": "Hop",
+      "type": "object"
+    },
+    "HopConfinement": {
+      "description": "How its worker confined a hop's launch: whether the confinement held, the requests its\negress answered and refused, and the first of those it refused (`launches.jsonl` holds the\nrest of the record, `LaunchConfinement`).",
+      "properties": {
+        "held": {
+          "title": "Held",
+          "type": "boolean"
+        },
+        "requests": {
+          "title": "Requests",
+          "type": "integer"
+        },
+        "refused": {
+          "title": "Refused",
+          "type": "integer"
+        },
+        "first_refused": {
+          "items": {
+            "$ref": "#/$defs/RefusedRequest"
+          },
+          "title": "First Refused",
+          "type": "array"
+        }
+      },
+      "required": [
+        "held",
+        "requests",
+        "refused"
+      ],
+      "title": "HopConfinement",
       "type": "object"
     },
     "OtherModel": {
@@ -390,6 +481,74 @@
       "title": "QuotaWindow",
       "type": "object"
     },
+    "Raised": {
+      "additionalProperties": true,
+      "description": "The exception a Python task's function raised in one attempt: its class (`type`, with\nits module unless a builtin) and message, and the last line of the function's own body\nthe exception passed through (`file`, `line`): the line that raised it, or the call that\nled to the line that did. `file` is the function's source file as its kind's definition\nnames it (relative to the run's working directory when under it); empty, with `line`\nNone, when no frame of the function is known (a function without source).",
+      "properties": {
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "message": {
+          "default": "",
+          "title": "Message",
+          "type": "string"
+        },
+        "file": {
+          "default": "",
+          "title": "File",
+          "type": "string"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "Raised",
+      "type": "object"
+    },
+    "RefusedRequest": {
+      "description": "A request a confined launch's egress refused (`403`).",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer"
+        },
+        "why": {
+          "description": "not a request it takes, a name not listed, a name that resolves to nothing, or one with an address it refuses",
+          "enum": [
+            "method",
+            "name",
+            "unresolved",
+            "address"
+          ],
+          "title": "Why",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "port",
+        "why"
+      ],
+      "title": "RefusedRequest",
+      "type": "object"
+    },
     "SafetyStop": {
       "additionalProperties": true,
       "description": "A safety classifier that stopped part of a launch while the launch went on (Claude\nCode reports them). `response`: it stopped a response of the launch's own model, whose\nunfinished tool calls did not run; the coding agent tells the model and goes on.\n`tool`: it refused a request of a model that a tool calls (Claude Code's `WebFetch`\nsummarizes a page on a smaller model), and the tool call ended in an error. `unread`:\nthe coding agent counted one whose words its reader does not recognize. The launch\nends as it would have (`completed`, often); a refusal that ends the launch is stop\n`refused` instead.",
@@ -615,6 +774,7 @@
   "description": "One finished attempt. `key` is the stable `Task.key`, one task; `kind`\nand `unit` are its kind and unit; `executor` says who ran it; `stop` is\n`Stop.value` (or a Python task's completed/error).",
   "properties": {
     "ts": {
+      "description": "when the attempt ended, ISO 8601, to the millisecond (to the second in a row of an earlier release)",
       "title": "Ts",
       "type": "string"
     },
@@ -757,6 +917,7 @@
     },
     "reason": {
       "default": "",
+      "description": "why the attempt ended as it did; of one that ended `cancelled`, the reason of the cancel (`Pending.cancel(reason)`, `unawaited`), as `cancels.jsonl` records it",
       "title": "Reason",
       "type": "string"
     },
@@ -775,6 +936,11 @@
     "continuations": {
       "default": 0,
       "title": "Continuations",
+      "type": "integer"
+    },
+    "answer_rounds": {
+      "default": 0,
+      "title": "Answer Rounds",
       "type": "integer"
     },
     "round_errors": {
@@ -831,6 +997,23 @@
       ],
       "default": null,
       "title": "Cost Usd"
+    },
+    "cost_unknown": {
+      "default": 0,
+      "title": "Cost Unknown",
+      "type": "integer"
+    },
+    "list_price_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "List Price Usd"
     },
     "quota": {
       "items": {
@@ -930,6 +1113,28 @@
       "title": "Output Of File",
       "type": "string"
     },
+    "notified": {
+      "default": false,
+      "title": "Notified",
+      "type": "boolean"
+    },
+    "life": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Life"
+    },
+    "attempt_id": {
+      "default": "",
+      "title": "Attempt Id",
+      "type": "string"
+    },
     "flow_call": {
       "anyOf": [
         {
@@ -962,6 +1167,18 @@
       "default": "",
       "title": "Resumed From",
       "type": "string"
+    },
+    "raised": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Raised"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "of a Python task whose function raised: the exception's class and message, and the last line of the function's body it passed through, in the function's source file as its kind's definition names it (`Raised`); null for any other attempt, and in a row of a release before it was recorded"
     }
   },
   "required": [

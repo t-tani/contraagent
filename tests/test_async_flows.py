@@ -8,22 +8,17 @@ import json
 import sys
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
 
-from contraagent import (
-    Pipeline,
-    PipelineConfig,
-    RoutingError,
-    TaskDeferred,
-    TaskFailed,
-    TooManyPasses,
-    agent_task,
-    python_task,
-)
+import contraagent
+from contraagent import Pipeline, RoutingError, TaskDeferred, TaskFailed, TooManyPasses, agent_task, python_task
 from contraagent._internal.cli import main
+from contraagent._internal.routing.config import RUN_KEYS
+from contraagent.config import PipelineConfig
 from contraagent.docs.examples.review import flow as example
 from contraagent.testing import StubAgent, fails, writes_nothing
 
@@ -50,16 +45,16 @@ class SummaryParams(BaseModel):
     summary: Summary
 
 
-summarize = agent_task("summarize", instructions="s", params=PathParams, output=Summary, **budget())
-review = agent_task("review", instructions="r", params=SummaryParams, output=Verdict, **budget())
-revise = agent_task("revise", instructions="v", params=SummaryParams, output=Summary, **budget())
-write_doc = agent_task("write_doc", instructions="w", output=str, **budget())
-nothing = agent_task("nothing", instructions="n", **budget())
+summarize = agent_task("summarize", instructions="s", params=PathParams, output=Summary, table=budget())
+review = agent_task("review", instructions="r", params=SummaryParams, output=Verdict, table=budget())
+revise = agent_task("revise", instructions="v", params=SummaryParams, output=Summary, table=budget())
+write_doc = agent_task("write_doc", instructions="w", output=str, table=budget())
+nothing = agent_task("nothing", instructions="n", table=budget())
 
 
 def write_doc_of(params: type[BaseModel]):
     """A write_doc that takes `params`: one declaration of the kind per test."""
-    return agent_task("write_doc", instructions="w", params=params, output=str, **budget())
+    return agent_task("write_doc", instructions="w", params=params, output=str, table=budget())
 
 
 @python_task
@@ -93,7 +88,9 @@ def stub(passes: dict[str, int] | None = None, **script) -> StubAgent:
 
 
 def pipeline(tmp_path, agent, **kw):
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    """A pipeline whose `kw` of the run table (`RUN_KEYS`) go into its config's `[run]`."""
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def plan_rows(report):
@@ -357,19 +354,304 @@ class NoteParams(BaseModel):
     note: str
 
 
-def test_a_deferred_task_raises_task_deferred_and_a_finishing_task_still_runs(tmp_path):
+def test_a_deferred_task_raises_task_deferred_and_a_task_of_a_shield_box_still_runs(tmp_path):
     write_doc = write_doc_of(NoteParams)
 
     async def flow():
         try:
             await summarize("u", PathParams(path="x"))
         except TaskDeferred as exc:
-            return await write_doc("u", NoteParams(note=exc.stop))
+            async with contraagent.time_box(60, shield=True):  # the clean-up, past the run's deadline
+                return await write_doc("u", NoteParams(note=exc.stop))
 
     agent = stub(write_doc=lambda launch: f"# {launch.params['note']}\n")
-    rep = pipeline(tmp_path, agent, deadline_s=1e-6, finishing_kinds=("write_doc",)).run(flow)
+    rep = pipeline(tmp_path, agent, deadline_s=1e-6).run(flow)
     assert rep.value == "# deferred\n"
     assert rep.results["summarize-u"].stop == "deferred" and rep.results["write_doc-u"].ok
+
+
+def test_the_run_deadline_counts_from_each_start_or_from_the_first(tmp_path):
+    async def flow(unit):
+        try:
+            return (await summarize(unit, PathParams(path="x"))).unit
+        except TaskDeferred as exc:
+            return exc.stop
+
+    async def clean_up(unit):
+        async with contraagent.time_box(60, shield=True):
+            return (await summarize(unit, PathParams(path="x"))).unit
+
+    agent = stub()
+    first = pipeline(tmp_path, agent, deadline_s=600).run(flow, "a", run_id="r")
+    path = first.run_dir / "run.json"
+    info = json.loads(path.read_text())
+    assert first.value == "a" and info["first_started_at"] == info["started_at"]
+    hour_ago = datetime.fromtimestamp(time.time() - 3600, tz=UTC).isoformat(timespec="seconds")
+    path.write_text(json.dumps({**info, "first_started_at": hour_ago}))  # the run first started an hour ago
+
+    # Counted from each start (the default), a resume has the whole deadline again.
+    assert pipeline(tmp_path, agent, deadline_s=600).run(flow, "b", run_id="r", resume=True).value == "b"
+    # Counted from the run's first start, the deadline passed before the resume began: only the
+    # tasks of a shield box launch, for a grace window from the later of the deadline and the
+    # resume's start, here an hour past the deadline and its grace window.
+    late = pipeline(tmp_path, agent, deadline_s=600, grace_s=60, deadline_from="run")
+    over = late.run(flow, "e", run_id="r", resume=True)
+    assert over.results["summarize-e"].stop == "deferred" and over.results["summarize-e"].cause.cause == "deadline"
+    assert over.value == "deferred" and over.ok  # flow code got the deferral, and returned
+    assert late.run(clean_up, "f", run_id="r", resume=True).value == "f"
+    assert pipeline(tmp_path, agent, deadline_s=7200, deadline_from="run").run(flow, "d", run_id="r", resume=True).value == "d"
+    info = json.loads(path.read_text())
+    assert info["first_started_at"] == hour_ago and info["started_at"] > hour_ago  # each start kept the first one
+    with pytest.raises(RoutingError, match=r"\[run\]\.deadline_from = 'first'"):
+        pipeline(tmp_path, agent, deadline_from="first").run(flow, "g", run_id="r", resume=True)
+
+
+def _first_started_an_hour_ago(run_dir: Path) -> str:
+    """Make the run of `run_dir` one that first started an hour ago, the first of its chain of
+    runs; that time."""
+    return _started_ago(run_dir, 3600, "first_started_at", "chain_started_at")
+
+
+def _started_ago(run_dir: Path, seconds: float, *fields: str) -> str:
+    """Make the starts `fields` of the run of `run_dir` `seconds` ago; that time."""
+    path = run_dir / "run.json"
+    ago = datetime.fromtimestamp(time.time() - seconds, tz=UTC).isoformat(timespec="seconds")
+    path.write_text(json.dumps({**json.loads(path.read_text()), **dict.fromkeys(fields, ago)}))
+    return ago
+
+
+def test_the_run_deadline_comes_from_the_config_and_the_command_line(tmp_path, capsys, monkeypatch):
+    async def flow(unit):
+        try:
+            return (await summarize(unit, PathParams(path="x"))).unit
+        except TaskDeferred as exc:
+            return exc.stop
+
+    agent = stub()
+    _first_started_an_hour_ago(pipeline(tmp_path, agent).run(flow, "a", run_id="r").run_dir)
+
+    def configured(**run):
+        config = PipelineConfig({"run": {"deadline_s": 600, "deadline_from": "run", **run}})
+        return Pipeline(config, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
+
+    late = configured().run(flow, "b", run_id="r", resume=True)
+    assert late.results["summarize-b"].stop == "deferred" and late.results["summarize-b"].cause.cause == "deadline"
+    assert configured(deadline_from="invocation").run(flow, "c", run_id="r", resume=True).value == "c"
+    assert configured(deadline_s=7200).run(flow, "d", run_id="r", resume=True).value == "d"
+
+    (tmp_path / "steps.py").write_text(
+        "from contraagent import python_task\n"
+        "@python_task\ndef step(n: int) -> int:\n    return n\n"
+        "async def flow():\n    return await step(1)\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    try:
+        assert main(["run", "steps.py:flow", "--run-id", "cli", "--deadline-s", "600", "--deadline-from", "run"]) == 0
+        _first_started_an_hour_ago(tmp_path / "runs" / "cli")
+        (tmp_path / "steps.py").write_text(
+            "from contraagent import python_task\n"
+            "@python_task\ndef late(n: int) -> int:\n    return n\n"
+            "async def flow():\n    return await late(1)\n"
+        )
+        sys.modules.pop("steps", None)
+        capsys.readouterr()
+        argv = ["run", "steps.py:flow", "--run-id", "cli", "--resume", "--deadline-s", "600"]
+        assert main([*argv, "--deadline-from", "run"]) == 1  # the flow does not catch the deferral
+        assert "1 deferred" in capsys.readouterr().out  # the new task, past the deadline and its grace window
+        sys.modules.pop("steps", None)
+        assert main([*argv, "--deadline-from", "invocation"]) == 0
+        # A flag replaces the run table's key of the config file, and keeps the others.
+        (tmp_path / "pipeline.toml").write_text('[run]\ndeadline_s = 600\ndeadline_from = "run"\n')
+        (tmp_path / "steps.py").write_text(
+            "from contraagent import python_task\n"
+            "@python_task\ndef later(n: int) -> int:\n    return n\n"
+            "async def flow():\n    return await later(1)\n"
+        )
+        configured = ["run", "steps.py:flow", "--run-id", "cli", "--resume", "--config", "pipeline.toml"]
+        sys.modules.pop("steps", None)
+        assert main(configured) == 1
+        sys.modules.pop("steps", None)
+        assert main([*configured, "--deadline-from", "invocation"]) == 0
+        capsys.readouterr()
+        assert main([*configured, "--deadline-s", "-1"]) == 1
+        assert "--deadline-s -1 is not a finite number of seconds above 0" in capsys.readouterr().out
+    finally:
+        sys.modules.pop("steps", None)
+
+
+@pytest.mark.parametrize(("key", "value"), [("deadline_s", 0), ("deadline_s", -1), ("deadline_s", True), ("deadline_s", float("inf")),
+                                            ("deadline_from", "first")])  # fmt: skip
+def test_a_run_deadline_that_is_none_is_refused(key, value):
+    errors: list[str] = []
+    PipelineConfig({"run": {key: value}}).run_table(errors)
+    assert len(errors) == 1 and f"[run].{key}" in errors[0]
+
+
+def test_a_run_resumed_from_another_counts_its_deadline_from_its_chain_s_first_start_or_its_own(tmp_path):
+    async def flow(unit):
+        try:
+            return (await summarize(unit, PathParams(path="x"))).unit
+        except TaskDeferred as exc:
+            return exc.stop
+
+    agent = stub()
+    hour_ago = _first_started_an_hour_ago(pipeline(tmp_path, agent).run(flow, "a", run_id="a").run_dir)
+    late = pipeline(tmp_path, agent, deadline_s=600, deadline_from="chain")
+    taken = late.run(flow, "b", run_id="b", resume_from="a")
+    assert taken.results["summarize-b"].stop == "deferred" and taken.results["summarize-b"].cause.cause == "deadline"
+    info = json.loads((taken.run_dir / "run.json").read_text())
+    assert info["chain_started_at"] == hour_ago and info["first_started_at"] > hour_ago and info["resumed_from"]["run_id"] == "a"
+    assert late.run(flow, "c", run_id="b", resume=True).results["summarize-c"].stop == "deferred"  # and so does its own resume
+    # Counted from its own first start, or from each start, the new run has the whole deadline.
+    for deadline_from in ("run", "invocation"):
+        own = pipeline(tmp_path, agent, deadline_s=600, deadline_from=deadline_from)
+        assert own.run(flow, "b", run_id=f"c-{deadline_from}", resume_from="a").value == "b"
+
+
+def test_a_resume_that_begins_past_the_deadline_and_its_grace_window_still_wraps_up(tmp_path):
+    """The run's deadline counts from its first start, an hour ago, so the deadline and the grace
+    window after it passed before the resume began. The resume's grace window counts from its own
+    start: the run's deadline arrives at once, and the task of a shield box that the flow wraps up
+    with launches; any other work is deferred."""
+    write_doc = write_doc_of(NoteParams)
+
+    async def wrap_up(unit):
+        try:
+            await summarize(unit, PathParams(path="x"))
+        except TaskDeferred:
+            pass
+        async for _ in contraagent.arrivals(contraagent.time_box()):
+            async with contraagent.time_box(60, shield=True):
+                return await write_doc(unit, NoteParams(note="time is up"))
+
+    async def first(unit):
+        return (await summarize(unit, PathParams(path="x"))).unit
+
+    agent = stub(write_doc=lambda launch: f"# {launch.params['note']}\n")
+    _first_started_an_hour_ago(pipeline(tmp_path, agent).run(first, "a", run_id="r").run_dir)
+    late = pipeline(tmp_path, agent, deadline_s=600, grace_s=60, deadline_from="run")
+    resumed = late.run(wrap_up, "b", run_id="r", resume=True)
+    assert resumed.ok and resumed.value == "# time is up\n"
+    assert resumed.results["summarize-b"].stop == "deferred" and resumed.results["summarize-b"].cause.cause == "deadline"
+    assert resumed.results["write_doc-b"].ok
+
+
+@pytest.mark.parametrize("deadline_from", ["invocation", "run", "chain"])
+def test_a_chain_of_three_runs_counts_the_deadline_as_deadline_from_chooses(tmp_path, deadline_from):
+    """`a`, then `b` resumed from `a`, then `c` resumed from `b`, then a resume of `c`. Each flow
+    reads the run's deadline. Counted from the chain start, every run's deadline is the one of `a`'s
+    first start; from the first start, each run's own first start, kept by its resume; from the
+    start, each invocation's own."""
+    hours = 3 * 3600
+
+    async def flow(unit):
+        await summarize(unit, PathParams(path="x"))
+        run = contraagent.time_box()
+        assert run.deadline is not None
+        return run.deadline.isoformat()
+
+    agent = stub()
+    runs = pipeline(tmp_path, agent, deadline_s=hours, deadline_from=deadline_from)
+    field = {"invocation": "started_at", "run": "first_started_at", "chain": "chain_started_at"}[deadline_from]
+
+    def counted(report) -> float:
+        """How far the deadline the flow read is from the start `deadline_from` names, past `deadline_s`."""
+        info = json.loads((report.run_dir / "run.json").read_text())
+        return abs((datetime.fromisoformat(report.value) - datetime.fromisoformat(info[field])).total_seconds() - hours)
+
+    a = runs.run(flow, "a", run_id="a")
+    off = [counted(a)]
+    two_hours_ago = _started_ago(a.run_dir, 7200, "first_started_at", "chain_started_at")
+    b = runs.run(flow, "b", run_id="b", resume_from="a")
+    off.append(counted(b))
+    _started_ago(b.run_dir, 3600, "first_started_at")
+    c = runs.run(flow, "c", run_id="c", resume_from="b")
+    off.append(counted(c))
+    half_hour_ago = _started_ago(c.run_dir, 1800, "first_started_at")
+    again = runs.run(flow, "c", run_id="c", resume=True)
+    off.append(counted(again))
+    assert all(report.ok for report in (a, b, c, again))
+    assert max(off) < 1  # each invocation counts from the start its run.json names then
+    info = {name: json.loads((tmp_path / "runs" / name / "run.json").read_text()) for name in "bc"}
+    assert info["b"]["chain_started_at"] == info["c"]["chain_started_at"] == two_hours_ago  # taken along the chain
+    assert info["c"]["first_started_at"] == half_hour_ago and info["c"]["started_at"] > half_hour_ago  # kept by its resume
+    expected = {"invocation": None, "run": half_hour_ago, "chain": two_hours_ago}[deadline_from]
+    if expected is not None:
+        assert datetime.fromisoformat(again.value) == datetime.fromisoformat(expected) + timedelta(seconds=hours)
+    else:
+        assert datetime.fromisoformat(again.value) > datetime.fromisoformat(half_hour_ago) + timedelta(seconds=hours)
+
+
+def test_past_the_grace_window_flow_code_gets_the_deferral_on_a_resume_as_while_the_run_runs(tmp_path):
+    """Flow code that awaits a task the deadline stopped gets `TaskDeferred` before the run's
+    grace window ends and after it alike, whether the window ended while the run ran or the
+    deadline passed before a resume began: it does its clean-up, and a flow that returns leaves
+    the run ok."""
+    ends: list[tuple[str, str]] = []
+
+    async def flow(unit):
+        await summarize("p", PathParams(path="x"))
+        try:
+            return (await summarize(unit, PathParams(path="x"))).unit
+        except TaskDeferred as exc:
+            ends.append((unit, exc.result.cause.cause))  # its end row, written past the grace window
+            return "ended"
+
+    def slow(launch):
+        time.sleep(1.5)
+        return summary_of(launch)
+
+    # While the run runs: its deadline and its grace window end as the first task runs. The
+    # deadline leaves the first task room to launch on a loaded host; the task outlasts both.
+    running = pipeline(tmp_path, stub(summarize=slow), deadline_s=0.5, grace_s=0.5).run(flow, "q", run_id="running")
+    assert running.value == "ended" and running.ok and ends == [("q", "deadline")]
+    assert [r.task.key for r in running.deferred] == ["summarize-q"]
+
+    # On a resume that begins past the run's first start's deadline and the grace window after it:
+    # the resume's own grace window, from its start, launches only the tasks of a shield box.
+    agent = stub()
+    first = pipeline(tmp_path, agent).run(flow, "a", run_id="r")
+    path = first.run_dir / "run.json"
+    hour_ago = datetime.fromtimestamp(time.time() - 3600, tz=UTC).isoformat(timespec="seconds")
+    path.write_text(json.dumps({**json.loads(path.read_text()), "first_started_at": hour_ago}))
+    resumed = pipeline(tmp_path, agent, deadline_s=600, deadline_from="run").run(flow, "b", run_id="r", resume=True)
+    assert resumed.value == "ended" and resumed.ok and ends[-1] == ("b", "deadline")
+    assert resumed.flow_errors == []
+
+    # Flow code that does not catch the deferral ends the run not ok, with the deferral as its reason.
+    async def bare(unit):
+        return (await summarize(unit, PathParams(path="x"))).unit
+
+    left = pipeline(tmp_path, agent, deadline_s=600, deadline_from="run").run(bare, "c", run_id="r", resume=True)
+    assert not left.ok and left.value is None
+    (error,) = left.flow_errors
+    assert isinstance(error.error, TaskDeferred) and error.raised_by == "summarize-c" and error.state == "raised"
+
+
+def test_a_flow_call_the_run_closes_as_its_grace_window_ends_is_a_flow_error(tmp_path, monkeypatch):
+    """A top flow call that waits for something other than a task as the run's grace window ends is
+    closed without its value: the run is not ok, and the flow error says why. The run's deadline
+    caps every time box of flow code, so in a run a box arrives by the end of the grace window, on
+    the wall clock, where the queue ends on its own clock; the wiring here tells flow code of no
+    run deadline, as a flow driver used without a run has none, so the box of an hour it waits for
+    outlasts the window (`test_time_box.py` reaches it with a flow driver alone)."""
+    import contraagent
+    from contraagent._internal.pipeline import pipeline as pipeline_module
+
+    monkeypatch.setattr(pipeline_module._Wiring, "run_deadline", lambda self: None)
+
+    async def flow():
+        await summarize("u", PathParams(path="x"))
+        async with contraagent.time_box(3600) as later, contraagent.arrivals(later) as arrived:
+            await anext(arrived)
+        return "never"
+
+    rep = pipeline(tmp_path, stub(), deadline_s=0.2, grace_s=0.1).run(flow, run_id="waits")
+    assert rep.value is None and not rep.ok and rep.results["summarize-u"].ok
+    (call,) = rep.flow_errors
+    assert call.id == "0" and call.state == "closed" and isinstance(call.error, RuntimeError)
+    assert "grace window" in str(call.error)
 
 
 def test_an_uncaught_exception_after_work_started_is_a_flow_error(tmp_path):
@@ -401,13 +683,11 @@ def test_too_many_passes_raises_at_the_call(tmp_path):
     assert sorted(k for k in rep.results if k.startswith("review")) == ["review-u", "review-u~2", "review-u~3"]
 
 
-def test_max_passes_comes_from_the_config_defaults(tmp_path):
-    agent = stub()
-    config = PipelineConfig({"defaults": {"max_passes": 2}})
-    assert Pipeline(config, backends=agent.backends()).max_passes == 2
-    assert Pipeline(None, backends=agent.backends()).max_passes == 10
-    with pytest.raises(ValueError, match="max_passes = 0 is not a positive integer"):
-        PipelineConfig({"defaults": {"max_passes": 0}}).defaults()
+def test_max_passes_comes_from_the_run_table():
+    assert PipelineConfig({"run": {"max_passes": 2}}).run_table()["max_passes"] == 2
+    assert PipelineConfig().run_table()["max_passes"] == 10
+    with pytest.raises(ValueError, match=r"\[run\]\.max_passes = 0 is not a positive integer"):
+        PipelineConfig({"run": {"max_passes": 0}}).run_table()
 
 
 def test_a_key_created_by_two_flow_calls_needs_key(tmp_path):
@@ -425,14 +705,14 @@ def test_a_key_created_by_two_flow_calls_needs_key(tmp_path):
 
 
 def test_a_reachable_kind_is_routed_before_the_first_launch(tmp_path):
-    late = agent_task("late", instructions="l", params=SummaryParams, output=Summary)  # no budget, here or in the config
+    late = agent_task("late", instructions="l", params=SummaryParams, output=Summary, table={"worker": "far"})
 
     async def flow():
         s = await summarize("u", PathParams(path="x"))
         return await late("u", SummaryParams(summary=s))
 
     agent = stub()
-    with pytest.raises(RoutingError, match="kind late has no budget"):
+    with pytest.raises(RoutingError, match="kind late runs on worker 'far', which no"):
         pipeline(tmp_path, agent).run(flow)
     assert not agent.launches
 
@@ -440,21 +720,21 @@ def test_a_reachable_kind_is_routed_before_the_first_launch(tmp_path):
 def test_a_kind_declared_while_the_flow_runs_is_routed_when_created(tmp_path):
     async def flow():
         s = await summarize("u", PathParams(path="x"))
-        late = agent_task("late", instructions="l", params=SummaryParams, output=Summary)  # unreachable from the code: routed now
+        late = agent_task("late", instructions="l", params=SummaryParams, output=Summary, table={"credential": "nowhere"})  # routed now
         return await late("u", SummaryParams(summary=s))
 
     rep = pipeline(tmp_path, stub()).run(flow)
     [call] = rep.flow_errors
-    assert "late" in str(call.error) and "budget" in str(call.error)
+    assert "late" in str(call.error) and "no [credentials.nowhere]" in str(call.error)
     assert f'{__file__}", line' in "".join(__import__("traceback").format_exception(call.error))  # the author's call line
     agent = stub(late=summary_of)
-    config = PipelineConfig({"tasks": {"late": {"max_turns": 3, "timeout_s": 30, "model": "m-late"}}})
-    rep = Pipeline(config, runs_dir=tmp_path / "runs2", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(flow)
+    config = PipelineConfig({"tasks": {"late": {"max_turns": 3, "timeout_s": 30, "model": "m-late", "credential": "ambient"}}})
+    rep = Pipeline(config, runs_dir=tmp_path / "runs2", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(flow)
     assert rep.ok and agent.launches_of("late-u")[0].model == "m-late"
 
 
 revise_v2 = agent_task(
-    "revise", instructions="v2", params=SummaryParams, output=Summary, **budget(model="m-v2")
+    "revise", instructions="v2", params=SummaryParams, output=Summary, table=budget(model="m-v2")
 )  # revise, declared otherwise
 
 
@@ -479,7 +759,7 @@ def test_a_default_argument_the_caller_replaces_is_a_candidate_not_a_conflict(tm
 
 
 def test_two_different_declarations_of_one_kind_both_created_raise_at_the_second(tmp_path):
-    again = agent_task("revise", instructions="v", params=SummaryParams, output=Summary, **budget())  # declared the same way: one kind
+    again = agent_task("revise", instructions="v", params=SummaryParams, output=Summary, table=budget())  # declared the same way: one kind
 
     async def flow():
         s = await summarize("u", PathParams(path="x"))
@@ -676,7 +956,7 @@ def test_a_generator_flow_is_refused_with_its_rewrite(tmp_path):
             "`yield x` -> `await x`",
             "`yield [a, b]` -> `await asyncio.gather(a, b)`",
             "`yield from sub()` -> `await sub()`",
-            "`yield time_box(g, ...)` -> `await time_box(c, ...)`",
+            "`yield time_box(g, ...)` -> `async with time_box(seconds): await sub()`",
         ):
             assert rewrite in message
 
@@ -691,7 +971,7 @@ def test_a_coroutine_never_awaited_is_a_warning_line(tmp_path):
 
     lines: list[str] = []
     agent = stub()
-    rep = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lines.append).run(flow)
+    rep = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lines.append).run(flow)
     assert rep.ok and sorted(rep.results) == ["summarize-b"]
     [line] = [line for line in lines if "never awaited" in line]
     assert "sub" in line and "await sub(...)" in line and __file__ in line
@@ -734,7 +1014,7 @@ def test_a_flow_that_awaits_a_clock_or_a_thread_fails_at_that_await(tmp_path):
     rep = pipeline(tmp_path, stub()).run(flow)
     assert not rep.ok and sorted(rep.results) == ["summarize-a"]
     [top] = rep.flow_errors
-    assert isinstance(top.error, TypeError) and "needs a clock" in str(top.error) and "time_box()" in str(top.error)
+    assert isinstance(top.error, TypeError) and "needs a clock" in str(top.error) and "time_box(seconds)" in str(top.error)
     [row] = [r for r in flow_call_rows(rep) if r["event"] == "end"]
     assert row["state"] == "raised" and "needs a clock" in row["error"]
 

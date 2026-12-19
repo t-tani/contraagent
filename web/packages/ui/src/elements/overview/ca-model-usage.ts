@@ -8,7 +8,7 @@ import '@contraagent/elements/segmented/define';
 import { shareBar, shareBarStyles } from '@contraagent/elements/primitives';
 import { base } from '@contraagent/elements/styles';
 import { modelRows, shareParts } from '../../adapters/model-shares.js';
-import { measureLabel, measureText, measureTip } from '../../words/models.js';
+import { measureLabel, measureText, measureTextTip, measureTip } from '../../words/models.js';
 import { peakContextLabel, peakContextTip } from '../../words/context.js';
 import { tokenCount } from '../../words/format.js';
 
@@ -97,7 +97,10 @@ export class CaModelUsage extends LitElement {
                   <span class="model"><i style=${styleMap({ background: r.colour })}></i><b>${r.usage.model}</b><small>${r.usage.agent}</small></span>
                 </td>
                 <td class="share">${r.share}</td>
-                ${COLUMNS.map((c) => html`<td class=${c === measure ? 'on' : nothing}>${measureText(r.usage, c)}</td>`)}
+                ${COLUMNS.map(
+                  (c) =>
+                    html`<td class=${c === measure ? 'on' : nothing} title=${measureTextTip(r.usage, c) || nothing}>${measureText(r.usage, c)}</td>`,
+                )}
                 <td>${r.usage.calls ?? 0}</td>
                 ${peaks ? html`<td>${r.usage.peak_context != null ? tokenCount(r.usage.peak_context) : '—'}</td>` : nothing}
               </tr>`,

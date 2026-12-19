@@ -12,8 +12,9 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import CommandValidator, InputFile, Pipeline, PipelineConfig, Task, agent_task, import_recording, python_task
+from contraagent import CommandValidator, InputFile, Pipeline, Task, agent_task, import_recording, python_task
 from contraagent.backends import ClaudeBackend, CodexBackend, Launch, OpencodeBackend
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 
@@ -31,8 +32,10 @@ in_marked_dir = CommandValidator(
     name="marked",
 )
 
-edit = agent_task("edit", instructions="e", output=Note, changes=["src/**"], validators=[in_marked_dir], max_turns=1, timeout_s=10)
-read = agent_task("read", params=Given, instructions="r", output=Note, max_turns=1, timeout_s=10)
+edit = agent_task(
+    "edit", instructions="e", output=Note, changes=["src/**"], validators=[in_marked_dir], table={"max_turns": 1, "timeout_s": 10}
+)
+read = agent_task("read", params=Given, instructions="r", output=Note, table={"max_turns": 1, "timeout_s": 10})
 
 
 def edits(launch):
@@ -50,7 +53,7 @@ def tree(path: Path) -> Path:
 
 
 def pipeline(tmp_path, agent, **options) -> Pipeline:
-    return Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path / "repo", **options)
+    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path / "repo", **options)
 
 
 def rows(report, name: str) -> list[dict]:

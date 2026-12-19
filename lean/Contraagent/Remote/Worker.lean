@@ -8,11 +8,11 @@ which it refuses, when it asks the host's operating system to stop a launch's pr
 (`SIGTERM`, then `SIGKILL`), and when it tells its connection that a launch ended.
 
 The workers of one run on one host keep one file (`WorkerState.records`), which a worker reads
-and writes under the file's lock: each launch it started, by its connection's number
-(`incarnation`), its launch number, its working directory and its process group. A worker
-that starts takes the file over (`current`), and stops every group the file names that is
-still alive: those of a worker before it whose connection was cut, or that was killed. A
-worker starts a launch only for the worker that holds the file, only while its connection is
+and writes under the file's lock: each launch it started, by its worker's number
+(`incarnation`, which the file gives each worker that starts: `fresh`), its launch number, its
+working directory and its process group. A worker that starts takes the file over
+(`current`), and stops every group the file names that is still alive: those of a worker
+before it whose connection was cut, or that was killed. A worker starts a launch only for the worker that holds the file, only while its connection is
 open, and only in a working directory where the file names no launch; it records the launch
 as it starts the launch's group. It removes a launch from the file only once the group has
 ended, and only then tells its connection that the launch ended (`ended`): an `ended` says no
@@ -24,7 +24,12 @@ group it starts. What the worker writes to its connection and asks of the operat
 part of the state (`log`). Left out: how a launch runs (`Backend.run` on the worker's host),
 its transcript lines, its files and its result, which the worker sends on; the frames' bytes
 and the hello; and the moment between the start of a group and the write of its record, which
-the code makes under one lock and the description makes one step.
+the code makes under one lock and the description makes one step. The code's file keeps of
+`closed` and `seen` only what a later decision reads (`_File._write`): the code asks `launch`
+only of a worker whose connection is open, so it forgets the launches asked of a worker whose
+connection ended and each closed worker below `current`, which `launch` refuses as not holding
+the file; `fresh` reads `current`, which is above each. Every decision the code makes is the
+one the description makes of the whole state.
 -/
 
 namespace Contraagent
@@ -87,6 +92,12 @@ def due (now : Time) (r : WorkerRecord) : Bool :=
 end WorkerRecord
 
 namespace WorkerState
+
+/-- `fresh()`: the number that a worker takes as it starts: above the number of the worker that
+holds the file, of each whose connection ended, of each that was asked for a launch, and of
+each that a record names. -/
+def fresh (s : WorkerState) : Nat :=
+  (s.current :: s.closed ++ s.seen.map (·.1) ++ s.records.map (·.incarnation)).foldr max 0 + 1
 
 /-- `start()` of worker `inc`: it takes the file over and kills every group the file names
 that is alive. -/

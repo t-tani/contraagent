@@ -7,8 +7,10 @@ copy. The worker runs where the task's coding agent has a shell, so its report m
 anything: a path outside the task's `changes` patterns, a path that leaves the directory, a file
 the attempt never wrote. Only an attempt that ended ok, or one of a kind that keeps a failed
 attempt's changes, is written back (`Mirror.finish`); of its report, only a change of a path that
-stays in the directory (`safe_path`) and that the task's patterns declare is written, and none
-when a file it would write changed in the directory since the copy was made. The check compares
+stays in the directory (`safe_path`) and that the task's patterns declare is written, none when
+the attempt is of a kind with a confinement and one of those paths goes into a git directory
+(`git_path`: its hooks and config would run outside the confinement), and none when a file it
+would write changed in the directory since the copy was made. The check compares
 the files an attempt writes, not those it read: it gives snapshot isolation (the first
 write-back wins), not a serial order.
 
@@ -48,6 +50,14 @@ class Written:
 
 
 @dataclass(frozen=True)
+class IntoGit:
+    """Nothing is written: the attempt, of a kind with a confinement, changed `paths`, which go
+    into a git directory (`git_path`)."""
+
+    paths: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Refused:
     """Nothing is written: `path`, which a kept change would write, changed in the directory
     since the copy was made."""
@@ -65,7 +75,35 @@ class Unknown:
     """Nothing is written: there is no copy of that name (its write-back was done already)."""
 
 
-WriteBack = Written | Refused | Dropped | Unknown
+WriteBack = Written | IntoGit | Refused | Dropped | Unknown
+
+#: The code points HFS+ leaves out of a name (git's `next_hfs_char`).
+HFS_IGNORED = frozenset(
+    (0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x206A, 0x206B, 0x206C, 0x206D, 0x206E, 0x206F, 0xFEFF)
+)
+
+
+def _lower(text: str) -> str:
+    """`text` with its ASCII letters in lower case, and no other character changed."""
+    return "".join(chr(ord(ch) + 32) if "A" <= ch <= "Z" else ch for ch in text)
+
+
+def git_name(name: str) -> bool:
+    """Whether a name is a git directory's in a form some host reads as `.git`: to NTFS (git's
+    `is_ntfs_dotgit`: `.git` or its short name `git~1`, then nothing but dots and spaces up to
+    the end or a `:`) or to HFS+ (git's `is_hfs_dotgit`: `.git` once the code points HFS+ leaves
+    out are), in any case."""
+    low = _lower(name)
+    rest = low[4:] if low.startswith(".git") else low[5:] if low.startswith("git~1") else None
+    if rest is not None and all(ch in ". " for ch in rest.split(":", 1)[0]):
+        return True
+    return "".join(ch for ch in low if ord(ch) not in HFS_IGNORED) == ".git"
+
+
+def git_path(path: str) -> bool:
+    """Whether a path goes into a git directory: one of its segments is a git directory's name
+    (`git_name`)."""
+    return any(git_name(seg) for seg in path.split("/"))
 
 
 def safe_path(path: str) -> bool:
@@ -87,14 +125,20 @@ def declared_by(patterns: Sequence[str]) -> Callable[[str], bool]:
     return declared
 
 
-def write_back(declared: Callable[[str], bool], before: Read, now: Read, write: bool, changes: Sequence[Change]) -> WriteBack:
+def write_back(
+    declared: Callable[[str], bool], before: Read, now: Read, write: bool, confined: bool, changes: Sequence[Change]
+) -> WriteBack:
     """What a write-back does on the directory as it is `now`: nothing unless the attempt's
-    changes are to be written (`write`); else the changes of a path that stays in the directory
-    and that the task's patterns declare, unless one of their paths no longer holds what it held
-    when the copy was made (`before`)."""
+    changes are to be written (`write`); nothing, the paths named, when the attempt is of a kind
+    with a confinement (`confined`) and a change it would write goes into a git directory; else
+    the changes of a path that stays in the directory and that the task's patterns declare,
+    unless one of their paths no longer holds what it held when the copy was made (`before`)."""
     if not write:
         return Dropped()
     kept = tuple(ch for ch in changes if safe_path(ch.path) and declared(ch.path))
+    into = tuple(ch.path for ch in kept if git_path(ch.path))
+    if confined and into:
+        return IntoGit(into)
     stale = next((ch for ch in kept if now(ch.path) != before(ch.path)), None)
     if stale is not None:
         return Refused(stale.path)
@@ -119,11 +163,13 @@ class Mirror:
         now: Read,
         ok: bool,
         keeps_failed: bool,
+        confined: bool,
         changes: Sequence[Change],
     ) -> WriteBack:
         """The attempt of a copy ended, `ok` or not, and the worker reported `changes`: the copy is
-        written back once (`write_back`), and is then gone. A name with no copy writes nothing."""
+        written back once (`write_back`), and is then gone. A name with no copy writes nothing.
+        `confined`: the attempt's kind has a confinement."""
         before = self.copies.pop(workspace, None)
         if before is None:
             return Unknown()
-        return write_back(declared, before, now, ok or keeps_failed, changes)
+        return write_back(declared, before, now, ok or keeps_failed, confined, changes)

@@ -23,8 +23,9 @@ pytestmark = [
 
 from pydantic import BaseModel, Field  # noqa: E402
 
-from contraagent import Pipeline, PipelineConfig, agent_task  # noqa: E402
+from contraagent import Pipeline, agent_task  # noqa: E402
 from contraagent.backends import ClaudeBackend, OpencodeBackend  # noqa: E402
+from contraagent.config import PipelineConfig  # noqa: E402
 
 #: The model opencode runs on: any `provider/model` its logins reach.
 OPENCODE_MODEL = os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "openai/gpt-5.6-luna")
@@ -42,14 +43,16 @@ def test_an_agent_in_a_directory_of_its_own_writes_its_output_into_out(tmp_path,
     (tree / "word.txt").write_text("pelican\n")
     subprocess.run(["git", "init", "-q"], cwd=tree, check=True)  # a repository of its own, as a git worktree is
     (tmp_path / "repo").mkdir()
-    find = agent_task(f"find_{agent}", instructions="Read word.txt in your working directory.", output=Found, max_turns=8, timeout_s=300)
+    find = agent_task(
+        f"find_{agent}", instructions="Read word.txt in your working directory.", output=Found, table={"max_turns": 8, "timeout_s": 300}
+    )
     config = PipelineConfig({"tasks": {find.kind: {"agent": agent, "model": ROUTES[agent], "effort": "low", "retries": 0}}})
     report = Pipeline(
         config,
         runs_dir=tmp_path / "runs",  # outside both working directories
         cwd=tmp_path / "repo",
         backends={"claude": ClaudeBackend(), "opencode": OpencodeBackend()},
-        log=print,
+        progress=print,
     ).run(lambda: find.options(cwd=tree)("a"))
     rows = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     print(f"  {agent}: {[(r['stop'], r['rounds'], r['reason'][:200]) for r in rows]}")

@@ -1,7 +1,8 @@
 """Shared vocabulary for headless coding-agent launches.
 
-Stop, Limits, Spend, Launch, Usage, QuotaRefusal, and LaunchResult are backend-neutral; a launch's
-quota readings are `QuotaReading`s and its totals a `TokenUsage` (`dispatch.records`).
+Stop, Limits, Spend, RunSpend, RunGrant, Launch, Usage, QuotaRefusal, and LaunchResult
+are backend-neutral; a launch's quota readings are `QuotaReading`s and its totals a
+`TokenUsage` (`dispatch.records`).
 Per-CLI argv, env and wire readers live in `backends/<agent>/`; the Backend ABC
 and its run template in `backends/base.py`; what every wire reader shares in
 `backends/wire.py`; the subprocess loop in `backends/process.py`; the provider
@@ -15,17 +16,22 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import enum
+import glob
 import hashlib
 import json
 import math
+import string
 import sys
-from collections.abc import Generator
+import threading
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from contraagent._internal.backends.credentials import AMBIENT, Credential
 from contraagent._internal.dispatch.records import OtherModel, QuotaReading, SafetyStop, TokenUsage
+from contraagent._internal.runs import failures, layout
+from contraagent._internal.runs import spend as spend_log
 from contraagent._internal.runs.files import append_lines
 
 # A prompt past this size goes over stdin, not argv (`via_stdin`). The size is the one the
@@ -41,7 +47,7 @@ class Stop(str, enum.Enum):
     holds one of these too, or one of a task's own: `partial` (ok: a Python task's
     placeholder output, or what an agent task wrote before its launch was stopped,
     `agent_task(partial_on=)`), `skipped` (a resume skipped it), `deferred` (not launched),
-    `cancelled` (called with `.options(cancellable=True)` and waited for by no flow call
+    `cancelled` (called with `.options(cancel_unawaited=True)` and waited for by no flow call
     any longer: not launched, or its launch stopped) or `duplicate_key` (not queued: a task
     with the same key was in flight).
 
@@ -147,7 +153,8 @@ class Limits:
         if stop is Stop.STALLED and self.stall_s is not None:
             return f"no transcript line for stall_s {self.stall_s:g}"
         if stop is Stop.BUDGET and self.max_budget_usd is not None:
-            spent = f"{result.cost_usd:.4g} USD{rounds}, " if result.cost_usd is not None else ""
+            least = "at least " if result.cost_unknown else ""
+            spent = f"{least}{result.cost_usd:.4g} USD{rounds}, " if result.cost_usd is not None else "spend of unknown cost, "
             return f"{spent}max_budget_usd {self.max_budget_usd:g}"
         if stop is Stop.CONTEXT and self.context_budget is not None:
             peak = result.peak_context
@@ -173,25 +180,204 @@ def is_spend_cap(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
 
 
+@dataclass(frozen=True)
+class RunGrant:
+    """What a launch round's reservation under the run spend cap answers (`RunSpend.try_reserve`).
+    `granted`: the round may launch and cost `amount`, which it now holds; None with no cap,
+    which holds nothing. `waits`: it does not fit while other rounds hold reservations, and asks
+    again once one of them is settled. `spent_out`: the run spent its cap, and no round holds a
+    reservation that could be settled."""
+
+    answer: Literal["granted", "waits", "spent_out"]
+    amount: float | None = None
+
+
+class RunSpend:
+    """The run spend cap of a run (`max_run_spend_usd`, None for none) held in escrow: the most
+    every launch of the run may cost together, across every invocation of it (its resumes),
+    what they spent (`spent`, the earlier invocations' included) and what the launch rounds
+    under way hold (`held`, by task key). What the run may still give is `free`: `cap`, less
+    `spent`, less what is held. Every task of an invocation shares one.
+
+    Each launch round of a task first reserves what it may spend (`reserve`), runs under a cost
+    cap no larger, and is settled after it (`settle`): its reservation removed, its cost added
+    to `spent`; a round whose cost is not known (its coding agent reported none, raised, or was
+    killed before it reported) adds its reservation, the most it could cost but for one API
+    call or one subagent it waited for. A round whose launch started no process (`process.NotStarted`: the run is stopping,
+    its task was cancelled, or its command could not start) cost nothing, and is settled at 0.
+    A round reserves `need` when it fits in `free`; else, while another round holds
+    a reservation, it waits until one is settled and asks again; else, with nothing held, all
+    of `free` when there is some. With `free` 0 or less and nothing held the run spent its cap
+    (`spent_out`), and no round of the invocation launches again. A coding agent reads its cost
+    after each API call and stops past its cost cap, and a launch under a cost cap stops the
+    moment some of its spend's cost is not known (`wire.LimitsWatch`), so each round may pass
+    its reservation by what one API call of its own model costs, or one subagent it waits for,
+    whose cost comes as that subagent ends, and the run its cap by that much for each round that
+    held one at once.
+
+    With no cap nothing is reserved, and each round is still settled: `spent` counts it. `log`:
+    the run's spend log (`runs.spend`), which gets each reservation before its launch and each
+    charge after it; None writes nothing. A charge that cannot be written is reported
+    (`runs.failures`) and the round goes on; a reservation that cannot be is given back
+    (`reserve`). The runner's threads share it: every method is thread-safe.
+    `lean/Contraagent/Backends/Launch.lean` describes it.
+    """
+
+    def __init__(self, cap: float | None = None, spent: float = 0.0, log: Path | None = None) -> None:
+        self.cap = cap
+        self.spent = spent
+        self.log = log
+        #: The reservation of each round under way, by its task's key: a task launches one round at a time.
+        self.held: dict[str, float] = {}
+        self._changed = threading.Condition()
+
+    def _free(self) -> float | None:
+        return None if self.cap is None else self.cap - self.spent - sum(self.held.values())
+
+    def free(self) -> float | None:
+        """What the run may still give: `cap - spent - held`; None with no cap."""
+        with self._changed:
+            return self._free()
+
+    def spent_out(self) -> bool:
+        """Whether the run spent its cap: `free` is 0 or less and no round holds a reservation.
+        Once it is, it stays so for the invocation: no round is under way to be settled."""
+        with self._changed:
+            free = self._free()
+            return free is not None and free <= 0 and not self.held
+
+    def try_reserve(self, key: str, need: float | None) -> RunGrant:
+        """Reserve what the next launch round of task `key` may spend, if the run can give it
+        now; this neither waits nor records the reservation (`reserve` does both). With no cap:
+        granted with no amount, and nothing held. With nothing `free`: `waits` while another
+        round holds a reservation, else `spent_out`. Else `need` is held and granted when it
+        fits in `free`; when it does not, the round `waits` while another round holds a
+        reservation, and with nothing held all of `free` is held and granted. A `need` of None
+        (no cost cap of the task or the launch) does not fit. `key` holds no reservation as it
+        asks: a task launches one round at a time. `RunSpend.reserve` in
+        `lean/Contraagent/Backends/Launch.lean` describes it."""
+        with self._changed:
+            free = self._free()
+            if free is None:
+                return RunGrant("granted")
+            if free <= 0:
+                return RunGrant("waits" if self.held else "spent_out")
+            if need is not None and need <= free:
+                amount = need
+            elif self.held:
+                return RunGrant("waits")
+            else:
+                amount = free
+            self.held[key] = amount
+            return RunGrant("granted", amount)
+
+    def reserve(self, key: str, need: float | None, stopped: Callable[[], bool]) -> float | None:
+        """Reserve what the next launch round of task `key` may spend, and record it before the
+        round launches: what `try_reserve` grants, asked again each time a reservation is
+        settled (`settle`, or `wake`) while it answers `waits`. So with nothing `free`, the round
+        waits while another round holds a reservation; with nothing held, the run spent its cap.
+        Else it reserves `need` when that fits in `free`; when it does not, it waits while
+        another round holds a reservation, and with nothing held reserves all of `free`. A
+        `need` of None (no cost cap of the task or the launch) does not fit. The amount
+        reserved, or None when the round launches nothing: the run spent its cap, or
+        `stopped()` held as it waited. With no cap, nothing is reserved: `need`, or `math.inf`
+        for none. A reservation whose row cannot be written is given back, and
+        `SpendNotRecorded` raised: the round must not launch, for a resume would not count it."""
+        with self._changed:
+            while (grant := self.try_reserve(key, need)).answer == "waits":
+                if stopped():
+                    return None
+                self._changed.wait()
+        if grant.answer == "spent_out":
+            return None
+        amount = grant.amount
+        if amount is None:  # no cap
+            return need if need is not None else math.inf
+        if self.log is not None:
+            try:
+                spend_log.reserved(self.log, key, amount)
+            except OSError as exc:
+                with self._changed:
+                    self.held.pop(key, None)
+                    self._changed.notify_all()
+                failures.reporter()(layout.SPEND, exc, key, self.log)
+                raise SpendNotRecorded(str(exc)) from exc
+        return amount
+
+    def settle(self, key: str, cost: float | None, billing: spend_log.Billing | None = None) -> None:
+        """After a launch round of task `key` that reported `cost`, None when its cost is not
+        known: remove its reservation, if it held one, add what the round is charged to `spent`,
+        record the charge, with how the round's credential is billed (`billing`, when its launch
+        said), and wake the rounds that wait (`reserve`). The round is charged
+        `cost`, or, when its cost is not known, its reservation, 0 when it held none (a run with
+        no cap): its launch ran under a cost cap no larger, as a launch the end of an invocation
+        cut did, which a resume counts at its reservation (`runs.spend`)."""
+        with self._changed:
+            charge = cost if cost is not None else self.held.get(key, 0.0)
+            self.held.pop(key, None)
+            self.spent += charge
+            self._changed.notify_all()
+        if self.log is None:
+            return
+        try:
+            spend_log.charged(self.log, key, charge, unknown=cost is None, billing=billing)
+        except OSError as exc:  # the round goes on; a resume reads what was written
+            failures.reporter()(layout.SPEND, exc, key, self.log)
+
+    def wake(self) -> None:
+        """Wake every round that waits to reserve, to ask again: one whose task was stopped
+        (`AgentRunner.cancel`) then launches nothing."""
+        with self._changed:
+            self._changed.notify_all()
+
+    def reached(self) -> str:
+        """What the run spent of its cap, with the cap, for the reason of a task it ended or
+        deferred (`20.3 USD of the run, max_run_spend_usd 20`); '' while it did not spend it."""
+        if self.cap is None or not self.spent_out():
+            return ""
+        return f"{self.spent:.4g} USD of the run, max_run_spend_usd {self.cap:g}"
+
+
+class NotReserved(Exception):
+    """The first round of a launch reserved nothing of the run spend cap (`Spend.reserve`), so
+    nothing was launched: the run spent its cap, or the task was stopped as the round waited."""
+
+
+class SpendNotRecorded(Exception):
+    """A launch round's reservation of the run spend cap could not be written to the run's
+    spend log (`RunSpend.reserve`), so the round did not launch."""
+
+
 @dataclass
 class Spend:
     """The spend cap of one task (`max_spend_usd`, None for none): the most its launches may
     spend together, every round of every hop of every attempt, and what they spent so far.
 
     Every launch of the task asks it first (`admits`), runs under the cost cap it gives
-    (`limits`: the launch's own `max_budget_usd`, lowered to what the task may still
-    spend), and is charged what it cost (`charge`). A coding agent reads its cost after each
-    API call and stops past its cap, so the task may go past its cap by what one call costs,
-    but no further: a launch is admitted only while the task spent less than its cap. With
-    no cap every launch is admitted under its own cost cap. One task's launches run one after
-    another, so a `Spend` is used by one thread at a time. A launch that reports no cost is
-    charged nothing: a kind with a spend cap runs only on coding agents that report one
-    (`Backend.reports_cost`). `lean/Contraagent/Backends/Launch.lean` describes it, and
+    (`limits`: the launch's own `max_budget_usd`, lowered to what the task may still spend),
+    and is charged what it cost (`settle`). A coding agent reads its cost after each API
+    call and stops past its cap, and a launch under a cost cap stops the moment some of its
+    spend's cost is not known (`wire.LimitsWatch`), so the task may go past its cap by what
+    one API call of the launch's own model costs, or one subagent it waits for, but no
+    further: a launch is admitted only while the task spent less than its cap. With no cap
+    every launch is admitted under its own cost cap. One task's launches run one after
+    another, so a `Spend` is used by one thread at a time. A launch round whose cost is not
+    known (its coding agent reported none, raised, or was killed before it reported) is
+    charged the cost cap it ran under, the most it could cost but for one API call or one
+    subagent, and nothing when it ran under none; a kind with a spend cap runs only on
+    routes whose coding agent reports a cost (`Backend.reports_cost`,
+    `Backend.zero_cost_problem`). `lean/Contraagent/Backends/Launch.lean` describes it, and
     `lean/Contraagent/Backends/Launch/Spend.lean` proves that the cap holds.
+
+    `run` is the run's escrow (`RunSpend`) and `key` the task's key in it: each launch round
+    reserves its share of the run spend cap first (`reserve`) and is settled after it
+    (`settle`). None: the rounds reserve nothing, and nothing records them.
     """
 
     cap: float | None = None
     spent: float = 0.0
+    run: RunSpend | None = None
+    key: str = ""
 
     def remaining(self) -> float | None:
         """What the task may still spend; None with no cap."""
@@ -212,16 +398,56 @@ class Spend:
         cap = left if own.max_budget_usd is None else min(own.max_budget_usd, left)
         return replace(own, max_budget_usd=cap)
 
-    def charge(self, cost: float | None) -> None:
-        """Add what a launch cost; a launch that reports no cost adds nothing."""
-        self.spent += cost or 0.0
+    def need(self, own: Limits) -> float | None:
+        """What the next launch round under `own` may spend: the smaller of what the task may
+        still spend and the launch's own `max_budget_usd`, never below 0; None when neither is set."""
+        caps = [c for c in (self.remaining(), own.max_budget_usd) if c is not None]
+        return max(0.0, min(caps)) if caps else None
+
+    def reserve(self, own: Limits, stopped: Callable[[], bool] = lambda: False, *, metered: bool = True) -> Limits | None:
+        """The budget of the next launch round: `limits(own)`, its cost cap lowered to what the
+        round reserved of the run spend cap (`RunSpend.reserve`, which may wait). None when the
+        round launches nothing: the run spent its run spend cap, or `stopped()` held as the
+        round waited. With no run spend cap nothing is reserved: `limits(own)`. A round on a
+        flat-rate login (`metered` False, `Backend.metered`) costs 0: it runs under no cost cap
+        and reserves 0, so it launches while the run has something left, as any round does.
+        `Spend.reserve` and `Spend.costCap` in `lean/Contraagent/Backends/Launch.lean` describe
+        it."""
+        if not metered:
+            own = replace(own, max_budget_usd=None)
+            if self.run is None or self.run.cap is None:
+                return own
+            return own if self.run.reserve(self.key, 0.0, stopped) is not None else None
+        limits = self.limits(own)
+        if self.run is None or self.run.cap is None:
+            return limits
+        amount = self.run.reserve(self.key, self.need(own), stopped)
+        if amount is None:
+            return None
+        cap = amount if limits.max_budget_usd is None else min(limits.max_budget_usd, amount)
+        return replace(limits, max_budget_usd=cap)
+
+    def settle(self, cost: float | None, cap: float | None, billing: spend_log.Billing | None = None) -> None:
+        """After a launch round that reported `cost`, None when its cost is not known, and ran
+        under the cost cap `cap` (its `max_budget_usd`, None for none): charge the task `cost`,
+        or, when it is not known, `cap`, 0 with none; and settle the round with the run
+        (`RunSpend.settle`), which charges an unknown cost the round's reservation and records
+        how the round's credential is billed (`billing`, when its launch said)."""
+        self.spent += cost if cost is not None else (cap if cap is not None else 0.0)
+        if self.run is not None:
+            self.run.settle(self.key, cost, billing)
+
+    def run_spent_out(self) -> bool:
+        """Whether the run spent its run spend cap (`RunSpend.spent_out`)."""
+        return self.run is not None and self.run.spent_out()
 
     def reached(self) -> str:
         """What the task spent of its cap, with the cap, for the reason of a launch or an attempt
-        it ended (`2.04 USD of the task, max_spend_usd 2`); '' while the task may launch."""
-        if self.cap is None or self.admits():
-            return ""
-        return f"{self.spent:.4g} USD of the task, max_spend_usd {self.cap:g}"
+        it ended (`2.04 USD of the task, max_spend_usd 2`); else what the run spent of its run
+        spend cap, once it spent it (`RunSpend.reached`); '' while the task may launch."""
+        if self.cap is not None and not self.admits():
+            return f"{self.spent:.4g} USD of the task, max_spend_usd {self.cap:g}"
+        return self.run.reached() if self.run is not None else ""
 
 
 _spend: contextvars.ContextVar[Spend | None] = contextvars.ContextVar("contraagent_task_spend", default=None)
@@ -241,6 +467,297 @@ def spending(spend: Spend) -> Generator[None]:
 def spend_in_force() -> Spend | None:
     """The spend of the task whose attempt this thread makes (`spending`), or None."""
     return _spend.get()
+
+
+@dataclass(frozen=True)
+class Confinement:
+    """What a kind's coding agent may read, write and connect to (`[tasks.<kind>.confinement]`,
+    `agent_task(table=)`); nothing else exists for it. A worker confines each launch of
+    the kind, and every process the launch starts, to it (contraagent docs workers).
+
+    `read`: the files of the working directory shown read-only, patterns as `changes` reads them
+    (`"tests/**"`, `"!secrets/**"`), and paths of the worker's host shown read-only at the same
+    path, absolute (`"/srv/datasets/images"`). The directories above a path of the host shown, up
+    to the worker's `read` or `offer` that holds it, can be listed, and name only what is shown
+    in them. `write`: the directories of the working directory shown writable, relative, with no
+    `..`. `network`: the names a launch may connect to, over HTTPS at port 443 and plain HTTP at
+    port 80: a full DNS name, `*.` and a name (every name under it), or `*` (any name), each with
+    `:port` to allow that port instead (`pypi.org:8443`); the names the route's coding agent
+    uses are added. `mount`: paths of the worker's host shown read-only under the working
+    directory, each by the relative path it is shown at (`{"vendor/lib": "/opt/libs/lib"}`); a
+    launch sees the host's path at its own path too. A path of the worker's host, in `read` or
+    `mount`, must be one its worker offers (its `read` or `offer`, or a path under one).
+    `hide`: paths of the worker's host left out of those `read` shows, each under a whole path of
+    the host `read` names and written as the host spells it; a hidden path always wins, but for a
+    hole: a path of `read` that is a hidden path and one field (`"/srv/project/sessions/{unit}"`)
+    shows that one entry of it, in a hidden path that holds no other. No other path of the host
+    `read` or `mount` shows lies in a hidden path, and no path with a field has its declared
+    parent in or above one, so a value of a task call never decides whether a hidden path is
+    shown; a mount's path holds no hidden path and is never a hole. Building a confinement that
+    breaks this raises `ValueError`. A task call fills each hole in (`TaskAdapter.confinement`),
+    and the run hands the worker the filled holes apart from `read`: the worker shows a path in a
+    hidden one only as a hole the run's filling of the declaration made.
+    `add_ons`: whether a launch sees the add-ons of its coding agent on the worker's host (the
+    plugins, skills, agent definitions, commands and extensions a user installed into the coding
+    agent's own home), read-only, where the coding agent looks for them; never a file that holds
+    a secret, nor an MCP server of the coding agent's own config. With none of them, a launch
+    sees no file of the working directory, writes only its output and connects only to its
+    route's names.
+
+    Each path, but a mount's path in the working directory and a hidden one, may name `{unit}`,
+    `{key}` and `{kind}`, each exactly so, as `changes` does: a launch sees it filled in with its
+    task call's values (`"/srv/sessions/{unit}"`). A value fills a field only when it is a name of
+    one segment, not empty, not dots alone, with no `/`, `\\` or control character, so the path
+    stays under the part before its first field; a task call whose value does not fit is
+    refused."""
+
+    read: tuple[str, ...] = ()
+    write: tuple[str, ...] = ()
+    network: tuple[str, ...] = ()
+    mount: Mapping[str, str] = field(default_factory=dict)
+    hide: tuple[str, ...] = ()
+    add_ons: bool = False
+    #: The holes a task call filled in (`fill_confinement`), each a hidden path and one name, which
+    #: the run hands its worker apart from `read` (`holes_of`); none in a declaration, and none a
+    #: caller can give.
+    _holes: tuple[str, ...] = field(default=(), init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if problems := hide_problems(self.read, self.hide, tuple(self.mount.values())):
+            raise ValueError(f"the confinement's {problems[0]}")
+
+
+#: The fields a path of a confinement may name, each exactly so: no format spec, no conversion.
+FIELDS = ("unit", "key", "kind")
+
+
+def fillable(value: str) -> bool:
+    """Whether a value of the task call may fill a field of a confinement's path (`fill_path`): a
+    name of one segment, not empty, not dots alone (`.`, `..`), with no `/`, `\\`, control
+    character (C0, DEL, C1) or lone surrogate, so the path it fills in stays under the part of the
+    path before the field."""
+    return (
+        bool(value)
+        and set(value) != {"."}
+        and all(c not in "/\\" and " " <= c and not "\x7f" <= c <= "\x9f" and not "\ud800" <= c <= "\udfff" for c in value)
+    )
+
+
+def field_problem(template: str) -> str:
+    """Why a path of a confinement is no template: a field other than `{unit}`, `{key}` and
+    `{kind}`, or one with a format spec or a conversion (`{unit:.2}`, `{unit!r}`), which would
+    change what a value fills in; a brace that opens no field. '' when it is one."""
+    try:
+        parts = list(string.Formatter().parse(template))
+    except ValueError as exc:
+        return str(exc)
+    for _, name, spec, conversion in parts:
+        if name is None:
+            continue
+        if name not in FIELDS:
+            return f"it names {name or 'an empty field'}; it may name unit, key and kind"
+        if spec or conversion:
+            return f"{{{name}}} takes no format spec or conversion: a field is exactly {{unit}}, {{key}} or {{kind}}"
+    return ""
+
+
+def fields_of(template: str) -> list[str]:
+    """The fields a path of a confinement names, in its order."""
+    return [f for _, f, _, _ in string.Formatter().parse(template) if f is not None]
+
+
+def _parts(path: str) -> list[str]:
+    """A path's segments, without the empty ones and `.`."""
+    return [s for s in path.split("/") if s not in ("", ".")]
+
+
+def hidden_problem(path: str) -> str:
+    """Why `path` is not a path of the worker's host a confinement may hide: absolute and whole,
+    written as the host spells it (no empty, `.` or `..` segment, no `/` at its end), with no
+    pattern and no field; '' when it is one."""
+    if not path.startswith("/") or path == "/":
+        return "it is not an absolute path of the worker's host below its root"
+    if any(seg in ("", ".", "..") for seg in path.split("/")[1:]) or any(c in path for c in "*?[{}"):
+        return (
+            "a hidden path is a whole path of the worker's host as the host spells it: no pattern, no field, no .., no // and"
+            " no / at its end"
+        )
+    return ""
+
+
+def is_hole(template: str, hidden: str) -> bool:
+    """Whether a path of a confinement's `read` is a hole of a hidden path: the hidden path, then
+    one segment that is exactly a field (`"/srv/project/sessions/{unit}"`)."""
+    parts = _parts(template)
+    return parts[:-1] == _parts(hidden) and len(parts) > 0 and parts[-1] in ("{unit}", "{key}", "{kind}")
+
+
+def clear_of_hide(path: str, hide: Sequence[str], *, mount: bool) -> str:
+    """Why a path of the worker's host that a confinement shows (of `read`, or a mount's when
+    `mount`) could show what `hide` hides, whatever the values of a task call; '' when it cannot.
+    A whole path lies in no hidden path, and a mount's holds none either (a mount shows its path
+    whole; a path of `read` that holds one is shown entry by entry). A path with a field has its
+    declared parent apart from every hidden path, but for a path of `read` that is a hole of a
+    hidden path that holds no other (`is_hole`)."""
+    parts = _parts(path)
+    parent = parts[: next((n for n, seg in enumerate(parts) if "{" in seg), len(parts))]
+    whole = len(parent) == len(parts)
+    for text in hide:
+        h = _parts(text)
+        if whole:
+            if parent[: len(h)] == h:
+                return f"it lies in {text!r}, which hide hides, and a hidden path always wins"
+            if mount and h[: len(parent)] == parent:
+                return f"it holds {text!r}, which hide hides, and a mount shows its path whole"
+            continue
+        if parent[: len(h)] != h and h[: len(parent)] != parent:
+            continue
+        if mount:
+            return f"a value of the task call could fill it in to show part of {text!r}, which hide hides; a mount is never a hole"
+        if not is_hole(path, text):
+            return (
+                f"a value of the task call could fill it in to show part of {text!r}, which hide hides; a path with a field may lie "
+                f"in a hidden path only as that path and one field, such as '{text}/{{unit}}'"
+            )
+        if other := next((o for o in hide if _parts(o) != h and _parts(o)[: len(h)] == h), None):
+            return f"it is a hole in {text!r}, which holds {other!r}, also hidden"
+    return ""
+
+
+def hide_problems(read: Sequence[str], hide: Sequence[str], sources: Sequence[str]) -> list[str]:
+    """What is wrong with what a confinement hides (`hide`) against what it shows (`read` and the
+    mounts' paths of the host `sources`): each hidden path is one (`hidden_problem`) and lies under
+    a whole path of the host `read` shows, and each path of the host `read` and the mounts show
+    keeps clear of every hidden path (`clear_of_hide`)."""
+    if not hide:
+        return []
+    out = [f"hide holds {h!r}: {problem}" for h in hide if (problem := hidden_problem(h))]
+    if out:
+        return out
+    whole = [_parts(r) for r in read if r.startswith("/") and "{" not in r]
+    for h in hide:
+        if not any(_parts(h)[: len(w)] == w and _parts(h) != w for w in whole):
+            out.append(f"hide holds {h!r}: no whole path of the worker's host in read holds it")
+    out += [f"read holds {r!r}: {problem}" for r in read if r.startswith("/") and (problem := clear_of_hide(r, hide, mount=False))]
+    out += [f"mount holds {m!r}: {problem}" for m in sources if (problem := clear_of_hide(m, hide, mount=True))]
+    return out
+
+
+def holes_of(c: Confinement) -> tuple[str, ...]:
+    """The holes a task call filled in of a confinement (`fill_confinement`), or that its worker
+    was handed with it (`holding`); none for a declaration."""
+    return c._holes
+
+
+def holding(c: Confinement, holes: Sequence[str]) -> Confinement:
+    """A copy of `c` with the holes a task call filled in (`holes_of`): what `fill_confinement`
+    makes, and what a worker reads of the launch frame the run filled it in for."""
+    out = replace(c)
+    object.__setattr__(out, "_holes", tuple(holes))
+    return out
+
+
+def fill_path(template: str, values: Mapping[str, str], escape: Callable[[str], str] = str) -> str | None:
+    """A path of a confinement with the task call's values (`values`, by field) filled in, each
+    escaped by `escape` (a pattern's are, as `changes` escapes them); None when it is no template
+    (`field_problem`) or a value of a field it names does not fit (`fillable`)."""
+    if field_problem(template) or not all(fillable(values[f]) for f in fields_of(template)):
+        return None
+    return template.format(**{name: escape(value) for name, value in values.items()})
+
+
+def fill_confinement(confinement: Confinement, *, unit: str, key: str, kind: str) -> Confinement:
+    """The confinement of one task call: each path but a mount's path in the working directory
+    and a hidden one with `{unit}` (the call's unit, else its key), `{key}` and `{kind}` filled in
+    (`fill_path`), a value in a pattern of the working directory escaped as `changes` escapes it,
+    and each hole of `read` (`is_hole`), filled in, taken out of `read` and kept apart
+    (`holes_of`), which the run hands the worker: the worker shows a path in a hidden one only as a
+    hole the declaration made so. Raises `ValueError` for a path that is no
+    template or a value that does not fit."""
+    values = {"unit": unit, "key": key, "kind": kind}
+
+    def one(path: str, pattern: bool) -> str:
+        filled = fill_path(path, values, glob.escape if pattern else str)
+        if filled is None:
+            if problem := field_problem(path):
+                raise ValueError(f"the confinement's path {path!r}: {problem}")
+            name = next(f for f in fields_of(path) if not fillable(values[f]))
+            raise ValueError(
+                f"{{{name}}} is {values[name]!r}, which cannot fill in the confinement's path {path!r}: a value there is a"
+                " name of one segment, not empty, not dots alone, with no / or \\ or control character"
+            )
+        return filled
+
+    read: list[str] = []
+    holes: list[str] = []
+    for r in confinement.read:
+        hole = r.startswith("/") and any(is_hole(r, h) for h in confinement.hide)
+        (holes if hole else read).append(one(r, pattern=not r.startswith("/")))
+    write = tuple(one(w, pattern=False) for w in confinement.write)
+    mount = {at: one(source, pattern=False) for at, source in confinement.mount.items()}
+    return holding(replace(confinement, read=tuple(read), write=write, mount=mount), holes)
+
+
+class LoginStore(Protocol):
+    """Where a coding agent keeps a login on the worker's host (`Needs.login`), and how a confined
+    launch on it gets a copy of it in its state directory and gives the copy back. A login is the
+    bytes `Backend.read_login` reads: a whole file (Claude Code's `.credentials.json`, Codex's
+    `auth.json`) or one entry of a store (omp's `agent.db`).
+
+    `read()`: the worker's login; raises `OSError` when the worker has none it reads, and the
+    worker then refuses the launch. `place(state, login)`: put a copy of `login` where the coding
+    agent of a launch whose state directory is `state` reads its login. `read_copy(state)`: that
+    copy once the launch ended; raises `OSError` or `ValueError` when it is not one the worker
+    reads. `write_back(login, over)`: put `login` in place of the worker's login, if that is still
+    `over`, as one change that a reader sees whole or not at all, holding the lock every worker
+    of the host takes for that login; raises `OSError` when it cannot. The launch writes its
+    state directory, so `place` and `read_copy` go through no link it left there
+    (`platform/beneath.py`)."""
+
+    def read(self) -> bytes: ...
+
+    def place(self, state: Path, login: bytes) -> None: ...
+
+    def read_copy(self, state: Path) -> bytes: ...
+
+    def write_back(self, login: bytes, over: bytes) -> None: ...
+
+
+@dataclass(frozen=True)
+class Needs:
+    """What a coding agent needs to run confined (`Backend.confined`): the paths of its install
+    on the worker's host, shown read-only; the variables it adds; the names its route uses
+    (the model's API, the login's); for a launch on a login of the worker's (`subscription`,
+    `ambient`), where that login is kept (`login`, None for none); the files of the worker's
+    host that hold the coding agent's secrets (`secrets`: its logins, settings and config
+    files), which no launch is shown, and the worker refuses a launch whose confinement or
+    worker would show one; and, when the launch's kind asks for its add-ons
+    (`Confinement.add_ons`), the directories of the worker's host where the coding agent keeps
+    them (`add_ons`), never one that holds a secret, with the links its state directory holds
+    to them (`links`: each a path relative to the state directory and the path of the worker's
+    host it leads to), which the worker makes before each launch in place of what is there.
+    The worker shows each add-on directory read-only at its own path, with each path a link in
+    it leads to that the worker's `read` or `offer` holds. The launch gets a copy of the login
+    in its state directory, and the worker writes a refreshed copy back as
+    `Backend.read_login` lets it."""
+
+    install: tuple[str, ...] = ()
+    env: tuple[tuple[str, str], ...] = ()
+    names: tuple[str, ...] = ()
+    login: LoginStore | None = None
+    secrets: tuple[str, ...] = ()
+    add_ons: tuple[str, ...] = ()
+    links: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
+class Login:
+    """What a login of a coding agent names (`Backend.read_login`): the account it signs in as
+    (None when it names none) and when it was last refreshed or expires, as a number that a
+    refresh makes larger (milliseconds since the epoch)."""
+
+    account: str | None
+    fresh: int
 
 
 @dataclass(frozen=True)
@@ -272,6 +789,14 @@ class Launch:
     Claude Code and agy as `--add-dir`, opencode as an allowed `external_directory`. None: no
     such directory.
 
+    `allowed_tools` are tools the launch may use without asking, in Claude Code's names: Claude
+    Code takes them as `--allowedTools`, and opencode allows the permission of each MCP tool
+    among them, `mcp__<server>__<tool>` (`allowed_mcp_tools`). A run allows contraagent's own
+    `emit` tool so (`mcp__contraagent__emit`) in a launch of a task that emits rows. Codex
+    needs none of them: under `codex exec` nobody can approve an MCP tool call, so it approves
+    every tool of the launch's MCP servers beforehand, but those `Limits.disallowed_tools`
+    denies (`denied_mcp_tools`).
+
     `changes` are the task's `changes` patterns, relative to `cwd`: the files the task may
     change beside its output. A backend that runs the agent in a copy of `cwd` (a worker's)
     brings back the changes under them (`Backend.settle`); the others leave them to the
@@ -282,6 +807,9 @@ class Launch:
     coding agent that reads only under its working directory by default is allowed to read
     each one outside `cwd` too (`readable_roots`): Claude Code and agy take it as `--add-dir`,
     opencode as an allowed `external_directory`. Codex's sandbox reads every directory.
+
+    `confinement` is its kind's, as declared: a launch with one runs only on a worker that
+    confines it. None: the launch is not confined.
     """
 
     prompt: str
@@ -318,6 +846,26 @@ class Launch:
     out_dir: Path | None = None
     input_roots: tuple[Path, ...] = ()
     changes: tuple[str, ...] = ()
+    confinement: Confinement | None = None
+
+
+def allowed_mcp_tools(launch: Launch, server: str) -> list[str]:
+    """The tools of the MCP server `server` that `launch.allowed_tools` allows (`server_tools`)."""
+    return server_tools(launch.allowed_tools, server)
+
+
+def denied_mcp_tools(launch: Launch, server: str) -> list[str]:
+    """The tools of the MCP server `server` that `launch.limits.disallowed_tools` denies (`server_tools`)."""
+    return server_tools(launch.limits.disallowed_tools, server)
+
+
+def server_tools(names: tuple[str, ...], server: str) -> list[str]:
+    """The tools of the MCP server `server` among `names`, Claude Code's tool names, by the
+    server's own names: `mcp__<server>__<tool>` as `<tool>`; `*` for `mcp__<server>` alone or
+    `mcp__<server>__*`, every tool of it."""
+    whole, prefix = f"mcp__{server}", f"mcp__{server}__"
+    named = ("*" if t == whole else t.removeprefix(prefix) for t in names if t == whole or t.startswith(prefix))
+    return list(dict.fromkeys(named))
 
 
 def writable_out(launch: Launch) -> Path | None:
@@ -575,6 +1123,54 @@ class LaunchResult:
     usage_unknown: Literal["", "calls", "tokens"] = ""
     #: The worker that ran it (`[workers.<name>]`); "" for this host.
     worker: str = ""
+    #: How its worker confined it (`Launch.confinement`); None for a launch not confined. Its
+    #: keys: the confinement's `read`, `write` and `network`; `digest`, the SHA-256 of what the
+    #: worker enforced (its mounts, Landlock rules, refused system calls, names and variables);
+    #: `held`, whether the confinement held, and `why` not when it did not; `requests` and
+    #: `refused`, how many requests its egress answered and refused; `first_refused`, the first
+    #: 20 refused (`name`, `port`, `why`); `egress`, the egress's log on the worker's host.
+    confinement: dict[str, Any] | None = None
+    #: The answer rounds among `rounds`: each resumed the session once flow code answered the
+    #: question its agent ended its turn on (`run_checked(going_on=)`).
+    answer_rounds: int = 0
+    #: How many launch rounds folded into this result reported no cost (an unknown cost; over
+    #: folded rounds and hops, theirs summed): 0 when `cost_usd` is what they cost, else they
+    #: cost at least `cost_usd`, and how much more is not known (`runs.spend.CostTotal`). A
+    #: backend's `run` leaves it 0, and says that its round's cost is not known by `cost_usd`
+    #: None; `run_checked` counts each round it launched.
+    cost_unknown: int = 0
+    #: What the coding agent reported the launch would cost at its list prices, in USD, when it
+    #: ran on a flat-rate login (`Backend.metered` False), which charges no money per call: its
+    #: list-price estimate, never a cost (`cost_usd` is then 0) and counted by no cap. None on a
+    #: metered credential, or when the coding agent reported none (`as_flat_rate`).
+    list_price_usd: float | None = None
+    #: How the launch's credential is billed: `metered`, charged money for each call, or
+    #: `flat-rate`, a login charged no money for a call (`cost_usd` is then 0). None for a launch
+    #: whose backend judged nothing (a replayed one, or one its worker never returned), and for
+    #: launches folded together that were billed apart (`fold_spend`: a failover from a metered
+    #: hop to a flat-rate one, whose `Hop` each holds its own).
+    billing: Literal["metered", "flat-rate"] | None = None
+    #: Where `billing` came from: `declared`, the credential's table (`Credential.billing`), or
+    #: `agent`, what the coding agent tells from the host (`Backend.metered`); None with `billing`.
+    billing_from: Literal["declared", "agent"] | None = None
+
+    def bill(self, metered: bool, declared: bool) -> None:
+        """Record how the launch is billed (`billing`, `billing_from`), as its credential's table
+        declared it (`declared`) or else its coding agent told: on a flat-rate login (`metered`
+        False) also `as_flat_rate`."""
+        self.billing = "metered" if metered else "flat-rate"
+        self.billing_from = "declared" if declared else "agent"
+        if not metered:
+            self.as_flat_rate()
+
+    def as_flat_rate(self) -> None:
+        """Make this the result of a launch on a flat-rate login, which charges no money per
+        call (`Backend.metered` False): what the coding agent reported it cost becomes its
+        list-price estimate (`list_price_usd`), and its cost, its other models' included, a
+        known 0. `charged` in `lean/Contraagent/Backends/Launch.lean` describes the cost."""
+        self.list_price_usd = self.cost_usd
+        self.cost_usd = 0.0
+        self.other_models = {m: o.model_copy(update={"cost_usd": 0.0}) for m, o in self.other_models.items()}
 
     @property
     def peak_context(self) -> int | None:
@@ -602,6 +1198,7 @@ class LaunchResult:
             "exit": self.exit_code,
             "agent": self.agent,
             **({"worker": self.worker} if self.worker else {}),
+            **({"confinement": self.confinement} if self.confinement is not None else {}),
             "cli_version": self.cli_version,
             "argv": _short_argv(self.argv),
             "model": self.model,
@@ -609,6 +1206,10 @@ class LaunchResult:
             "num_turns": self.num_turns,
             "duration_api_ms": self.duration_api_ms,
             "cost_usd": self.cost_usd,
+            "cost_unknown": self.cost_unknown,
+            "list_price_usd": self.list_price_usd,
+            "billing": self.billing,
+            "billing_from": self.billing_from,
             "usage": self.usage.as_dict(),
             "context_window": self.context_window,
             "context_pct": self.context_pct,
@@ -637,6 +1238,7 @@ class LaunchResult:
             "stderr_tail": self.stderr_tail[-300:],
             "rounds": self.rounds,
             "continuations": self.continuations,
+            "answer_rounds": self.answer_rounds,
             "round_errors": [errors[:10] for errors in self.round_errors],
             "round_costs": list(self.round_costs),
             "unwrapped": self.unwrapped,

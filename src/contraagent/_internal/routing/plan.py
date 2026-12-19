@@ -2,8 +2,7 @@
 
 `RoutingPlan.build` is the entry point. It folds the config file and the
 caller's explicit overrides into one `KindConfig` per kind
-(`resolve_routing`), refuses kinds whose budgets the config never set,
-and makes one failover breaker per kind (`build_routers`). `preflight()` then
+(`resolve_routing`) and makes one failover breaker per kind (`build_routers`). `preflight()` then
 drops the routes that cannot answer before the first task.
 
     plan = RoutingPlan.build(PipelineConfig.load("pipeline.toml"), kinds, backends)
@@ -24,15 +23,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from contraagent._internal.backends import Backend, backend_class, known_agents
+from contraagent._internal.backends.base import is_metered
 from contraagent._internal.backends.credentials import Credential, CredentialError, Pool
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.errors import ContraagentError, did_you_mean
-from contraagent._internal.routing.config import ConfigError, PipelineConfig
+from contraagent._internal.routing.config import (
+    MAX_NOTICE_LENGTH,
+    MAX_NOTICES,
+    NOTICE_KEYS,
+    PYTHON_TASK_KEYS,
+    ConfigError,
+    PipelineConfig,
+)
 from contraagent._internal.routing.kind_config import (
     KindConfig,
     configs_from_tables,
+    confinement_of,
     context_warn_problems,
-    missing_budgets,
     with_context_warn,
 )
 from contraagent._internal.routing.router import Route, Router, on_credential, parse_chain
@@ -112,18 +119,20 @@ def check_task_tables(
 ) -> list[str]:
     """`[tasks.<name>]` tables naming no kind of this run, nor the base kind of one
     (`bases`, as `RoutingPlan.build` takes them), said out loud. A table naming one of the
-    run's Python task kinds (`python`) is said out loud as such: a task table configures
-    agent tasks, so its `max_concurrent` bounds no Python task.
+    run's Python task kinds (`python`) is read for the keys of `PYTHON_TASK_KEYS` only: each
+    other key it gives is said out loud, as it bounds no Python task.
 
     Not an error: one config file often serves several flows. But a table nothing
     reads is also what a typo looks like, so each one is logged as a warning.
     """
     known = {kind_name(k) for k in kinds} | {b for b in (bases or {}).values() if b}
     for name in sorted(set(tables) & (set(python) - known)):
-        _logger.warning(
-            f"[config] [tasks.{name}] names a Python task, and a task table configures agent tasks only; ignored. "
-            "Bound Python tasks with a claim and its claim_capacity (contraagent docs tasks, Concurrency)"
-        )
+        if ignored := sorted(set(tables[name]) - set(PYTHON_TASK_KEYS)):
+            _logger.warning(
+                f"[config] [tasks.{name}] names a Python task, which reads only {', '.join(PYTHON_TASK_KEYS)}; "
+                f"{', '.join(ignored)} ignored. Bound Python tasks with a claim and its claim_capacity "
+                "(contraagent docs tasks, Concurrency)"
+            )
     unknown = sorted(set(tables) - known - set(python))
     for name in unknown:
         guess = did_you_mean(name, known) or " (a typo?)"
@@ -131,20 +140,57 @@ def check_task_tables(
     return unknown
 
 
+#: The keys of `[defaults]` that `resolved_task_tables` leaves to another step.
+_ROUTED_ELSEWHERE = ("agent", "model", "effort", "credential", "worker", "fallbacks", "context_warn_pct")
+
+
 def resolved_task_tables(
-    file_tables: Mapping[str, dict[str, Any]], kinds: Iterable[Any], declared: Mapping[str, Mapping[str, Any]], bases: Mapping[str, str]
+    file_tables: Mapping[str, dict[str, Any]],
+    kinds: Iterable[Any],
+    declared: Mapping[str, Mapping[str, Any]],
+    bases: Mapping[str, str],
+    defaults: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Each kind's task table, key by key, lowest first: what its code declares
-    (`declared`), the config file's table of its base kind (`bases`: an implementation
-    kind's, `agent_task(implementations=)`), the config file's table of the kind itself.
-    A key the kind's own table gives replaces the base kind's whole (`fallbacks` too).
-    The config file's other tables are kept as they are; a kind with an empty table has none."""
+    """Each kind's task table, key by key, lowest first: `[defaults]` (`defaults`, but the keys
+    of where a kind runs, which `resolve_routing` folds in under the overrides, its failover chain,
+    which `build_routers` takes, and `context_warn_pct`, which `with_context_warn` gives only a kind
+    with a `context_budget`), what its code declares (`declared`), the config file's table of its
+    base kind (`bases`: an implementation kind's, `agent_task(implementations=)`), the config
+    file's table of the kind itself. A key the kind's own table gives replaces the base kind's
+    whole (`fallbacks` too), but `confinement`, whose `read`, `write` and `network` each replace
+    the one below. The config file's other tables are kept as they are; a kind with an empty
+    table has none."""
     names = {*map(kind_name, kinds), *file_tables}
-    tables = {
-        name: {**declared.get(name, {}), **(file_tables.get(bases[name], {}) if bases.get(name) else {}), **file_tables.get(name, {})}
-        for name in names
-    }
+    below = {key: value for key, value in (defaults or {}).items() if key not in _ROUTED_ELSEWHERE}
+    tables = {}
+    for name in names:
+        layers = [
+            below,
+            declared.get(name, {}),
+            file_tables.get(bases[name], {}) if bases.get(name) else {},
+            file_tables.get(name, {}),
+        ]
+        table = {key: value for layer in layers for key, value in layer.items()}
+        confinements = [layer["confinement"] for layer in layers if "confinement" in layer]
+        if confinements:
+            table["confinement"] = {key: value for c in confinements for key, value in c.items()}
+        tables[name] = table
     return {name: table for name, table in tables.items() if table}
+
+
+def notice_caps(config: PipelineConfig, kind: str, declared: Mapping[str, Any] | None = None, base_kind: str = "") -> tuple[int, int]:
+    """The caps of the notices flow code sends a task of `kind` (`Pending.notify`): the most
+    notices one life of the task holds, with a person's (`max_notices`), and the most characters
+    of one (`max_notice_length`). Each is the kind's task table's as a run resolves it (what an
+    agent task's code declares, `declared`, under the config file's table of its base kind and
+    of the kind itself, `resolved_task_tables`; of a Python task, the config file's table), else
+    `[defaults]`'s, else `MAX_NOTICES` and `MAX_NOTICE_LENGTH`. A malformed value is left out
+    here; the routing plan reports it."""
+    defaults = config.defaults([])
+    tables = resolved_task_tables(config.task_tables([]), [kind], {kind: declared or {}}, {kind: base_kind} if base_kind else {})
+    table = tables.get(kind, {})
+    count, length = (table[key] if table.get(key) is not None else defaults.get(key) for key in NOTICE_KEYS)
+    return (count if isinstance(count, int) else MAX_NOTICES, length if isinstance(length, int) else MAX_NOTICE_LENGTH)
 
 
 def resolve_routing(
@@ -199,6 +245,8 @@ def resolve_routing(
         }
         if "disallowed_tools" in rest:  # a list in TOML and in a declaration; the config holds a tuple
             rest["disallowed_tools"] = tuple(rest["disallowed_tools"])
+        if "confinement" in rest:  # a table in TOML and in a declaration; the config holds a `Confinement`
+            rest["confinement"] = confinement_of(rest["confinement"])
         credential = overrides.credential or str(table.get("credential") or "") or str(defaults.get("credential") or "") or "ambient"
         out[kind] = dataclasses.replace(
             rc,
@@ -300,12 +348,18 @@ def check_credentials(
     backends: Mapping[str, Backend],
     errors: list[str] | None = None,
     cwd: Path | None = None,
+    run_cap: float | None = None,
 ) -> None:
     """Every route of every kind must be able to launch on its credential, and that
     credential must be one the kind may use. With `errors`, every refusal is
     appended there (one per route) instead of the first raised. `cwd` is the directory
     the launches run in (the run's working directory), whose files an agent may read
-    a credential from (omp's `.env`).
+    a credential from (omp's `.env`). `run_cap`: the run spend cap (`max_run_spend_usd`).
+    The money caps refuse only a route on a metered credential (`Backend.metered`;
+    `_money_problem`): under a run spend cap, one whose coding agent reports no cost, or a cost
+    of 0 for every call (`Backend.zero_cost_problem`), or of a kind with no cost cap to reserve,
+    is refused; the second is refused for a kind with a `max_spend_usd` or a `max_budget_usd`
+    too, and the first for a kind with a `max_spend_usd`. A flat-rate login costs 0.
 
     Checked for the primary and for every failover hop: a 429 must never move a
     task onto an identity it is not allowed to run under. For a kind that
@@ -317,7 +371,7 @@ def check_credentials(
         router = routers.get(kind)
         routes = router.routes if router is not None else (Route(rc.agent, rc.model, rc.credential),)
         for i, route in enumerate(routes):
-            problem = _route_problem(rc, route, credentials, backends, cwd)
+            problem = _route_problem(rc, route, credentials, backends, cwd, run_cap)
             if problem:
                 _report(errors, f"{name} hop {i + 1}/{len(routes)} {route}: {problem}")
 
@@ -330,10 +384,12 @@ def call_credential_problems(
     backends: Mapping[str, Backend],
     overrides: Overrides = Overrides(),
     cwd: Path | None = None,
+    run_cap: float | None = None,
 ) -> list[str]:
     """Why a task of config `rc` cannot run as `credential`, the credential its task call
     names (`AgentTask.__call__`), in `cwd`, the working directory of its call options
-    (`.options(cwd=)`), one message per refused route; empty when it can.
+    (`.options(cwd=)`), in a run whose run spend cap is `run_cap` (None: none), one message
+    per refused route; empty when it can.
 
     The call's credential is every route's of the kind (`on_credential`), so each route is
     checked as `check_credentials` checks a kind's: the credential exists, carries the
@@ -350,16 +406,22 @@ def call_credential_problems(
         routes = on_credential(routes, credential)
     out: list[str] = []
     for i, route in enumerate(routes):
-        problem = _route_problem(rc, route, credentials, backends, cwd)
+        problem = _route_problem(rc, route, credentials, backends, cwd, run_cap)
         if problem:
             out.append(f"hop {i + 1}/{len(routes)} {route}: {problem}")
     return out
 
 
 def _route_problem(
-    rc, route: Route, credentials: Mapping[str, Any], backends: Mapping[str, Backend], cwd: Path | None = None
+    rc,
+    route: Route,
+    credentials: Mapping[str, Any],
+    backends: Mapping[str, Backend],
+    cwd: Path | None = None,
+    run_cap: float | None = None,
 ) -> str | None:
-    """Why `route` cannot carry a task of config `rc` launched in `cwd`, or None."""
+    """Why `route` cannot carry a task of config `rc` launched in `cwd`, in a run whose run
+    spend cap is `run_cap` (None: none), or None."""
     cred = credentials.get(route.credential or rc.credential)
     if cred is None:
         return f"no [credentials.{route.credential or rc.credential}]; defined: {', '.join(sorted(credentials))}"
@@ -373,8 +435,6 @@ def _route_problem(
         return f"the task has no tools (tools=()), and {route.agent} cannot launch without them and its own system prompt"
     if rc.disallowed_tools and (why := backend.tool_deny_problem(tuple(rc.disallowed_tools))):
         return f"the task denies {', '.join(rc.disallowed_tools)}, and {why}"
-    if rc.max_spend_usd is not None and not backend.reports_cost:
-        return f"the task caps its spend (max_spend_usd {rc.max_spend_usd:g}), and {route.agent} reports no cost to count it by"
     for member in [credentials[m] for m in cred.members] if isinstance(cred, Pool) else [cred]:
         try:
             binding = backend._bind_credential_in(cwd if cwd is not None else Path.cwd(), member, route.model, label="check")
@@ -385,7 +445,51 @@ def _route_problem(
                 f"the task requires {', '.join(rc.requires)}, and {route.agent} cannot guarantee it uses only "
                 f"{member.label}: {binding.isolation}"
             )
+        if (why := _money_problem(rc, run_cap, backend, route, member)) is not None:
+            return why
     return None
+
+
+def _money_problem(rc: KindConfig, run_cap: float | None, backend: Backend, route: Route, member: Credential) -> str | None:
+    """Why the money caps that hold on a task of config `rc`, in a run whose run spend cap is
+    `run_cap`, refuse `route` on credential `member`, or None. Only a metered credential
+    (`is_metered`: its `billing`, else `Backend.metered`) is refused: a launch on a flat-rate
+    login costs 0, whatever its coding agent reports. On a metered one, a spend cap or a run spend cap needs a coding agent that
+    reports a cost (`Backend.reports_cost`); any money cap, one whose calls do not report a cost
+    of 0 (`Backend.zero_cost_problem`), for such a cost is not known to be what the call was
+    charged; and a run spend cap, a cost cap of the kind's to reserve. `moneyProblem` in
+    `lean/Contraagent/Routing/Plan.lean` describes it, and `routeMoneyProblem` the members of a
+    pool that `_route_problem` asks it of."""
+    cap = _spend_cap(rc, run_cap)
+    capped = cap or (f"the task caps a launch's cost (max_budget_usd {rc.max_budget_usd:g})" if rc.max_budget_usd is not None else "")
+    if not capped and run_cap is None:
+        return None
+    if not is_metered(backend, member, route.model):
+        return None
+    charged = f"{member.label} is charged for each call"
+    if cap and not backend.reports_cost:
+        return f"{cap}, and {route.agent} reports no cost to count it by; {charged}"
+    if capped and (why := backend.zero_cost_problem(member, route.model)):
+        return f"{capped}, and {why}; {charged}, so what a call cost is not known"
+    if run_cap is not None and rc.max_spend_usd is None and rc.max_budget_usd is None:
+        return (
+            f"the run caps its spend (max_run_spend_usd {run_cap:g}), and the kind has neither max_spend_usd nor max_budget_usd: "
+            f"{charged}, so each launch round on it would reserve all the run may still spend, and the run's launches would "
+            "run one at a time; set one in the kind's [tasks.<kind>] table, or agent_task(table={'max_budget_usd': ...}) "
+            "(contraagent docs routing, Budgets)"
+        )
+    return None
+
+
+def _spend_cap(rc: KindConfig, run_cap: float | None) -> str:
+    """The spend cap that holds on a task of config `rc` in a run whose run spend cap is
+    `run_cap`, in words: the task's (`max_spend_usd`), else the run's; '' when neither does. A
+    metered route that reports no cost, or a cost of 0 for every call, is refused under one."""
+    if rc.max_spend_usd is not None:
+        return f"the task caps its spend (max_spend_usd {rc.max_spend_usd:g})"
+    if run_cap is not None:
+        return f"the run caps its spend (max_run_spend_usd {run_cap:g})"
+    return ""
 
 
 @dataclass
@@ -407,6 +511,9 @@ class RoutingPlan:
     #: call names its own; None: this process's current directory. The credential checks
     #: and the preflight's probes run there.
     _cwd: Path | None = field(default=None, init=False, repr=False, compare=False)
+    #: The run spend cap (`max_run_spend_usd`) the plan was built under; None: none. The
+    #: credential checks of a task call (`call_problems`) hold the routes to it.
+    _run_cap: float | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
     def build(
@@ -420,18 +527,18 @@ class RoutingPlan:
         bases: Mapping[str, str] | None = None,
         requirements: Mapping[str, Iterable[str]] | None = None,
         light: Iterable[str] = (),
-        budgets_required: bool = True,
         all_kinds: bool = True,
     ) -> RoutingPlan:
         """Resolve every kind in `kinds` against `config` and `overrides`.
 
-        `declared` is each kind's own task table as its code declares it (the keys a
-        `[tasks.<kind>]` table takes); the config file's table outranks it.
+        `declared` is each kind's settings as its code declares them: its task table
+        (`agent_task(table=)`, the keys a `[tasks.<kind>]` table takes), which the config
+        file's table outranks, and its `partial_on` and `keep_failed_changes`, which only
+        its declaration gives.
         `bases` maps an implementation kind to its base kind (`agent_task(implementations=)`):
         the config file's `[tasks.<base kind>]` table is its too, below its own (`resolved_task_tables`).
-        With `budgets_required` (the default) a kind whose budgets
-        (`max_turns`, `timeout_s`) neither set is refused: the generic
-        `KindConfig` field defaults are not a budget. `requirements` are the
+        A kind whose budgets (`max_turns`, `timeout_s`) neither sets runs on the defaults
+        (`DEFAULT_MAX_TURNS`, `DEFAULT_TIMEOUT_S`; `default_budgets`). `requirements` are the
         traits each kind's credential must carry (`agent_task(requires=...)`).
         `light` names the kinds with no tools (`agent_task(tools=())`): a route whose
         coding agent cannot launch them so (`Backend.light_launch`) is refused, failover
@@ -439,6 +546,13 @@ class RoutingPlan:
         With `all_kinds` (the default) `kinds` are every kind of the run, and a task
         table naming none of them is logged (`check_task_tables`); False for a plan of
         some kinds only (an async flow creates kinds as it runs).
+        On a metered credential (`Backend.metered`), a route whose coding agent reports no
+        cost, or a cost of 0 for every call (`Backend.zero_cost_problem`), is refused for a kind
+        with `max_spend_usd`, and under a run spend cap (`[run] max_run_spend_usd`) for
+        every kind; the latter for a kind with a `max_budget_usd` too; under a run spend cap so
+        is a route of a kind with neither `max_spend_usd` nor `max_budget_usd`: each launch
+        round on it would reserve all the run may still spend. A route on a flat-rate login is
+        refused by no money cap: its launches cost 0.
         """
         return cls._build(
             config,
@@ -449,7 +563,6 @@ class RoutingPlan:
             bases=bases,
             requirements=requirements,
             light=light,
-            budgets_required=budgets_required,
             all_kinds=all_kinds,
             cwd=None,
         )
@@ -466,26 +579,25 @@ class RoutingPlan:
         bases: Mapping[str, str] | None = None,
         requirements: Mapping[str, Iterable[str]] | None = None,
         light: Iterable[str] = (),
-        budgets_required: bool = True,
         all_kinds: bool = True,
         cwd: Path | None,
     ) -> RoutingPlan:
         """`build` for a run whose working directory is `cwd` (`Pipeline(cwd=)`; None: this
         process's current directory): its credential checks, its `call_problems` and its
-        `preflight` run there, as its launches do."""
+        `preflight` run there, as its launches do, under the run spend cap of the config's run
+        table (`[run] max_run_spend_usd`)."""
         kinds = list(kinds)
         errors: list[str] = []  # every problem, reported together
         config.unknown_tables(errors)
         defaults = config.defaults(errors)
-        config.claim_capacity(errors)
+        run = config.run_table(errors)
         file_tables = config.task_tables(errors)
         if all_kinds:
             check_task_tables(file_tables, kinds, bases)
-        tables = resolved_task_tables(file_tables, kinds, declared or {}, bases or {})
+        tables = resolved_task_tables(file_tables, kinds, declared or {}, bases or {}, defaults)
         configs = with_context_warn(configs_from_tables(kinds, tables), defaults.get("context_warn_pct"))
         errors += context_warn_problems(configs)
-        if budgets_required:
-            errors += missing_budgets(configs, tables)
+        run_cap = float(run["max_run_spend_usd"]) if run["max_run_spend_usd"] is not None else None
         configs = resolve_routing(configs, tables, defaults, backends, overrides, requirements, errors, light=light)
         try:
             check_workers(configs, config.workers(), errors)
@@ -493,11 +605,12 @@ class RoutingPlan:
             _report(errors, str(exc))
         routers = build_routers(configs, tables, config, backends, overrides, errors)
         credentials = config.credentials()
-        check_credentials(configs, routers, credentials, backends, errors, cwd)
+        check_credentials(configs, routers, credentials, backends, errors, cwd, run_cap)
         if errors:
             raise RoutingError(*errors)
         plan = cls(config=config, backends=backends, configs=configs, routers=routers, overrides=overrides, credentials=credentials)
         plan._cwd = cwd
+        plan._run_cap = run_cap
         return plan
 
     def call_problems(self, kind: str, credential: str) -> list[str]:
@@ -509,13 +622,20 @@ class RoutingPlan:
         """`call_problems` for a task call that names `credential` (empty: none) and `cwd`
         (None: none, so the run's working directory)."""
         return call_credential_problems(
-            self.configs[kind], self.routers.get(kind), credential, self.credentials, self.backends, self.overrides, cwd or self._cwd
+            self.configs[kind],
+            self.routers.get(kind),
+            credential,
+            self.credentials,
+            self.backends,
+            self.overrides,
+            cwd or self._cwd,
+            self._run_cap,
         )
 
     def preflight(self, policy: PreflightPolicy) -> PreflightRecord:
         """Probe every route once, drop the ones that cannot answer, and apply `policy` to
         each kind left with no route (`substitute`, `stop` or `off`, as
-        `Pipeline(preflight=)`); returns what was done. A kind on a worker is not probed: its
+        the run table's `preflight`); returns what was done. A kind on a worker is not probed: its
         coding agent is on the worker's host.
 
         A kind moved onto another route (`substitute`) is logged and recorded: a kind

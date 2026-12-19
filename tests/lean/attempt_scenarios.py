@@ -6,11 +6,17 @@ on the Lean specification.
 A scenario is a failover chain, what a kind gives its attempts, and some tasks that run one
 after the other on the chain's breaker. Each task scripts its attempts, and each attempt its
 rounds: how long the launch takes, which routes rest, what a launch on each route gives,
-whether the task is cancelled during the launch, and what other tasks do to the breaker
-meanwhile. A scenario may give the kind a spend cap (`spendCap`), which every attempt of a
-task shares, and each scripted launch its cost; `lean/Conformance/Runner.lean` has the fields. `play` plays one on the code with
-coding agents and credential rests that answer from the script, and returns, for each task,
-the results the journal gets, the task's result and the breaker's switches
+whether the task is cancelled during the launch, whether the run's stop begins during it
+(`stop`, which lasts until the attempt ends), and what other tasks do to the breaker meanwhile.
+A scenario may give the kind a spend cap (`spendCap`), which every attempt of a task shares,
+and each scripted launch its cost. It may give the run a run spend cap
+(`runSpendCap`), whose answers the script gives: whether the run spent its cap as each round
+begins (`runSpent`), what each round's reservation is granted (`granted`: an amount, or None
+when it finds the run spent out), and whether the run spent its cap as each attempt ends
+(`runSpentAfter`); `lean/Conformance/Runner.lean` has the fields. `play`
+plays one on the code with coding agents, credential rests and a run's escrow (`RunSpend`) that
+answer from the script, and returns, for each task, the results the journal gets, the task's
+result and the breaker's switches
 (`lake exe contraagent-lean attempt`). `tests/lean/attempt_scenarios.jsonl` holds scenarios
 (`scenarios`) with what the specification answers for each; `tests/test_lean_scenarios.py`
 plays them on the code.
@@ -26,6 +32,8 @@ from pathlib import Path
 from typing import Any
 
 from contraagent import Task, TaskResult
+from contraagent._internal.backends import live_processes
+from contraagent._internal.backends.launch import RunGrant, RunSpend
 from contraagent._internal.dispatch.records import Rest, SafetyStop
 from contraagent.backends import Backend, LaunchResult, QuotaRefusal, Stop
 from contraagent.config import KindConfig, Route
@@ -35,24 +43,32 @@ FILE = Path(__file__).with_name("attempt_scenarios.jsonl")
 #: What `lake exe contraagent-lean` is asked to play.
 WHAT = "attempt"
 #: The scenarios of the committed file: `scenarios(SEED, COUNT)`.
-SEED, COUNT = 20261123, 30
+SEED, COUNT = 20261123, 60
 
 #: The stops a failover hop is for; none: every stop.
 FOR_STOPS: tuple[list[str], ...] = ([], [], [], ["rate_limited"], ["error"], ["refused", "auth_failed"], ["rate_limited", "timeout"])
+#: What a run not spent out has free in a scenario with a run spend cap, between the answers
+#: its rounds script: more than every launch of a scenario costs.
+PLENTY = 10_000
+
 #: The stops a scripted launch ends on, the likelier first.
 STOPS = ("completed", "completed", "completed", "rate_limited", "rate_limited", "error", "auth_failed", "refused", "timeout", "max_turns")
 
 
 def _result(result: TaskResult) -> dict[str, Any]:
-    """The fields of a result that the specification decides."""
-    rests = result.cause.rests if result.cause is not None else result.skipped_hops
+    """The fields of a result that the specification decides. The specification gives a task
+    deferred for its rests the hops passed over and no cause, and one deferred for the run spend
+    cap the cause `run_spend` beside its hops passed over."""
+    rest = result.cause is not None and result.cause.cause == "rest"
+    rests = result.cause.rests if result.cause is not None and rest else result.skipped_hops
     return {
         "ok": result.ok,
         "stop": result.stop,
         "route": result.route,
         "hops": [[hop.route, hop.stop, hop.cost_usd or 0] for hop in result.hops],
         "skipped": [[rest.route, "refused" if rest.stop else "quota"] for rest in rests],
-    }
+        "cause": result.cause.cause if result.cause is not None and not rest else None,
+    } | ({"question": result.question} if result.question is not None else {})
 
 
 def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
@@ -62,11 +78,46 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
     routes = [Route(r["agent"], r["model"], stops=tuple(r["stops"])) for r in scenario["routes"]]
     place = {r.model: i for i, r in enumerate(routes)}  # a route by its model, which no two share
     router = Router(routes[0], tuple(routes[1:]), probe_interval_s=scenario["probeIntervalS"], clock=lambda: clock[0])
-    walk: dict[str, Any] = {"attempts": iter(()), "rounds": [], "launched": 0, "task": None}  # the task and the attempt in play
+    walk: dict[str, Any] = {"attempts": [], "attempt": 0, "rounds": [], "launched": 0, "task": None}  # the task and the attempt in play
 
     def script() -> dict[str, Any] | None:
         rounds = walk["rounds"]
         return rounds[walk["launched"]] if walk["launched"] < len(rounds) else None
+
+    class Escrow(RunSpend):
+        """The run's escrow, set to give what the script answers: before each round, spent out
+        or not as the round scripts (`runSpent`), before an attempt's first round and as each
+        round settles, for the round after it; at the round's reservation, what the round
+        scripts it is granted (`granted`, `RunSpend.try_reserve`); and as an attempt ends,
+        spent out or not as the attempt scripts (`runSpentAfter`). The run keeps a cap, so
+        that each round reserves; one not spent out has `PLENTY` free. A round after those
+        scripted finds the run not spent out and is granted what it needs, or `PLENTY`."""
+
+        def spent_out_if(self, spent: bool) -> None:
+            if scenario["runSpendCap"]:
+                with self._changed:
+                    self.cap = self.spent + (0 if spent else PLENTY)
+
+        def begins(self, round_: dict[str, Any] | None) -> None:
+            self.spent_out_if(round_ is not None and round_["runSpent"])
+
+        def try_reserve(self, key: str, need: float | None) -> RunGrant:
+            round_ = script()
+            if scenario["runSpendCap"]:
+                with self._changed:
+                    granted = round_["granted"] if round_ is not None else PLENTY
+                    self.cap = self.spent + (granted if granted is not None else 0)
+            return super().try_reserve(key, need)
+
+        def settle(self, key: str, cost: float | None, billing: Any = None) -> None:
+            super().settle(key, cost, billing)
+            self.begins(script())  # the next round of the attempt in play
+
+    def attempt_script(number: int) -> dict[str, Any]:
+        attempts = walk["attempts"]
+        return attempts[number] if number < len(attempts) else {"wait": 0, "rounds": [], "runSpentAfter": False}
+
+    escrow = Escrow()
 
     class Agent(Backend):
         """A coding agent whose launches end as the round in play says."""
@@ -87,8 +138,9 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
             round_ = script()
             walk["launched"] += 1
             if round_ is None:
-                return LaunchResult(label=launch.label, agent=self.name, stop=Stop.ERROR, ok=False, model=launch.model)
+                return LaunchResult(label=launch.label, agent=self.name, stop=Stop.ERROR, ok=False, model=launch.model, cost_usd=0.0)
             given = round_["launch"][place[launch.model]]
+            walk["asked"] = given["asked"]  # what `_unanswered` finds as the agent ends its turn
             clock[0] += round_["took"]
             for call in round_["meanwhile"]:  # other tasks, on the same breaker
                 if call["op"] == "rate_limited":
@@ -99,6 +151,8 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                     router.pick()
             if round_["cancel"]:
                 runner.cancel(walk["task"])
+            if round_["stop"]:  # the run's stop begins during the launch
+                live_processes.refuse_launches()
             stop = Stop(given["stop"])
             return LaunchResult(
                 label=launch.label,
@@ -115,7 +169,7 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
     class Rests:
         """Credential rests that answer as the round in play says, by the route's model."""
 
-        def rests(self, name: str, kind: str = "", account: Any = None, agent: str = "", model: str = "") -> list[Rest]:
+        def rests(self, name: str, account: Any = None, agent: str = "", model: str = "") -> list[Rest]:
             round_ = script()
             why = round_["rests"][place[model]] if round_ is not None else None
             if why is None:
@@ -141,10 +195,16 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
             return runner.config(task)
 
         def run(self, task: Task) -> TaskResult:
-            attempt = next(walk["attempts"], {"wait": 0, "rounds": []})
+            attempt = attempt_script(walk["attempt"])
             clock[0] += attempt["wait"]
             walk.update(rounds=attempt["rounds"], launched=0, task=task)
-            return runner.run(task)
+            escrow.begins(script())
+            try:
+                return runner.run(task)
+            finally:
+                walk["attempt"] += 1
+                escrow.spent_out_if(attempt["runSpentAfter"])  # as the attempt ends
+                live_processes.allow_launches()  # a stop lasts for the attempt it began in
 
     class Unhurried(RetryingRunner):
         """A fresh attempt follows at once."""
@@ -176,11 +236,14 @@ def play(scenario: dict[str, Any]) -> list[dict[str, Any]]:
                 cwd=run_dir,
                 rests=Rests(),  # pyright: ignore[reportArgumentType]
             )
+            runner._run_spend = escrow
+            runner._asks = lambda launch: True  # pyright: ignore[reportAttributeAccessIssue]
+            runner._unanswered = lambda launch, given: walk.get("asked")  # pyright: ignore[reportAttributeAccessIssue]
             journal: list[dict[str, Any]] = []
             retrying = Unhurried(Begun(), on_attempt=lambda result: journal.append(_result(result)))  # pyright: ignore[reportArgumentType]
             for number, task_script in enumerate(scenario["tasks"]):
                 journal.clear()
-                walk["attempts"] = iter(task_script["attempts"])
+                walk.update(attempts=task_script["attempts"], attempt=0)
                 result = retrying.run(Task("k", key=f"t{number}"))
                 answers.append(
                     {"journaled": list(journal), "result": _result(result), "switches": [list(pair) for pair in router.history()]}
@@ -202,10 +265,13 @@ def _round(rng: random.Random, n: int, calm: bool) -> dict[str, Any]:
                 "safetyStop": rng.random() < 0.1,
                 "retryAfterS": rng.choice([None, None, 0, 30, 5000]),
                 "cost": rng.choice([0, 1, 1, 2, 5]),
+                # A question of the session with no answer as the agent ends its turn (`Launched.asked`).
+                "asked": rng.choice([0, 2]) if stop == "completed" and rng.random() < 0.15 else None,
             }
             for _ in range(n)
         ],
         "cancel": rng.random() < 0.04,
+        "stop": rng.random() < 0.04,
         "meanwhile": [
             {
                 "op": rng.choice(["rate_limited", "rate_limited", "succeeded", "pick"]),
@@ -218,12 +284,28 @@ def _round(rng: random.Random, n: int, calm: bool) -> dict[str, Any]:
     }
 
 
+def _run_spend(rng: random.Random, scenario: dict[str, Any]) -> dict[str, Any]:
+    """`scenario`, in some cases under a run spend cap: now and then a round finds the run spent
+    out as it begins, or at its reservation, which is else granted an amount, and an attempt
+    ends with the run spent out. With no cap, no round or attempt finds it spent out and
+    `granted` is None."""
+    capped = rng.random() < 0.4
+    for task in scenario["tasks"]:
+        for attempt in task["attempts"]:
+            for round_ in attempt["rounds"]:
+                round_["runSpent"] = capped and rng.random() < 0.1
+                round_["granted"] = rng.choice([1, 2, 5]) if capped and rng.random() >= 0.2 else None
+            attempt["runSpentAfter"] = capped and rng.random() < 0.15
+    return {**scenario, "runSpendCap": capped}
+
+
 def scenario(rng: random.Random) -> dict[str, Any]:
     """A random scenario: a chain of one to four routes, some of them for some stops only,
     and one to six tasks of up to three attempts, with rate limits, failures, refused
     credentials, safety stops, resting credentials, cancels, and other tasks' 429s, and, in
     some, a spend cap that the launches' costs reach. An attempt scripts its first rounds; in
-    a round after them no route rests and every launch ends `error`, at no cost."""
+    a round after them no route rests and every launch ends `error`, at no cost. The run
+    spend cap is drawn from a generator of its own (`_run_spend`)."""
     n = rng.randint(1, 4)
     routes = [
         {
@@ -256,8 +338,8 @@ def scenario(rng: random.Random) -> dict[str, Any]:
 
 
 def scenarios(seed: int, count: int) -> list[dict[str, Any]]:
-    rng = random.Random(seed)
-    return [scenario(rng) for _ in range(count)]
+    rng, spending = random.Random(seed), random.Random(seed + 1)
+    return [_run_spend(spending, scenario(rng)) for _ in range(count)]
 
 
 def _exe() -> Any:

@@ -5,9 +5,9 @@ import threading
 
 import pytest
 
-from contraagent import Overrides, PipelineConfig, RoutingError, Task
+from contraagent import RoutingError, Task
 from contraagent.backends import Backend, CredentialBinding, LaunchResult, QuotaRefusal, Stop
-from contraagent.config import KindConfig, Route
+from contraagent.config import KindConfig, Overrides, PipelineConfig, Route
 from contraagent.engine import AgentRunner, Router, RoutingPlan, TaskAdapter
 
 
@@ -282,6 +282,13 @@ def test_model_failover_hands_the_same_agent_remainder_to_agents_that_have_a_fla
     on = build(tmp_path, {"claude": a}, {"k": router}, model_failover=True)
     on.run(Task("k", key="t2"))
     assert a.seen[-1] == ("m1", "m2")  # same-agent hops only; the omp hop stays the Router's
+
+
+def test_the_defaults_model_failover_reaches_each_kind_whose_table_gives_none():
+    config = PipelineConfig({"defaults": {"model_failover": True}, "tasks": {"own": {"model_failover": False}}})
+    budget = {"max_turns": 1, "timeout_s": 1}
+    plan = RoutingPlan.build(config, ["w", "own"], {"claude": Agent("claude", lambda m: Stop.COMPLETED)}, declared={"w": budget})
+    assert plan.configs["w"].model_failover and not plan.configs["own"].model_failover
 
 
 def test_config_builds_per_kind_chains_and_drops_hops_with_no_backend(tmp_path, caplog):

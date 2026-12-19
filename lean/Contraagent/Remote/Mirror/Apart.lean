@@ -57,10 +57,12 @@ theorem find?_congr {α : Type} {l : List α} {p q : α → Bool} (same : ∀ x 
 
 /-- How a write-back ends depends on the directory only through the paths it would write. -/
 theorem writeBack_fst_congr (sameFile : String → String → Bool) (declared : String → Bool) (before : Dir)
-    {d1 d2 : Dir} (write : Bool) (changes : List Change)
+    {d1 d2 : Dir} (write confined : Bool) (changes : List Change)
     (agree : ∀ ch ∈ keptChanges declared changes, d1 ch.path = d2 ch.path) :
-    (writeBack sameFile declared before d1 write changes).1 = (writeBack sameFile declared before d2 write changes).1 := by
+    (writeBack sameFile declared before d1 write confined changes).1 = (writeBack sameFile declared before d2 write confined changes).1 := by
   unfold writeBack
+  split
+  · rfl
   split
   · rfl
   · have : (keptChanges declared changes).find? (fun ch => d1 ch.path != before ch.path) =
@@ -71,9 +73,9 @@ theorem writeBack_fst_congr (sameFile : String → String → Bool) (declared : 
 
 /-- A write-back leaves a path that none of its kept changes names as it is. -/
 theorem writeBack_out (sameFile : String → String → Bool) (declared : String → Bool) (before dir : Dir)
-    (write : Bool) (changes : List Change) {q : String}
+    (write confined : Bool) (changes : List Change) {q : String}
     (out : ∀ ch ∈ keptChanges declared changes, sameFile q ch.path = false) :
-    (writeBack sameFile declared before dir write changes).2 q = dir q := by
+    (writeBack sameFile declared before dir write confined changes).2 q = dir q := by
   rw [writeBack_snd]
   split
   · exact applyChanges_out dir out
@@ -83,10 +85,10 @@ theorem writeBack_out (sameFile : String → String → Bool) (declared : String
 on the directory both copies were made of, and leave the same directory. -/
 theorem writeBacks_commute {sameFile : String → String → Bool} (fs : FoldsNames sameFile) {pa pb : List String}
     (apart : mayOverlap pa pb = none) {declaredA declaredB : String → Bool} (byA : DeclaresBy pa declaredA)
-    (byB : DeclaresBy pb declaredB) (beforeA beforeB dir : Dir) (writeA writeB : Bool)
+    (byB : DeclaresBy pb declaredB) (beforeA beforeB dir : Dir) (writeA writeB confinedA confinedB : Bool)
     (changesA changesB : List Change) :
-    let wA := fun d => writeBack sameFile declaredA beforeA d writeA changesA
-    let wB := fun d => writeBack sameFile declaredB beforeB d writeB changesB
+    let wA := fun d => writeBack sameFile declaredA beforeA d writeA confinedA changesA
+    let wB := fun d => writeBack sameFile declaredB beforeB d writeB confinedB changesB
     (wB (wA dir).2).1 = (wB dir).1 ∧ (wA (wB dir).2).1 = (wA dir).1 ∧
       ∀ q, (wB (wA dir).2).2 q = (wA (wB dir).2).2 q := by
   intro wA wB
@@ -108,9 +110,9 @@ theorem writeBacks_commute {sameFile : String → String → Bool} (fs : FoldsNa
     have := disjoint a am b bm
     exact this
   have vB : (wB (wA dir).2).1 = (wB dir).1 :=
-    writeBack_fst_congr _ _ _ _ _ fun b bm => aKeepsB b bm
+    writeBack_fst_congr _ _ _ _ _ _ fun b bm => aKeepsB b bm
   have vA : (wA (wB dir).2).1 = (wA dir).1 :=
-    writeBack_fst_congr _ _ _ _ _ fun a am => bKeepsA a am
+    writeBack_fst_congr _ _ _ _ _ _ fun a am => bKeepsA a am
   refine ⟨vB, vA, fun q => ?_⟩
   by_cases touchB : ∃ b ∈ keptChanges declaredB changesB, sameFile q b.path = true
   · -- `q` is the other's: no kept change of `A` names it.
@@ -122,14 +124,14 @@ theorem writeBacks_commute {sameFile : String → String → Bool} (fs : FoldsNa
       · have ab := fs.trans _ _ _ (fs.symm _ _ qa) qb
         rw [disjoint a am b bm] at ab
         exact absurd ab (by decide)
-    have aLeaves : (wA dir).2 q = dir q := writeBack_out _ _ _ _ _ _ outA
+    have aLeaves : (wA dir).2 q = dir q := writeBack_out _ _ _ _ _ _ _ outA
     show (wB (wA dir).2).2 q = (wA (wB dir).2).2 q
-    rw [writeBack_out _ _ _ _ _ _ outA]
-    show (writeBack sameFile declaredB beforeB (wA dir).2 writeB changesB).2 q =
-      (writeBack sameFile declaredB beforeB dir writeB changesB).2 q
+    rw [writeBack_out _ _ _ _ _ _ _ outA]
+    show (writeBack sameFile declaredB beforeB (wA dir).2 writeB confinedB changesB).2 q =
+      (writeBack sameFile declaredB beforeB dir writeB confinedB changesB).2 q
     rw [writeBack_snd, writeBack_snd sameFile declaredB beforeB dir]
-    have v : (writeBack sameFile declaredB beforeB (wA dir).2 writeB changesB).1 =
-        (writeBack sameFile declaredB beforeB dir writeB changesB).1 := vB
+    have v : (writeBack sameFile declaredB beforeB (wA dir).2 writeB confinedB changesB).1 =
+        (writeBack sameFile declaredB beforeB dir writeB confinedB changesB).1 := vB
     rw [v]
     split
     · exact applyChanges_in _ _ touchB
@@ -139,14 +141,14 @@ theorem writeBacks_commute {sameFile : String → String → Bool} (fs : FoldsNa
       cases qb : sameFile q b.path
       · rfl
       · exact absurd ⟨b, bm, qb⟩ touchB
-    have bLeaves : (wB dir).2 q = dir q := writeBack_out _ _ _ _ _ _ outB
+    have bLeaves : (wB dir).2 q = dir q := writeBack_out _ _ _ _ _ _ _ outB
     show (wB (wA dir).2).2 q = (wA (wB dir).2).2 q
-    rw [writeBack_out _ _ _ _ _ _ outB]
-    show (writeBack sameFile declaredA beforeA dir writeA changesA).2 q =
-      (writeBack sameFile declaredA beforeA (wB dir).2 writeA changesA).2 q
+    rw [writeBack_out _ _ _ _ _ _ _ outB]
+    show (writeBack sameFile declaredA beforeA dir writeA confinedA changesA).2 q =
+      (writeBack sameFile declaredA beforeA (wB dir).2 writeA confinedA changesA).2 q
     rw [writeBack_snd, writeBack_snd sameFile declaredA beforeA (wB dir).2]
-    have v : (writeBack sameFile declaredA beforeA (wB dir).2 writeA changesA).1 =
-        (writeBack sameFile declaredA beforeA dir writeA changesA).1 := vA
+    have v : (writeBack sameFile declaredA beforeA (wB dir).2 writeA confinedA changesA).1 =
+        (writeBack sameFile declaredA beforeA dir writeA confinedA changesA).1 := vA
     rw [v]
     split
     · by_cases touchA : ∃ a ∈ keptChanges declaredA changesA, sameFile q a.path = true

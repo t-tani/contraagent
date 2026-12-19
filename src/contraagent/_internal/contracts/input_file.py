@@ -87,7 +87,15 @@ class InputFile:
     the file must still have the content it had at the call, or the task is refused
     (`invalid_input`). A Python task is given an `InputFile` whose `path` is absolute, whose
     `root` is the one it was given with, and whose `sha256` is the hash taken at the call;
-    `read_bytes` and `read_text` check the content against it."""
+    `read_bytes` and `read_text` check the content against it, and a file that changed while
+    the task ran refuses the task (`invalid_input`); the task may give the same `InputFile` to
+    another task call.
+
+    The journal keeps the digest of a task's input files as a part of its fingerprint of their
+    own (`fingerprint_parts` `input_files`), so a file with other content is no divergence. When
+    the path is the output file of a task whose result had reached the flow call that gives the
+    file, that task is among the tasks the task is given from, as for an output given as a value.
+    A light launch (`tools=()`) has no tool to read a file: give it the text as a `str` field."""
 
     __slots__ = ("_path", "_root", "_sha256")
 

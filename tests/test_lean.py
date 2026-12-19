@@ -6,9 +6,13 @@ import json
 import re
 import tomllib
 from pathlib import Path
+from typing import get_args
 
 import contraagent._internal.dispatch.task as task_module
 from contraagent._internal.backends.launch import Stop
+from contraagent._internal.routing.config import DEADLINE_FROM
+from contraagent._internal.runs import cancels, notices
+from contraagent._internal.testing.steps import RunStep
 
 ROOT = Path(__file__).resolve().parents[1]
 SPECIFICATION = ROOT / "lean" / "Contraagent"
@@ -81,6 +85,43 @@ def test_the_stops_of_a_launch_are_those_launch_py_names():
     )
 
 
+def test_the_refusals_and_the_outcomes_of_a_notice_are_those_notices_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert (vocabulary["noticeRefusals"], vocabulary["noticeOutcomes"]) == (list(notices.REFUSALS), list(notices.OUTCOMES)), (
+        "the refusals and the outcomes of a notice in lean/Contraagent/Runs/Notices.lean (`NoticeRefusal`, "
+        "`NoticeOutcome`, as Conformance/Notices.lean names them) and `Refusal`, `Outcome` of runs/notices.py differ; "
+        "after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
+        "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
+def test_the_reason_of_a_cancel_the_run_makes_by_itself_is_the_one_cancels_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["cancelReasons"] == [cancels.UNAWAITED], (
+        "the reason of the cancel of a task no flow call waits for in lean/Contraagent/Runs/Cancels.lean "
+        "(`unawaitedReason`) and `UNAWAITED` of runs/cancels.py differ; after changing the Lean file, rewrite "
+        "tests/lean/vocabulary.json in lean/: lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
+def test_the_run_steps_are_those_runsteps_notes():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["runSteps"] == list(get_args(RunStep.model_fields["step"].annotation)), (
+        "the run steps in lean/Contraagent/Pipeline/Pipeline/Steps.lean (`RunStep.names`) and the `step` of "
+        "`RunStep` of testing/steps.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json "
+        "in lean/: lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
+def test_the_causes_of_a_cancel_are_those_cancels_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["cancelCauses"] == list(cancels.CAUSES), (
+        "the causes of a cancel in lean/Contraagent/Runs/Cancels.lean (`CancelCause.name`) and `CAUSES` of "
+        "runs/cancels.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
+        "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
 def test_no_launch_ends_with_a_stop_of_a_task_that_was_not_launched():
     """What the specification proves of `launchStops` (`launchStops_not_own`), of the code's
     own names: a result with one of these stops is of a task nothing launched for, which
@@ -88,3 +129,21 @@ def test_no_launch_ends_with_a_stop_of_a_task_that_was_not_launched():
     not counted as attempted)."""
     not_launched = {task_module.STOP_DEFERRED, task_module.STOP_SKIPPED, task_module.STOP_CANCELLED, task_module.STOP_DUPLICATE_KEY}
     assert not not_launched & {stop.value for stop in Stop}
+
+
+def test_what_a_resume_does_with_a_task_is_what_task_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["onResume"] == list(get_args(task_module.OnResume)), (
+        "the values of `on_resume` in lean/Contraagent/Dispatch/Task.lean (`OnResume.name`) and `OnResume` of "
+        "dispatch/task.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
+        "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )
+
+
+def test_where_the_run_s_deadline_counts_from_is_what_config_py_names():
+    vocabulary = json.loads(VOCABULARY.read_text(encoding="utf-8"))
+    assert vocabulary["deadlineFrom"] == list(DEADLINE_FROM), (
+        "the values of `deadline_from` in lean/Contraagent/Execution/Run.lean (`DeadlineFrom`) and `DEADLINE_FROM` of "
+        "routing/config.py differ; after changing the Lean file, rewrite tests/lean/vocabulary.json in lean/: "
+        "lake exe contraagent-lean vocabulary > ../tests/lean/vocabulary.json"
+    )

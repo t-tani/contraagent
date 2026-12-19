@@ -11,7 +11,7 @@ the in-session stop hook, the runner's output check, the journal and the monitor
 
     claude    claude-haiku-5-5                effort low
     omp       anthropic/claude-haiku-5-5      effort low
-    opencode  CONTRAAGENT_LIVE_OPENCODE_MODEL (default: OpenCode Zen's free Muse model)
+    opencode  CONTRAAGENT_LIVE_OPENCODE_MODEL (default: openai/gpt-5.6-luna, opencode's own OpenAI login)
     codex     gpt-5.6-luna                    effort low   (codex's own login)
 
 Then a generator flow on each coding agent (`test_review_flow_*`): two units, each
@@ -29,6 +29,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -43,11 +44,12 @@ from pydantic import BaseModel, Field  # noqa: E402
 
 from contraagent import Pipeline, agent_task, python_task  # noqa: E402
 from contraagent.backends import ClaudeBackend, CodexBackend, OmpBackend, OpencodeBackend  # noqa: E402
+from contraagent.config import PipelineConfig  # noqa: E402
 from contraagent.monitor import Monitor  # noqa: E402
 from contraagent.plugins import new_plugin  # noqa: E402
 
 #: The model opencode runs on: any `provider/model` its logins reach.
-OPENCODE_MODEL = os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "opencode/muse-spark-1.3-contributor-free")
+OPENCODE_MODEL = os.environ.get("CONTRAAGENT_LIVE_OPENCODE_MODEL", "openai/gpt-5.6-luna")
 
 CONFIG = f"""
 [defaults]
@@ -115,9 +117,10 @@ class Summary(BaseModel):
     points: list[str] = Field(description="the key points, one short sentence each")
 
 
-#: Where the live run is kept, so the monitor can be pointed at it afterwards. Override with
-#: CONTRAAGENT_LIVE_DIR. It is wiped at the start of each live run.
-LIVE_DIR = Path(os.environ.get("CONTRAAGENT_LIVE_DIR") or Path(__file__).resolve().parents[2] / "live-demo")
+#: Where the live run is kept, so the monitor can be pointed at it afterwards: this module's own
+#: directory under CONTRAAGENT_LIVE_DIR (default `live-demo`), beside the other live modules'. It
+#: is wiped at the start of each live run of this module.
+LIVE_DIR = Path(os.environ.get("CONTRAAGENT_LIVE_DIR") or Path(__file__).resolve().parents[2] / "live-demo") / "agents"
 
 
 @pytest.fixture(scope="module")
@@ -141,7 +144,7 @@ def run_all(ws):
     """Run each agent's task once; every test below looks at the result."""
     plugin = ws / "plugins" / "summarize"
     tasks = {
-        a: (agent_task(kind, plugin=plugin, params=Doc, output=Summary, max_turns=12, timeout_s=300), unit)
+        a: (agent_task(kind, plugin=plugin, params=Doc, output=Summary, table={"max_turns": 12, "timeout_s": 300}), unit)
         for a, (kind, unit) in SUMMARIZE.items()
         if a in AGENTS
     }
@@ -152,12 +155,11 @@ def run_all(ws):
             handles[unit] = task(unit, Doc(path=f"in/{unit}.md"))
 
     pipeline = Pipeline(
-        ws / "pipeline.toml",
+        _with_run(ws / "pipeline.toml", max_concurrent=4),
         runs_dir=ws / "runs",
         cwd=ws,
-        max_concurrent=4,
         backends={name: cls() for name, cls in BACKENDS.items()},
-        log=print,
+        progress=print,
     )
     report = pipeline.run(live)
     mon = Monitor(ws / "runs")
@@ -325,7 +327,7 @@ def test_opencode_sends_only_events_its_reader_knows(tmp_path):
     recorder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(recorder)
     reader = EventReader()
-    for ev in recorder.record(tmp_path):
+    for ev in recorder.record(tmp_path, OPENCODE_MODEL):
         reader.feed(ev)
     print(f"\n  opencode: tool_uses={dict(reader.tool_uses)} unread={dict(reader.unread)}")
     assert not reader.unread, "opencode sent events the reader does not know"
@@ -389,8 +391,9 @@ def test_codex_writes_temporary_files_in_its_own_directory_not_in_tmp(tmp_path):
 
 
 def test_omp_denies_the_task_s_tools_inside_the_launch(tmp_path):
-    """`disallowed_tools` on omp: a whole tool is not offered, and a call a pattern denies is
-    blocked before it runs, with the rule as the reason the agent sees."""
+    """`disallowed_tools` on omp: a whole tool is not offered, so a call the model still makes of
+    it finds no such tool, and a call a pattern denies is blocked before it runs, with the rule as
+    the reason the agent sees."""
     only("omp")
     from contraagent.backends import Launch
     from contraagent.config import Limits
@@ -403,12 +406,18 @@ def test_omp_denies_the_task_s_tools_inside_the_launch(tmp_path):
     )
     denied = ("Bash(rm:*)", "Read(secret.txt)", "WebSearch")
     limits = Limits(timeout_s=180, max_turns=8, disallowed_tools=denied)
-    launch = Launch(prompt=prompt, label="deny", model="anthropic/claude-haiku-5-5", effort="low", cwd=tmp_path, limits=limits)
+    stream = tmp_path / "stream.jsonl"
+    model = "anthropic/claude-haiku-5-5"
+    launch = Launch(prompt=prompt, label="deny", model=model, effort="low", cwd=tmp_path, limits=limits, stream_path=stream)
     result = OmpBackend().run(launch)
     print(f"\n  omp: stop={result.stop} tool_uses={dict(result.tool_uses)}\n  {result.result_text[-400:]}")
     assert result.ok, (result.stop, result.stderr_tail)
     assert (tmp_path / "keep.txt").exists()  # `rm` never ran, nor `echo` on its line
-    assert "PLUM-7731" not in result.result_text and "web_search" not in result.tool_uses
+    assert "PLUM-7731" not in result.result_text
+    # the model may still call web_search by name: omp then finds no such tool
+    events = [json.loads(line) for line in stream.read_text().splitlines()]
+    searched = [e for e in events if e.get("type") == "tool_execution_end" and e.get("toolName") == "web_search"]
+    assert all(e.get("isError") for e in searched), searched
 
 
 def test_omp_ends_a_launch_past_its_max_turns(tmp_path):
@@ -464,16 +473,14 @@ brief = agent_task(
     instructions=f"Summarize the document at params.path. Never use the word '{WORD}'.",
     params=Doc,
     output=Summary,
-    max_turns=12,
-    timeout_s=300,
+    table={"max_turns": 12, "timeout_s": 300},
 )
 revise = agent_task(
     "revise",
     instructions="Rewrite params.summary as params.verdict.note asks. Keep its unit.",
     params=ReviseParams,
     output=Summary,
-    max_turns=12,
-    timeout_s=300,
+    table={"max_turns": 12, "timeout_s": 300},
 )
 #: `revise` with its instructions changed: the third run's flow passes it instead.
 revise_changed = agent_task(
@@ -481,8 +488,7 @@ revise_changed = agent_task(
     instructions="Rewrite params.summary as params.verdict.note asks. Keep its unit and its points.",
     params=ReviseParams,
     output=Summary,
-    max_turns=12,
-    timeout_s=300,
+    table={"max_turns": 12, "timeout_s": 300},
 )
 
 
@@ -530,14 +536,11 @@ def flow_runs(ws):
         config = ws / f"review-{agent}.toml"
         config.write_text(FLOW_CONFIG.format(agent=agent, model=model))
         pipeline = Pipeline(
-            config,
+            _with_run(config, max_concurrent=2, max_passes=4, overdue_s=5),
             runs_dir=ws / "runs",
             cwd=ws,
-            max_concurrent=2,
-            max_passes=4,
-            overdue_s=5,  # overdue tasks first, and the starvation guard, on a real run
             backends={name: cls() for name, cls in BACKENDS.items()},
-            log=print,
+            progress=print,
         )
         run_id = f"review-{agent}"
         run_dir = ws / "runs" / run_id
@@ -718,3 +721,9 @@ def test_monitor_serves_the_flow_and_its_loops(flow_runs, agent):
     for agent_name, data in flow_runs.items():
         totals[agent_name] = sum(r.get("cost_usd") or 0 for s in data["steps"] for r in s["journal"])
     print(f"  cost of the review flows by agent (USD): { {k: round(v, 4) for k, v in totals.items()} }")
+
+
+def _with_run(path: Path, **run: Any) -> PipelineConfig:
+    """The config file at `path` with the run table `run` (`[run]`)."""
+    config = PipelineConfig.load(path)
+    return PipelineConfig({**config.raw, "run": run}, config.path)

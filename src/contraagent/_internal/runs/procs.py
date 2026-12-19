@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from contraagent._internal.platform import envvars, processes, telemetry
+from contraagent._internal.platform import envvars, processes, reaper, telemetry
 from contraagent._internal.runs import layout
 from contraagent._internal.runs.liveness import empty_snapshot
 from contraagent._internal.runs.names import BadName
@@ -54,6 +54,11 @@ def live_runs(source: DirectorySource) -> set[str]:
 def _scan() -> dict[int, dict]:
     now = time.time()
     return {p.pid: {"pid": p.pid, "ppid": p.ppid, "cmd": p.cmd, "age_s": round(now - p.started)} for p in processes.scan().values()}
+
+
+def _reaper(cmd: str) -> bool:
+    """Whether a command line is a launch's reaper's."""
+    return cmd.split(" ", 3)[2:3] == [reaper.__file__]
 
 
 def _short(cmd: str, limit: int = 100) -> str:
@@ -89,6 +94,13 @@ def snapshot(source: DirectorySource, run: str, scan: Callable[[], dict[int, dic
     for p in procs.values():
         by_ppid.setdefault(p["ppid"], []).append(p)
 
+    def kids(pid: int) -> list[dict]:
+        """The children of `pid`, a launch's reaper (`platform/reaper.py`) standing aside for its own."""
+        out: list[dict] = []
+        for c in sorted(by_ppid.get(pid, []), key=lambda x: x["pid"]):
+            out += kids(c["pid"]) if _reaper(c["cmd"]) else [c]
+        return out
+
     def node(p: dict, depth: int, parent_key: str) -> dict:
         env = processes.environ(p["pid"], prefix=envvars.PREFIX) or _env_of_telemetry(p["cmd"])
         key = env.get(envvars.TASK, "")
@@ -106,9 +118,7 @@ def snapshot(source: DirectorySource, run: str, scan: Callable[[], dict[int, dic
                 }
             )
             out["launches"].append(n)
-        n["children"] = (
-            [node(c, depth + 1, key or parent_key) for c in sorted(by_ppid.get(p["pid"], []), key=lambda x: x["pid"])] if depth < 3 else []
-        )
+        n["children"] = [node(c, depth + 1, key or parent_key) for c in kids(p["pid"])] if depth < 3 else []
         return n
 
     root = procs.get(int(info["pid"]))
@@ -119,14 +129,18 @@ def snapshot(source: DirectorySource, run: str, scan: Callable[[], dict[int, dic
                 "age_s": root["age_s"],
                 "cmd": f"run {run}",
                 "full_cmd": root["cmd"],
-                "children": [node(c, 1, "") for c in sorted(by_ppid.get(root["pid"], []), key=lambda x: x["pid"])],
+                "children": [node(c, 1, "") for c in kids(root["pid"])],
             }
         ]
     # Work inside the run's own process: Python tasks, and agent tasks whose
     # backend is a library call (no child process to find; known only by marker).
     seen = {lc["key"] for lc in out["launches"]}
     remote = _remote(source, run)
-    for m in _inflight(source, run, info):
+    inflight = _inflight(source, run, info)
+    began = {m["key"]: m["started_at"] for m in inflight}
+    for lc in out["launches"]:
+        lc["started_at"] = began.get(lc["key"], "")
+    for m in inflight:
         if m.pop("executor") == "python":
             out["python_tasks"].append(m)
         elif m["key"] not in seen:
@@ -205,6 +219,7 @@ def _inflight(source: DirectorySource, run: str, info: dict) -> list[dict]:
                 "pid": pid,
                 "executor": m.get("executor") or "agent",
                 "age_s": round(now - started.timestamp()) if started else 0,
+                "started_at": str(m.get("started_at") or ""),
             }
         )
     return out

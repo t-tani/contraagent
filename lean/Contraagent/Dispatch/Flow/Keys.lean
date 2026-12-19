@@ -13,6 +13,14 @@ that goes on is for one of them. So when the driver closes the flow calls that n
 will answer (`closeStuck`), no flow call waits for a task, and every task the driver
 queued has given its result (`Reachable.stuck_waits_for_no_task`): what it closes waits
 for something else, which no task answers.
+
+Every function keeps what the driver gave the queue and cancelled on it, adds to each at
+its head, and keeps the queue attached once it is (`Grows`: `add_grows`, `give_grows` and
+one such theorem for each function). Only `add` gives the queue a key it was not given
+before, of a key the driver did not queue and whose result it did not give (`add_sent`):
+`wait` and `read` give it none for a key the driver queued (`wait_sent`, `read_sent`),
+and every other function leaves what it gave as it was (`give_sent`, `followUp_sent` and one
+such theorem for each function).
 -/
 
 namespace Contraagent
@@ -158,14 +166,14 @@ theorem KeysOnce.create {s : FlowDriverState} (h : KeysOnce s) (parent : Option 
   cases parent <;> exact h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
 
 theorem KeysOnce.add {s : FlowDriverState} (h : KeysOnce s) (call : Option FlowCallPath) (key : Key)
-    (cancellable : Bool) : KeysOnce (s.add call key cancellable) := by
+    (cancelUnawaited : Bool) : KeysOnce (s.add call key cancelUnawaited) := by
   unfold FlowDriverState.add
   refine KeysBefore.enqueue ?_
   unfold FlowDriverState.created
   cases call with
   | none => exact h.before key
   | some path =>
-    by_cases fresh : (cancellable && !s.isDone key && !s.creators.any (·.1 == key)) = true
+    by_cases fresh : (cancelUnawaited && !s.isDone key && !s.creators.any (·.1 == key)) = true
     · simp only [fresh, ↓reduceIte]
       have undone : s.isDone key = false := by
         simp only [Bool.and_eq_true, Bool.not_eq_true'] at fresh
@@ -209,16 +217,6 @@ theorem KeysOnce.wait {s : FlowDriverState} (h : KeysOnce s) (call : Option Flow
       · exact Or.inl (base.waits waiter old)
       · simp only [List.mem_singleton] at new
         exact Or.inr ⟨by rw [new], undone⟩
-
-theorem KeysOnce.waited {s : FlowDriverState} (h : KeysOnce s) (call : Option FlowCallPath) (stop : Stop)
-    (past : Bool) : KeysOnce (s.waited call stop past).1 := by
-  unfold FlowDriverState.waited
-  cases call with
-  | none => exact h
-  | some path =>
-    by_cases closes : (stop == Stop.deferred && past) = true
-    · simp only [closes, ↓reduceIte]; exact h.setCall _ _
-    · simp only [closes, Bool.false_eq_true, ↓reduceIte]; exact h
 
 theorem KeysOnce.followUp (replay : List (Key × Nat)) {s : FlowDriverState} (h : KeysOnce s) (result : FlowResult) :
     KeysOnce (FlowDriverState.followUp replay s result) := by
@@ -276,10 +274,83 @@ theorem KeysOnce.got {s : FlowDriverState} (h : KeysOnce s) (result : FlowResult
       have old := List.mem_filter.mp mem
       exact List.mem_filter.mpr ⟨h.creators creator old.1, old.2⟩
 
-theorem KeysOnce.give {s : FlowDriverState} (h : KeysOnce s) : KeysOnce s.give.1 := by
+theorem KeysOnce.giveRow {s : FlowDriverState} (h : KeysOnce s) (key : Key) : KeysOnce (s.giveRow key) :=
+  h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+
+theorem KeysOnce.giveAsk {s : FlowDriverState} (h : KeysOnce s) (key : Key) : KeysOnce (s.giveAsk key) :=
+  h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+
+theorem KeysOnce.giveItem {s : FlowDriverState} (h : KeysOnce s) (key : Key) (what : KeptItem) :
+    KeysOnce (s.giveItem key what) := by
+  cases what
+  · exact h.giveRow key
+  · exact h.giveAsk key
+
+/-- What the driver owes of the task of a result is of a key whose result was not given. -/
+theorem owed_undone {s : FlowDriverState} {result : FlowResult} {what : KeptItem} (owed : s.owed result = some what) :
+    s.isDone result.key = false := by
+  unfold FlowDriverState.owed at owed
+  cases done : s.isDone result.key
+  · rfl
+  · simp [done] at owed
+
+/-- When the driver owes nothing of the task of a result, the key's result was given, or every row
+and every question the result counts was given. -/
+theorem owed_none {s : FlowDriverState} {result : FlowResult} (owed : s.owed result = none) :
+    s.isDone result.key = true
+      ∨ (result.emitted ≤ s.rowsGiven result.key ∧ result.asks.length ≤ s.asksGivenOf result.key) := by
+  unfold FlowDriverState.owed at owed
+  cases done : s.isDone result.key
+  · simp only [done, Bool.false_eq_true, ite_false] at owed
+    refine Or.inr ⟨?_, ?_⟩
+    · split at owed
+      · split at owed
+        · simp at owed
+        · split at owed <;> simp at owed
+      · split at owed
+        · simp at owed
+        · omega
+    · split at owed
+      · split at owed
+        · simp at owed
+        · split at owed <;> simp at owed
+      · rename_i none
+        exact Nat.le_of_not_lt fun lt => by simp [List.getElem?_eq_getElem lt] at none
+  · exact Or.inl rfl
+
+/-- What `give` does: it gives the first row or question kept; with none, nothing when no result
+is kept; else a row or a question of the next result's key that the result counts and that was not
+given, while its result was not given before (`owed`); else the next result. -/
+theorem give_cases (s : FlowDriverState) :
+    (∃ key what rest, s.kept = (key, what) :: rest
+        ∧ s.give = (({ s with kept := rest } : FlowDriverState).giveItem key what, some key))
+      ∨ (s.kept = [] ∧ s.next = none ∧ s.give = (s, none))
+      ∨ (∃ result what, s.kept = [] ∧ s.next = some result ∧ s.owed result = some what
+          ∧ s.give = (s.giveItem result.key what, some result.key))
+      ∨ (∃ result, s.kept = [] ∧ s.next = some result ∧ s.owed result = none
+          ∧ s.give = (s.takeNext.got result, some result.key)) := by
   unfold FlowDriverState.give
   split
+  · rename_i key what rest kept
+    exact Or.inl ⟨key, what, rest, kept, rfl⟩
+  · rename_i kept
+    split
+    · rename_i next
+      exact Or.inr (Or.inl ⟨kept, next, rfl⟩)
+    · rename_i result next
+      split
+      · rename_i what owed
+        exact Or.inr (Or.inr (Or.inl ⟨result, what, kept, next, owed, rfl⟩))
+      · rename_i owed
+        exact Or.inr (Or.inr (Or.inr ⟨result, kept, next, owed, rfl⟩))
+
+theorem KeysOnce.give {s : FlowDriverState} (h : KeysOnce s) : KeysOnce s.give.1 := by
+  rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨_, what, _, _, _, eq⟩ | ⟨_, _, _, _, eq⟩ <;> rw [eq]
+  · have taken : KeysOnce ({ s with kept := rest } : FlowDriverState) :=
+      h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+    exact taken.giveItem key what
   · exact h
+  · exact h.giveItem _ what
   · exact h.takeNext.got _
 
 theorem KeysOnce.cancelled {s : FlowDriverState} (h : KeysOnce s) (call : FlowCallPath) : KeysOnce (s.cancelled call) :=
@@ -289,6 +360,18 @@ theorem lookup_mem {α : Type} (key : Key) (value : α) (entries : List (Key × 
     (found : entries.lookup key = some value) : (key, value) ∈ entries := by
   obtain ⟨before, after, eq, _⟩ := List.lookup_eq_some_iff.mp found
   rw [eq]; simp
+
+/-- What `cancelTask` does: the key loses its creator, and is cancelled on the queue, or
+waits for the queue to be cancelled. -/
+theorem cancelTask_cases (s : FlowDriverState) (key : Key) :
+    (s.attached = true
+        ∧ s.cancelTask key = { s with creators := s.creators.filter (·.1 != key), cancels := key :: s.cancels })
+      ∨ (s.attached = false
+        ∧ s.cancelTask key = { s with creators := s.creators.filter (·.1 != key), toCancel := s.toCancel ++ [key] }) := by
+  by_cases attached : s.attached = true
+  · exact Or.inl ⟨attached, by simp [FlowDriverState.cancelTask, attached]⟩
+  · have loose : s.attached = false := by simpa using attached
+    exact Or.inr ⟨loose, by simp [FlowDriverState.cancelTask, loose]⟩
 
 /-- What `cancelUnwaited` does: nothing, or the key has a creator, loses it, and is cancelled
 on the queue, or waits for the queue to be cancelled. -/
@@ -303,14 +386,15 @@ theorem cancelUnwaited_cases (s : FlowDriverState) (key : Key) :
   split
   · exact Or.inl rfl
   · rename_i creator found
-    by_cases kept : ((s.callOf creator).map (·.state) != some FlowCallState.closed || s.isDone key) = true
+    by_cases kept : (!((s.callOf creator).any (·.state.letsGo)) || s.isDone key) = true
     · exact Or.inl (by simp only [kept, ↓reduceIte])
-    · by_cases waited : s.waiters.any (·.1 == key) = true
+    · by_cases waited : s.waitedFor key = true
       · exact Or.inl (by simp only [kept, waited, Bool.false_eq_true, ↓reduceIte])
-      · by_cases attached : s.attached = true
-        · exact Or.inr (Or.inl ⟨creator, found, attached, by simp [kept, waited, attached]⟩)
-        · have loose : s.attached = false := by simpa using attached
-          exact Or.inr (Or.inr ⟨creator, found, loose, by simp [kept, waited, loose]⟩)
+      · have unwaited : s.waitedFor key = false := by simpa using waited
+        simp only [kept, unwaited, Bool.false_eq_true, ↓reduceIte]
+        rcases cancelTask_cases s key with ⟨attached, eq⟩ | ⟨attached, eq⟩
+        · exact Or.inr (Or.inl ⟨creator, found, attached, eq⟩)
+        · exact Or.inr (Or.inr ⟨creator, found, attached, eq⟩)
 
 theorem KeysOnce.cancelUnwaited {s : FlowDriverState} (h : KeysOnce s) (key : Key) : KeysOnce (s.cancelUnwaited key) := by
   have queued : ∀ creator, s.creators.lookup key = some creator → key ∈ s.queuedKeys := fun creator found =>
@@ -346,9 +430,11 @@ theorem KeysOnce.endCall {s : FlowDriverState} (h : KeysOnce s) (call : FlowCall
     by_cases over : (found.state != FlowCallState.running) = true
     · simp only [over, ↓reduceIte]; exact h
     · simp only [over, Bool.false_eq_true, ↓reduceIte]
-      have base : KeysOnce { (s.setCall call fun c => { c with state := state }) with running := s.running - 1 } :=
+      have base : KeysOnce { (s.setCall call fun c => { c with state := state }) with
+          running := s.running - 1, readers := closeReadersOf s.readers call,
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call } :=
         h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
-      by_cases closed : (state == FlowCallState.closed) = true
+      by_cases closed : state.letsGo = true
       · simp only [closed, ↓reduceIte]; exact base.cancelEach _
       · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
 
@@ -398,6 +484,253 @@ theorem KeysOnce.endStuck {s : FlowDriverState} (h : KeysOnce s) (ready : Bool) 
   · exact cleared
   · exact cleared.closeEach _
 
+/-! ## Rows, questions and readers -/
+
+theorem KeysOnce.keep {s : FlowDriverState} (h : KeysOnce s) (key : Key) (what : KeptItem) :
+    KeysOnce (s.keep key what) := by
+  unfold FlowDriverState.keep
+  split
+  · exact h
+  · exact h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+
+theorem KeysOnce.emitted {s : FlowDriverState} (h : KeysOnce s) (key : Key) : KeysOnce (s.emitted key) :=
+  h.keep key .row
+
+theorem KeysOnce.read {s : FlowDriverState} (h : KeysOnce s) (call : FlowCallPath) (key : Key) :
+    KeysOnce (s.read call key).1 := by
+  have base : KeysOnce
+      { s.ownWaited (some call) key with
+        readers := (s.ownWaited (some call) key).readers
+          ++ [{ id := (s.ownWaited (some call) key).readerIds, key := key, call := call }],
+        readerIds := (s.ownWaited (some call) key).readerIds + 1 } :=
+    (h.ownWaited (some call) key).congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+  exact (base.before key).enqueue
+
+/-- What `nextItem` does to the record: nothing, when no reader has the id or the flow call that
+reads did not create it; else what `Reader.next` does to that one. -/
+theorem nextItem_cases (s : FlowDriverState) (call : FlowCallPath) (id : Nat) :
+    (s.nextItem call id).1 = s
+      ∨ (s.nextItem call id).1 =
+        { s with readers := s.readers.map fun r =>
+            if r.id == id then (r.next (s.itemsOf r.key) (s.isDone r.key)).1 else r } := by
+  unfold FlowDriverState.nextItem
+  split
+  · exact Or.inl rfl
+  · split
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+
+theorem KeysOnce.nextItem {s : FlowDriverState} (h : KeysOnce s) (call : FlowCallPath) (id : Nat) :
+    KeysOnce (s.nextItem call id).1 := by
+  rcases nextItem_cases s call id with eq | eq <;> rw [eq]
+  · exact h
+  · exact h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+
+theorem KeysOnce.cancelTask {s : FlowDriverState} (h : KeysOnce s) {key : Key} (queued : key ∈ s.queuedKeys) :
+    KeysOnce (s.cancelTask key) := by
+  rcases cancelTask_cases s key with ⟨attached, eq⟩ | ⟨attached, eq⟩ <;> rw [eq]
+  · refine ⟨h.once, h.sent, h.attached, ?_, h.opened, h.waits,
+      fun creator mem => h.creators creator (List.mem_filter.mp mem).1, ?_⟩
+    · intro loose; rw [attached] at loose; cases loose
+    · intro other mem
+      simp only [List.cons_append, List.mem_cons] at mem
+      exact mem.elim (fun same => same ▸ queued) (h.cancels other)
+  · refine ⟨h.once, h.sent, h.attached, h.unattached, h.opened, h.waits,
+      fun creator mem => h.creators creator (List.mem_filter.mp mem).1, ?_⟩
+    intro other mem
+    rw [← List.append_assoc] at mem
+    rcases List.mem_append.mp mem with old | new
+    · exact h.cancels other old
+    · simp only [List.mem_singleton] at new; exact new ▸ queued
+
+
+/-! ## The calls of an `Arrivals` -/
+
+/-- `t` is `s` but for its `Arrivals` and the rows it records of them: what a read of an
+`Arrivals` changes. -/
+def Advanced (s t : FlowDriverState) : Prop :=
+  ∃ (made : List Arrivals) (records : List ArrivalRow),
+    t = { s with arrivalsMade := made, arrivalRows := records }
+
+theorem Advanced.refl (s : FlowDriverState) : Advanced s s :=
+  ⟨s.arrivalsMade, s.arrivalRows, rfl⟩
+
+theorem setArrivals_advanced (s : FlowDriverState) (id : Nat) (change : Arrivals → Arrivals) :
+    Advanced s (s.setArrivals id change) :=
+  ⟨_, s.arrivalRows, rfl⟩
+
+theorem takeItem_advanced (s : FlowDriverState) (env : ArrivalsEnv) (a : Arrivals) (item : ArrivalItem) (follows : Bool) :
+    Advanced s (s.takeItem env a item follows) :=
+  ⟨_, _, rfl⟩
+
+theorem endArrivals_advanced (s : FlowDriverState) (a : Arrivals) (follows : Bool) :
+    Advanced s (s.endArrivals a follows) :=
+  setArrivals_advanced _ _ _
+
+theorem liveNext_advanced (s : FlowDriverState) (env : ArrivalsEnv) (a : Arrivals) (follows : Bool) :
+    Advanced s (s.liveNext env a follows).1 := by
+  unfold FlowDriverState.liveNext
+  split
+  · exact takeItem_advanced _ _ _ _ _
+  · split
+    · exact endArrivals_advanced _ _ _
+    · exact setArrivals_advanced _ _ _
+
+/-- A read of an `Arrivals` changes only the `Arrivals` and the rows recorded of them. -/
+theorem nextArrival_advanced (s : FlowDriverState) (env : ArrivalsEnv) (call : FlowCallPath) (id : Nat) :
+    Advanced s (s.nextArrival env call id).1 := by
+  unfold FlowDriverState.nextArrival
+  split
+  · exact Advanced.refl s
+  · split
+    · exact Advanced.refl s
+    · split
+      · exact Advanced.refl s
+      · split
+        · exact liveNext_advanced _ _ _ _
+        · split
+          · exact liveNext_advanced _ _ _ _
+          · split
+            · exact takeItem_advanced _ _ _ _ _
+            · split
+              · exact liveNext_advanced _ _ _ _
+              · exact setArrivals_advanced _ _ _
+
+theorem KeysOnce.advanced {s t : FlowDriverState} (h : KeysOnce s) (step : Advanced s t) : KeysOnce t := by
+  obtain ⟨_, _, rfl⟩ := step
+  exact h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+
+theorem KeysOnce.nextArrival {s : FlowDriverState} (h : KeysOnce s) (env : ArrivalsEnv) (call : FlowCallPath)
+    (id : Nat) : KeysOnce (s.nextArrival env call id).1 :=
+  h.advanced (nextArrival_advanced s env call id)
+
+/-- What `addSource` does: nothing; or, of an open `Arrivals` that the source may join, the source
+is added, and the task of a source of the task itself (`ofTask`) is counted among the own of the flow
+call of the `Arrivals`, and queued. -/
+theorem addSource_cases (s : FlowDriverState) (id : Nat) (source : ArrivalSource) :
+    s.addSource id source = s
+      ∨ ∃ a key, s.arrivalsOf id = some a ∧ s.sourceKey source = some key ∧ a.state = .«open»
+          ∧ s.fits a source = true
+          ∧ ((source.ofTask = true ∧ s.addSource id source
+              = ((s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false }).ownWaited
+                  (some a.call) key).enqueue key)
+            ∨ (source.ofTask = false ∧ s.addSource id source
+              = s.setArrivals id fun b => { b with sources := b.sources ++ [source], waiting := false })) := by
+  unfold FlowDriverState.addSource
+  split
+  · rename_i a key found keyed
+    by_cases ok : (a.state == .«open» && s.fits a source) = true
+    · simp only [Bool.and_eq_true, beq_iff_eq] at ok
+      refine Or.inr ⟨a, key, found, keyed, ok.1, ok.2, ?_⟩
+      cases task : source.ofTask
+      · exact .inr ⟨rfl, by simp [ok.1, ok.2]⟩
+      · exact .inl ⟨rfl, by simp [ok.1, ok.2]⟩
+    · exact Or.inl (by simp only [ok, Bool.false_eq_true, ↓reduceIte])
+  · exact Or.inl rfl
+
+theorem KeysOnce.setArrivals {s : FlowDriverState} (h : KeysOnce s) (id : Nat) (change : Arrivals → Arrivals) :
+    KeysOnce (s.setArrivals id change) :=
+  h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+
+theorem KeysOnce.addSource {s : FlowDriverState} (h : KeysOnce s) (id : Nat) (source : ArrivalSource) :
+    KeysOnce (s.addSource id source) := by
+  rcases addSource_cases s id source with eq | ⟨a, key, _, _, _, _, ⟨_, eq⟩ | ⟨_, eq⟩⟩ <;> rw [eq]
+  · exact h
+  · exact (((h.setArrivals _ _).ownWaited _ key).before key).enqueue
+  · exact h.setArrivals _ _
+
+theorem KeysOnce.addEach {s : FlowDriverState} (h : KeysOnce s) (id : Nat) (sources : List ArrivalSource) :
+    KeysOnce (sources.foldl (fun t source => t.addSource id source) s) := by
+  induction sources generalizing s with
+  | nil => exact h
+  | cons source rest ih => exact ih (h.addSource id source)
+
+/-- What `arrivals` does: nothing, outside any flow call; or a new `Arrivals` of the flow call, to
+which each source is added in order. -/
+theorem arrivals_cases (s : FlowDriverState) (call : FlowCallPath) (oracle : List ArrivalItem) (marks : List (Option ArrivalMark))
+    (sources : List ArrivalSource) :
+    ((s.arrivals call oracle marks sources).1 = s ∧ s.callOf call = none)
+      ∨ ∃ found, s.callOf call = some found
+          ∧ (s.arrivals call oracle marks sources).1
+            = sources.foldl (fun t source => t.addSource s.arrivalsIds source) (s.openArrivals call oracle marks found.arrivals) := by
+  unfold FlowDriverState.arrivals
+  split
+  · rename_i none
+    exact Or.inl ⟨rfl, none⟩
+  · rename_i found is
+    exact Or.inr ⟨found, is, rfl⟩
+
+theorem KeysOnce.arrivals {s : FlowDriverState} (h : KeysOnce s) (call : FlowCallPath) (oracle : List ArrivalItem) (marks : List (Option ArrivalMark))
+    (sources : List ArrivalSource) : KeysOnce (s.arrivals call oracle marks sources).1 := by
+  rcases arrivals_cases s call oracle marks sources with ⟨eq, _⟩ | ⟨found, _, eq⟩ <;> rw [eq]
+  · exact h
+  · refine KeysOnce.addEach ?_ _ _
+    exact (h.setCall call fun c => { c with arrivals := c.arrivals + 1 }).congr (s' := s.openArrivals call oracle marks found.arrivals)
+      rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+
+/-- What `letGo` does: nothing, or the key has a creator, nothing waits for it, and it is
+cancelled. -/
+theorem letGo_cases (s : FlowDriverState) (key : Key) :
+    s.letGo key = s
+      ∨ ((s.creators.lookup key).isSome = true ∧ s.waitedFor key = false ∧ s.letGo key = s.cancelTask key) := by
+  unfold FlowDriverState.letGo
+  by_cases cancels : ((s.creators.lookup key).isSome && !s.waitedFor key) = true
+  · simp only [Bool.and_eq_true, Bool.not_eq_true'] at cancels
+    exact Or.inr ⟨cancels.1, cancels.2, by simp [cancels.1, cancels.2]⟩
+  · exact Or.inl (by simp only [cancels, Bool.false_eq_true, ↓reduceIte])
+
+theorem KeysOnce.letGo {s : FlowDriverState} (h : KeysOnce s) (key : Key) : KeysOnce (s.letGo key) := by
+  rcases letGo_cases s key with eq | ⟨creator, _, eq⟩ <;> rw [eq]
+  · exact h
+  · obtain ⟨value, found⟩ := Option.isSome_iff_exists.mp creator
+    exact h.cancelTask (open_queued h (h.creators _ (lookup_mem key value s.creators found))).1
+
+theorem KeysOnce.letEach {s : FlowDriverState} (h : KeysOnce s) (keys : List Key) :
+    KeysOnce (keys.foldl FlowDriverState.letGo s) := by
+  induction keys generalizing s with
+  | nil => exact h
+  | cons key rest ih => exact ih (h.letGo key)
+
+/-- What `closeArrivals` does: nothing, when no `Arrivals` of the id is open; else it closes that
+one, then lets go of the task of each source it still waited on. -/
+theorem closeArrivals_cases (s : FlowDriverState) (id : Nat) :
+    s.closeArrivals id = s
+      ∨ ∃ a, s.arrivalsOf id = some a ∧ a.state = .«open»
+          ∧ s.closeArrivals id = (a.sources.filterMap (s.pendingKey a)).foldl FlowDriverState.letGo (s.closedArrivals a) := by
+  unfold FlowDriverState.closeArrivals
+  split
+  · exact Or.inl rfl
+  · rename_i a found
+    by_cases shut : (a.state != ArrivalsState.«open») = true
+    · exact Or.inl (by simp only [shut, ↓reduceIte])
+    · have opened : a.state = .«open» := by simpa using shut
+      exact Or.inr ⟨a, found, opened, by simp only [shut, Bool.false_eq_true, ↓reduceIte]⟩
+
+theorem KeysOnce.closeArrivals {s : FlowDriverState} (h : KeysOnce s) (id : Nat) : KeysOnce (s.closeArrivals id) := by
+  rcases closeArrivals_cases s id with eq | ⟨a, _, _, eq⟩ <;> rw [eq]
+  · exact h
+  · exact KeysOnce.letEach (s := s.closedArrivals a)
+      (h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)) _
+
+theorem KeysOnce.started {s : FlowDriverState} (h : KeysOnce s) (key : Key) : KeysOnce (s.started key) :=
+  h.congr rfl rfl rfl rfl rfl rfl rfl rfl (fun _ mem => mem) (fun _ mem => mem)
+
+/-- A call about the questions changes nothing the keys read. -/
+theorem KeysOnce.asksOnly {s t : FlowDriverState} (h : KeysOnce s) (only : AsksOnly s t) : KeysOnce t := by
+  rw [only]; exact { h with }
+
+/-- A wait for an outcome changes nothing the keys read; nor does the run's word that it knows
+outcomes (`KeysOnce.decidedOnly`). -/
+theorem KeysOnce.outcomesOnly {s t : FlowDriverState} (h : KeysOnce s) (only : OutcomesOnly s t) : KeysOnce t := by
+  rw [only]; exact { h with }
+
+theorem KeysOnce.decidedOnly {s t : FlowDriverState} (h : KeysOnce s) (only : DecidedOnly s t) : KeysOnce t := by
+  rw [only]; exact { h with }
+
+/-- Nor does a deadline flow code makes, nor a notice it sends. -/
+theorem KeysOnce.countsOnly {s t : FlowDriverState} (h : KeysOnce s) (only : CountsOnly s t) : KeysOnce t := by
+  rw [only.1]; exact { h with }
+
 /-! ## Every record the driver reaches -/
 
 theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : Reachable replay s) : KeysOnce s := by
@@ -406,9 +739,8 @@ theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : R
     refine ⟨List.nodup_nil, rfl, fun _ => rfl, fun _ => rfl, rfl, ?_, ?_, ?_⟩ <;> intro _ mem <;> cases mem
   | createTop _ ih => exact ih.create none
   | create up _ _ ih => exact ih.create (some up)
-  | add call key cancellable _ ih => exact ih.add call key cancellable
+  | add call key cancelUnawaited _ ih => exact ih.add call key cancelUnawaited
   | wait call key _ ih => exact ih.wait call key
-  | waited call stop past _ ih => exact ih.waited call stop past
   | followUp result _ ih => exact ih.followUp replay result
   | give _ ih => exact ih.give
   | cancelled call _ ih => exact ih.cancelled call
@@ -418,6 +750,22 @@ theorem Reachable.keys {replay : List (Key × Nat)} {s : FlowDriverState} (h : R
   | endStuck ready _ ih => exact ih.endStuck ready
   | cancelRest _ ih => exact ih.cancelRest
   | closeRest _ ih => exact ih.closeRest
+  | emitted key _ ih => exact ih.emitted key
+  | read call key _ ih => exact ih.read call key
+  | nextItem call id _ ih => exact ih.nextItem call id
+  | arrivals call oracle marks sources _ ih => exact ih.arrivals call oracle marks sources
+  | addSource id source _ ih => exact ih.addSource id source
+  | nextArrival env call id _ ih => exact ih.nextArrival env call id
+  | closeArrivals id _ ih => exact ih.closeArrivals id
+  | started key _ ih => exact ih.started key
+  | asked key _ ih => exact (ih.keep key .question).asksOnly (asked_only _ key)
+  | answer key number _ ih => exact ih.asksOnly (answer_only _ key number)
+  | notify call key _ ih => exact ih.countsOnly (notify_only _ call key)
+  | awaitOutcome call handle key known _ ih => exact ih.outcomesOnly (awaitOutcome_only _ call handle key known)
+  | decided handles known _ ih => exact ih.decidedOnly (decided_only _ handles known)
+  | deadline call time fresh _ ih => exact ih.countsOnly (deadline_only _ call time fresh)
+  | tick now _ ih => exact ih.decidedOnly (due_only _ _ _)
+  | dueRecorded _ ih => exact ih.decidedOnly (due_only _ _ _)
 
 /-- The queue is given each key once: what it was given holds no key twice, in whatever
 order flow code created its tasks and waited for them. -/
@@ -448,18 +796,27 @@ theorem Reachable.cancels_sent {replay : List (Key × Nat)} {s : FlowDriverState
   · rw [keys.unattached (by simpa using attached)] at cancelled
     cases cancelled
 
+/-- When `closeStuck` closes, a flow call runs and nothing may answer one: no callback is
+ready, no result, row or question is kept, no key is open, and no open `Arrivals` waits for a deadline. -/
+theorem closeStuck_quiet {s : FlowDriverState} {ready : Bool} (closes : (s.closeStuck ready).2 = true) :
+    s.running ≠ 0 ∧ ready = false ∧ s.results = [] ∧ s.replayed = [] ∧ s.«open» = [] ∧ s.kept = []
+      ∧ s.deadlinePending = false := by
+  unfold FlowDriverState.closeStuck FlowDriverState.answerable at closes
+  by_cases quiet : (s.running == 0 || (ready || !s.results.isEmpty || !s.replayed.isEmpty || !s.«open».isEmpty
+      || !s.kept.isEmpty) || s.deadlinePending) = true
+  · simp [quiet] at closes
+  · simp only [Bool.or_eq_true, not_or, Bool.not_eq_true', Bool.not_eq_false, List.isEmpty_iff, beq_iff_eq,
+      Bool.not_eq_true] at quiet
+    obtain ⟨⟨running, ⟨⟨⟨⟨unready, results⟩, replayed⟩, opened⟩, kept⟩⟩, deadline⟩ := quiet
+    exact ⟨running, unready, results, replayed, opened, kept, deadline⟩
+
 /-- When the driver closes the flow calls that nothing will answer, no flow call waits for
 a task, and every task the driver queued has given its result. -/
 theorem Reachable.stuck_waits_for_no_task {replay : List (Key × Nat)} {s : FlowDriverState}
     (h : Reachable replay s) (ready : Bool) (closes : (s.closeStuck ready).2 = true) :
     s.waiters = [] ∧ ∀ key ∈ s.queuedKeys, s.isDone key = true := by
   have keys := h.keys
-  have none_open : s.«open» = [] := by
-    unfold FlowDriverState.closeStuck FlowDriverState.answerable at closes
-    by_cases quiet : (s.running == 0 || (ready || !s.results.isEmpty || !s.replayed.isEmpty || !s.«open».isEmpty)) = true
-    · simp [quiet] at closes
-    · simp only [Bool.or_eq_true, not_or, Bool.not_eq_true', Bool.not_eq_false, List.isEmpty_iff] at quiet
-      exact quiet.2.2
+  have none_open : s.«open» = [] := (closeStuck_quiet closes).2.2.2.2.1
   refine ⟨?_, ?_⟩
   · cases waiters : s.waiters with
     | nil => rfl
@@ -473,6 +830,453 @@ theorem Reachable.stuck_waits_for_no_task {replay : List (Key × Nat)} {s : Flow
     have none := List.filter_eq_nil_iff.mp empty.symm key queued
     simpa using none
 
+/-! ## What the driver gives the queue only grows -/
+
+/-- `t` gave the queue every task and every cancel that `s` gave it, in the same order, with
+any new ones after them (at the head of `sent` and `cancels`), and stays attached once `s` is. -/
+structure Grows (s t : FlowDriverState) : Prop where
+  sent : s.sent <:+ t.sent
+  cancels : s.cancels <:+ t.cancels
+  attached : s.attached = true → t.attached = true
+
+theorem Grows.refl (s : FlowDriverState) : Grows s s :=
+  ⟨List.suffix_refl _, List.suffix_refl _, id⟩
+
+theorem Grows.trans {s t u : FlowDriverState} (first : Grows s t) (second : Grows t u) : Grows s u :=
+  ⟨first.sent.trans second.sent, first.cancels.trans second.cancels, second.attached ∘ first.attached⟩
+
+/-- A record that gave the queue what `s` gave it, and is attached as `s` is. -/
+theorem Grows.same {s t : FlowDriverState} (sent : t.sent = s.sent) (cancels : t.cancels = s.cancels)
+    (attached : t.attached = s.attached) : Grows s t :=
+  ⟨by rw [sent]; exact List.suffix_refl _, by rw [cancels]; exact List.suffix_refl _, by rw [attached]; exact id⟩
+
+theorem enqueue_grows (s : FlowDriverState) (key : Key) : Grows s (s.enqueue key) := by
+  rcases enqueue_cases s key with ⟨eq, _⟩ | ⟨_, _, _, eq⟩ | ⟨_, _, _, eq⟩ <;> rw [eq]
+  · exact Grows.refl s
+  · exact ⟨List.suffix_cons _ _, List.suffix_refl _, id⟩
+  · exact Grows.same rfl rfl rfl
+
+theorem setCall_grows (s : FlowDriverState) (path : FlowCallPath) (change : FlowCall → FlowCall) :
+    Grows s (s.setCall path change) :=
+  Grows.same rfl rfl rfl
+
+theorem create_grows (s : FlowDriverState) (parent : Option FlowCallPath) : Grows s (s.create parent).1 := by
+  cases parent <;> exact Grows.same rfl rfl rfl
+
+theorem add_grows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    Grows s (s.add call key cancelUnawaited) := by
+  have created : Grows s (s.created call key cancelUnawaited) := by
+    unfold FlowDriverState.created
+    cases call with
+    | none => exact Grows.refl s
+    | some path =>
+      dsimp only
+      split
+      · exact Grows.same rfl rfl rfl
+      · exact Grows.refl s
+  exact created.trans (enqueue_grows _ key)
+
+theorem ownWaited_grows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) :
+    Grows s (s.ownWaited call key) := by
+  unfold FlowDriverState.ownWaited
+  cases call with
+  | none => exact Grows.refl s
+  | some path =>
+    dsimp only
+    split
+    · exact Grows.same rfl rfl rfl
+    · exact Grows.refl s
+
+theorem wait_grows (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) : Grows s (s.wait call key).1 := by
+  unfold FlowDriverState.wait
+  have owned := ownWaited_grows s call key
+  split
+  · exact owned
+  · have waits : Grows (s.ownWaited call key) ((s.ownWaited call key).waiting call key) := by
+      unfold FlowDriverState.waiting
+      cases call <;> exact Grows.same rfl rfl rfl
+    exact owned.trans (waits.trans (enqueue_grows _ key))
+
+theorem followUp_grows (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
+    Grows s (followUp replay s result) := by
+  unfold FlowDriverState.followUp
+  split <;> exact Grows.same rfl rfl rfl
+
+theorem give_grows (s : FlowDriverState) : Grows s s.give.1 := by
+  have taken : Grows s s.takeNext := by
+    unfold FlowDriverState.takeNext
+    split <;> exact Grows.same rfl rfl rfl
+  have got : ∀ (t : FlowDriverState) (result : FlowResult), Grows t (t.got result) := fun t result => by
+    unfold FlowDriverState.got
+    split <;> exact Grows.same rfl rfl rfl
+  rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    <;> rw [eq]
+  · cases what <;> exact Grows.same rfl rfl rfl
+  · exact Grows.refl s
+  · cases what <;> exact Grows.same rfl rfl rfl
+  · exact taken.trans (got _ result)
+
+theorem cancelled_grows (s : FlowDriverState) (call : FlowCallPath) : Grows s (s.cancelled call) :=
+  Grows.same rfl rfl rfl
+
+theorem cancelTask_grows (s : FlowDriverState) (key : Key) : Grows s (s.cancelTask key) := by
+  rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq]
+  · exact ⟨List.suffix_refl _, List.suffix_cons _ _, id⟩
+  · exact Grows.same rfl rfl rfl
+
+theorem cancelUnwaited_grows (s : FlowDriverState) (key : Key) : Grows s (s.cancelUnwaited key) := by
+  rcases cancelUnwaited_cases s key with eq | ⟨_, _, _, eq⟩ | ⟨_, _, _, eq⟩ <;> rw [eq]
+  · exact Grows.refl s
+  · exact ⟨List.suffix_refl _, List.suffix_cons _ _, id⟩
+  · exact Grows.same rfl rfl rfl
+
+theorem cancelEach_grows (s : FlowDriverState) (keys : List Key) :
+    Grows s (keys.foldl FlowDriverState.cancelUnwaited s) := by
+  induction keys generalizing s with
+  | nil => exact Grows.refl s
+  | cons key rest ih => exact (cancelUnwaited_grows s key).trans (ih _)
+
+theorem endCall_grows (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) :
+    Grows s (s.endCall call state) := by
+  unfold FlowDriverState.endCall
+  split
+  · exact Grows.refl s
+  · rename_i found _
+    by_cases over : (found.state != FlowCallState.running) = true
+    · simp only [over, ↓reduceIte]; exact Grows.refl s
+    · simp only [over, Bool.false_eq_true, ↓reduceIte]
+      have base : Grows s { (s.setCall call fun c => { c with state := state }) with
+          running := s.running - 1, readers := closeReadersOf s.readers call,
+          arrivalsMade := closeArrivalsOf s.arrivalsMade call } := Grows.same rfl rfl rfl
+      by_cases closed : state.letsGo = true
+      · simp only [closed, ↓reduceIte]; exact base.trans (cancelEach_grows _ _)
+      · simp only [closed, Bool.false_eq_true, ↓reduceIte]; exact base
+
+theorem ended_grows (s : FlowDriverState) (call : FlowCallPath) (how : TaskEnd) : Grows s (s.ended call how).1 := by
+  unfold FlowDriverState.ended
+  split
+  · exact Grows.refl s
+  · split
+    · exact Grows.refl s
+    · exact endCall_grows _ _ _
+
+theorem attach_grows (s : FlowDriverState) : Grows s s.attach :=
+  ⟨List.suffix_append _ _, List.suffix_append _ _, fun _ => rfl⟩
+
+theorem closeStuck_grows (s : FlowDriverState) (ready : Bool) : Grows s (s.closeStuck ready).1 := by
+  unfold FlowDriverState.closeStuck
+  split
+  · exact Grows.refl s
+  · exact Grows.same rfl rfl rfl
+
+theorem closeEach_grows (s : FlowDriverState) (paths : List FlowCallPath) :
+    Grows s (paths.foldl (fun s path => s.endCall path .closed) s) := by
+  induction paths generalizing s with
+  | nil => exact Grows.refl s
+  | cons path rest ih => exact (endCall_grows s path .closed).trans (ih _)
+
+theorem endStuck_grows (s : FlowDriverState) (ready : Bool) : Grows s (s.endStuck ready) := by
+  have cleared : Grows s { s with stuck := [] } := Grows.same rfl rfl rfl
+  unfold FlowDriverState.endStuck
+  split
+  · exact cleared
+  · exact cleared.trans (closeEach_grows _ _)
+
+theorem keep_grows (s : FlowDriverState) (key : Key) (what : KeptItem) : Grows s (s.keep key what) := by
+  unfold FlowDriverState.keep
+  split
+  · exact Grows.refl s
+  · exact Grows.same rfl rfl rfl
+
+theorem emitted_grows (s : FlowDriverState) (key : Key) : Grows s (s.emitted key) :=
+  keep_grows s key .row
+
+theorem read_grows (s : FlowDriverState) (call : FlowCallPath) (key : Key) : Grows s (s.read call key).1 := by
+  have made : Grows (s.ownWaited (some call) key)
+      { s.ownWaited (some call) key with
+        readers := (s.ownWaited (some call) key).readers
+          ++ [{ id := (s.ownWaited (some call) key).readerIds, key := key, call := call }],
+        readerIds := (s.ownWaited (some call) key).readerIds + 1 } := Grows.same rfl rfl rfl
+  exact (ownWaited_grows s (some call) key).trans (made.trans (enqueue_grows _ key))
+
+theorem nextItem_grows (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : Grows s (s.nextItem call id).1 := by
+  rcases nextItem_cases s call id with eq | eq <;> rw [eq]
+  · exact Grows.refl s
+  · exact Grows.same rfl rfl rfl
+
+/-! ## Which functions give the queue a key -/
+
+theorem cancelTask_sent (s : FlowDriverState) (key : Key) : (s.cancelTask key).sent = s.sent := by
+  rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq]
+
+theorem cancelUnwaited_sent (s : FlowDriverState) (key : Key) : (s.cancelUnwaited key).sent = s.sent := by
+  rcases cancelUnwaited_cases s key with eq | ⟨_, _, _, eq⟩ | ⟨_, _, _, eq⟩ <;> rw [eq]
+
+theorem cancelEach_sent (keys : List Key) :
+    ∀ (s : FlowDriverState), (keys.foldl FlowDriverState.cancelUnwaited s).sent = s.sent := by
+  induction keys with
+  | nil => intro s; rfl
+  | cons key rest ih => intro s; exact (ih _).trans (cancelUnwaited_sent s key)
+
+theorem endCall_sent (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) :
+    (s.endCall call state).sent = s.sent := by
+  unfold FlowDriverState.endCall
+  split
+  · rfl
+  · split
+    · rfl
+    · dsimp only
+      split
+      · exact cancelEach_sent _ _
+      · rfl
+
+theorem closeEach_sent (paths : List FlowCallPath) :
+    ∀ (s : FlowDriverState), (paths.foldl (fun s path => s.endCall path .closed) s).sent = s.sent := by
+  induction paths with
+  | nil => intro s; rfl
+  | cons path rest ih => intro s; exact (ih _).trans (endCall_sent s path .closed)
+
+theorem create_sent (s : FlowDriverState) (parent : Option FlowCallPath) : (s.create parent).1.sent = s.sent := by
+  cases parent <;> rfl
+
+theorem give_sent (s : FlowDriverState) : s.give.1.sent = s.sent := by
+  have taken : s.takeNext.sent = s.sent := by
+    unfold FlowDriverState.takeNext
+    split <;> rfl
+  have got : ∀ result, (s.takeNext.got result).sent = s.takeNext.sent := fun result => by
+    unfold FlowDriverState.got
+    split <;> rfl
+  rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    <;> rw [eq] <;> first | rfl | (cases what <;> rfl) | exact (got _).trans taken
+
+theorem ended_sent (s : FlowDriverState) (call : FlowCallPath) (how : TaskEnd) : (s.ended call how).1.sent = s.sent := by
+  unfold FlowDriverState.ended
+  split
+  · rfl
+  · split
+    · rfl
+    · exact endCall_sent _ _ _
+
+theorem closeStuck_sent (s : FlowDriverState) (ready : Bool) : (s.closeStuck ready).1.sent = s.sent := by
+  unfold FlowDriverState.closeStuck
+  split <;> rfl
+
+theorem endStuck_sent (s : FlowDriverState) (ready : Bool) : (s.endStuck ready).sent = s.sent := by
+  unfold FlowDriverState.endStuck
+  split
+  · rfl
+  · exact closeEach_sent _ _
+
+theorem nextItem_sent (s : FlowDriverState) (call : FlowCallPath) (id : Nat) : (s.nextItem call id).1.sent = s.sent := by
+  rcases nextItem_cases s call id with eq | eq <;> rw [eq] <;> rfl
+
+theorem ownWaited_keys (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) :
+    (s.ownWaited call key).queuedKeys = s.queuedKeys ∧ (s.ownWaited call key).sent = s.sent := by
+  unfold FlowDriverState.ownWaited
+  cases call with
+  | none => exact ⟨rfl, rfl⟩
+  | some path => dsimp only; split <;> exact ⟨rfl, rfl⟩
+
+theorem enqueue_queued (s : FlowDriverState) {key : Key} (queued : key ∈ s.queuedKeys) : s.enqueue key = s := by
+  rcases enqueue_cases s key with ⟨eq, _⟩ | ⟨fresh, _⟩ | ⟨fresh, _⟩
+  · exact eq
+  · exact absurd queued fresh
+  · exact absurd queued fresh
+
+/-- A wait for a key the driver queued gives the queue nothing. -/
+theorem wait_sent (s : FlowDriverState) (call : Option FlowCallPath) {key : Key} (queued : key ∈ s.queuedKeys) :
+    (s.wait call key).1.sent = s.sent := by
+  obtain ⟨keys, sent⟩ := ownWaited_keys s call key
+  unfold FlowDriverState.wait
+  split
+  · exact sent
+  · have waits : ((s.ownWaited call key).waiting call key).queuedKeys = s.queuedKeys
+        ∧ ((s.ownWaited call key).waiting call key).sent = s.sent := by
+      unfold FlowDriverState.waiting
+      cases call <;> exact ⟨keys, sent⟩
+    show (FlowDriverState.enqueue _ key).sent = s.sent
+    rw [enqueue_queued _ (by rw [waits.1]; exact queued)]
+    exact waits.2
+
+/-- Reading the rows and the questions of a key the driver queued gives the queue nothing. -/
+theorem read_sent (s : FlowDriverState) (call : FlowCallPath) {key : Key} (queued : key ∈ s.queuedKeys) :
+    (s.read call key).1.sent = s.sent := by
+  obtain ⟨keys, sent⟩ := ownWaited_keys s (some call) key
+  show (FlowDriverState.enqueue _ key).sent = s.sent
+  rw [enqueue_queued _ (by exact keys ▸ queued)]
+  exact sent
+
+/-- What `add` gives the queue: nothing, for a key that was queued or whose result was given,
+or the key. -/
+theorem add_sent (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool)
+    (attached : s.attached = true) :
+    ((s.add call key cancelUnawaited).sent = s.sent ∧ (key ∈ s.queuedKeys ∨ s.isDone key = true))
+      ∨ (s.add call key cancelUnawaited).sent = key :: s.sent := by
+  have same : (s.created call key cancelUnawaited).queuedKeys = s.queuedKeys ∧ (s.created call key cancelUnawaited).sent = s.sent
+      ∧ (s.created call key cancelUnawaited).attached = s.attached ∧ (s.created call key cancelUnawaited).done = s.done := by
+    unfold FlowDriverState.created
+    cases call with
+    | none => exact ⟨rfl, rfl, rfl, rfl⟩
+    | some path => dsimp only; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
+  obtain ⟨keys, sent, still, done⟩ := same
+  have isDone : (s.created call key cancelUnawaited).isDone key = s.isDone key := by
+    simp [FlowDriverState.isDone, done]
+  unfold FlowDriverState.add
+  rcases enqueue_cases (s.created call key cancelUnawaited) key with ⟨eq, known⟩ | ⟨_, _, _, eq⟩ | ⟨_, _, loose, _⟩
+  · left
+    rw [eq, sent]
+    rw [keys, isDone] at known
+    exact ⟨rfl, known⟩
+  · right
+    rw [eq]
+    show key :: (s.created call key cancelUnawaited).sent = key :: s.sent
+    rw [sent]
+  · rw [still, attached] at loose
+    cases loose
+
+theorem followUp_sent (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
+    (followUp replay s result).sent = s.sent
+      ∧ (followUp replay s result).attached = s.attached := by
+  unfold FlowDriverState.followUp
+  split <;> exact ⟨rfl, rfl⟩
+
+/-! ## Which functions queue a key
+
+Before the queue is attached, the keys the driver queued wait in its outbox, not in `sent`; so what
+a function gives the queue is told by the keys it queued (`queuedKeys`). Only `add`, and `wait`,
+`read` and the sources of an `Arrivals` of a key not queued yet, queue a key; every other
+function leaves the keys queued as they were. -/
+
+theorem cancelTask_queuedKeys (s : FlowDriverState) (key : Key) : (s.cancelTask key).queuedKeys = s.queuedKeys := by
+  rcases cancelTask_cases s key with ⟨_, eq⟩ | ⟨_, eq⟩ <;> rw [eq]
+
+theorem cancelUnwaited_queuedKeys (s : FlowDriverState) (key : Key) :
+    (s.cancelUnwaited key).queuedKeys = s.queuedKeys := by
+  rcases cancelUnwaited_cases s key with eq | ⟨_, _, _, eq⟩ | ⟨_, _, _, eq⟩ <;> rw [eq]
+
+theorem cancelEach_queuedKeys (keys : List Key) :
+    ∀ (s : FlowDriverState), (keys.foldl FlowDriverState.cancelUnwaited s).queuedKeys = s.queuedKeys := by
+  induction keys with
+  | nil => intro s; rfl
+  | cons key rest ih => intro s; exact (ih _).trans (cancelUnwaited_queuedKeys s key)
+
+theorem endCall_queuedKeys (s : FlowDriverState) (call : FlowCallPath) (state : FlowCallState) :
+    (s.endCall call state).queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.endCall
+  split
+  · rfl
+  · split
+    · rfl
+    · dsimp only
+      split
+      · exact cancelEach_queuedKeys _ _
+      · rfl
+
+theorem closeEach_queuedKeys (paths : List FlowCallPath) :
+    ∀ (s : FlowDriverState), (paths.foldl (fun s path => s.endCall path .closed) s).queuedKeys = s.queuedKeys := by
+  induction paths with
+  | nil => intro s; rfl
+  | cons path rest ih => intro s; exact (ih _).trans (endCall_queuedKeys s path .closed)
+
+theorem create_queuedKeys (s : FlowDriverState) (parent : Option FlowCallPath) :
+    (s.create parent).1.queuedKeys = s.queuedKeys := by
+  cases parent <;> rfl
+
+theorem give_queuedKeys (s : FlowDriverState) : s.give.1.queuedKeys = s.queuedKeys := by
+  have taken : s.takeNext.queuedKeys = s.queuedKeys := by
+    unfold FlowDriverState.takeNext
+    split <;> rfl
+  have got : ∀ result, (s.takeNext.got result).queuedKeys = s.takeNext.queuedKeys := fun result => by
+    unfold FlowDriverState.got
+    split <;> rfl
+  rcases give_cases s with ⟨key, what, rest, _, eq⟩ | ⟨_, _, eq⟩ | ⟨result, what, _, _, _, eq⟩ | ⟨result, _, _, _, eq⟩
+    <;> rw [eq] <;> first | rfl | (cases what <;> rfl) | exact (got _).trans taken
+
+theorem ended_queuedKeys (s : FlowDriverState) (call : FlowCallPath) (how : TaskEnd) :
+    (s.ended call how).1.queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.ended
+  split
+  · rfl
+  · split
+    · rfl
+    · exact endCall_queuedKeys _ _ _
+
+theorem closeStuck_queuedKeys (s : FlowDriverState) (ready : Bool) : (s.closeStuck ready).1.queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.closeStuck
+  split <;> rfl
+
+theorem endStuck_queuedKeys (s : FlowDriverState) (ready : Bool) : (s.endStuck ready).queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.endStuck
+  split
+  · rfl
+  · exact closeEach_queuedKeys _ _
+
+theorem nextItem_queuedKeys (s : FlowDriverState) (call : FlowCallPath) (id : Nat) :
+    (s.nextItem call id).1.queuedKeys = s.queuedKeys := by
+  rcases nextItem_cases s call id with eq | eq <;> rw [eq] <;> rfl
+
+theorem wait_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) {key : Key} (queued : key ∈ s.queuedKeys) :
+    (s.wait call key).1.queuedKeys = s.queuedKeys := by
+  obtain ⟨keys, _⟩ := ownWaited_keys s call key
+  unfold FlowDriverState.wait
+  split
+  · exact keys
+  · have waits : ((s.ownWaited call key).waiting call key).queuedKeys = s.queuedKeys := by
+      unfold FlowDriverState.waiting
+      cases call <;> exact keys
+    show (FlowDriverState.enqueue _ key).queuedKeys = s.queuedKeys
+    rw [enqueue_queued _ (by rw [waits]; exact queued)]
+    exact waits
+
+theorem read_queuedKeys (s : FlowDriverState) (call : FlowCallPath) {key : Key} (queued : key ∈ s.queuedKeys) :
+    (s.read call key).1.queuedKeys = s.queuedKeys := by
+  obtain ⟨keys, _⟩ := ownWaited_keys s (some call) key
+  show (FlowDriverState.enqueue _ key).queuedKeys = s.queuedKeys
+  rw [enqueue_queued _ (by exact keys ▸ queued)]
+  exact keys
+
+/-- `add` queues the key, or the key was queued or its result given. -/
+theorem add_queuedKeys (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool) :
+    ((s.add call key cancelUnawaited).queuedKeys = s.queuedKeys ∧ (key ∈ s.queuedKeys ∨ s.isDone key = true))
+      ∨ (s.add call key cancelUnawaited).queuedKeys = s.queuedKeys ++ [key] := by
+  have same : (s.created call key cancelUnawaited).queuedKeys = s.queuedKeys
+      ∧ (s.created call key cancelUnawaited).done = s.done := by
+    unfold FlowDriverState.created
+    cases call with
+    | none => exact ⟨rfl, rfl⟩
+    | some path => dsimp only; split <;> exact ⟨rfl, rfl⟩
+  unfold FlowDriverState.add
+  rcases enqueue_cases (s.created call key cancelUnawaited) key with ⟨eq, known⟩ | ⟨fresh, _, _, eq⟩ | ⟨fresh, _, _, eq⟩
+  · rw [eq, same.1]
+    refine .inl ⟨rfl, ?_⟩
+    rcases known with queued | done
+    · exact .inl (same.1 ▸ queued)
+    · refine .inr ?_
+      simpa [FlowDriverState.isDone, same.2] using done
+  · rw [eq, same.1]; exact .inr rfl
+  · rw [eq, same.1]; exact .inr rfl
+
+/-- `add` leaves the queue unattached, and gives it no key then. -/
+theorem add_unattached (s : FlowDriverState) (call : Option FlowCallPath) (key : Key) (cancelUnawaited : Bool)
+    (loose : s.attached = false) :
+    (s.add call key cancelUnawaited).attached = false ∧ (s.add call key cancelUnawaited).sent = s.sent := by
+  have same : (s.created call key cancelUnawaited).attached = s.attached
+      ∧ (s.created call key cancelUnawaited).sent = s.sent := by
+    unfold FlowDriverState.created
+    cases call with
+    | none => exact ⟨rfl, rfl⟩
+    | some path => dsimp only; split <;> exact ⟨rfl, rfl⟩
+  unfold FlowDriverState.add
+  rcases enqueue_cases (s.created call key cancelUnawaited) key with ⟨eq, _⟩ | ⟨_, _, yes, eq⟩ | ⟨_, _, _, eq⟩
+  · rw [eq, same.1, same.2]; exact ⟨loose, rfl⟩
+  · rw [same.1, loose] at yes; cases yes
+  · rw [eq, same.1, same.2]; exact ⟨loose, rfl⟩
+
+theorem followUp_queuedKeys (replay : List (Key × Nat)) (s : FlowDriverState) (result : FlowResult) :
+    (followUp replay s result).queuedKeys = s.queuedKeys := by
+  unfold FlowDriverState.followUp
+  split <;> rfl
+
 end FlowDriverState
 
 /-- info: 'Contraagent.FlowDriverState.Reachable.sent_once' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -482,6 +1286,10 @@ end FlowDriverState
 /-- info: 'Contraagent.FlowDriverState.Reachable.cancels_sent' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms FlowDriverState.Reachable.cancels_sent
+
+/-- info: 'Contraagent.FlowDriverState.give_grows' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms FlowDriverState.give_grows
 
 /--
 info: 'Contraagent.FlowDriverState.Reachable.stuck_waits_for_no_task' depends on axioms: [propext,

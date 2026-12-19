@@ -18,15 +18,30 @@ does not grow with the runs it has shown, and of a large output file it holds on
 start it shows. For each run the monitor shows,
 live, one tab each:
 
-- **Overview**: in the order a reader checks a run: its state, problems with
-  their causes and outputs side by side, the tasks running at once (while it
-  runs), the scheduled tasks as a layered graph, totals, then where the tokens,
+- **Overview**: in the order a reader checks a run: its state, and at most four
+  figures (how far it is, how long it took, what it cost, with what the run spent
+  of its [run spend cap](routing.md#budgets) from `spend.jsonl` when it has one,
+  and while it runs, the tasks running at once); its problems, one line each,
+  the first failure open as its case: its cause, the flow call or the later tasks
+  it stopped, and, for a Python task, the lines of its source around the line the
+  exception passed through (journal `raised`), or the last words of an agent
+  task's transcript; the tasks done after a retry, a correction or a model switch,
+  in one line that opens; then every task on one time axis, in the pipeline's
+  order under its kind, each attempt a bar, with a few words beside the bars for
+  what happened (failed attempts before the task was done, a model switch,
+  corrections, why a task waits; the detail in their tooltip) and the task's
+  time and cost. A problem's row shows its status; the list says why. The rows
+  of a kind with nothing to report fold into the kind's row. Under the tasks, on
+  their time axis, how many ran at once against the run's limit (`max_workers`,
+  and a kind's own `max_concurrent` where it held tasks back), how many a limit
+  held back, and the moments the queue left tasks not run (`deferred.jsonl`). A
+  switch beside the time axis draws the scheduled tasks as a layered graph in
+  its place. The breakdowns follow, closed under one heading: where the tokens,
   the cost and the subscription went (by kind, and each model's share of the
   agent sessions by cost, tokens, time or sessions; a failover's hops count on
   their own models), the [services](tasks.md#services-a-server-that-the-tasks-of-a-claim-share)
   of the run (each start with the task that started it, its address and its stop,
-  from `services.jsonl`), and a timeline. Each card is as wide as its content needs;
-  the graph, the totals and the timeline take the whole width;
+  from `services.jsonl`), and the process tree while the run runs;
 - **Tasks** and **History**: every task (`kind · unit`) with its status, and
   every finished attempt with its outcome (`journal.jsonl`). A task is one task
   key: each task of the plan (`plan.jsonl`) joined with its journal rows, so
@@ -57,7 +72,24 @@ live, one tab each:
   flow.py:42". A task a resume ran again says why, with the parts of its fingerprint
   that changed ("Changed: params") and a divergence. A resumed run numbers a task's
   attempts from 1 again, so an attempt of a later run start reads "Attempt 1 |
-  resumed run".
+  resumed run". A task that emitted rows, asked a question or was sent a notice has a view,
+  Sent and received, of what it [sent and was sent](tasks.md#rows-questions-notices-and-answers)
+  (`emitted/<key>.jsonl`, `notices/<key>.jsonl`), its count on the view's tab. It shows one
+  life of the task at a time, the latest first, and a row of buttons chooses another when a
+  resume ran the task again: "First run", "Resumed run". A line counts the life's rows,
+  questions and notices, and says so when the run stopped before the task ended. One table
+  holds the life's items, the oldest first: each row on a line of its own, a column per field
+  of the rows, with its number, when it was sent, and the attempt that sent it when more than
+  one did; each question with its answer and when a session was handed it; and each notice
+  with who sent it and when, its id when flow code named one, where its agent session was
+  handed it ("handed after tool calls") or why a notice of flow code was not sent ("not
+  sent: notice limit"), and what became of it. A row that the task
+  [copied](tasks.md#lives-across-attempts-and-resumes) from an earlier run start, as a
+  resume ran it again, is marked "carried", with the time and the session of the row it
+  copies. In a live
+  run the run's feed brings each new row and each change of the questions and the notices as
+  it is written; a notice of flow code refused because its task had ended comes within ten
+  seconds.
 
 With the keyboard, the tabs are one tab stop: the arrow keys,
 Home and End move between them and Enter opens one; the keys 1 to 9 open a tab
@@ -95,8 +127,12 @@ earlier nodes by lineage. A flow that does not wait is one layer: its kinds.
 
 A function node's mark of a flow call that raised says where it stopped and which
 task's failure stopped it ("Stopped at flow.py:42 by the failure of prepare ·
-zeta"). Above the top layer, the tasks no flow awaited (`unawaited`) are listed: they
-ran for their output files and changes. When an earlier run of the same flow
+zeta"). The card of a function node's mark lists the [arrival order](tasks.md#choosing-by-arrival-order)
+of each `Arrivals` its flow call created (`FlowCallNode.arrivals`): the items in the order they
+reached it, each task with its emitted row or its result, and the first item a resume chose
+anew ("chosen anew on a resume"); those of the top flow call are above the top layer. Above
+the top layer, the tasks no flow awaited (`unawaited`) are listed: they ran for their output
+files and changes. When an earlier run of the same flow
 finished before this one started, the [forecast](concepts.md#the-monitor) is above the
 graph too ("Forecast: 7 more tasks | 4m 10s of task time | $0.62"), and each kind node
 shows the tasks it is expected to have beyond its own (+3 in a dotted outline): a
@@ -485,7 +521,15 @@ smaller model, counts on each of them, `Hop.other_models`);
 a run whose tasks no flow created (queued through `Run.queue` by hand) has
 none. The forecast (`/api/runs/<run>/forecast`, `Forecast`) reads the run of the
 same flow (`run.json` `flow`) that finished last before this one started: by tail
-key, its tasks less those this run has created, with their wall time and cost. A file of flow code under the run's working directory (`run.json`
+key, its tasks less those this run has created, with their wall time and cost. One
+task's detail (`/api/runs/<run>/task/<key>`, `TaskDetail`) holds the rows it emitted, by
+life (`emitted`), its notices in the order of their log (`notices`), and the questions it
+asked, each with its answer and the sessions that were handed it (`asks`, `TaskAsk`); the
+run's live feed (`/events?run=`) sends each task's rows as they are emitted (`EmittedMessage`,
+every row on connect and then each new one), and its notices and its questions whole whenever
+they change (`NoticesMessage`, `AsksMessage`). While the run lives, a task that waits for the
+answer to its question has the plan state `asked`, and the list of runs counts it apart
+(`TaskCounts.asked`). A file of flow code under the run's working directory (`run.json`
 `cwd`) is given relative to it. Its page is built from two npm packages that
 work in any page or framework: `@contraagent/api` (the typed client, live feeds
 and store) and `@contraagent/ui` (the monitor and each of its views as web

@@ -177,7 +177,7 @@ import asyncio
 
 from contraagent import agent_task
 
-triage = agent_task("triage", instructions="t", output=str, max_turns=5, timeout_s=60)
+triage = agent_task("triage", instructions="t", output=str, table={"max_turns": 5, "timeout_s": 60})
 
 
 async def keywords():
@@ -185,6 +185,7 @@ async def keywords():
 
 
 async def sleeping():
+    # contraagent: allow sleep: the flow loop refuses it at its await, as this test checks
     await asyncio.sleep(1)  # LINE
 
 
@@ -208,7 +209,7 @@ def early_flows(tmp_path):
     ("name", "line", "said"),
     [
         ("keywords", 9, "TypeError: triage(...): text=: this task declares no params model, so it takes no params"),
-        ("sleeping", 13, "TypeError: a timer of 1s (asyncio.sleep, a timeout of asyncio.wait, call_later) needs a clock"),
+        ("sleeping", 14, "TypeError: a timer of 1s (asyncio.sleep, a timeout of asyncio.wait, call_later) needs a clock"),
         ("generator", None, "early_flows.generator is a generator flow; a flow that waits for outputs is"),
     ],
 )
@@ -247,8 +248,8 @@ class Review(BaseModel):
     more: list[Found] = []
 
 
-find = agent_task("find", instructions="f", output=Found, max_turns=5, timeout_s=60)
-review = agent_task("review", instructions="r", params=Review, output=str, max_turns=5, timeout_s=60)
+find = agent_task("find", instructions="f", output=Found, table={"max_turns": 5, "timeout_s": 60})
+review = agent_task("review", instructions="r", params=Review, output=str, table={"max_turns": 5, "timeout_s": 60})
 
 
 async def flow():
@@ -280,7 +281,7 @@ def test_a_pending_a_params_model_refused_is_explained_by_run_and_check(tmp_path
             out = capsys.readouterr().out
             assert "ValidationError: 2 validation errors for Review" in out and all(text in out for text in said), out
         agent = StubAgent({"find": lambda launch: {"text": "t"}})
-        pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None)
+        pipeline = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None)
         [call] = pipeline.run(load_attr(f"{path}:flow"), run_id="python").flow_errors
         assert isinstance(call.error, ValidationError) and "Pending of" not in str(call.error)
     finally:

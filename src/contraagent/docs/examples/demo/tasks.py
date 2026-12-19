@@ -118,9 +118,7 @@ summarize = agent_task(
     role="summarizer",
     output=Summary,
     validators=[three_points, its_own_unit],
-    max_turns=10,
-    timeout_s=300,
-    retry_backoff_base=0.5,
+    table={"max_turns": 10, "timeout_s": 300, "retry_backoff_base": 0.5},
 )
 review = agent_task(
     "review",
@@ -128,10 +126,7 @@ review = agent_task(
     plugin="plugins/docs",
     role="reviewer",
     output=Verdict,
-    max_turns=10,
-    timeout_s=300,
-    retries=2,
-    retry_backoff_base=0.5,
+    table={"max_turns": 10, "timeout_s": 300, "retries": 2, "retry_backoff_base": 0.5},
 )
 revise = agent_task(
     "revise",
@@ -140,8 +135,7 @@ revise = agent_task(
     role="reviser",
     output=Summary,
     validators=[three_points],
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 write_note = agent_task(
     "write_note",
@@ -150,8 +144,7 @@ write_note = agent_task(
     role="writer",
     output=Note,
     validators=[has_heading, names_its_unit],
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
 )
 
 

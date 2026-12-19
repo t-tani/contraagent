@@ -11,10 +11,11 @@ export interface Fact {
 
 /**
  * `facts`, each in a `.f` span that does not break inside unless it is wider than
- * the box, separated by `sep`. A fact with a tone is in its status colour
- * (`.tone-text`); an empty fact is left out.
+ * the box, set apart by space (`sep`, and the styles' margin between facts): no glyph
+ * between them. A fact with a tone is in its status colour (`.tone-text`); an empty
+ * fact is left out.
  */
-export function factLine(facts: readonly (string | Fact)[], sep = ' | '): TemplateResult | typeof nothing {
+export function factLine(facts: readonly (string | Fact)[], sep = ' '): TemplateResult | typeof nothing {
   const shown = facts.filter((f) => (typeof f === 'string' ? f : f.text));
   if (!shown.length) return nothing;
   return html`${shown.map((f, i) =>

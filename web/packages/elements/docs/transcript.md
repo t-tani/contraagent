@@ -27,9 +27,10 @@ a list (errors) or a note.
 ::code{file="../src/transcript/types.ts" from="export interface TranscriptSection {" to="/** Where the reader was in a transcript. */"}
 
 An item is a prompt, a message or reasoning (markdown), an event (a glyph, a
-title and a detail), a notice, or a tool card. A prompt and reasoning show a
-head over their bubble; the agent's messages show none, and their avatar
-carries the name (`strings.assistant`) as its accessible name and tooltip:
+title and a detail), a line of the agent's own log, or a tool card. A prompt
+and reasoning show a head over their bubble; the agent's messages show none,
+and their avatar carries the name (`strings.assistant`) as its accessible name
+and tooltip:
 
 ::code{file="../src/transcript/types.ts" from="/** One tool call:" to="/** A labelled value in a section's head (who ran it). */"}
 
@@ -69,7 +70,7 @@ section is shown; it returns that section's index for the host to show.
 Markdown is turned into HTML by `markdown` (`md` of
 `@contraagent/elements/markdown` escapes the text); without it, answers and
 reasoning show as plain text. `renderDetail` draws an open prose detail. The
-parts are `picker`, `section`, `tag`, `bubble`, `notice`, `tool`, `tool-body`
+parts are `picker`, `section`, `tag`, `bubble`, `line`, `tool`, `tool-body`
 and `verdict`; `tagChips` and `tagStyles` draw tags elsewhere in the same
 look. The words are `strings` ([Strings](strings.md)): the picker's accessible
 name (not shown) and tooltip, the bubbles' heads and the messages' name, the tool cards' statuses, the counts.

@@ -4,8 +4,8 @@ import json
 
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, TaskDeferred, agent_task
-from contraagent.config import QuotaReading
+from contraagent import Pipeline, TaskDeferred, agent_task
+from contraagent.config import PipelineConfig, QuotaReading
 from contraagent.testing import StubAgent, writes
 
 CONFIG = {
@@ -22,8 +22,8 @@ class Note(BaseModel):
 
 
 def test_a_stub_run_rests_a_credential_past_its_cap_and_falls_over(tmp_path):
-    q = agent_task("q", instructions="x", output=Note, max_turns=1, timeout_s=10, agent="claude", model="m")
-    q_nohop = agent_task("q_nohop", instructions="x", output=Note, max_turns=1, timeout_s=10, agent="claude", model="m")
+    q = agent_task("q", instructions="x", output=Note, table={"max_turns": 1, "timeout_s": 10, "agent": "claude", "model": "m"})
+    q_nohop = agent_task("q_nohop", instructions="x", output=Note, table={"max_turns": 1, "timeout_s": 10, "agent": "claude", "model": "m"})
     stub = StubAgent({"q": writes({"note": "n"}, quota=QuotaReading(five_hour_pct=80.0)), "q_nohop": {"note": "n"}})
     deferred: list[str] = []
 
@@ -36,7 +36,7 @@ def test_a_stub_run_rests_a_credential_past_its_cap_and_falls_over(tmp_path):
             deferred.append(str(exc))
 
     report = Pipeline(
-        PipelineConfig(CONFIG), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), log=lambda line: None
+        PipelineConfig(CONFIG), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), progress=lambda line: None
     ).run(flow)
     rows = {r["key"]: r for r in map(json.loads, (report.run_dir / "journal.jsonl").read_text().splitlines())}
     first, second = rows["q-first"], rows["q-second"]

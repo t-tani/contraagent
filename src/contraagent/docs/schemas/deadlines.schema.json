@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `deadlines.jsonl` in a run directory of run format 2.",
+  "description": "One line of `runs/<run>/deadlines.jsonl`, the run's deadlines log (`runs.arrivals`): the code\nof the flow call `call` entered its `number`-th time box (`contraagent.time_box`), whose\ndeadline is `time` by the wall clock. The run appends it before the box exists, and none for a\nbox whose deadline a resume kept; a reader takes the first line of a box. A resume gives a box\nentered again that deadline only when `[run] deadline_from` is `\"run\"` or `\"chain\"`, and a run\nthat resumes from another copies the log only when it is `\"chain\"`. A reader passes over a line\nof another shape.",
+  "properties": {
+    "call": {
+      "description": "the id of the flow call whose code entered the time box",
+      "minLength": 1,
+      "title": "Call",
+      "type": "string"
+    },
+    "number": {
+      "description": "the number of the time box among the boxes of its flow call, from 0",
+      "minimum": 0,
+      "title": "Number",
+      "type": "integer"
+    },
+    "time": {
+      "description": "the box's deadline, in ISO 8601 with microseconds, in UTC",
+      "title": "Time",
+      "type": "string"
+    },
+    "at": {
+      "description": "when the line was written, in ISO 8601",
+      "title": "At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "call",
+    "number",
+    "time",
+    "at"
+  ],
+  "title": "DeadlinesLogRow",
+  "type": "object"
+}

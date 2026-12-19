@@ -181,12 +181,14 @@ def digest(source, run: str) -> dict:
                 "stop": str(e.get("stop", "")),
                 "wall_s": _num(e.get("wall_s")) or 0.0,
                 "cost_usd": _num(e.get("cost_usd")),
+                "cost_unknown": int(e.get("cost_unknown") or 0),
                 "usage": _usage(e.get("usage")),
                 "hops": [
                     {
                         "agent": h.get("agent", ""),
                         "model": h.get("model", ""),
                         "cost_usd": _num(h.get("cost_usd")),
+                        "cost_unknown": int(h.get("cost_unknown") or 0),
                         "wall_s": _num(h.get("wall_s")) or 0.0,
                         "usage": _usage(h.get("usage")),
                     }
@@ -255,9 +257,12 @@ def digest(source, run: str) -> dict:
 
 
 def in_period(info: Mapping, period: Period) -> bool:
-    """Whether a run may have done something in `period`, by its `run.json` alone: started
-    before it closes, and not finished before it opens. A run that does not say is kept."""
-    started, finished = when(info.get("started_at")), when(info.get("finished_at"))
+    """Whether a run may have done something in `period`, by its `run.json` alone: first
+    started before it closes (`first_started_at`, the start of its first invocation, else
+    `started_at` for a run of an earlier release), and not finished before it opens. A run
+    that does not say is kept."""
+    started = when(info.get("first_started_at") or info.get("started_at"))
+    finished = when(info.get("finished_at"))
     if started is not None and started >= period.closes:
         return False
     return not (finished is not None and finished < period.opens)
@@ -293,7 +298,8 @@ def aggregate(digests: Iterable[dict], period: Period, groups: Mapping[str, str]
     readings: dict[tuple[str, str], dict[int, float]] = {}
     rests, deferred, runs, rows_in = [], [], [], []
     starts = [[0] * 24 for _ in _WEEKDAYS]
-    totals = {"runs": 0, "attempts": 0, "ok": 0, "partial": 0, "cost_usd": None, "wall_s": 0.0, "tokens": dict.fromkeys(_TOKENS, 0)}
+    totals = {"runs": 0, "attempts": 0, "ok": 0, "partial": 0, "cost_usd": None, "cost_unknown": 0, "wall_s": 0.0}
+    totals["tokens"] = dict.fromkeys(_TOKENS, 0)
     for dg in digests:
         run = dg["run"]
         mine = [r for r in dg["rows"] if period.day_of(r["ts"]) is not None]
@@ -304,6 +310,7 @@ def aggregate(digests: Iterable[dict], period: Period, groups: Mapping[str, str]
             t = when(dg["started_at"]).astimezone(period.zone)  # type: ignore[union-attr]
             starts[t.weekday()][t.hour] += 1
         cost: float | None = None
+        unknown = 0
         for r in mine:
             day = period.day_of(r["ts"]).isoformat()  # type: ignore[union-attr]
             kind = r["kind"]
@@ -314,7 +321,8 @@ def aggregate(digests: Iterable[dict], period: Period, groups: Mapping[str, str]
             d["partial"] += r["partial"]
             if r["cost_usd"] is not None:
                 d["cost_usd"][group] = round(d["cost_usd"].get(group, 0.0) + r["cost_usd"], 6)
-                cost = (cost or 0.0) + r["cost_usd"]
+                cost = r["cost_usd"] if cost is None else cost + r["cost_usd"]
+            unknown += r["cost_unknown"]
             k = kinds.setdefault(
                 kind,
                 {
@@ -330,6 +338,7 @@ def aggregate(digests: Iterable[dict], period: Period, groups: Mapping[str, str]
                     "wall_s": 0.0,
                     "wall_s_median": 0.0,
                     "cost_usd": None,
+                    "cost_unknown": 0,
                     "tokens": dict.fromkeys(_TOKENS, 0),
                 },
             )
@@ -339,7 +348,8 @@ def aggregate(digests: Iterable[dict], period: Period, groups: Mapping[str, str]
             k["wall_s"] += r["wall_s"]
             walls.setdefault(kind, []).append(r["wall_s"])
             if r["cost_usd"] is not None:
-                k["cost_usd"] = (k["cost_usd"] or 0.0) + r["cost_usd"]
+                k["cost_usd"] = r["cost_usd"] if k["cost_usd"] is None else k["cost_usd"] + r["cost_usd"]
+            k["cost_unknown"] += r["cost_unknown"]
             _add_usage(k["tokens"], r["usage"])
             _add_usage(totals["tokens"], r["usage"])
             # A task is one key of one run; its last attempt in the period says how it ended.
@@ -353,7 +363,8 @@ def aggregate(digests: Iterable[dict], period: Period, groups: Mapping[str, str]
             totals["wall_s"] += r["wall_s"]
             rows_in.append(r)
         if cost is not None:
-            totals["cost_usd"] = (totals["cost_usd"] or 0.0) + cost
+            totals["cost_usd"] = cost if totals["cost_usd"] is None else totals["cost_usd"] + cost
+        totals["cost_unknown"] += unknown
         for q in dg["quota"]:
             day = period.day_of(q["observed_at"])
             if day is None:
@@ -392,6 +403,7 @@ def aggregate(digests: Iterable[dict], period: Period, groups: Mapping[str, str]
                 "ok": sum(r["ok"] for r in mine),
                 "partial": sum(r["partial"] for r in mine),
                 "cost_usd": _round(cost),
+                "cost_unknown": unknown,
                 "wall_s": round(sum(r["wall_s"] for r in mine), 1),
                 "stub": dg["stub"],
             }

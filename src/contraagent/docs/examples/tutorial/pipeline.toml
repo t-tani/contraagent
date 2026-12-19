@@ -1,5 +1,6 @@
 # Where each kind runs. The code says what a task is; this file says which coding
-# agent and model run it, and may change the budgets declared in tasks.py.
+# agent and model run it, and the budget of a kind that needs more than the
+# default, 50 turns and 600 seconds a launch.
 
 [defaults]
 agent = "claude"
@@ -9,3 +10,4 @@ effort = "medium"
 [tasks.plan_fix]
 model = "claude-opus-5-5"
 effort = "high"
+timeout_s = 900

@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `workers.jsonl` in a run directory of run format 2.",
+  "$defs": {
+    "CanaryItem": {
+      "description": "One item of a worker's canary: what it checks, the mechanism that answers it, the outcomes\nit passes with, the outcome it gave, and whether it passed.",
+      "properties": {
+        "item": {
+          "title": "Item",
+          "type": "integer"
+        },
+        "checks": {
+          "title": "Checks",
+          "type": "string"
+        },
+        "mechanism": {
+          "title": "Mechanism",
+          "type": "string"
+        },
+        "expected": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Expected",
+          "type": "array"
+        },
+        "seen": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the outcome it gave: `ok`, an errno's name or an HTTP status; null when it gave none",
+          "title": "Seen"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "item",
+        "checks",
+        "mechanism",
+        "expected",
+        "seen",
+        "passed"
+      ],
+      "title": "CanaryItem",
+      "type": "object"
+    }
+  },
+  "description": "One line of `runs/<run>/workers.jsonl`: a worker's hello on one connection, what it tells\nof its host and its canary, and whether it confines.",
+  "properties": {
+    "ts": {
+      "description": "when the run read the hello",
+      "title": "Ts",
+      "type": "string"
+    },
+    "worker": {
+      "description": "the worker (`[workers.<name>]`)",
+      "title": "Worker",
+      "type": "string"
+    },
+    "connection": {
+      "description": "the connection's number: 1 for the first, one more each time the worker is started again",
+      "title": "Connection",
+      "type": "integer"
+    },
+    "os": {
+      "description": "its operating system: `linux`, `darwin`, ...",
+      "title": "Os",
+      "type": "string"
+    },
+    "kernel": {
+      "description": "its kernel's release",
+      "title": "Kernel",
+      "type": "string"
+    },
+    "bwrap": {
+      "description": "what it found of bubblewrap on its PATH",
+      "enum": [
+        "missing",
+        "setuid",
+        "found"
+      ],
+      "title": "Bwrap",
+      "type": "string"
+    },
+    "bwrap_path": {
+      "title": "Bwrap Path",
+      "type": "string"
+    },
+    "bwrap_version": {
+      "title": "Bwrap Version",
+      "type": "string"
+    },
+    "landlock": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "its Landlock ABI: 0 for none; null when not measured",
+      "title": "Landlock"
+    },
+    "userns": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "its settings of user namespaces, by sysctl name, those it could read",
+      "title": "Userns",
+      "type": "object"
+    },
+    "user": {
+      "default": "",
+      "description": "the name of the user it runs as, whose rights its launches have; empty when its host names none",
+      "title": "User",
+      "type": "string"
+    },
+    "uid": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the number of the user it runs as (its effective one); null off POSIX",
+      "title": "Uid"
+    },
+    "hostname": {
+      "default": "",
+      "description": "the name of its host, as the worker's Python gives it (`platform.node()`)",
+      "title": "Hostname",
+      "type": "string"
+    },
+    "canary": {
+      "description": "each item of its canary; empty when none ran",
+      "items": {
+        "$ref": "#/$defs/CanaryItem"
+      },
+      "title": "Canary",
+      "type": "array"
+    },
+    "note": {
+      "description": "why the canary gave no outcome for some items; empty when it gave one for each",
+      "title": "Note",
+      "type": "string"
+    },
+    "confines": {
+      "description": "whether it confines launches",
+      "title": "Confines",
+      "type": "boolean"
+    },
+    "why": {
+      "description": "why it does not confine; empty when it does",
+      "title": "Why",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ts",
+    "worker",
+    "connection",
+    "os",
+    "kernel",
+    "bwrap",
+    "bwrap_path",
+    "bwrap_version",
+    "landlock",
+    "userns",
+    "canary",
+    "note",
+    "confines",
+    "why"
+  ],
+  "title": "WorkerRow",
+  "type": "object"
+}

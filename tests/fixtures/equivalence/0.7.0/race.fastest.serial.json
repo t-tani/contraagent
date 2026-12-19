@@ -1,0 +1,57 @@
+{
+  "call": "examples/race/flow.py:fastest",
+  "config": false,
+  "flow": "race.fastest.serial",
+  "kwargs": {
+    "problem": "the cache is never cleared"
+  },
+  "outputs": {
+    "attempt/minimal.json": "9760c1001aab56c50b2e5a5942011b7c4b93ef9095f72565d6673ae6ded77f92",
+    "review/minimal.json": "78ba4c3b2167ef1185c0a4a487db0b2f2702491c77925674446bbaef93e6624f"
+  },
+  "report": {
+    "deferred": 0,
+    "failed": 0,
+    "flow_errors": [],
+    "ok": true,
+    "partial": 0
+  },
+  "scenario": "serial",
+  "tasks": {
+    "attempt-minimal": {
+      "kind": "attempt",
+      "stop": "completed",
+      "unit": "minimal"
+    },
+    "attempt-rewrite": {
+      "kind": "attempt",
+      "stop": "cancelled",
+      "unit": "rewrite"
+    },
+    "python:worktree-minimal": {
+      "kind": "worktree",
+      "stop": "completed",
+      "unit": "minimal"
+    },
+    "python:worktree-rewrite": {
+      "kind": "worktree",
+      "stop": "completed",
+      "unit": "rewrite"
+    },
+    "review-minimal": {
+      "kind": "review",
+      "stop": "completed",
+      "unit": "minimal"
+    }
+  },
+  "value": [
+    {
+      "files": [],
+      "summary": ""
+    },
+    {
+      "approved": false,
+      "note": ""
+    }
+  ]
+}

@@ -15,7 +15,9 @@ on the stub agent (`stub`: what `contraagent run --stub` does, no model called a
 Python task's function run; `approve`: the same, but the reviews approve; `block`: the
 same, one task at a time, and the security probe finds a blocking problem, so the probes
 still queued are cancelled; `git`: the same, in a git repository whose Python tasks of git
-run, as the worktrees example says to run it), or on the
+run, as the worktrees example says to run it; `serial`: the same, in a git repository whose
+`worktree` task runs, one task at a time, so the race's first attempt ends first and the other
+is cancelled before it launches), or on the
 stub that the example's own tests script (`demo`, `tutorial`: their Python tasks run,
 and some replies fail). A run is recorded as its `summary`: every task by key (kind,
 unit, final stop), each file under the run directory's `out/` by the SHA-256 of its
@@ -32,6 +34,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib
+import inspect
 import json
 import os
 import subprocess
@@ -88,9 +91,11 @@ class Flow:
 
 FLOWS = [
     Flow("analysis", "flow", "analyse", {"bundles": ["q3", "q4"]}),
+    Flow("ask", "flow", "review_all", {"changes": ["c1", "c2"]}),
     Flow("before", "flow", "backlogs", {"topics": {"search": ["faster index"], "billing": ["invoices by email"]}}),
     Flow("cancel", "flow", "review", {"change": "c1"}),
     Flow("cancel", "flow", "review", {"change": "c1"}, scenario="block"),
+    Flow("deadline", "flow", "review_in_time", {"change": "c1", "seconds": 600}),
     Flow("changes", "flow", "topics", {"subjects": {"alpha": "caching", "beta": "retries"}}),
     Flow("claims", "flow", "topics", {"names": UNITS}),
     Flow("concurrency", "flow", "reports", {"units": UNITS}),
@@ -100,14 +105,23 @@ FLOWS = [
     Flow("demo", "tasks", "docs_one_review", {"units": UNITS}, config=True),
     Flow("demo", "tasks", "docs", {"units": DEMO_UNITS}, config=True, scenario="demo"),
     Flow("demo", "tasks", "docs_one_review", {"units": DEMO_UNITS}, config=True, scenario="demo"),
+    Flow("emitted", "flow", "audit", {"unit": "alpha"}),
+    Flow("emitted", "flow", "steer", {"unit": "alpha"}),
     Flow("input_file", "flow", "reports", {"topics": UNITS}),
     Flow("implementations", "flow", "review_all", {"units": {"api": "python", "worker": "go"}}),
+    Flow("inbox", "flow", "release", {"units": UNITS}),
     Flow("light", "flow", "items", {"titles": {"n1": "A patch for the login server", "n2": "Our new plan"}}),
-    Flow("mcp", "flow", "ask_all", {"questions": {"papers": "Which paper measures the cache?"}}),
+    Flow("orders", "flow", "run_orders", {"request": "r1"}),
+    Flow("mcp", "flow", "research_all", {"topics": {"papers": "How the cache is measured"}}),
     Flow("missing", "flow", "reviews", {"units": {"alpha": ["a.md", "b.md"], "beta": ["c.md"]}}),
     Flow("outside", "flow", "topics", {"names": UNITS}),
+    Flow("pages", "flow", "triage", {"project": "api"}),
+    Flow("quorum", "flow", "quorum", {"units": UNITS}),
+    Flow("race", "flow", "fastest", {"problem": "the cache is never cleared"}, scenario="serial"),
     Flow("partial", "flow", "topics", {"names": UNITS}),
     Flow("preserve", "flow", "reports", {"units": {"q3": ["Revenue", "Costs"]}}),
+    Flow("checkpoint", "flow", "reports", {"titles": UNITS}),
+    Flow("restart", "flow", "build_all", {"units": UNITS}),
     Flow("retries", "flow", "topics", {"names": UNITS}),
     Flow("review", "flow", "docs", {"units": UNITS}),
     Flow("review", "flow", "docs", {"units": UNITS}, scenario="approve"),
@@ -120,6 +134,7 @@ FLOWS = [
     Flow("skills", "tasks", "notes", {"units": UNITS}),
     Flow("time_box", "flow", "cycle", {"topics": UNITS}),
     Flow("worktrees", "flow", "changes", {"goals": {"alpha": "greet in French", "beta": "greet in German"}}, scenario="git"),
+    Flow("workers", "flow", "check_all", {"units": ["alpha", "beta", "gamma"]}),
     Flow("tutorial", "tasks", "triage_all", {"reports": REPORTS}, config=True),
     Flow("tutorial", "tasks", "triage_and_plan", {"reports": REPORTS}, config=True),
     Flow("tutorial", "tasks", "triage_all", {"reports": REPORTS}, config=True, scenario="tutorial"),
@@ -159,10 +174,20 @@ def _repository(work: Path) -> None:
         subprocess.run(["git", *args], cwd=work, check=True, capture_output=True)
 
 
+def _one_at_a_time(options: dict[str, Any]) -> None:
+    """One task at a time: the run table's `max_concurrent` from 0.15, `Pipeline`'s argument before."""
+    if "max_concurrent" in inspect.signature(Pipeline).parameters:
+        options["max_concurrent"] = 1
+    else:
+        options["config"] = {"run": {"max_concurrent": 1}}
+
+
 def _pipeline(flow: Flow, work: Path) -> Pipeline:
     """The pipeline the example's tests build: its `pipeline()` factory when it has one."""
     module = _module(flow)
-    options: dict[str, Any] = {"runs_dir": work / "runs", "cwd": work, "log": lambda line: None}
+    # The function given each progress line is `progress` from 0.15, `log` before.
+    quiet = "progress" if "progress" in inspect.signature(Pipeline).parameters else "log"
+    options: dict[str, Any] = {"runs_dir": work / "runs", "cwd": work, quiet: lambda line: None}
     if flow.config:
         options["config"] = Path(module.__file__).parent / "pipeline.toml"
     if flow.scenario == "stub":
@@ -171,10 +196,14 @@ def _pipeline(flow: Flow, work: Path) -> Pipeline:
         options["stub"] = StubAgent(APPROVE, default=writes_example())
     elif flow.scenario == "block":
         options["stub"] = StubAgent(BLOCK)
-        options["max_concurrent"] = 1  # the security probe runs first, the others wait in the queue
+        _one_at_a_time(options)  # the security probe runs first, the others wait in the queue
     elif flow.scenario == "git":
         _repository(work)
         options["stub"] = StubAgent(default=writes_example(), execute=["worktree", "land", "remove_worktree"])
+    elif flow.scenario == "serial":
+        _repository(work)
+        options["stub"] = StubAgent(default=writes_example(), execute=["worktree"])
+        _one_at_a_time(options)  # the first attempt ends before the other launches
     elif flow.scenario == "demo":
         from contraagent.docs.examples.demo import test_demo
 

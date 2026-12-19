@@ -11,8 +11,9 @@ Of the description of a run's logs, for rows that hold no newline:
   write was cut (`append_whole`): the cut line is ended first. So every row of an append
   that was not cut is read, after any appends that follow, cut or not (`whole_read`).
 - Every line read is a row that an append was given, or the first bytes of one whose write
-  was cut (`Reachable.read_given`). A cut row does not parse as a row, so the rows a reader
-  gets are rows that were given to an append.
+  was cut (`Reachable.read_given`), also after a run ended the cut line as it opened. A cut
+  row does not parse as a row, so the rows a reader gets are rows that were given to an
+  append.
 - A reader that rests on a log reads no line only of a log with none or of no file: a file
   it cannot read is not read as empty (`Found.read_nil`).
 -/
@@ -181,11 +182,13 @@ theorem whole_read (log : Log) (rows : List Line) (plain : ∀ row ∈ rows, new
   exact List.mem_append_right _ mem
 
 /-- A log after appends to an empty file, some of them cut, of rows that hold no newline,
-with every row an append was given. -/
+and after the ends of its cut line as a run opened (`endLine`), with every row an append was
+given. -/
 inductive Reachable : Log → List Line → Prop
   | start : Reachable {} []
   | append {log : Log} {handed : List Line} (rows : List Line) (written : Nat) : Reachable log handed →
       (∀ row ∈ rows, newline ∉ row) → Reachable (log.append rows written) (handed ++ rows)
+  | ended {log : Log} {handed : List Line} : Reachable log handed → Reachable log.endLine handed
 
 /-- Every line read is a row an append was given, or the first bytes of one whose write was
 cut; and so is the line with no end. -/
@@ -219,6 +222,18 @@ theorem Reachable.read_given {log : Log} {handed : List Line} (reached : Reachab
       · show part = [] ∨ _
         rw [same]
         exact ih.2.imp id fun ⟨row, has, starts⟩ => ⟨row, List.mem_append_left _ has, starts⟩
+  | @ended log handed _ ih =>
+    unfold endLine
+    split
+    · exact ih
+    · rename_i unended
+      refine ⟨fun line mem => ?_, Or.inl rfl⟩
+      rcases List.mem_append.mp mem with old | cut
+      · exact ih.1 line old
+      · simp only [List.mem_singleton] at cut
+        rcases ih.2 with empty | given
+        · exact absurd (List.isEmpty_iff.mpr empty) unended
+        · exact cut ▸ given
 
 end Log
 

@@ -3,7 +3,9 @@
 The prompt carries no task knowledge. The runner writes the task's data to a
 **call file** (its params, the JSON Schema of its params model with each field's
 description, the output path, format and JSON Schema, where to import the model
-from, the command validators), and the prompt only says
+from, the command validators, for a kind that emits rows while it runs, the
+JSON Schema of a row, and, for a kind that asks flow code questions, those of a question
+and of its answer), and the prompt only says
 "carry out this call". What to do is the plugin's; what to do it *with* is the
 call file's. A plugin can be tried on its own with a call file written by hand.
 
@@ -118,7 +120,7 @@ user's home; every launch keeps that out where the coding agent has a switch for
 | | kept out | kept |
 |---|---|---|
 | Claude Code | the user's, the project's and local settings files (their hooks, skills, commands, agents, plugins, permissions), CLAUDE.md files, auto-memory, skills synced from the account | its built-in tools, skills, subagents and plugins; the task's plugin (roles, skills, hooks, `settings.json`, `.mcp.json`) and the skills of its `skills_from` |
-| omp | AGENTS.md, CLAUDE.md, `.omp/`, `.claude/` and other tools' context files, skills, rules, hooks, tools and MCP servers; the user's installed Claude Code plugins | its built-in tools and subagents; the task's plugin and the skills of its `skills_from` |
+| omp | AGENTS.md, CLAUDE.md, `.omp/`, `.claude/` and other tools' context files, skills, rules, hooks, extensions (`extensions` of `~/.omp/agent` and of `.omp/`), tools and MCP servers; the user's installed Claude Code plugins | its built-in tools and subagents; the extensions of the omp plugins installed for the user (`omp plugin install`, `omp plugin link`); the task's plugin and the skills of its `skills_from`; in a confined launch whose kind asks for [add-ons](workers.md#a-coding-agents-add-ons), the extensions and skills of `~/.omp/agent` |
 | opencode | the project's AGENTS.md, `opencode.json` and `.opencode/`; the user's `~/.claude/` (CLAUDE.md, skills) and `~/.agents/` skills; the user's opencode database (a session is kept in memory, or in its own directory when it may be resumed) | its built-in tools, skills and agents; the user's own opencode config (`~/.config/opencode`); the task's plugin and the skills of its `skills_from` |
 | pi | AGENTS.md, CLAUDE.md, `.pi/` and `.agents/` files; the user's pi settings, `SYSTEM.md`, extensions, skills, prompt templates and MCP servers | its built-in tools; the user's pi logins and custom providers (`ambient`, `subscription`); the task's plugin (skills, hooks, `.mcp.json`) and the skills of its `skills_from` |
 | Codex | AGENTS.md, the project's skills (`.agents/skills`, `.codex/skills`), the user's skills (`~/.agents/skills`), plugins, the user's and the project's hooks, and execpolicy rules; with any credential but `ambient`, the user's `config.toml` | its built-in tools and skills; the task's role, skills, hooks and `.mcp.json`, and the skills of its `skills_from` |
@@ -174,9 +176,9 @@ The function takes the task, its params as its call file holds them, and its
 plugin's servers by name, and returns the servers the coding agent gets, which
 replace the plugin's. To add a server, return the plugin's servers with it; to
 keep the plugin's as they are, return None; to give none, return `{}`. The
-docstring of `contraagent.McpServers` states the form of a server.
+docstring of `contraagent.config.McpServers` states the form of a server.
 
-::code{file="examples/mcp/flow.py" from="answer = agent_task(" to="def ask_all("}
+::code{file="examples/mcp/flow.py" from="research = agent_task(" to="def research_all("}
 
 The function is called before each launch of a task, but not for a light launch,
 which loads no MCP server. Every coding agent takes the servers it returns as it
@@ -188,6 +190,18 @@ when the process ends. A function that raises, or returns something that is not 
 table of servers each with a `command` or a `url`, ends the launch as
 `launch_failed`. `Pipeline.check` calls it for each task the flow creates before its
 first wait and reports the same.
+
+On Claude Code and opencode, a role that names its tools (`tools:`) has those tools
+alone, so it also names the servers whose tools the agent calls: a server's name
+(`mcp__index`) for every tool of the server, or the name of one tool
+(`mcp__index__search`). Claude Code also asks before it calls an MCP tool that the
+plugin's `settings.json` does not allow, and nobody can answer it in a launch, so
+`settings.json` allows the same names. The example's role and its `settings.json` name
+both servers:
+
+::code{file="examples/mcp/plugins/research/agents/worker.md" to="You look into"}
+
+::code{file="examples/mcp/plugins/research/settings.json"}
 
 A function is not an argument of the command line, so a pipeline with one is checked
 and run from a program, `Pipeline(config, mcp_servers=...).check(...)` and `.run(...)`
@@ -256,19 +270,45 @@ whatever the agent calls its arguments:
 
 | Claude Code | omp | pi | opencode | Codex | agy |
 |---|---|---|---|---|---|
-| `file_path` (Read, Write, Edit) | `path` | `path` | `filePath` | for Write and Edit, each file of an `apply_patch` | `Path` |
-| `old_string`, `new_string` (Edit) | `old_string`, `new_string` | `edits: [{oldText, newText}]`, when it holds one edit | `oldString`, `newString` | the lines of the file's change, when it is one hunk | `Target`, `Replacement` |
-| `replace_all` (Edit) | `replace_all` | none | `replaceAll` | none | none |
-| `content` (Write) | the same | the same | the same | the lines of a file the patch adds | `Content` |
+| `file_path` (Read, Write, Edit) | `path`; for an edit of one `input` text, each file the text names; for a `patch` edit, the path it moves the file to | `path` | `filePath`; for Write and Edit, each file of an `apply_patch` | for Write and Edit, each file of an `apply_patch` | `Path` |
+| `old_string`, `new_string` (Edit) | `old_string`, `new_string`; of an edit's text or a `patch` edit's `edits`, the lines of the file's change, when it is one | `edits: [{oldText, newText}]`, when it holds one edit | `oldString`, `newString`; of an `apply_patch`, as on Codex | the lines of the file's change, when it is one hunk | `Target`, `Replacement` |
+| `replace_all` (Edit) | `replace_all`; of an edit's text, `@@:repn` | none | `replaceAll` | none | none |
+| `content` (Write) | the same; of an edit's text, the lines of a file an `apply_patch` adds; of a `patch` edit, the text of the file it creates | the same | the same; of an `apply_patch`, as on Codex | the lines of a file the patch adds | `Content` |
 | `command` (Bash) | the same | the same | the same | the same | `CommandLine` |
 | `pattern`, `path` (Grep, Glob) | the same | the same | the same | none: no such tool | agy's own argument names |
 
-A Codex `apply_patch` reaches a script once per file: as `Write` for a file it adds,
-as `Edit` for a file it updates (`file_path` is the new path of a file it moves).
-A file it deletes reaches no script, as Claude Code has no tool that deletes a file.
-Codex has no tool that reads or searches: it does both with shell commands, which
-a `bash` hook sees. A `read`, `grep` or `glob` hook does not run on Codex, and
-`plugin render` says so.
+An `apply_patch` reaches a script once per file: as `Write` for a file it adds, as
+`Edit` for a file it updates (`file_path` is the new path of a file it moves). A file
+it deletes reaches no script, as Claude Code has no tool that deletes a file. Codex
+writes and edits files with `apply_patch` alone. opencode gives it to some models,
+GPT's among them, in place of its `write` and `edit`, so a `write` or `edit` hook runs
+on it there too. Codex has no tool that reads or searches: it does both with shell
+commands, which a `bash` hook sees. A `read`, `grep` or `glob` hook does not run on
+Codex, and `plugin render` says so.
+
+omp's `edit` takes what its edit mode asks for, a setting of omp's own (`edit.mode`,
+`sloppy` unless it is set), checked here against omp 19.6's definition of each mode.
+In the `replace` mode it names its file in `path`, with `old_string` and `new_string`.
+In the `patch` mode it names its file in `path` too, and its `edits` say, in order,
+what is done to that file: `op: "create"` writes the file's whole text,
+`op: "delete"` deletes the file, and any other entry updates it with the hunks of its
+`diff`, moving it to its `rename` when it has one. Such an edit reaches a script once:
+as `Write` for a file it creates, with `content` when it does nothing else to the
+file; as `Edit` for a file it updates, at the path it moves the file to, with
+`old_string` and `new_string` when the change is one hunk; and not at all for a file
+it deletes. In the other modes its arguments are one `input` text, which reaches a
+script once for each file the text names:
+
+- `sloppy`: an `Edit` for each `@@:open PATH`. When the file's change is one `@@:find`
+  and its action, `old_string` holds the lines found and `new_string` the lines that
+  take their place: those of `@@:rep`, or of `@@:repn`, which sets `replace_all` too;
+  with `@@:before` or `@@:after`, the new lines and the lines found together.
+- `apply_patch`: Codex's patch, as above.
+- `hashline`: an `Edit` for each `[PATH#TAG]`, with the path its `MV` line moves the
+  file to; a file that `REM` removes reaches no script.
+- `magic`: an `Edit` for each `# PATH` heading.
+
+A text in none of these forms reaches a script as it is, in `input`.
 
 The agy column holds the arguments of the tools agy 1.5.9 gives its models, the same
 for its Gemini, Claude and GPT models (`run_command`, `read_file`, `write_file`,

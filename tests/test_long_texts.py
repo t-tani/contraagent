@@ -15,10 +15,10 @@ import sys
 import pytest
 from pydantic import BaseModel
 
-from contraagent import Pipeline, PipelineConfig, agent_task
+from contraagent import Pipeline, agent_task
 from contraagent._internal.backends.process import command_line_size, via_stdin
 from contraagent.backends import ClaudeBackend, CodexBackend, Launch, OmpBackend, OmpRpcBackend, OpencodeBackend, PiBackend
-from contraagent.config import Limits
+from contraagent.config import Limits, PipelineConfig
 from fake_cli import write_fake_cli
 
 #: About 300 KB in UTF-8: more than twice what Linux takes for one argument.
@@ -218,17 +218,14 @@ def test_a_light_launch_whose_instructions_hold_a_long_param_is_launched(tmp_pat
         output=Length,
         output_from="message",
         tools=(),
-        max_turns=1,
-        timeout_s=60,
+        table={"max_turns": 1, "timeout_s": 60},
     )
     bindir = tmp_path / "bin"
     write_fake_cli(bindir, "claude", MEASURER)
     claude = ClaudeBackend(base_env={"PATH": f"{bindir}{os.pathsep}/usr/bin:/bin", "HOME": str(tmp_path)})
     work = tmp_path / "work"
     work.mkdir()
-    pipeline = Pipeline(
-        PipelineConfig({}), runs_dir=tmp_path / "runs", backends={"claude": claude}, cwd=work, preflight="off", log=lambda line: None
-    )
+    pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path / "runs", backends={"claude": claude}, cwd=work, progress=lambda line: None)
     handle = {}
     report = pipeline.run(lambda: handle.setdefault("m", measure("u", Note(text=LONG))))
     assert report.ok, report.failed

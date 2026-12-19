@@ -1,14 +1,15 @@
-import { isBad, runRelative, type JournalRow } from '@contraagent/api';
+import { isBad, result, runRelative, type JournalRow, type Plan } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
 import { LitElement, css, html, nothing } from 'lit';
 import { customElement, state } from 'lit/decorators.js';
 import { repeat } from 'lit/directives/repeat.js';
 import { base } from '@contraagent/elements/styles';
-import { facts, fmtDur, kindUnit } from '../../words/format.js';
-import { modelSwitch, stopLabel } from '../../words/index.js';
+import { kindUnit } from '../../words/format.js';
+import { outcomeLabel, stopLabel } from '../../words/index.js';
+import { endedWords } from '../../words/run-line.js';
 
-/** The notice's status (its mark and the colour of its edge); `agent` is a model switch, which is not a status. */
-export type ToastKind = 'done' | 'failed' | 'attention' | 'running' | 'agent';
+/** The toast's status: its mark and the colour of its edge. */
+export type ToastKind = 'done' | 'failed' | 'attention';
 
 interface Toast {
   id: number;
@@ -18,25 +19,34 @@ interface Toast {
   out: boolean;
 }
 
-/** The notice for a journal row that just arrived: its kind, title and line (`CaToasts.show`'s arguments). */
-export function rowToast(row: JournalRow, run: string): [kind: ToastKind, title: string, sub: string] {
-  const name = kindUnit(row);
-  const reason = runRelative(row.reason, run).slice(0, 110);
-  if (row.stop === 'invalid_input') return ['attention', msg(str`${name}: not started`), reason];
-  if (isBad(row)) return ['failed', msg(str`${name}: ${stopLabel(row.stop)}`), reason];
-  if (row.stop === 'partial') return ['attention', msg(str`${name}: ${stopLabel(row.stop)}`), reason];
-  const sw = modelSwitch(row.hops, row.wall_s, row.skipped_hops);
-  if (sw) return ['agent', msg(str`${name}: model switch`), sw.slice(0, 110)];
-  return ['done', msg(str`${name}: done`), facts(fmtDur(row.wall_s), row.model)];
+/**
+ * The toast for a journal row that just arrived, for a reader away from the overview: a failed
+ * attempt only, by its task's name, the word the timeline gives it and its reason; null for any
+ * other row, which the timeline shows as it comes.
+ */
+export function rowToast(row: JournalRow, run: string): [kind: ToastKind, title: string, sub: string] | null {
+  if (!isBad(row) || row.stop === 'invalid_input') return null;
+  return [
+    'failed',
+    msg(str`${kindUnit(row)}: ${outcomeLabel('failed')}`),
+    runRelative(row.reason || stopLabel(row.stop), run).slice(0, 110),
+  ];
 }
 
-const ICON: Record<ToastKind, string> = { done: '✓', failed: '✕', attention: '◌', running: '●', agent: '✦' };
+/** The toast for the end of the run the monitor shows: its name and how it went, as the overview's state says it. */
+export function endToast(run: string, plan: Plan): [kind: ToastKind, title: string, sub: string] {
+  const r = result(plan);
+  return [r.failed ? 'failed' : r.left || r.notStarted ? 'attention' : 'done', msg(str`${run}: ${endedWords(plan)}`), ''];
+}
+
+const ICON: Record<ToastKind, string> = { done: '✓', failed: '✕', attention: '◌' };
 const SHOW_MS = 5200;
 const MAX = 4;
 
 /**
- * Short notices in a corner; each leaves on its own after a few seconds. A
- * screen reader hears each one: a failure at once, the others when it is idle.
+ * Short messages in a corner (toasts): what a reader away from the overview would miss, a
+ * failed attempt and the end of the run; each leaves on its own after a few seconds. A screen
+ * reader hears each one: a failure at once, the others when it is idle.
  */
 @customElement('ca-toasts')
 export class CaToasts extends LitElement {
@@ -54,7 +64,6 @@ export class CaToasts extends LitElement {
       .ti { color: var(--text-muted); }
       .toast[data-tone] .ti { color: var(--tone); }
       .toast[data-tone='failed'], .toast[data-tone='attention'] { border-color: color-mix(in srgb, var(--tone) 50%, var(--line2)); }
-      .agent .ti { color: var(--agent); }
     `,
   ];
 
@@ -71,12 +80,12 @@ export class CaToasts extends LitElement {
   }
 
   override render() {
-    // The notices as a screen reader hears them: failures at once (`role="alert"`), the others when it is idle (`role="status"`).
+    // The toasts as a screen reader hears them: failures at once (`role="alert"`), the others when it is idle (`role="status"`).
     const said = (urgent: boolean) =>
       repeat(
         this.toasts.filter((t) => !t.out && (t.kind === 'failed') === urgent),
         (t) => t.id,
-        (t) => html`<p>${facts(t.title, t.sub)}</p>`,
+        (t) => html`<p>${t.title}${t.sub ? html`<br />${t.sub}` : nothing}</p>`,
       );
     return html`<div class="sr" role="status" aria-live="polite">${said(false)}</div>
       <div class="sr" role="alert" aria-live="assertive">${said(true)}</div>
@@ -84,9 +93,7 @@ export class CaToasts extends LitElement {
         ${repeat(
           this.toasts,
           (t) => t.id,
-          (
-            t,
-          ) => html`<div class="toast ${t.kind === 'agent' ? 'agent' : ''} ${t.out ? 'out' : ''}" data-tone=${t.kind === 'agent' ? nothing : t.kind}>
+          (t) => html`<div class="toast ${t.out ? 'out' : ''}" data-tone=${t.kind}>
             <span class="ti">${ICON[t.kind]}</span>
             <div><b>${t.title}</b>${t.sub ? html`<span class="sub">${t.sub}</span>` : nothing}</div>
           </div>`,

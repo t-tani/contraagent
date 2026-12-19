@@ -1,18 +1,18 @@
 """A deadline over one part of a flow: the agent work has its time, the steps after it always run.
 
-`cycle` writes each topic, then publishes what it wrote. Writing is the part that
-can run long, so it runs in a time box: `topic_work` has `deadline_s` from its
-start. A `write` it creates past the deadline is not launched: the flow receives
-`TaskDeferred` and leaves the rest for the next cycle. `summarize` is a finishing
-kind: it still launches past the deadline, for `grace_s`. `publish`, created after
-the time box, is outside it, so the box's deadline never stops it.
+`cycle` writes each topic, then summarizes and publishes what it wrote. Writing is the part
+that can run long, so it runs in a time box of `seconds`, counted from when the block enters
+it. A `write` created in the box past its deadline is not launched: the box catches the
+deferral and ends the block, and the other topics wait for the next cycle. `summarize` and
+`publish`, created after the block, are outside the box, so its deadline never stops them.
 """
 
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from contraagent import TaskDeferred, agent_task, python_task, time_box
+import contraagent
+from contraagent import agent_task, python_task
 
 
 class Note(BaseModel):
@@ -32,14 +32,15 @@ class SummarizeParams(BaseModel):
     notes: list[Note] = Field(description="the notes written in this cycle")
 
 
-write = agent_task("write", params=WriteParams, instructions="Write a short note on ${subject}.", output=Note, max_turns=10, timeout_s=600)
+write = agent_task(
+    "write", params=WriteParams, instructions="Write a short note on ${subject}.", output=Note, table={"max_turns": 10, "timeout_s": 600}
+)
 summarize = agent_task(
     "summarize",
     params=SummarizeParams,
     instructions="Summarize the notes in one paragraph.",
     output=Digest,
-    max_turns=5,
-    timeout_s=300,
+    table={"max_turns": 5, "timeout_s": 300},
 )
 
 
@@ -49,19 +50,12 @@ def publish(count: int) -> int:
     return count
 
 
-async def topic_work(topics: list[str]):
+async def cycle(topics: list[str], seconds: float = 45 * 60):
     notes: list[Note] = []
-    for topic in topics:
-        try:
+    async with contraagent.time_box(seconds):
+        for topic in topics:  # past the deadline, the box ends the block: the rest wait
             notes.append(await write(topic, WriteParams(subject=topic)))
-        except TaskDeferred:
-            break  # past the deadline: the other topics wait for the next cycle
     if notes:
         await summarize(SummarizeParams(notes=notes))
-    return notes
-
-
-async def cycle(topics: list[str], deadline_s: float = 45 * 60):
-    notes = await time_box(topic_work(topics), deadline_s=deadline_s, grace_s=15 * 60, finishing_kinds=["summarize"])
     await publish(count=len(notes))
     return [n.topic for n in notes]

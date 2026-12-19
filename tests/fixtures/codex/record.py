@@ -1,11 +1,15 @@
 """Record two launches of the installed codex into `tests/fixtures/codex/<version>/`.
 
     uv run python tests/fixtures/codex/record.py      # spends a fraction of a cent
+    uv run python tests/fixtures/codex/record.py spawn
 
 The same prompts every time, on the user's own codex login (`ambient`): one launch reads a
 file, runs `echo hi` and replies "done" (`json.jsonl`, its `codex exec --json` events), then
 one resumes its thread with one more prompt (`resume.jsonl`). `rollout.jsonl` is the thread's
-rollout file after both. Long strings are cut and local paths replaced, so a recording holds
+rollout file after both. The `spawn` scenario is one launch that starts one subagent
+(`spawn_agent`) which answers one word (`spawn.jsonl`), with its thread's rollout file
+(`spawn-rollout.jsonl`) and the subagent's (`spawn-child.jsonl`); recorded on codex-cli
+0.162.1. Long strings are cut and local paths replaced, so a recording holds
 the shapes, not the content. `tests/test_codex_wire.py` reads every recording.
 """
 
@@ -17,6 +21,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from contraagent._internal.backends.base import temp_root
 from contraagent._internal.backends.codex import wire
 from contraagent.backends import CodexBackend, Launch
 from contraagent.config import Limits
@@ -57,19 +62,56 @@ def record(cwd: Path) -> dict[str, list[dict]]:
     return {"json": fresh, "resume": resumed, "rollout": rollout}
 
 
+SPAWN_PROMPT = (
+    "Start exactly one subagent with spawn_agent, whose message is `Reply with the single word yes. Use no tool.`, "
+    "wait for it to finish, then reply with the single word done."
+)
+
+
+def record_spawn(cwd: Path) -> dict[str, list[dict]]:
+    """The events of one launch that starts a subagent, its thread's rollout lines and the
+    subagent thread's."""
+    backend = CodexBackend()
+    events: list[dict] = []
+    feed = wire.EventReader.feed
+
+    def keep(self, ev):
+        events.append(ev)
+        return feed(self, ev)
+
+    wire.EventReader.feed = keep  # type: ignore[method-assign]
+    try:
+        limits = Limits(timeout_s=180)
+        launch = Launch(prompt=SPAWN_PROMPT, label="rec", model=MODEL, effort="low", cwd=cwd, limits=limits, persist_session=True)
+        run = backend.run(launch)
+    finally:
+        wire.EventReader.feed = feed  # type: ignore[method-assign]
+    items = [ev.get("item") or {} for ev in events if ev.get("type") == "item.completed"]
+    children = [t for item in items if item.get("tool") == wire.SPAWN_TOOL for t in item.get("receiver_thread_ids") or []]
+    out = {"spawn": events}
+    for name, thread in [("spawn-rollout", run.session_id), *(("spawn-child", t) for t in children[:1])]:
+        found = wire.find_rollout(backend.codex_home(launch), thread)
+        if found is None:
+            raise SystemExit(f"no rollout file for thread {thread}")
+        out[name] = [json.loads(line) for line in found.read_text(encoding="utf-8").splitlines() if line.strip()]
+        found.unlink()
+    return out
+
+
 #: Keys whose values name the account or a request: replaced.
 PRIVATE = frozenset({"creator_user_id", "creator_account_id", "response_id"})
 
 
 def slim(value, cwd: str):
-    """Long strings cut at 160 characters, the working directory and home replaced, the
-    account's and the requests' ids (`PRIVATE`) removed."""
+    """Long strings cut at 160 characters, the working directory, contraagent's temporary
+    directory (`temp_root`) and home replaced, the account's and the requests' ids (`PRIVATE`)
+    removed."""
     if isinstance(value, dict):
         return {k: "x" if k in PRIVATE else slim(v, cwd) for k, v in value.items()}
     if isinstance(value, list):
         return [slim(v, cwd) for v in value]
     if isinstance(value, str):
-        value = value.replace(cwd, "/work").replace(str(Path.home()), "/home/user")
+        value = value.replace(cwd, "/work").replace(str(temp_root()), "/tmp/contraagent").replace(str(Path.home()), "/home/user")
         return value if len(value) <= 160 else value[:160] + "…"
     return value
 
@@ -81,7 +123,8 @@ def main() -> int:
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         cwd = str(Path(tmp).resolve())
-        for name, lines in record(Path(cwd)).items():
+        recorded = record_spawn(Path(cwd)) if sys.argv[1:] == ["spawn"] else record(Path(cwd))
+        for name, lines in recorded.items():
             (target / f"{name}.jsonl").write_text(
                 "".join(json.dumps(slim(e, cwd), ensure_ascii=False) + "\n" for e in lines), encoding="utf-8", newline="\n"
             )

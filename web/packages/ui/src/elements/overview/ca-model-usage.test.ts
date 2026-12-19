@@ -39,7 +39,7 @@ describe('ca-model-usage', () => {
     const el = await draw(models);
     const root = el.shadowRoot!;
     const segs = [...root.querySelectorAll<HTMLElement>('.share-seg')];
-    expect(segs.map((s) => s.getAttribute('aria-label'))).toEqual(['claude-haiku-5-5 | 75% | $0.030', 'glm-5.3 | 25% | $0.010']);
+    expect(segs.map((s) => s.getAttribute('aria-label'))).toEqual(['claude-haiku-5-5, 75%, $0.030', 'glm-5.3, 25%, $0.010']);
     const rows = [...root.querySelectorAll('tbody tr')].map((r) =>
       [...r.querySelectorAll('td')].map((td) => td.textContent.trim().replace(/\s+/g, ' ')),
     );
@@ -66,8 +66,8 @@ describe('ca-model-usage', () => {
     await el.updateComplete;
     const segs = [...el.shadowRoot!.querySelectorAll<HTMLElement>('.share-seg')];
     expect(segs.map((s) => [s.getAttribute('aria-label'), s.style.background])).toEqual([
-      ['claude-haiku-5-5 | 75% | 3', 'var(--series-1)'],
-      ['glm-5.3 | 25% | 1', 'var(--series-2)'],
+      ['claude-haiku-5-5, 75%, 3', 'var(--series-1)'],
+      ['glm-5.3, 25%, 1', 'var(--series-2)'],
     ]);
     expect(el.shadowRoot!.querySelector('th.on + th, th.on')!.textContent).toBe('Share');
   });

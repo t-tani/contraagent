@@ -2,7 +2,7 @@
 
 Every backend already launches its CLI in a group of its own (`groups`: a
 session on POSIX, a process group and a Job Object on Windows) and already has a
-`_terminate` that stops the group — so a run that ends on its own terms leaves
+`stop_group` that stops the group — so a run that ends on its own terms leaves
 nothing behind. The gap
 is the run that does not: an in-flight agent is sitting in `proc.wait()` on
 a worker thread when the driver is terminated, no `finally` runs, and the
@@ -32,6 +32,12 @@ agent itself is started as before, so its pid and exit status are its own.
 Each group is told with the start of its first process, and the watchdog signals
 a group only while that start is unchanged, so a group number reused after the
 agents are gone is left alone (`watchdog`).
+
+A group is held from its `register` on, which tells the watchdog (on Windows, puts
+the group in its job). On Linux a launch's first process is its reaper, which starts
+the agent only after `register` (`backends/process.watched`), so a kill at any moment
+leaves no agent running. On macOS and Windows the agent itself is the first process:
+it starts a moment before `register`, and a kill in that moment leaves it running.
 """
 
 from __future__ import annotations
@@ -49,7 +55,7 @@ from collections.abc import Callable, Collection, Generator
 
 from contraagent._internal.backends import watchdog
 from contraagent._internal.platform import processes
-from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, groups
+from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, ended, groups
 
 _lock = threading.Lock()
 _live: list[subprocess.Popen] = []
@@ -213,18 +219,18 @@ def register(proc: subprocess.Popen, since: int | None = None, task: str = "") -
 
 
 def _kill_group(proc: subprocess.Popen) -> None:
-    """Ask a process group to stop, then kill whatever is left of it."""
+    """Ask a process group to stop, then kill whatever is left of it, and wait until no process of it is alive."""
     if not groups.terminate(proc):
         return
     try:
-        proc.wait(timeout=KILL_AFTER_S)
-        return
-    except (subprocess.TimeoutExpired, OSError):
+        if ended(proc, KILL_AFTER_S):
+            return
+    except OSError:
         pass
     groups.kill(proc)
     try:
-        proc.wait(timeout=REAP_S)
-    except (subprocess.TimeoutExpired, OSError):
+        ended(proc, REAP_S)
+    except OSError:
         pass
 
 
@@ -283,7 +289,7 @@ def _stop(procs: list[subprocess.Popen], timeout: float) -> int:
     stopped = 0
     deadline = time.monotonic() + timeout
     for proc in procs:
-        if proc.poll() is not None:
+        if proc.poll() is not None and not groups.alive(proc):
             unregister(proc)
             continue
         if groups.terminate(proc):
@@ -293,8 +299,9 @@ def _stop(procs: list[subprocess.Popen], timeout: float) -> int:
     for proc in procs:
         remaining = max(0.0, deadline - time.monotonic())
         try:
-            proc.wait(timeout=remaining)
-        except (subprocess.TimeoutExpired, OSError):
+            if not ended(proc, remaining):
+                groups.kill(proc)
+        except OSError:
             groups.kill(proc)
         finally:
             unregister(proc)

@@ -20,19 +20,19 @@ const capped = (credential = 'personal'): SkippedHop => ({
 
 describe('restLine', () => {
   it('names the identity, the window, its cap and when it resets', () => {
-    expect(restLine(capped())).toBe(`Identity personal paused | 5-hour usage 93% | limit 90% | until ${localTime(UNTIL, true)}`);
+    expect(restLine(capped())).toBe(`Identity personal paused, 5-hour usage 93%, limit 90%, until ${localTime(UNTIL, true)}`);
     expect(restLine({ ...capped('ambient'), window: 'seven_day', pct: 96, cap: 95, until: '' })).toBe(
-      'Identity default paused | Weekly usage 96% | limit 95%',
+      'Identity default paused, Weekly usage 96%, limit 95%',
     );
   });
   it('says what the usage rule said', () => {
-    expect(restLine({ credential: 'personal', rule: 'over the pace' })).toBe('Identity personal paused | Usage rule: over the pace');
+    expect(restLine({ credential: 'personal', rule: 'over the pace' })).toBe('Identity personal paused, Usage rule: over the pace');
   });
   it('names the model a refused identity is paused on', () => {
     const refused = { credential: 'personal', stop: 'auth_failed' as const, agent: 'claude', model: 'claude-opus-5-5' };
-    expect(restLine(refused)).toBe('Identity personal paused | Authentication failed | claude-opus-5-5');
+    expect(restLine(refused)).toBe('Identity personal paused, Authentication failed, claude-opus-5-5');
     expect(restSpan({ ...refused, since: UNTIL, ended: '' })).toBe(
-      `Paused since ${localTime(UNTIL)} | Authentication failed | claude-opus-5-5`,
+      `Paused since ${localTime(UNTIL)}, Authentication failed, claude-opus-5-5`,
     );
   });
 });
@@ -42,20 +42,31 @@ describe('deferredText', () => {
     const c = (cause: DeferralCause) => deferredText(cause, 'recorded');
     expect(c({ cause: 'deadline' })).toBe('Past the deadline');
     expect(c({ cause: 'grace_window' })).toBe('Past the deadline and its finishing time');
-    expect(c({ cause: 'cannot_finish', need_s: 720, left_s: 190 })).toBe('Cannot finish before the deadline | needs 12m 00s | 3m 10s left');
+    expect(c({ cause: 'cannot_finish', need_s: 720, left_s: 190 })).toBe('Cannot finish before the deadline, needs 12m 00s, 3m 10s left');
     expect(c({ cause: 'dependency_not_queued' })).toBe('An earlier task was never scheduled');
     expect(c({ cause: 'no_capacity' })).toBe('Its capacity is set to 0');
     expect(c({ cause: 'dependency_cycle' })).toBe('Its earlier tasks wait for each other');
     expect(c({ cause: 'dependency_deferred', dependency: 'review-zeta' })).toBe('An earlier task was not run');
+    expect(c({ cause: 'run_spend' })).toBe('Run cost limit reached');
   });
-  it('names the function whose own deadline (a time box) it was', () => {
+  it('names the function whose time box it was', () => {
     const fn = 'flows.topic_work';
-    expect(deferredText({ cause: 'deadline', flow_call: '0.1' }, '', fn)).toBe('Past the deadline of topic_work');
-    expect(deferredText({ cause: 'grace_window', flow_call: '0.1' }, '', fn)).toBe(
+    expect(deferredText({ cause: 'deadline', time_box: '0.1#0' }, '', fn)).toBe('Past the deadline of topic_work');
+    expect(deferredText({ cause: 'grace_window', time_box: '0.1#0' }, '', fn)).toBe(
       'Past the deadline of topic_work and its finishing time',
     );
-    expect(deferredText({ cause: 'cannot_finish', need_s: 60, left_s: 10, flow_call: '0.1' }, '', fn)).toBe(
-      'Cannot finish before the deadline of topic_work | needs 1m 00s | 10s left',
+    expect(deferredText({ cause: 'cannot_finish', need_s: 60, left_s: 10, time_box: '0.1#0' }, '', fn)).toBe(
+      'Cannot finish before the deadline of topic_work, needs 1m 00s, 10s left',
+    );
+  });
+  it('numbers the box when its flow call entered more than one', () => {
+    const fn = 'flows.topic_work';
+    expect(deferredText({ cause: 'deadline', time_box: '0.1#1' }, '', fn, 2)).toBe('Past deadline 2 of topic_work');
+    expect(deferredText({ cause: 'grace_window', time_box: '0.1#1' }, '', fn, 2)).toBe(
+      'Past deadline 2 of topic_work and its finishing time',
+    );
+    expect(deferredText({ cause: 'cannot_finish', need_s: 60, left_s: 10, time_box: '0.1#1' }, '', fn, 2)).toBe(
+      'Cannot finish before deadline 2 of topic_work, needs 1m 00s, 10s left',
     );
   });
   it('names a paused identity once, and counts the others', () => {
@@ -63,7 +74,7 @@ describe('deferredText', () => {
     expect(deferredText(one)).toBe(restLine(capped()));
     expect(deferredTip(one)).toBe('');
     const two: DeferralCause = { cause: 'rest', rests: [capped(), capped('sub-b')] };
-    expect(deferredText(two)).toBe(`${restLine(capped())} | +1 paused identities`);
+    expect(deferredText(two)).toBe(`${restLine(capped())}, +1 paused identities`);
     expect(deferredTip(two)).toBe(`${restLine(capped())}\n${restLine(capped('sub-b'))}`);
   });
   it('falls back to the recorded sentence for a cause it does not know, or none', () => {
@@ -84,11 +95,11 @@ describe('rests over a run', () => {
   it('says when a rest began and ended, and the caps', () => {
     const since = '2026-10-14T01:00:00+00:00';
     const ended = '2026-10-14T01:20:00+00:00';
-    expect(restSpan({ ...capped(), since, ended })).toBe(`Paused ${localTime(since)} → ${localTime(ended)} | 5-hour usage 93% | limit 90%`);
+    expect(restSpan({ ...capped(), since, ended })).toBe(`Paused ${localTime(since)} → ${localTime(ended)}, 5-hour usage 93%, limit 90%`);
     expect(restSpan({ credential: 'personal', rule: 'over the pace', since, ended: '' })).toBe(
-      `Paused since ${localTime(since)} | Usage rule: over the pace`,
+      `Paused since ${localTime(since)}, Usage rule: over the pace`,
     );
-    expect(capsLine({ credential: 'personal', five_hour_pct: 90, seven_day_pct: 95 })).toBe('Limits: weekly 95% | 5-hour 90%');
+    expect(capsLine({ credential: 'personal', five_hour_pct: 90, seven_day_pct: 95 })).toBe('Limits: weekly 95%, 5-hour 90%');
     expect(capsLine({ credential: 'personal' })).toBe('');
   });
 });

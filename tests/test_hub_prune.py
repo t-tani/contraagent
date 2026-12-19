@@ -76,14 +76,21 @@ def blob(hub: Hub, data: bytes) -> str:
     return sha
 
 
+#: A task's emitted rows and notices, as a run ships them with its other logs.
+ROWS, NOTICES = layout.emitted("summarize-a"), layout.notices("summarize-a")
+
+
 def ship(hub: Hub, run_id: str, at: datetime, *, host: str = "h1", uid: str | None = None, files: dict[str, str] | None = None) -> str:
-    """A run with records, a file ref per `files` (path: sha256), a sealed transcript (`LOG`)
-    and an open one (`OTHER`), all received at `at`; its hub name."""
+    """A run with records (a task's emitted rows and notices among its logs), a file ref per
+    `files` (path: sha256), a sealed transcript (`LOG`) and an open one (`OTHER`), all
+    received at `at`; its hub name."""
     ref = RunRef(host_id=host, run_id=run_id, run_uid=uid or f"uid-{run_id}")
     refs = [FileRef(path=p, sha256=sha, size=1, mtime="m") for p, sha in (files or {}).items()]
     docs = [DocumentPut(name=layout.RUN_INFO, text=f'{{"run_id": "{run_id}"}}')]
     journal = LogChunk(log=layout.JOURNAL, offset=0, lines=['{"key": "summarize-a", "ok": true}'])
-    hub.store.put_batch(RecordBatch(run=ref, logs=[journal], documents=docs, files=refs), iso(at))
+    rows = LogChunk(log=ROWS, offset=0, lines=['{"life": 0, "began": true}', '{"life": 0, "ended": true, "count": 0}'])
+    notices = LogChunk(log=NOTICES, offset=0, lines=['{"sent": "Stop after step 2."}', '{"closed": true}'])
+    hub.store.put_batch(RecordBatch(run=ref, logs=[journal, rows, notices], documents=docs, files=refs), iso(at))
     streams = hub.streams
     streams.append(ref.name, ref.run_uid, LOG, 0, [f'{{"i": {i}, "pad": "{"x" * 50}"}}' for i in range(200)], iso(at))
     streams.close(ref.name, ref.run_uid, LOG)
@@ -129,6 +136,11 @@ def test_old_runs_go_and_live_unresponsive_and_recent_runs_stay(hub, tmp_path):
     for name in (recent, live, unresponsive):
         uid = hub.store.entry(name).run_uid  # type: ignore[union-attr]
         assert hub.streams.count(name, uid, LOG) == 200 and hub.streams.read(name, uid, OTHER, 0) == (["open"], 1)
+        assert hub.store.count(name, ROWS) == hub.store.count(name, NOTICES) == 2
+    # a removed run's task logs go with it, and the hub remembers how many lines it held of them
+    assert hub.store.count(old, ROWS) == hub.store.count(old, NOTICES) == -1
+    pruned = hub.store.pruned(old)
+    assert pruned is not None and pruned.logs[ROWS] == pruned.logs[NOTICES] == 2
     # a second prune finds nothing more to remove
     again = hub.prune(older_than=RETAIN, now=NOW)
     assert again.runs == [] and again.segments == [] and again.transcripts == []
@@ -481,9 +493,10 @@ def test_a_pruned_run_is_not_stored_again_when_its_relay_asks_what_the_hub_holds
     old = ship(hub, "old", OLD)
     assert hub.prune(older_than=RETAIN, now=NOW).runs == [old]
     pruned = hub.store.pruned(old)
-    assert pruned is not None and pruned.run_uid == "uid-old" and pruned.logs == {layout.JOURNAL: 1, LOG: 200, OTHER: 1}
-    asked = probe(hub, "old", {layout.JOURNAL: 1, LOG: 200, OTHER: 1})
-    assert asked.logs == {layout.JOURNAL: 1, LOG: 200, OTHER: 1}  # as the relay has it: nothing to send
+    held = {layout.JOURNAL: 1, ROWS: 2, NOTICES: 2, LOG: 200, OTHER: 1}
+    assert pruned is not None and pruned.run_uid == "uid-old" and pruned.logs == held
+    asked = probe(hub, "old", held)
+    assert asked.logs == held  # as the relay has it: nothing to send
     assert hub.store.entry(old) is None and hub.streams.logs(old, "uid-old") == []
     assert hub.prune(older_than=RETAIN, now=NOW).runs == []
 

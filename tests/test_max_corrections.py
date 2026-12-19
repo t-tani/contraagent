@@ -6,7 +6,8 @@ import json
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, agent_task
+from contraagent import ConfigError, Pipeline, agent_task
+from contraagent.config import PipelineConfig
 from contraagent.testing import StubAgent
 
 
@@ -15,7 +16,12 @@ class Count(BaseModel):
 
 
 def count(max_corrections: int | None = None):
-    return agent_task("count", instructions="Count.", output=Count, max_corrections=max_corrections, max_turns=5, timeout_s=60, retries=0)
+    return agent_task(
+        "count",
+        instructions="Count.",
+        output=Count,
+        table={"max_corrections": max_corrections, "max_turns": 5, "timeout_s": 60, "retries": 0},
+    )
 
 
 def run(tmp_path, task, config: dict | None = None):
@@ -39,9 +45,10 @@ def test_the_declaration_sets_them_and_the_task_table_outranks_it(tmp_path):
     assert run(tmp_path / "b", count(max_corrections=1), {"tasks": {"count": {"max_corrections": 0}}}) == (1, 0)
 
 
-def test_defaults_refuse_them(tmp_path):
-    with pytest.raises(ConfigError, match=r"unknown key.*max_corrections"):
-        PipelineConfig({"defaults": {"max_corrections": 2}}).defaults()
+def test_defaults_give_them_to_a_kind_whose_tables_do_not(tmp_path):
+    """`[defaults]` lies under each kind's task table: under the declaration's too."""
+    assert run(tmp_path / "a", count(), {"defaults": {"max_corrections": 1}}) == (2, 1)
+    assert run(tmp_path / "b", count(max_corrections=0), {"defaults": {"max_corrections": 1}}) == (1, 0)
 
 
 @pytest.mark.parametrize("value", [-1, 21, True, 1.5])

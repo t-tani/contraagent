@@ -2,30 +2,64 @@
 """A coding agent for the tests of workers, in the place of Claude Code: it writes the output its
 call file asks for and prints a stream-json result. With FAKE_AGENT_SLEEP it first writes its pid
 to FAKE_AGENT_PID and sleeps that many seconds; FAKE_AGENT_WRITE ("path=text;...") writes files
-in its working directory; with FAKE_AGENT_BAD its output is off its schema."""
+in its working directory; with FAKE_AGENT_BAD its output is off its schema; with FAKE_AGENT_LINK it
+then puts, in the place of its output's directory, a link to that path. FAKE_AGENT_BACKGROUND
+names a file to which it writes the pid of a command it starts and leaves running, in its own
+group; FAKE_AGENT_TERM_S: asked to stop (SIGTERM), it takes that many seconds to end. With
+FAKE_AGENT_CHATTY it writes its pid to FAKE_AGENT_PID and prints stream-json lines without end;
+FAKE_AGENT_UNREADABLE names a file it writes and leaves unreadable (mode 0); FAKE_AGENT_ARGV names
+a file to which it appends its arguments, a JSON list on a line."""
 
 import json
 import os
+import signal
+import subprocess
 import sys
 import time
 
 if "--version" in sys.argv:
     print("2.1.300 (Claude Code)")
     sys.exit(0)
+if os.environ.get("FAKE_AGENT_ARGV"):
+    with open(os.environ["FAKE_AGENT_ARGV"], "a") as f:
+        f.write(json.dumps(sys.argv[1:]) + "\n")
+if os.environ.get("FAKE_AGENT_TERM_S"):
+    signal.signal(signal.SIGTERM, lambda *_: (time.sleep(float(os.environ["FAKE_AGENT_TERM_S"])), sys.exit(143)))
+if os.environ.get("FAKE_AGENT_BACKGROUND"):
+    left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with open(os.environ["FAKE_AGENT_BACKGROUND"], "w") as f:
+        f.write(str(left.pid))
 if os.environ.get("FAKE_AGENT_SLEEP"):
     with open(os.environ["FAKE_AGENT_PID"], "w") as f:
         f.write(str(os.getpid()))
     time.sleep(float(os.environ["FAKE_AGENT_SLEEP"]))
+if os.environ.get("FAKE_AGENT_CHATTY"):
+    with open(os.environ["FAKE_AGENT_PID"], "w") as f:
+        f.write(str(os.getpid()))
+    print(json.dumps({"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-sonnet-5-5", "tools": []}), flush=True)
+    said = json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "x" * 4000}]}})
+    while True:
+        print(said, flush=True)
+        time.sleep(0.005)
 for spec in filter(None, os.environ.get("FAKE_AGENT_WRITE", "").split(";")):
     path, _, text = spec.partition("=")
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w") as f:
         f.write(text)
+if os.environ.get("FAKE_AGENT_UNREADABLE"):
+    unreadable = os.environ["FAKE_AGENT_UNREADABLE"]
+    os.makedirs(os.path.dirname(unreadable) or ".", exist_ok=True)
+    with open(unreadable, "w") as f:
+        f.write("x")
+    os.chmod(unreadable, 0)
 call = json.load(open(os.environ["CONTRAAGENT_CALL"]))
 out = call["output"]["path"]
 os.makedirs(os.path.dirname(out), exist_ok=True)
 with open(out, "w") as f:
     json.dump({"nothing": 1} if os.environ.get("FAKE_AGENT_BAD") else {"summary": "written in " + os.getcwd()}, f)
+if os.environ.get("FAKE_AGENT_LINK"):
+    os.rename(os.path.dirname(out), os.path.dirname(out) + ".moved")
+    os.symlink(os.environ["FAKE_AGENT_LINK"], os.path.dirname(out))
 print(json.dumps({"type": "system", "subtype": "init", "session_id": "s1", "model": "claude-sonnet-5-5", "tools": []}), flush=True)
 print(
     json.dumps(

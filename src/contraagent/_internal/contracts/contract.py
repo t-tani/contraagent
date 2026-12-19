@@ -46,8 +46,9 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from contraagent._internal.backends.base import Backend
-from contraagent._internal.backends.launch import Launch, LaunchResult, Spend, Stop
+from contraagent._internal.backends.base import Backend, is_metered
+from contraagent._internal.backends.launch import Launch, LaunchResult, Limits, NotReserved, Spend, SpendNotRecorded, Stop
+from contraagent._internal.backends.process import NotStarted, stop_requested
 from contraagent._internal.contracts import pointers
 from contraagent._internal.contracts.rows import Rows, drop_unfinished, is_rows, row_of
 from contraagent._internal.contracts.validators import CommandValidator, Validator, run_validators, validator_name, wanted_context
@@ -56,6 +57,7 @@ from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import failures, layout
 from contraagent._internal.runs.files import write_document
+from contraagent._internal.runs.spend import Billing, CostTotal, add_estimates
 
 _logger = logging.getLogger(__name__)
 
@@ -64,6 +66,16 @@ CONTINUATION_PROMPT = (
     "You reached the turn limit of the last round before the task was done. Go on with the "
     "same task from where you stopped: your work so far is in place."
 )
+
+
+def answer_prompt(question: int) -> str:
+    """What an answer round says to the session: flow code answered the question numbered
+    `question` that it ended its turn on, and the tool `ask` reads the answer."""
+    return (
+        f"Flow code has answered your question {question}: call `ask` again with the same question to read "
+        "the answer, then go on with the task."
+    )
+
 
 #: Correction rounds after the first launch, a kind's `max_corrections` when neither its
 #: declaration nor the config gives one. Each one is a whole round of the agent, and an
@@ -281,7 +293,7 @@ def parse_rows(text: str, row: type[BaseModel]) -> tuple[Rows[Any], list[str]]:
         try:
             rows.append(row.model_validate_json(line))
         except ValidationError as exc:
-            errors += [f"line {n}: {e}" for e in _describe(exc)]
+            errors += [f"line {n}: {e}" for e in describe_errors(exc)]
     return rows, errors
 
 
@@ -426,7 +438,7 @@ def check_file(
     try:
         value = schema.model_validate_json(text)
     except ValidationError as exc:
-        errors = [f"{path.as_posix()}: {e}" for e in _describe(exc)] + lost
+        errors = [f"{path.as_posix()}: {e}" for e in describe_errors(exc)] + lost
         # A command checks the file, not the model: it runs too, so one round reports every error.
         commands = [v for v in validators if isinstance(v, CommandValidator)]
         errors += run_validators(commands, path, None, params=params, call=call, cwd=cwd)
@@ -448,7 +460,7 @@ def _validated(
     return Check(path, not errors, errors, value if not errors else None, schema_ok=True)
 
 
-def _describe(exc: ValidationError) -> list[str]:
+def describe_errors(exc: ValidationError) -> list[str]:
     """One line per error: `items.3.address: Field required (got: {...})`."""
     out = []
     for e in exc.errors(include_url=False):
@@ -580,19 +592,29 @@ def fold_spend(total: LaunchResult | None, nxt: LaunchResult, *, resumed: bool =
     """Carry the spend, the web searches, the safety stops, the unread events, the unknown usage and a context warning from
     `total` into `nxt`, the launch after it; everything else is `nxt`'s, but for
     `context_window`: the window of the launch whose call is the peak context (the other
-    launch's when that one reports none on the same model).
+    launch's when that one reports none on the same model), and its billing, which stands only
+    while `total`'s is the same (`LaunchResult.billing`).
 
     `resumed`: `nxt` resumed `total`'s session (a correction round), else it is a session of its
-    own (a failover hop, a pool member). The costs (and `other_models`) add up, but a resumed launch whose
-    coding agent reports the session's cost so far (`session_total`,
-    `Backend.cost_is_session_total`) already holds the earlier rounds', so it stands. The
-    turns of a resumed session's rounds add up (`num_turns`); tokens and API calls are
-    each launch's own and always add up."""
+    own (a failover hop, a pool member). The costs, the list-price estimates (and `other_models`) add up,
+    but a resumed launch whose coding agent reports the session's cost so far (`session_total`,
+    `Backend.cost_is_session_total`) already holds the earlier rounds', so it stands. The rounds
+    whose cost is not known add up (`cost_unknown`): a total with one is a lower bound
+    (`runs.spend.CostTotal`), and a session's cost so far stands for no earlier round whose cost
+    was not known. The turns of a resumed session's rounds add up (`num_turns`); tokens and API
+    calls are each launch's own and always add up."""
     if total is None:
         return nxt
     nxt.wall_s += total.wall_s
-    if total.cost_usd is not None and not (resumed and session_total and nxt.cost_usd is not None):
-        nxt.cost_usd = (nxt.cost_usd or 0.0) + total.cost_usd
+    so_far = CostTotal(total.cost_usd, total.cost_unknown)
+    if resumed and session_total and nxt.cost_usd is not None:
+        so_far = CostTotal(None, total.cost_unknown)  # the session's cost so far holds the known part
+    both = so_far + CostTotal(nxt.cost_usd, nxt.cost_unknown)
+    nxt.cost_usd, nxt.cost_unknown = both.cost, both.unknown
+    if not (resumed and session_total and nxt.list_price_usd is not None):
+        nxt.list_price_usd = add_estimates(total.list_price_usd, nxt.list_price_usd)
+    if (total.billing, total.billing_from) != (nxt.billing, nxt.billing_from):
+        nxt.billing = nxt.billing_from = None  # billed apart (a failover hop, a pool member): each hop holds its own
     if resumed and total.num_turns is not None:
         nxt.num_turns = total.num_turns + (nxt.num_turns or 0)
     if not (resumed and session_total and nxt.other_models):
@@ -648,11 +670,58 @@ def run_until_valid(
 @dataclass(frozen=True)
 class CheckedLaunch:
     """What `run_checked` made of a launch: its `result` (as `run_until_valid` returns it),
-    and `partial`, True when what it wrote is kept although it is not ok (it stopped on one
-    of `partial_on`, and every output passed its checks)."""
+    `partial`, True when what it wrote is kept although it is not ok (it stopped on one
+    of `partial_on`, and every output passed its checks), and `unlaunched`, why the round
+    the session would have launched next did not, when a spend cap or the run's spend log
+    kept it from launching: what the task or the run spent of its cap (`Spend.reached`), or
+    that the round's reservation could not be written; '' when no such round was kept back.
+    `asked`: the number of a question that the session waits for as its agent ended its turn
+    (`run_checked`'s `asked`); its outputs were not checked. None when there is none.
+    `paused`: with `asked`, the session, kept so that an answer round goes on with it
+    (`run_checked(going_on=)`), or is discarded (`Paused.discard`)."""
 
     result: LaunchResult
     partial: bool = False
+    unlaunched: str = ""
+    asked: int | None = None
+    paused: Paused | None = None
+
+
+@dataclass(frozen=True)
+class Paused:
+    """A session whose agent ended its turn on a question with no answer (`CheckedLaunch.asked`),
+    kept with what its rounds so far counted: the caller's `launch` (before `resumable`), the
+    `session` its last round ran as, the budget each round reserves (`limits`), the rounds'
+    total (`total`), how many rounds, correction rounds, continuation rounds and answer rounds
+    ran, each failed round's errors, each round's own cost, the outputs as they were before the first round, and
+    the scratch directory kept only for resuming (`scratch`). Its owner either goes on with it
+    (`run_checked(going_on=)`) or gives it up (`discard`)."""
+
+    launch: Launch
+    session: Launch
+    limits: Limits
+    total: LaunchResult
+    rounds: int
+    corrected: int
+    continued: int
+    answered: int
+    found: tuple[tuple[str, ...], ...]
+    costs: tuple[float | None, ...]
+    before: Mapping[Path, Before]
+    scratch: Path | None = None
+
+    def resumes(self, backend: Backend, prompt: str) -> bool:
+        """Whether `backend` can resume the session with `prompt` (`Backend.resumed`)."""
+        return backend.resumed(self.session, self.total, prompt) is not None
+
+    def discard(self, backend: Backend) -> None:
+        """Remove what was kept only for resuming the session: its scratch directory, and the
+        session `backend` kept (`Backend.discard_session`)."""
+        if self.scratch is not None:
+            shutil.rmtree(self.scratch, ignore_errors=True)
+        sid = self.total.session_id or self.launch.session_id or ""
+        if sid:
+            backend.discard_session(self.launch, sid)
 
 
 def run_checked(
@@ -665,6 +734,10 @@ def run_checked(
     max_continuations: int = 0,
     spend: Spend | None = None,
     told: Callable[[], str] | None = None,
+    cost_words: Callable[[float], str] | None = None,
+    asked: Callable[[], int | None] | None = None,
+    going_on: Paused | None = None,
+    prompt: str = "",
 ) -> CheckedLaunch:
     """`run_until_valid`, with the agent runner's verdicts beside the result.
 
@@ -675,20 +748,46 @@ def run_checked(
     they are. It is not resumed either way.
     `max_continuations`: how many times a round that stopped on its turn cap (`max_turns`)
     is resumed with `CONTINUATION_PROMPT` and the whole budget again, a continuation round
-    (`agent_task(max_continuations=)`), before it is checked; a launch with no contract
+    (`[tasks.<kind>] max_continuations`), before it is checked; a launch with no contract
     is resumed so too. A session that cannot be resumed ends on `max_turns`.
     `spend`: the task's spend cap (`Spend`), which admits the launch as it is called. Each
-    round runs under the cost cap it gives and is charged its own cost, and a round after the
-    first launches only while it admits one: a correction it does not admit ends the launch
-    `invalid_output`, a continuation it does not admit leaves it on `max_turns`.
+    round reserves its share of the run spend cap first (`Spend.reserve`, which may wait while
+    other launches hold what it needs), runs under the cost cap that gives, and is settled with
+    its own cost (`Spend.settle`); a round whose cost is not known (its coding agent reported
+    none, raised, or was killed before it reported) is settled at that cost cap, and the run
+    charges it its reservation. A round after the first launches only while the
+    task's cap admits one and the round reserved: a correction that does not ends the launch
+    `invalid_output`, a continuation that does not leaves it on `max_turns`, and
+    `CheckedLaunch.unlaunched` says why. A later round whose reservation could not be written
+    (`SpendNotRecorded`) ends the session so too: the launch ends on what the rounds that ran
+    gave. A first round that reserved nothing raises `NotReserved`, and one whose reservation
+    could not be written `SpendNotRecorded`: nothing was launched.
     `told`: what a later round of the session is told before its prompt, as it begins: the
     notices sent to the task that the session was not handed yet (`runs.notices`).
+    `cost_words(usd)`: what the first round of the session is told after its prompt of its
+    cost cap, when it has one (`calls.cost_words`); None tells nothing.
+    `asked()`: as a round ends with the agent's turn (`completed`), the number of a question the
+    session waits for (`calls.unanswered`), or None. With one, the launch ends there: its outputs are
+    neither checked nor restored, and the session is kept, not discarded (`CheckedLaunch.paused`),
+    for its attempt goes on once the answer comes (`CheckedLaunch.asked`). A launch given
+    `asked` is made resumable even with no contract and no continuation round.
+    `going_on`: a session kept so (`launch` is then ignored), resumed with `prompt`
+    (`answer_prompt`) as an answer round (`LaunchResult.answer_rounds`), and its rounds go on
+    counted with the earlier ones: its corrections, its continuations, its cost and its tokens.
+    Its round reserves as a first round does: when the session cannot be resumed, or the round
+    reserves nothing, it raises `NotReserved`, and when its reservation could not be written
+    `SpendNotRecorded`; the session is discarded either way.
     """
     spend = spend if spend is not None else Spend()
-    if not contracts and not max_continuations:
-        ran = backend.run(dataclasses.replace(launch, limits=spend.limits(launch.limits)))
-        spend.charge(ran.cost_usd)
-        return CheckedLaunch(ran)
+    if going_on is not None:
+        return _going_on(backend, going_on, prompt, contracts, max_corrections, partial_on, max_continuations, spend, told, asked)
+    if not contracts and not max_continuations and asked is None:
+        limits = spend.reserve(launch.limits, stop_requested, metered=is_metered(backend, launch.credential, launch.model))
+        if limits is None:
+            raise NotReserved(launch.label)
+        once = dataclasses.replace(launch, limits=limits, prompt=_with_cost(launch.prompt, limits, cost_words))
+        ran = _round(backend, once, spend)[0]
+        return CheckedLaunch(ran, asked=asked() if asked is not None and ran.stop is Stop.COMPLETED else None)
     resumable = backend.resumable(launch)
     # Whatever was kept only for resuming goes with the run: a session dir
     # made here (omp), a transcript persisted here (claude). A session dir
@@ -697,17 +796,74 @@ def run_checked(
     checked: CheckedLaunch | None = None
     before = {c.resolve(launch.cwd): c.before(launch.cwd) for c in contracts}
     try:
-        checked = _loop(backend, resumable, contracts, max_corrections, before, frozenset(partial_on), max_continuations, spend, told)
-        if not (checked.result.ok or checked.partial):
+        checked = _loop(
+            backend,
+            resumable,
+            contracts,
+            max_corrections,
+            before,
+            frozenset(partial_on),
+            max_continuations,
+            spend=spend,
+            told=told,
+            cost_words=cost_words,
+            asked=asked,
+        )
+        if checked.paused is not None:  # kept for its answer round: its owner discards it
+            checked = dataclasses.replace(checked, paused=dataclasses.replace(checked.paused, launch=launch, scratch=scratch))
+        elif not (checked.result.ok or checked.partial):
             for path, was in before.items():
                 was.restore(path)
         return checked
     finally:
-        if scratch is not None:
-            shutil.rmtree(scratch, ignore_errors=True)
-        sid = (checked.result.session_id if checked else "") or launch.session_id or ""
-        if sid:
-            backend.discard_session(launch, sid)
+        if checked is None or checked.paused is None:
+            if scratch is not None:
+                shutil.rmtree(scratch, ignore_errors=True)
+            sid = (checked.result.session_id if checked else "") or launch.session_id or ""
+            if sid:
+                backend.discard_session(launch, sid)
+
+
+def _going_on(
+    backend: Backend,
+    paused: Paused,
+    prompt: str,
+    contracts: Sequence[OutputContract],
+    max_corrections: int,
+    partial_on: Collection[Stop],
+    max_continuations: int,
+    spend: Spend,
+    told: Callable[[], str] | None,
+    asked: Callable[[], int | None] | None,
+) -> CheckedLaunch:
+    """`run_checked(going_on=paused)`: the answer round of the session `paused` keeps, then its
+    rounds as any session's, counted with the earlier ones; the session discarded once they end,
+    unless its agent ends its turn on a question with no answer again."""
+    checked: CheckedLaunch | None = None
+    try:
+        checked = _loop(
+            backend,
+            paused.session,
+            contracts,
+            max_corrections,
+            paused.before,
+            frozenset(partial_on),
+            max_continuations,
+            spend=spend,
+            told=told,
+            asked=asked,
+            going_on=paused,
+            prompt=prompt,
+        )
+        if checked.paused is not None:
+            checked = dataclasses.replace(checked, paused=dataclasses.replace(checked.paused, launch=paused.launch, scratch=paused.scratch))
+        elif not (checked.result.ok or checked.partial):
+            for path, was in paused.before.items():
+                was.restore(path)
+        return checked
+    finally:
+        if checked is None or checked.paused is None:
+            paused.discard(backend)
 
 
 def _loop(
@@ -718,46 +874,107 @@ def _loop(
     before: Mapping[Path, Before],
     partial_on: frozenset[Stop] = frozenset(),
     max_continuations: int = 0,
-    spend: Spend | None = None,
+    *,
+    spend: Spend,
     told: Callable[[], str] | None = None,
+    cost_words: Callable[[float], str] | None = None,
+    asked: Callable[[], int | None] | None = None,
+    going_on: Paused | None = None,
+    prompt: str = "",
 ) -> CheckedLaunch:
-    def resumed(prompt: str) -> Launch | None:
-        """The next round of the session, its prompt after what it is told."""
-        nxt = backend.resumed(launch, total, prompt) if total is not None else None
-        words = told() if nxt is not None and told is not None else ""
-        return dataclasses.replace(nxt, prompt=f"{words}\n\n{nxt.prompt}") if nxt is not None and words else nxt
+    unlaunched = ""  # why the next round did not launch (`CheckedLaunch.unlaunched`)
+    metered = is_metered(backend, launch.credential, launch.model)  # a flat-rate login reserves 0 and runs under no cost cap
 
-    spend = spend if spend is not None else Spend()
-    # Each round's budget, its cost cap lowered to what the task may still spend. Claude Code
-    # reports a resumed session's cost so far, but holds `--max-budget-usd` to what the launch
-    # itself spends (checked with 2.1.345), so a round is given what is left, not more.
-    own_limits = launch.limits
+    def resumed(prompt: str, first: bool = False) -> Launch | None:
+        """The next round of the session, its prompt after what it is told, under the budget
+        it reserved; None when the session cannot be resumed or the round reserved nothing,
+        `unlaunched` then saying why when a spend cap or the spend log kept it back. A round
+        whose `told` raises gives its reservation back, settled at 0: it launched nothing.
+        The `first` round of a launch, an answer round, raises `SpendNotRecorded` when its
+        reservation could not be written, as `run_checked`'s first round does."""
+        nonlocal unlaunched
+        nxt = backend.resumed(launch, total, prompt) if total is not None else None
+        if nxt is None:
+            return None
+        try:
+            limits = spend.reserve(own_limits, stop_requested, metered=metered)
+        except SpendNotRecorded as exc:
+            if first:
+                raise
+            unlaunched = f"the run's spend log could not be written: {exc}"
+            return None
+        if limits is None:  # the run spent its cap, or the task was stopped as the round waited
+            unlaunched = spend.reached()
+            return None
+        try:
+            words = told() if told is not None else ""
+        except BaseException:
+            spend.settle(0.0, None)  # nothing launched
+            raise
+        return dataclasses.replace(nxt, prompt=f"{words}\n\n{nxt.prompt}" if words else nxt.prompt, limits=limits)
+
+    def ended(result: LaunchResult, partial: bool = False) -> CheckedLaunch:
+        return CheckedLaunch(result, partial=partial, unlaunched=unlaunched)
+
+    # Each round's budget, its cost cap lowered to what the task may still spend and to what
+    # the round reserved of the run spend cap. Claude Code reports a resumed session's cost so
+    # far, but holds `--max-budget-usd` to what the launch itself spends (checked with
+    # 2.1.345), so a round is given what is left, not more.
     total: LaunchResult | None = None
     rounds = 0
     corrected = 0  # the correction rounds so far
     continued = 0  # the continuation rounds so far
+    answered = 0  # the answer rounds so far
     found: list[list[str]] = []  # each failed round's errors
     costs: list[float | None] = []  # each round's own cost
+    if going_on is None:
+        own_limits = launch.limits
+        first = spend.reserve(own_limits, stop_requested, metered=metered)
+        if first is None:
+            raise NotReserved(launch.label)
+        launch = dataclasses.replace(launch, limits=first, prompt=_with_cost(launch.prompt, first, cost_words))
+    else:  # an answer round: the session goes on, its rounds counted with the earlier ones
+        own_limits, total = going_on.limits, going_on.total
+        rounds, corrected, continued = going_on.rounds, going_on.corrected, going_on.continued
+        answered = going_on.answered + 1
+        found, costs = [list(errors) for errors in going_on.found], list(going_on.costs)
+        nxt = resumed(prompt, first=True)
+        if nxt is None:  # the backend cannot resume it, or the round reserved nothing
+            raise NotReserved(launch.label)
+        _logger.info(f"[answer] {launch.label}: round {rounds + 1} resumes the session with its answer")
+        launch = nxt
     session_total = bool(getattr(backend, "cost_is_session_total", False))
     while True:
         rounds += 1
         used = corrected + (len(total.hook_errors) if total is not None else 0)
         left = str(max(max_corrections - used, 0))
-        launch = dataclasses.replace(launch, env={**launch.env, envvars.CORRECTIONS_LEFT: left}, limits=spend.limits(own_limits))
-        ran = backend.run(launch)
-        so_far = total.cost_usd if total is not None else None
-        own = ran.cost_usd
-        if own is not None and so_far is not None and session_total:
-            own = max(0.0, own - so_far)  # the session's cost so far, the earlier rounds' included
-        spend.charge(own)
+        launch = dataclasses.replace(launch, env={**launch.env, envvars.CORRECTIONS_LEFT: left})
+        ran, own = _round(backend, launch, spend, total.cost_usd if total is not None else None, session_total)
         costs.append(round(own, 6) if own is not None else None)
         total = fold_spend(total, ran, resumed=rounds > 1, session_total=session_total)
         total.round_costs = list(costs)
         total.rounds = rounds
         total.continuations = continued
-        if total.stop is Stop.MAX_TURNS and continued < max_continuations and spend.admits():
-            nxt = resumed(CONTINUATION_PROMPT)
-            if nxt is not None:
+        total.answer_rounds = answered
+        if total.stop is Stop.COMPLETED and asked is not None and (number := asked()) is not None:
+            kept = Paused(
+                launch=launch,
+                session=launch,
+                limits=own_limits,
+                total=copy.deepcopy(total),  # the session's own: its owner may fold other launches into `total`
+                rounds=rounds,
+                corrected=corrected,
+                continued=continued,
+                answered=answered,
+                found=tuple(tuple(errors) for errors in found),
+                costs=tuple(costs),
+                before=before,
+            )
+            return CheckedLaunch(total, unlaunched=unlaunched, asked=number, paused=kept)  # it waits for the answer
+        if total.stop is Stop.MAX_TURNS and continued < max_continuations:
+            if not spend.admits():  # the task spent its cap
+                unlaunched = spend.reached()
+            elif (nxt := resumed(CONTINUATION_PROMPT)) is not None:
                 continued += 1
                 _logger.info(f"[continuation] {launch.label}: round {rounds} stopped on max_turns; {continued} of {max_continuations}")
                 launch = nxt
@@ -783,21 +1000,62 @@ def _loop(
                 # like a tool call is part of the answer, not a sign of a hollow launch.
                 total.hollow = False
                 total.ok = total.stop is Stop.COMPLETED
-            return CheckedLaunch(total, partial=stopped)
+            return ended(total, partial=stopped)
         if total.stop is not Stop.COMPLETED:
-            return CheckedLaunch(total)
+            return ended(total)
         used = corrected + len(total.hook_errors)  # the corrections made: the resumes and the stop hook's objections
-        resume = used < max_corrections and spend.admits()
-        nxt = resumed(correction_prompt(contracts, checks)) if resume else None
+        nxt = None
+        if used < max_corrections and not spend.admits():  # the task spent its cap
+            unlaunched = spend.reached()
+        elif used < max_corrections:
+            nxt = resumed(correction_prompt(contracts, checks))
         if nxt is not None:
             more = f" (+{len(errors) - 1} more)" if len(errors) > 1 else ""
             _logger.info(f"[correction] {launch.label}: round {rounds} failed its checks, sent back: {errors[0]}{more}")
         if nxt is None:
             total.stop = Stop.INVALID_OUTPUT
             total.ok = False
-            return CheckedLaunch(total)
+            return ended(total)
         corrected += 1
         launch = nxt
+
+
+def _round(
+    backend: Backend, launch: Launch, spend: Spend, so_far: float | None = None, session_total: bool = False
+) -> tuple[LaunchResult, float | None]:
+    """Launch one round, settle it with `spend` at its own cost (`Spend.settle`), and return
+    its result and that cost: what the coding agent reports, or for one that reports a resumed
+    session's cost so far (`session_total`), that less `so_far`, what the earlier rounds
+    reported; None when the round's cost is not known (its coding agent reported none, or was
+    killed before it reported). The result counts the round as one whose cost is not known
+    then (`LaunchResult.cost_unknown`), and `spend` charges it the cost cap it ran under. A
+    round whose backend raises may have run its coding agent, and what that cost is not known:
+    it is settled so before the exception goes on, so it holds no reservation and the run
+    spend cap counts the most it may have cost. One whose backend raises `NotStarted` started
+    no process, and is settled at a cost of 0."""
+    cap = launch.limits.max_budget_usd
+    try:
+        ran = backend.run(launch)
+    except NotStarted:
+        spend.settle(0.0, cap)
+        raise
+    except BaseException:
+        spend.settle(None, cap)
+        raise
+    own = ran.cost_usd
+    if own is not None and so_far is not None and session_total:
+        own = max(0.0, own - so_far)  # the session's cost so far, the earlier rounds' included
+    ran.cost_unknown = 0 if own is not None else 1
+    billed = Billing(ran.billing, ran.billing_from) if ran.billing is not None and ran.billing_from is not None else None
+    spend.settle(own, cap, billed)
+    return ran, own
+
+
+def _with_cost(prompt: str, limits: Limits, cost_words: Callable[[float], str] | None) -> str:
+    """`prompt`, then what `cost_words` says of the cost cap of `limits`, when it has one."""
+    if cost_words is None or limits.max_budget_usd is None:
+        return prompt
+    return f"{prompt}\n\n{cost_words(limits.max_budget_usd)}"
 
 
 def _drop_unfinished(contract: OutputContract, cwd: Path, before: Before | None) -> bool:

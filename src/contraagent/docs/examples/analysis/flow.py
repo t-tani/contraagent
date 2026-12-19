@@ -92,16 +92,14 @@ classify = agent_task(
     params=ClassifyParams,
     instructions="Classify params.file: its format and whether it holds table data.",
     output=Class,
-    max_turns=6,
-    timeout_s=120,
+    table={"max_turns": 6, "timeout_s": 120},
 )
 parse_csv = agent_task(
     "parse_csv",
     params=ParseParams,
     instructions="Parse the CSV named by params.file into columns.",
     output=Table,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
     claims=["heavy"],
 )
 parse_json = agent_task(
@@ -109,20 +107,22 @@ parse_json = agent_task(
     params=ParseParams,
     instructions="Parse the JSON named by params.file into columns.",
     output=Table,
-    max_turns=10,
-    timeout_s=300,
+    table={"max_turns": 10, "timeout_s": 300},
     claims=["heavy"],
 )
 propose = agent_task(
-    "propose", params=ProposeParams, instructions="Propose what params.column means.", output=Meaning, max_turns=6, timeout_s=120
+    "propose",
+    params=ProposeParams,
+    instructions="Propose what params.column means.",
+    output=Meaning,
+    table={"max_turns": 6, "timeout_s": 120},
 )
 refine = agent_task(
     "refine",
     params=RefineParams,
     instructions="Revise params.meaning as params.check.note says.",
     output=Meaning,
-    max_turns=6,
-    timeout_s=120,
+    table={"max_turns": 6, "timeout_s": 120},
 )
 
 

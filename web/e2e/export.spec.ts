@@ -53,12 +53,21 @@ test('an export opens with no server: its views, when it was written, and what i
   // A task's detail: its attempts are there, its transcript is not.
   await page.locator('ca-journal-table tbody tr[data-key][data-executor="agent"]').first().click();
   await expect(page).toHaveURL(/tab=stream/);
-  await expect(page.locator('ca-task-view')).toContainText('No transcript | not in this export');
+  await expect(page.locator('ca-task-view .notrans')).toContainText('not in this export');
   await page.goto(`${ORIGIN}/?run=docs&tab=procs`);
-  await expect(page.locator('ca-procs-view')).toContainText('No processes | not in this export');
+  await expect(page.locator('ca-procs-view')).toContainText('Not in this export');
   await page.goto(`${ORIGIN}/?run=docs&tab=overview`);
   await expect(page.locator('ca-overview')).toBeVisible();
   // Nothing was asked of a monitor's API or its feeds.
   expect(asked.filter((p) => p.startsWith('/api/') || p.startsWith('/events'))).toEqual([]);
   expect(asked.some((p) => p.startsWith('/data/runs/docs/'))).toBe(true);
+});
+
+test("an export holds a task's emitted rows, its notices and its questions", async ({ page }) => {
+  await page.goto(`${ORIGIN}/?run=survey&tab=stream&key=survey-billing&view=life`);
+  const view = page.locator('ca-task-view');
+  await expect(view.locator('.erows tbody tr[data-item="row"]')).toHaveCount(3);
+  await expect(view.locator('.erows tbody tr[data-item="notice"]')).toHaveCount(2);
+  await page.goto(`${ORIGIN}/?run=asks&tab=stream&key=review-cache&view=life`);
+  await expect(view.locator('.erows tbody tr[data-item="ask"]')).toHaveCount(2);
 });

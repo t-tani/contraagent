@@ -1,6 +1,6 @@
 import type { JournalRow, Outcome, Stop, TaskRow } from '@contraagent/api';
 import { describe, expect, it } from 'vitest';
-import { attemptFacts, filterJournal, filterTasks, journalTally, sortTasks } from './filters.js';
+import { attemptFacts, correctionCount, filterJournal, filterTasks, journalTally, sortTasks } from './filters.js';
 
 const task = (key: string, kind: string, last_stop = 'completed', outcome: Outcome = 'done', last_ts = ''): TaskRow => ({
   key,
@@ -13,6 +13,9 @@ const task = (key: string, kind: string, last_stop = 'completed', outcome: Outco
   cause: null,
   deferred: '',
   deferredIn: '',
+  deferredBox: 0,
+  cancelled: '',
+  cancelledCause: null,
   deferredCause: null,
   pass: null,
   wall_s: 1,
@@ -118,5 +121,11 @@ describe('fix-up and retry filters', () => {
   it("'fixup' keeps attempts whose output was sent back; 'retried' every row of a task retried after a failed try", () => {
     expect(filterJournal(rs, '', 'fixup', '').map((e) => e.key)).toEqual(['d']);
     expect(filterJournal(rs, '', 'retried', '').map((e) => e.key)).toEqual(['g', 'g']);
+  });
+
+  it('counts no answer round and no continuation round as a correction', () => {
+    expect(correctionCount({ rounds: 3, answer_rounds: 2 })).toBe(0);
+    expect(correctionCount({ rounds: 4, answer_rounds: 1, continuations: 1, hook_errors: [['x']] })).toBe(2);
+    expect(filterJournal([row('a', 'review', 'completed', { rounds: 2, answer_rounds: 1 })], '', 'fixup', '')).toEqual([]);
   });
 });

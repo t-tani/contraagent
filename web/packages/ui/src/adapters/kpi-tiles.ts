@@ -11,18 +11,20 @@ import {
   totalTokens,
   type JournalRow,
   type RunDerived,
+  type RunSpendCap,
   type TaskOutcome,
 } from '@contraagent/api';
 import type { Fact } from '@contraagent/elements/primitives';
 import type { StatTile } from '@contraagent/elements/tiles';
 import { msg, str } from '@lit/localize';
-import { problemTone } from '../lib/tone.js';
+import { problemTone, type Tone } from '../lib/tone.js';
 import { correctionCount, hadFixup } from './filters.js';
 import { factList, facts, fmtDur, kindUnit, tokenCount, usd } from '../words/format.js';
 import { stateCount } from '../words/index.js';
 import { retryTip } from '../words/attempts.js';
 import { correctionTip } from '../words/contract.js';
 import { modelSwitchTip } from '../words/hops.js';
+import { costMeaning, costText, costWords, listPriceFact, listPriceTip, notReportedPart } from '../words/cost.js';
 
 /**
  * The run's figures, from the journal. Only tries that ran count: a task
@@ -144,12 +146,13 @@ function tasksLine(journal: readonly JournalRow[], count: number, keys: readonly
  * agent time, retries, corrections and model switches. Neutral by default:
  * only a problem count above 0 takes its tone (`problemTone`). A tile's lines
  * add facts the value does not give: a 0 has none. `highestCost: false` leaves
- * the kind with the highest cost out of the cost tile.
+ * the kind with the highest cost out of the cost tile; `runSpend`, the run's cost
+ * limit and what the run spent of it (`Plan.run_spend`), is its first line.
  */
 export function kpiTiles(
   journal: readonly JournalRow[],
   d: Pick<RunDerived, 'outcomes' | 'counts'>,
-  opts: { highestCost?: boolean } = {},
+  opts: { highestCost?: boolean; runSpend?: RunSpendCap | null } = {},
 ): StatTile[] {
   const k = kpis(journal);
   const { outcomes, counts: c } = d;
@@ -176,7 +179,7 @@ export function kpiTiles(
       ],
       tip: msg('Attempts that ran, retries included (journal.jsonl)'),
     },
-    ...spendTiles(journal, opts.highestCost ?? true),
+    ...spendTiles(journal, opts.highestCost ?? true, opts.runSpend),
     {
       id: 'bad',
       tone: problemTone(k.bad, 'failed'),
@@ -226,21 +229,69 @@ export function kpiTiles(
   ];
 }
 
-/** Cost and tokens, when any attempt reported them; the cost tile names the kind with the highest cost when `highest`. */
-function spendTiles(journal: readonly JournalRow[], highest: boolean): StatTile[] {
+/** The tone of the run cost limit's line: attention once the run spent it, neutral before. */
+const limitTone = (r: RunSpendCap): Tone => (r.spent_usd >= r.max_run_spend_usd ? 'attention' : 'neutral');
+
+/** What the run spent of its run cost limit (`Plan.run_spend`), in one line: `$12.30 of the $20.00 run cost limit`. */
+export function runLimitLine(r: RunSpendCap): string {
+  return msg(str`${usd(r.spent_usd)} of the ${usd(r.max_run_spend_usd)} run cost limit`);
+}
+
+/**
+ * What the run counted against its cost limit for the agent sessions that ended with no cost
+ * reported, as a cut run's, each at the limit it was given (`unknown_usd`), the runs it resumes
+ * from included; 0 for less than half a cent.
+ */
+export function unreportedCost(r: RunSpendCap): number {
+  const counted = r.unknown_usd ?? 0;
+  return counted >= 0.005 ? counted : 0;
+}
+
+/**
+ * Cost and tokens, when any attempt reported them; the cost tile's value is the cost reported, `not reported` when no
+ * session reported one, and how many sessions reported none is a fact under it, then the list-price estimate of the
+ * sessions on a subscription, never in the value. It names the kind with the highest cost when `highest`, and, under
+ * the run cost limit (`limit`), what the run counted against it first, the runs it resumes from included, with what of
+ * it no session reported.
+ */
+function spendTiles(journal: readonly JournalRow[], highest: boolean, limit: RunSpendCap | null | undefined): StatTile[] {
   const s = spendOf(journal);
   if (!s) return [];
   const top = spendByKind(journal)[0];
+  const topLines =
+    highest && top && top.share !== null
+      ? [
+          [msg(str`Highest cost: ${top.kind}`)],
+          factList(costText(top.spend.cost, top.spend.unknown), msg(str`${Math.round(top.share * 100)}% of the total`)),
+        ]
+      : [];
+  const cost = costWords(s.cost, s.unknown);
+  const unreported = limit ? unreportedCost(limit) : 0;
+  const limitLine: Fact[] = limit
+    ? [
+        { text: runLimitLine(limit), tone: limitTone(limit) },
+        ...(unreported ? [{ text: notReportedPart(usd(unreported)), tone: limitTone(limit) }] : []),
+      ]
+    : [];
+  const listPrice = listPriceFact(s.listPrice);
+  const lines = [...(limit ? [limitLine] : []), ...(cost.rest ? [[cost.rest]] : []), ...(listPrice ? [[listPrice]] : []), ...topLines];
   return [
     {
       id: 'cost',
       label: msg('Cost'),
-      value: usd(s.cost),
-      sub:
-        highest && top && top.share !== null
-          ? [[msg(str`Highest cost: ${top.kind}`)], factList(usd(top.spend.cost), msg(str`${Math.round(top.share * 100)}% of the total`))]
-          : [[]],
-      tip: msg('Reported by the coding agent'),
+      value: cost.value,
+      sub: lines.length ? lines : [[]],
+      tip: facts(
+        costMeaning(),
+        cost.tip,
+        limit
+          ? msg(
+              'Run cost limit: the most every agent session of the run may cost together, its resumes and the runs it resumes from included (max_run_spend_usd)',
+            )
+          : '',
+        unreported ? msg('Not reported: agent sessions that ended with no cost reported, each counted at the limit it was given') : '',
+        listPriceTip(s.listPrice),
+      ),
     },
     {
       id: 'tokens',

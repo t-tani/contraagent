@@ -22,7 +22,8 @@ positional arguments:
                         call Pipeline.run from Python)
     diagnose            what a finished run's records say to change in its pipeline, kind by kind
                         (contraagent docs improving)
-    docs                the documentation installed with this version: the index, or one topic
+    docs                the documentation installed with this version: the index, one topic, or
+                        the reference of a public name
 
 options:
   -h, --help            show this help message and exit
@@ -300,7 +301,8 @@ usage: contraagent notice [-h] {send,take} ...
 
 positional arguments:
   {send,take}
-    send       send a notice to a task of a run, which its coding agent is handed at its next turn
+    send       send a notice to a task of a run, which its coding agent is handed at its next
+               turn, a Python task as it next asks
     take       hand the session of a launch the notices it was not handed yet (a notice hook)
 
 options:
@@ -329,14 +331,16 @@ options:
   -h, --help            show this help message and exit
 
 $ contraagent call --help
-usage: contraagent call [-h] {validate} ...
+usage: contraagent call [-h] {validate,serve} ...
 
 positional arguments:
-  {validate}
-    validate  check the output a call file names (a plugin's Stop hook)
+  {validate,serve}
+    validate        check the output a call file names (a plugin's Stop hook)
+    serve           serve the emit and ask tools of a task's session over stdio, as an MCP server
+                    (a launch's coding agent starts it)
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help        show this help message and exit
 
 $ contraagent call validate --help
 usage: contraagent call validate [-h] [--call CALL]
@@ -344,6 +348,16 @@ usage: contraagent call validate [-h] [--call CALL]
 options:
   -h, --help   show this help message and exit
   --call CALL  the call file (default: $CONTRAAGENT_CALL)
+
+$ contraagent call serve --help
+usage: contraagent call serve [-h] [--call CALL]
+
+options:
+  -h, --help   show this help message and exit
+  --call CALL  the call file (default: $CONTRAAGENT_CALL)
+
+the session is $CONTRAAGENT_SESSION and the attempt $CONTRAAGENT_ATTEMPT; exit status 2 when one
+of them or the call file is missing, 0 when standard input closes
 
 $ contraagent recording --help
 usage: contraagent recording [-h] {import} ...
@@ -379,7 +393,7 @@ task that did not finish is listed, not imported
 
 $ contraagent check --help
 usage: contraagent check [-h] [--config CONFIG] [--kwargs KWARGS] [--agent AGENT] [--model MODEL]
-                         [--input-root NAME=DIR] [--stub]
+                         [--input-root NAME=DIR] [--stub] [--workers]
                          flow
 
 positional arguments:
@@ -398,6 +412,11 @@ options:
                         its resume or replay; repeatable
   --stub                the stub agent stands in for every coding agent (a config naming a custom
                         one)
+  --workers             also start each worker that a kind names and say which user it runs as,
+                        and for a worker that a kind with a confinement names, read its canary and
+                        say whether it confines (contraagent docs workers); the check fails when a
+                        worker does not answer, or one that a kind with a confinement names does
+                        not confine
 
 exit status: 0 when every check passes (warnings included), 1 when one fails or the flow's module
 cannot be loaded, 2 on a usage error (the flow's name, --kwargs, options)
@@ -405,7 +424,8 @@ cannot be loaded, 2 on a usage error (the flow's name, --kwargs, options)
 $ contraagent run --help
 usage: contraagent run [-h] [--config CONFIG] [--kwargs KWARGS] [--agent AGENT] [--model MODEL]
                        [--input-root NAME=DIR] [--run-id RUN_ID] [--resume] [--resume-from RUN_ID]
-                       [--runs-dir RUNS_DIR] [--preflight {substitute,stop,off}] [--stub]
+                       [--runs-dir RUNS_DIR] [--preflight {substitute,stop,off}]
+                       [--deadline-s SECONDS] [--deadline-from {invocation,run,chain}] [--stub]
                        [--execute PATTERN] [--record DIR] [--replay DIR] [--record-max-file-mb N]
                        [--record-exclude PATTERN] [--record-missing]
                        flow
@@ -433,7 +453,16 @@ options:
   --preflight {substitute,stop,off}
                         probe every route before the first task; a kind left with no route that
                         answered runs on the first route that answered (substitute) or refuses the
-                        run (stop); off: no probe (default: [defaults] preflight, else off)
+                        run (stop); off: no probe (default: [run] preflight, else off)
+  --deadline-s SECONDS  the run's deadline, in seconds from the start it counts from: past it only
+                        the tasks of a shield box launch, for the grace window, and every other
+                        task is deferred (default: [run] deadline_s, else none)
+  --deadline-from {invocation,run,chain}
+                        how the deadlines are fixed, the run's and every time box's: invocation,
+                        on this invocation, counted from its start; run, on the run's first
+                        invocation, kept across its resumes; chain, on the first invocation of its
+                        chain of runs, which a run that resumes from another takes from that run
+                        (default: [run] deadline_from, else invocation)
   --stub                a stub run: the stub agent plays every agent task and every Python task
                         with its output's example (`examples` in the output's JSON Schema; where
                         there is none, the smallest value the schema accepts); no model is called
@@ -487,7 +516,8 @@ $ contraagent docs --help
 usage: contraagent docs [-h] [--path] [--pointer] [topic]
 
 positional arguments:
-  topic       a topic the index lists (guide, tasks, ...)
+  topic       a topic the index lists (guide, tasks, ...), or a public name, whose signature and
+              docstring it prints (agent_task, Pending.cancel, contraagent.config.TaskTable)
 
 options:
   -h, --help  show this help message and exit

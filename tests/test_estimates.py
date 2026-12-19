@@ -175,7 +175,7 @@ def test_a_past_run_of_an_async_flow_gives_its_first_tasks_a_tail(tmp_path):
             "review": {"approved": True, "note": ""},
         }
     )
-    rep = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None).run(
+    rep = Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None).run(
         example.docs, units=["a"]
     )
     journal = rep.run_dir / "journal.jsonl"  # the stub takes no time: give each attempt 2 s

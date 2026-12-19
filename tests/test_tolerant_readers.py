@@ -21,7 +21,7 @@ from contraagent._internal.monitor.views import VIEWS, serialize
 from contraagent._internal.runs import layout
 from contraagent.monitor import Monitor, Period
 
-FIXTURE = Path(__file__).parent / "fixtures" / "runs" / "v1" / "review"
+FIXTURE = Path(__file__).parent / "fixtures" / "runs" / "v2" / "review"
 
 #: The field a later release adds, at every depth.
 LATER = "added_later"
@@ -41,6 +41,9 @@ FREE = {
     "units",
     "windows",
     "reading",
+    "userns",
+    "fingerprint_parts",
+    "params_json_schema",
 }
 
 
@@ -70,8 +73,13 @@ EXTRA_ROWS = {
             "event": "start",
             "parent": "0",
             "function": "__main__.boxed",
-            "flow": [{"function": "__main__.flow", "file": "/work/flow/make_v1.py", "line": 60, "loops": [{"line": 58, "pass": 1}]}],
-            "time_box": {"started_at": "2026-10-15T10:47:45+00:00", "deadline_s": 60.0, "grace_s": 0.0, "slack_s": 0.0},
+            "flow": [{"function": "__main__.flow", "file": "/work/flow/make_v2.py", "line": 60, "loops": [{"line": 58, "pass": 1}]}],
+        },
+        {
+            "ts": "2026-10-15T10:47:45+00:00",
+            "id": "0.1",
+            "event": "time_box",
+            "time_box": {"number": 0, "deadline": "2026-10-15T10:48:45+00:00", "deadline_s": 60.0, "grace_s": 0.0, "slack_s": 0.0},
         },
         {"ts": "2026-10-15T10:47:45+00:00", "id": "0.1", "event": "end", "state": "returned", "error": None},
     ],
@@ -91,7 +99,7 @@ EXTRA_ROWS = {
             "ts": "2026-10-15T10:47:45+00:00",
             "key": "review-epsilon",
             "reason": "deadline",
-            "cause": {"cause": "deadline", "flow_call": "0.1"},
+            "cause": {"cause": "deadline", "time_box": "0.1#0"},
         },
     ],
     layout.RESTS: [
@@ -99,6 +107,57 @@ EXTRA_ROWS = {
     ],
     layout.SERVICES: [
         {"ts": "2026-10-15T10:47:45+00:00", "event": "start", "name": "db", "key": "review-alpha", "address": "localhost:5432"},
+    ],
+    layout.SPEND: [
+        {"key": "review-alpha", "reserved": 1.5, "at": "2026-10-15T10:47:45+00:00"},
+        {"key": "review-alpha", "charged": 0.42, "at": "2026-10-15T10:47:50+00:00"},
+    ],
+    layout.ARRIVALS: [
+        {"call": "0", "arrivals": 0, "place": 0, "key": "review-alpha", "row": None, "mark": 3, "at": "2026-10-15T10:47:50+00:00"},
+        {"call": "0", "arrivals": 0, "place": 1, "key": "review-alpha", "row": None, "ask": 0, "mark": 3, "at": "2026-10-15T10:47:51Z"},
+        {
+            "call": "0",
+            "arrivals": 0,
+            "place": 2,
+            "key": "",
+            "row": None,
+            "deadline": {"call": "0", "number": 0},
+            "mark": {"deadline": 0},
+            "at": "2026-10-15T10:57:50+00:00",
+        },
+    ],
+    layout.WORKERS: [
+        {
+            "ts": "2026-10-15T10:47:45+00:00",
+            "worker": "box",
+            "connection": 1,
+            "os": "linux",
+            "kernel": "6.8.0",
+            "bwrap": "found",
+            "bwrap_path": "/usr/bin/bwrap",
+            "bwrap_version": "0.9.0",
+            "landlock": 4,
+            "userns": {"kernel.apparmor_restrict_unprivileged_userns": "0"},
+            "canary": [
+                {
+                    "item": 1,
+                    "checks": "a write to a read-only file",
+                    "mechanism": "mount",
+                    "expected": ["EROFS"],
+                    "seen": "EROFS",
+                    "passed": True,
+                }
+            ],
+            "note": "",
+            "confines": False,
+            "why": "canary item 2 (a rename over a read-only file) gave no outcome, not EBUSY",
+        },
+    ],
+    layout.CANCELS: [
+        {"key": "review-later", "reason": "enough found", "cause": "flow", "at": "2026-10-15T10:47:50+00:00"},
+    ],
+    layout.DEADLINES: [
+        {"call": "0", "number": 0, "time": "2026-10-15T10:57:50.000000+00:00", "at": "2026-10-15T10:47:50+00:00"},
     ],
 }
 

@@ -20,13 +20,21 @@ text XML-escaped). `read_rollout` takes those. The rollout is codex's own file, 
 documented form: the launch's calls from it are checked against the totals of
 `turn.completed`, which stand in for them when the rollout cannot be read
 (`LaunchResult.usage_unknown`). `tests/fixtures/codex/<version>/` holds a recording of both.
+
+Codex reports no cost: a launch's `cost_usd` is None. A subagent runs in a thread of its
+own, which `--json` shows only as a `collab_tool_call` item (`tool` `spawn_agent`, the new
+threads in `receiver_thread_ids`; codex-cli 0.162.1, `codex-rs/exec/src/exec_events.rs`):
+its calls are in its own rollout file (`subagent_rollouts`), and count among the launch's
+calls, not its turns. A subagent's own subagents are not read.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import html
 import json
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -36,6 +44,7 @@ from contraagent._internal.backends.launch import CallUsage, Launch, LaunchResul
 from contraagent._internal.backends.refusal import FAILED_STOPS, Ending, Signals
 from contraagent._internal.backends.wire import EventFold, JsonType, feedback_errors, positive_int, tokens
 from contraagent._internal.dispatch.records import QuotaReading
+from contraagent._internal.platform import beneath
 from contraagent._internal.runs import notices
 from contraagent._internal.runs.times import iso_of, now_iso
 
@@ -78,6 +87,8 @@ _FIVE_HOUR_MIN, _SEVEN_DAY_MIN = 300, 10080
 
 #: Item types that are a tool call; the rest are the agent's own text.
 TOOL_ITEMS = ("command_execution", "file_change", "mcp_tool_call", "web_search")
+#: The `collab_tool_call` tool that starts subagents, each in a thread of its own (`receiver_thread_ids`).
+SPAWN_TOOL = "spawn_agent"
 #: The token counts of a `usage` (`turn.completed`, a rollout's `last_token_usage`) that are read.
 TOKEN_KEYS = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens")
 #: The fields `EventReader` reads on every event of its type (`EventFold.read_fields`),
@@ -114,7 +125,11 @@ class EventReader(EventFold):
     `earlier` is the thread's `turn.completed` usage before this launch: {} for a new
     thread, the last launch's for a resumed one, None when that is not known (a thread
     an earlier process resumed). The launch's own totals are its `turn.completed` usage
-    minus `earlier` (`own_usage`)."""
+    minus `earlier` (`own_usage`).
+
+    `subagents` are the threads the launch's subagents ran in, and `subagent_rollouts` their
+    rollout files, read once the launch ended (`CodexBackend.exchange`): their calls follow
+    the launch's own in the result."""
 
     agent = "codex"
     known_events = KNOWN_EVENTS
@@ -138,6 +153,8 @@ class EventReader(EventFold):
         #: once more after it (`CodexBackend.exchange`).
         self.tail: RolloutTail | None = None
         self.rollout: Rollout | None = None
+        self.subagents: list[str] = []
+        self.subagent_rollouts: list[Rollout] = []
 
     @property
     def thread_id(self) -> str:
@@ -198,6 +215,11 @@ class EventReader(EventFold):
             web = web_target(item) if kind == "web_search" else {}
             if "web_query" in web:
                 self.note_web_query(web["web_query"])
+        elif kind == "collab_tool_call" and item.get("tool") == SPAWN_TOOL:
+            threads = item.get("receiver_thread_ids")
+            for thread in threads if isinstance(threads, list) else []:
+                if isinstance(thread, str) and thread and thread not in self.subagents:
+                    self.subagents.append(thread)
 
     def ending(self, *, exit_code: int | None, killed: Stop | None) -> Ending:
         """A completed turn is done whatever else was said; else a failed turn by its
@@ -211,6 +233,8 @@ class EventReader(EventFold):
         model = (rollout.model if rollout is not None else "") or launch.model
         calls, unknown = self.read_calls(model)
         self.calls = [CallUsage(c.model or model, c.input, c.cache_read, c.cache_creation, c.output) for c in calls]
+        for sub in self.subagent_rollouts:
+            self.calls += [CallUsage(c.model or sub.model, c.input, c.cache_read, c.cache_creation, c.output) for c in sub.calls]
         text = self.result_text
         structured = None
         if launch.json_schema is not None and stop is Stop.COMPLETED:
@@ -404,11 +428,42 @@ def quota_reading(limits: dict) -> QuotaReading | None:
     )
 
 
-def find_rollout(codex_home: Path, thread_id: str) -> Path | None:
-    """The rollout file of thread `thread_id` under `codex_home`, or None."""
+#: The most of a rollout file read at once from a directory a confined launch writes.
+ROLLOUT_LIMIT = 256 * 1024 * 1024
+
+
+def find_rollout(codex_home: Path, thread_id: str, *, written: bool = False) -> Path | None:
+    """The rollout file of thread `thread_id` under `codex_home`, or None. `written`: a confined
+    launch writes `codex_home` (its state directory), so the search enters no link there and
+    takes only a regular file (`beneath`)."""
     if not re.fullmatch(r"[0-9A-Za-z-]{1,64}", thread_id or ""):
         return None
-    return next(iter(sorted((codex_home / "sessions").glob(f"*/*/*/rollout-*-{thread_id}.jsonl"))), None)
+    name = f"rollout-*-{thread_id}.jsonl"
+    if not written:
+        return next(iter(sorted((codex_home / "sessions").glob(f"*/*/*/{name}"))), None)
+    found = _beneath(codex_home, "sessions", 3, name)
+    return codex_home / found[0] if found else None
+
+
+def _beneath(root: Path, rel: str, depth: int, name: str) -> list[str]:
+    """The regular files `depth` directories below `rel` beneath `root` whose name matches
+    `name`, sorted, by a walk that enters no link."""
+    try:
+        with beneath.directory(root, rel) as fd:
+            entries = sorted((e.name, e.is_dir(follow_symlinks=False), e.is_file(follow_symlinks=False)) for e in os.scandir(fd))
+    except FileNotFoundError:
+        return []
+    if depth == 0:
+        return [f"{rel}/{n}" for n, _, plain in entries if plain and fnmatch.fnmatchcase(n, name)]
+    return [found for n, below, _ in entries if below for found in _beneath(root, f"{rel}/{n}", depth - 1, name)]
+
+
+def rollout_size(codex_home: Path, path: Path, *, written: bool = False) -> int:
+    """The size of a rollout file; `written` as `find_rollout` takes it."""
+    if not written:
+        return path.stat().st_size
+    with beneath.opened(codex_home, path.relative_to(codex_home).as_posix()) as (_, st):
+        return st.st_size
 
 
 def read_rollout(path: Path, start: int = 0) -> Rollout:
@@ -435,23 +490,29 @@ class RolloutTail:
     codex_home: Path
     earlier: Path | None = None
     start: int = 0
+    #: A confined launch writes `codex_home`: the file is found and read through no link it
+    #: left, and only as a regular file (`find_rollout`).
+    written: bool = False
     #: The file, once found, and the bytes of it already read.
     path: Path | None = None
     offset: int = 0
     rollout: Rollout = field(default_factory=Rollout)
+    #: Why the file could not be read as a regular file through no link ('' when it could).
+    unfit: str = ""
 
     def read(self, thread_id: str, *, ended: bool = False) -> Rollout | None:
         """The rollout so far; None while its file is not found. Only whole lines are read
         while the launch runs (`ended` False): codex may be writing the last one."""
-        if self.path is None:
-            self.path = find_rollout(self.codex_home, thread_id)
-            if self.path is None:
-                return None
-            self.offset = self.start if self.path == self.earlier else 0
         try:
-            with open(self.path, "rb") as f:
-                f.seek(self.offset)
-                data = f.read()
+            if self.path is None:
+                self.path = find_rollout(self.codex_home, thread_id, written=self.written)
+                if self.path is None:
+                    return None
+                self.offset = self.start if self.path == self.earlier else 0
+            data = self._data(self.path)
+        except beneath.Unfit as exc:
+            self.unfit = str(exc)
+            return self.rollout
         except OSError:
             return self.rollout
         whole = len(data) if ended else data.rfind(b"\n") + 1
@@ -459,6 +520,22 @@ class RolloutTail:
             self.rollout.read_line(line)
         self.offset += whole
         return self.rollout
+
+    def _data(self, path: Path) -> bytes:
+        if self.written:
+            return beneath.read(self.codex_home, path.relative_to(self.codex_home).as_posix(), ROLLOUT_LIMIT, self.offset)
+        with open(path, "rb") as f:
+            f.seek(self.offset)
+            return f.read()
+
+    def remove(self) -> None:
+        """Remove the file, once found: through no link when `written`."""
+        if self.path is None:
+            return
+        if self.written:
+            beneath.remove(self.codex_home, self.path.relative_to(self.codex_home).as_posix())
+        else:
+            self.path.unlink(missing_ok=True)
 
 
 def normalize_event(e: dict) -> dict | list[dict]:
@@ -479,7 +556,7 @@ def normalize_event(e: dict) -> dict | list[dict]:
         if typ == "item.completed" and kind == "reasoning":
             return {"type": "message_update", "ev": "thinking_delta", "delta": str(item.get("text") or "")}
         if typ == "item.completed" and kind == "error":
-            return {"type": "notice", "text": str(item.get("message") or "")[:800]}
+            return {"type": "session_line", "text": str(item.get("message") or "")[:800]}
         if kind not in TOOL_ITEMS:
             return {"type": "skip"}
         if typ == "item.started":
@@ -491,11 +568,11 @@ def normalize_event(e: dict) -> dict | list[dict]:
         retry = _RECONNECT_RE.match(message)
         if retry is not None:
             return {"type": "auto_retry_start", "attempt": int(retry.group(1)), "err": retry.group(3)[:200]}
-        return {"type": "notice", "text": message[:800]}
+        return {"type": "session_line", "text": message[:800]}
     if typ == "turn.failed":
-        return {"type": "notice", "text": f"turn failed: {(e.get('error') or {}).get('message') or ''}"[:800]}
+        return {"type": "session_line", "text": f"turn failed: {(e.get('error') or {}).get('message') or ''}"[:800]}
     if typ == "thread.started":
-        return {"type": "notice", "text": f"session started: {e.get('thread_id') or ''}"[:800]}
+        return {"type": "session_line", "text": f"session started: {e.get('thread_id') or ''}"[:800]}
     return {"type": "skip"}
 
 

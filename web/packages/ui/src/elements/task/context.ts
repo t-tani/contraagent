@@ -11,6 +11,7 @@ import {
   type LaunchEvent,
   type Outcome,
   type Plan,
+  type TaskAsk,
   type TaskDetail,
   type TaskOutcome,
   type UpstreamTask,
@@ -42,6 +43,10 @@ export interface TaskContext {
   exported?: boolean;
   /** The run is a replay that also launched (`mixedReplay`): each attempt played from its recording is marked. */
   replayMarks?: boolean;
+  /** The questions the task asked, with their answers: the run feed's, else its detail's. */
+  asks: readonly TaskAsk[];
+  /** The run is live: a task may still be sent notices or emit rows. */
+  runLive: boolean;
 }
 
 /** A Python task: it runs in the pipeline's process, so it has no agent session and no transcript. */
@@ -53,6 +58,12 @@ export const hadSession = (d: TaskDetail): boolean => !isPy(d) && (!!d.stream ||
 /** The task's state in the run: running, waiting, not started, done ... */
 export const stateOf = (c: TaskContext): Outcome =>
   c.live ? 'running' : (c.outcomes.get(c.detail.key)?.outcome ?? outcomeOf(undefined, c.detail.rows));
+
+/** The task goes on in a run that is live: it runs, waits for an answer, or is queued; its current life may still take notices, rows and answers. */
+export const goesOn = (c: TaskContext): boolean => {
+  const state = stateOf(c);
+  return c.runLive && (state === 'running' || state === 'asked' || state === 'waiting');
+};
 
 /** The earlier task that writes `path`, by the task's own upstream list. */
 export const writerOf = (c: TaskContext, path: string): UpstreamTask | undefined =>
@@ -97,7 +108,8 @@ export function culprit(c: TaskContext): { key: string; kind: string; unit: stri
 }
 
 /** `N corrections` for a journal row whose attempt needed them ('' when none). */
-export const correctionsOf = (r: Pick<JournalRow, 'rounds' | 'hook_errors'>): string => correctionsText(correctionCount(r));
+export const correctionsOf = (r: Pick<JournalRow, 'rounds' | 'hook_errors' | 'continuations' | 'answer_rounds'>): string =>
+  correctionsText(correctionCount(r));
 
 /** A task's name as a link that sends `ca-open-task`. */
 export const taskLink = (c: TaskContext, u: { key: string; kind: string; unit: string }) =>

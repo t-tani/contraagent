@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from contraagent import Pipeline, TooManyPasses, agent_task, max_passes, python_task
 from contraagent._internal.pipeline import loops
+from contraagent._internal.routing.config import RUN_KEYS
 from contraagent.testing import StubAgent
 
 # --- counting, against counters the flows keep themselves ------------------------------
@@ -161,6 +162,47 @@ async def for_with_else(n):
     await at()
 
 
+class arange:
+    """An async iterator over 1..n that awaits nothing."""
+
+    def __init__(self, n: int) -> None:
+        self.n, self.i = n, 0
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> int:
+        if self.i >= self.n:
+            raise StopAsyncIteration
+        self.i += 1
+        return self.i
+
+
+async def async_for_in_a_for(n, m):
+    a = 0
+    for _ in range(n):
+        a += 1
+        b = 0
+        async for _ in arange(m):
+            b += 1
+            if b == 2:
+                continue
+            await at(a, b)
+        await at(a)
+
+
+async def for_in_an_async_for_with_else(n):
+    a = 0
+    async for _ in arange(n):
+        a += 1
+        b = 0
+        for _ in range(2):
+            b += 1
+            await at(a, b)
+    else:
+        await at()
+
+
 SHAPES = [
     (nested, (4, 3)),
     (while_true_starting_with_a_for, ([1, 2],)),
@@ -173,6 +215,8 @@ SHAPES = [
     (exceptions_in_a_loop, (5,)),
     (while_with_else, (3,)),
     (for_with_else, (2,)),
+    (async_for_in_a_for, (2, 3)),
+    (for_in_an_async_for_with_else, (3,)),
 ]
 
 
@@ -238,6 +282,12 @@ def test_code_with_no_source_falls_back_to_its_backward_jumps():
     with loops.counting(counter):
         got = [passes for _, passes in observed(scope["made_continue"](4), counter)]
     assert got == [[1], [3], [4]]  # `continue` goes back to the same loop
+    src = "async def made_async_for(xs):\n    async for u in xs:\n        await at(u)\n"
+    exec(compile(src, "<made_async_for>", "exec"), scope)
+    with loops.counting(counter):
+        got = [passes for _, passes in observed(scope["made_async_for"](arange(3)), counter)]
+    assert got == [[1], [2], [3]]
+    assert not loops.is_while("<made_async_for>", 2)  # an `async for` is a `for`: no bound
 
 
 def test_outside_counting_or_with_no_free_tool_id_a_pass_is_none():
@@ -376,7 +426,8 @@ def accept(unit: str, n: int = 0) -> bool:
 
 def pipeline(tmp_path, agent=None, **kw):
     agent = agent or StubAgent({})
-    return Pipeline(None, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, log=lambda line: None, **kw)
+    run = {key: kw.pop(key) for key in list(kw) if key in RUN_KEYS}
+    return Pipeline({"run": run}, runs_dir=tmp_path / "runs", backends=agent.backends(), cwd=tmp_path, progress=lambda line: None, **kw)
 
 
 def rows(rep, name):
@@ -607,6 +658,16 @@ def test_a_for_loop_has_no_limit(tmp_path):
     assert passes(plan_of(rep)["python:step-u24"]) == [25]
 
 
+def test_an_async_for_loop_counts_its_passes_and_has_no_limit(tmp_path):
+    async def flow():
+        async for u in arange(25):
+            await step(f"u{u}")
+
+    rep = pipeline(tmp_path, max_passes=2).run(flow)
+    assert rep.ok and not rep.flow_errors and len(rep.results) == 25
+    assert passes(plan_of(rep)["python:step-u25"]) == [25]
+
+
 def test_max_passes_bounds_a_while_loop_that_creates_child_flow_calls(tmp_path):
     async def child(u):
         return await step(u)
@@ -666,8 +727,8 @@ class CheckParams(BaseModel):
 
 def test_an_edited_instruction_reruns_and_what_received_the_same_output_does_not(tmp_path):
     def build(instructions):
-        write = agent_task("write", instructions=instructions, output=Doc, max_turns=3, timeout_s=30)
-        check = agent_task("check", instructions="c", params=CheckParams, output=Doc, max_turns=3, timeout_s=30)
+        write = agent_task("write", instructions=instructions, output=Doc, table={"max_turns": 3, "timeout_s": 30})
+        check = agent_task("check", instructions="c", params=CheckParams, output=Doc, table={"max_turns": 3, "timeout_s": 30})
 
         async def flow():
             doc = await write("u")

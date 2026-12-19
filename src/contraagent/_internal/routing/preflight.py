@@ -281,7 +281,7 @@ class PreflightRecord(RecordModel):
     it dropped, and, for each kind left with no route, its substitution, the kind kept
     as configured, or the kind that stopped the run (`stopped`)."""
 
-    policy: PreflightPolicy = Field(description="`Pipeline(preflight=)`; `off`: no route was probed")
+    policy: PreflightPolicy = Field(description="the run table's `preflight`; `off`: no route was probed")
     dropped: list[DroppedRoute] = Field(default_factory=list)
     substituted: list[Substitution] = Field(default_factory=list)
     kept: list[KeptKind] = Field(default_factory=list)

@@ -25,7 +25,7 @@ budget and ends the launch itself.
 | | claude | omp | opencode | pi | codex | agy |
 |---|---|---|---|---|---|---|
 | A plugin reaches it | `--plugin-dir` | `--plugin-dir` | as config: its role as `instructions`, its skills as `skills.paths`, its `.mcp.json` as `mcp`, its rendered hooks as a `plugin` | its skills by `--skill`, its hooks by `-e pi/index.ts`, its `.mcp.json` through an extension of contraagent's own | as config: its role's file in the prompt, its skills linked in a `HOME` of its own, its `.mcp.json` as `mcp_servers`, its rendered hooks as `hooks` | a directory of the launch's own, added to its workspace (`--add-dir`): its `.agents/` holds a copy of the plugin's skills, its rendered hooks behind a bridge of contraagent's own, and its `.mcp.json` as `mcp_config.json` |
-| A launch's MCP servers (`Launch.mcp_config`: the plugin's `.mcp.json`, or what `Pipeline(mcp_servers=)` returns) | `--mcp-config`, with `--strict-mcp-config` | the plugin's `.mcp.json`; for servers of the task's own, a copy of the plugin in a scratch directory whose `.mcp.json` holds them | as config: `mcp` | through an extension of contraagent's own | as config: `mcp_servers` | `mcp_config.json` in that directory, each server allowed by a permission rule |
+| A launch's MCP servers (`Launch.mcp_config`: the plugin's `.mcp.json`, or what `Pipeline(mcp_servers=)` returns) | `--mcp-config`, with `--strict-mcp-config` | the plugin's `.mcp.json`; for servers of the task's own, a copy of the plugin in a scratch directory whose `.mcp.json` holds them | as config: `mcp` | through an extension of contraagent's own | as config: `mcp_servers`, each server's tools approved beforehand (`default_tools_approval_mode`) but those the task denies (`disabled_tools`), since `codex exec` refuses an MCP tool call it would ask about | `mcp_config.json` in that directory, each server allowed by a permission rule |
 | Role file attached to the prompt (`needs_inline_role_file`) | no: `--agent <role>` | yes | no: added to its system prompt (`instructions`) | yes | yes | yes |
 | How the system prompt reaches it | a file: `--system-prompt-file` | a file: `--system-prompt=<file>` | a file its config names: `{file:<file>}` for a light launch, `instructions` for another | a file: `--system-prompt <file>` | a file: `model_instructions_file` | in a light launch, the file of an agent of agy's own (`--agent`); in another launch, at the head of the prompt |
 | How a `preamble` param reaches it | it does not | at the head of the prompt | at the head of the prompt | at the head of the prompt | at the head of the prompt | at the head of the prompt |
@@ -35,12 +35,46 @@ budget and ends the launch itself.
 | How a notice reaches it ([tasks](tasks.md#notices)) | a system reminder after a turn's tool calls (`PostToolBatch`) and as it would stop (`Stop`, which keeps it working) | a steering message after a tool call and at a turn's end, read before its next call | a message of the session after a tool call and after a text the model finished, before the session goes idle | as omp | context after a tool call (`PostToolUse`), and the words of a `Stop` hook that keeps it working | a system message before each model call (`PreInvocation`), and the words of a `Stop` hook that keeps it working |
 | Light launch (`light_launch`) | yes | yes | yes | yes | no | yes |
 | `max_turns` enforced | yes, by the agent (`--max-turns`) | yes, by contraagent: it counts `turn_start`, and stops the turn past the cap as it begins | yes, by the agent (`steps`) | yes, by contraagent, as on omp | yes, by contraagent: it counts the turns of the rollout file (`token_usage_record`), and stops the turn past the cap as it ends | yes, by contraagent: it counts the model's responses, and stops the turn past the cap as its text begins, or as it ends when it has no text |
-| `max_budget_usd` enforced | yes, by the agent (`--max-budget-usd`) | yes, by contraagent | yes, by contraagent | yes, by contraagent | no: it reports no cost | no: it reports no cost |
+| `max_budget_usd` enforced | yes, by the agent (`--max-budget-usd`); on a model that is not Claude's, which its price table may not know, a kind with one is refused (`zero_cost_problem`) | yes, by contraagent; a launch ends at a subagent that runs on in the background, whose cost is not known | yes, by contraagent, from the cost it reports; on a model its catalogue prices at 0 each call reports 0, so a kind with one is refused there (`zero_cost_problem`) | yes, by contraagent | no: it reports no cost | no: it reports no cost |
 | `context_budget` enforced | yes, by contraagent | no | yes, by contraagent | no | no | yes, by contraagent |
-| `disallowed_tools` taken | yes: whole tools and patterns | yes, by an extension of contraagent's own: whole tools, and patterns of a command (`Bash`), a path read or written (`Read`, `Write`, `Edit`, `MultiEdit`), a domain (`WebFetch(domain:...)`) or a skill (`Skill`); a pattern of another tool is refused | yes: whole tools, and patterns of a command, a path, a domain or a skill | yes: whole tools only | no: the route is refused | yes, by a deny rule of its permissions: a command or its prefix (`Bash`), a file or a directory read or written (`Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`), a domain (`WebFetch(domain:...)`) or an MCP tool; another tool, or a wildcard inside a pattern, is refused |
+| `disallowed_tools` taken | yes: whole tools and patterns | yes, by an extension of contraagent's own: whole tools, and patterns of a command (`Bash`), a path read or written (`Read`, `Write`, `Edit`, `MultiEdit`), a domain (`WebFetch(domain:...)`) or a skill (`Skill`); a pattern of another tool is refused | yes: whole tools, and patterns of a command, a path, a domain or a skill | yes: whole tools only | no, but for the tools of the launch's MCP servers: a denied tool is not offered (`disabled_tools`), and of a server denied whole (`mcp__<server>`) no tool is approved, so `codex exec` calls none; a route whose task denies another tool is refused | yes, by a deny rule of its permissions: a command or its prefix (`Bash`), a file or a directory read or written (`Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`), a domain (`WebFetch(domain:...)`) or an MCP tool; another tool, or a wildcard inside a pattern, is refused |
 | Quota readings read by contraagent before each launch (`usage_reading`) | no: in its stream, when a session starts or resumes | yes: `omp usage` | yes: for an `opencode-go` model, the OpenCode Go usage | yes: as opencode | no: in its stream, with each API call of a ChatGPT login | yes: `agy -p /usage`, for a Google login |
-| A launch's cost reported (`reports_cost`) | yes | yes | yes | yes | no: a kind with a `max_spend_usd` is refused on it | no: a kind with a `max_spend_usd` is refused on it |
+| A launch's cost reported (`reports_cost`) | yes; on a subscription at list prices, its list-price estimate | yes; on an OAuth login at list prices, its list-price estimate | yes, at the prices of its model catalogue (`opencode models --verbose`) for the hop's credential: on a model it prices at 0 for a key or a gateway (a free model, a gateway's unknown model) each call reports 0, and a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it (`zero_cost_problem`); it prices each OpenAI model at 0 with a ChatGPT login, which costs 0 | yes; on an OAuth login at list prices, its list-price estimate | no: on a key, a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it; a ChatGPT login costs 0 | no: on a Gemini API key, a kind with a `max_spend_usd`, and every kind in a run with a `max_run_spend_usd`, is refused on it; a Google login costs 0 |
+| A flat-rate `ambient` (`metered` false: a launch costs 0, and no cap of money holds), when no table of `type = "ambient"` declares its `billing` | no API key, cloud provider or gateway in its variables, and a /login of a Claude plan (or `CLAUDE_CODE_OAUTH_TOKEN`) | for the model's provider, no key in its variables or `.env` files, and an OAuth login stored in its default profile | an OAuth login stored for the model's provider | an OAuth login stored for the model's provider in its agent directory | no `CODEX_API_KEY` or `OPENAI_API_KEY`, and a ChatGPT login in its `auth.json` with no other model provider | its settings name no Gemini API (`modelProvider`) |
+| A session resumed for a correction, continuation or answer round (`resumable`, `resumed`) | yes: `--resume <id>`, the session kept until the task no longer needs it (`discard_session`) | yes: in a session directory of the launch's own (`--session-dir`), `--resume <id>` | yes: in a database of the launch's own (`OPENCODE_DB`), `--session=<id>` | yes: in a session directory of the launch's own (`--session-dir`), `--session <id>` | yes: `codex exec resume <id>`, the session kept until the task no longer needs it | yes: `--conversation <id>`, the conversation kept until the task no longer needs it |
 | Cost of a resumed session (`cost_is_session_total`) | the session's so far | each launch's own | each launch's own | each launch's own | none reported | none reported |
+| A launch's cost [not known](concepts.md) | no `result` (killed or crashed before it reported), a cost of 0 for responses that used tokens, or a model it does not price (`costBasis` `unknown`) | a call with `tokensMissing` or a cost of 0 for tokens it used, or a `task` call whose result holds no usage (a subagent that runs on in the background, as `omp -p` runs its own `task` agent) | a call with a cost of 0 for tokens it used (a model its catalogue prices at 0), or a `task` call, as its output shows none of a subagent's calls | a call with `tokensMissing` or a cost of 0 for tokens it used | always | always |
+| A subagent's spend in the launch's | in its cost; its responses are not among the launch's calls | the usage of each `task` call's result, added | none: the cost is not known | it has no subagents; the child processes of an extension are not seen | the tokens of its child threads' rollout files, added | the tokens of each response in its subagents' transcripts, added |
+
+A kind that emits rows (`agent_task(emits=)`) or asks questions (`agent_task(asks=)`) has
+contraagent's own MCP server among the MCP servers of each launch, named `contraagent`, after
+the plugin's or those that `Pipeline(mcp_servers=)` returns. Its `emit` tool takes one row, and
+its `ask` tool one question; a launch has the tools its kind needs. On agy the server has a name
+of the session's own, `contraagent-<session>`, which the first prompt of the session gives:
+agy keeps the description of each MCP tool in a folder named after its server that all of its
+conversations share (`~/.gemini/antigravity-cli/mcp/`), and the tools of this server differ from
+kind to kind. The folder is removed as the launch ends. Each coding agent starts
+the server as it starts the others of the launch, and the launch allows its tools where the
+agent asks before an MCP tool: Claude Code by `--allowedTools mcp__contraagent__emit` and
+`mcp__contraagent__ask`, opencode by the permissions `contraagent_emit` and `contraagent_ask`,
+and Codex and agy as they allow every server of the launch; omp and pi ask no permission. On
+Claude Code a role that names its tools (`tools:`) has those tools alone, so the role of such a
+kind names `mcp__contraagent__emit` or `mcp__contraagent__ask` among them, as the kind needs,
+which `agent_task` checks. A light launch has no MCP server, so a kind with `tools=()` can
+neither emit rows nor ask, and it loads no hook, so it is handed only the
+[notices](tasks.md#notices) sent before it starts.
+
+The `ask` tool returns at once, so no agent's time limit for a tool call applies to it. A task
+whose question has no answer yet ends its turn, and its session resumes in an
+[answer round](tasks.md#answering-a-question) once the answer comes, on the route it
+ran on, unless that route's credential rests by then. Each coding agent resumes its
+session as the row above says. A resumed session reads its conversation again, so an answer
+round costs the input tokens of the conversation so far, a part of them at the price of cached
+input when the model's provider still holds the conversation in its prompt cache. The session that
+waits is kept where its agent keeps sessions, and removed once the task no longer needs it, or
+as the run ends. When a session cannot be resumed, as when the agent reported no session id,
+or its credential rests, the attempt goes on in a fresh session, which is told the task's
+questions and answers.
 
 On an agent whose stop hook does not continue the session (opencode, pi), the
 runner's check after the launch holds the output to its contract: an output that
@@ -66,6 +100,13 @@ the printed totals as one call, has no quota reading, and its journal row says s
 monitor marks such an attempt. After a newer Codex, a run whose rows show
 `usage_unknown` needs a newer contraagent for its per-call tokens and its peak context.
 
+A launch's tokens are the tokens that its agent's output shows, so they can be fewer than
+the launch used. The output of Claude Code and of omp gives the cost of a subagent but
+not its tokens: the launch's cost includes the subagent, and its tokens do not. The tokens
+of a Codex subagent count when contraagent finds the rollout file of its thread, and those
+of an agy subagent when it finds the subagent's transcript. opencode shows neither the
+tokens nor the cost of a subagent. The cost is what says when a part is not known.
+
 No text of a task is on an agent's command line or in its environment: Linux does not
 start a process with one argument or variable longer than 131,072 bytes, and the
 instructions of a light launch hold its params. A system prompt is a file in the
@@ -80,12 +121,26 @@ an extension of contraagent's own (`-e`), which sees each tool call before it ru
 tool denied whole is taken out of the tools the model is offered, and a call that a
 rule denies is blocked: the model is told the rule (`denied by the task's
 disallowed_tools: Bash(rm:*)`). A `Bash` pattern holds each command of the line, the
-parts between `&&`, `||`, `;`, `|` and `&`. A path pattern holds the file a `read`,
-`write` or `edit` call names; an `Edit` pattern also denies `ast_edit` whole, since
-that tool edits every file its glob finds. `WebFetch` and `Skill` are omp's `read` of
-an `http(s)://` or `skill://` URL. The docstring of `OmpBackend` (`contraagent.backends`)
-gives each name's omp tools. As on Claude Code, a pattern does not hold a command that
-another tool runs: a `Read` pattern does not stop `bash` from printing the file.
+parts between `&&`, `||`, `;`, `|` and `&`. A `Read` pattern holds the file a `read`
+names. A `Write` pattern holds the file a `write` names and each file an `edit`
+creates: a file its `apply_patch` mode adds, a file its `patch` mode creates, and the
+path to which any mode moves a file. An `Edit` pattern holds the files of `write` and
+`edit`: an edit's `path`, each file its text names, and the path to which it moves a
+file. It also denies `ast_edit` whole, since that tool edits every file its glob
+finds. `WebFetch` and `Skill` are omp's `read` of an `http(s)://` or `skill://` URL.
+The docstring of `OmpBackend` (`contraagent.backends`) gives each name's omp tools. As
+on Claude Code, a pattern does not hold a command that another tool runs: a `Read`
+pattern does not stop `bash` from printing the file.
+
+omp loads the extensions of the plugins installed for the user (`omp plugin install`,
+`omp plugin link`), a provider's among them; a confined launch loads them when its kind
+asks for [add-ons](workers.md#a-coding-agents-add-ons). The config overlay of each launch
+turns off what omp finds in the user's home and the project
+([what a task agent sees](plugins.md#what-a-task-agent-sees)), so no launch loads the
+extensions or skills of the project (`.omp/`). Those of its agent directory
+(`extensions` and `skills` of `~/.omp/agent`) load only in a confined launch whose kind
+asks for add-ons, through an overlay of the launch's own that names those two directories.
+So an extension that a launch outside a confinement needs goes into an installed plugin.
 
 omp reads two files of the directory it runs in when it starts. `.omp/config.yml` holds
 the project's settings, its model chains (`retry.fallbackChains`) among them, and `.env`
@@ -149,9 +204,9 @@ ends `denied`, and its reason and its `denied` in `launches.jsonl` name the call
 task whose commands need a path the sandbox does not reach depends on agy's review of
 each of them. agy does not review what a command sends from inside the sandbox.
 
-agy names a model's reasoning level in the model's id (`gemini-3.8-flash-high`), or
-takes it as an effort beside an id that names none (`model = "gemini-3.8-flash"` with
-`effort = "high"`). It refuses an effort beside an id that names a level, and beside a
+agy names a model's reasoning level in the model's id (`gemini-4-neon-low`), or
+takes it as an effort beside an id that names none (`model = "gemini-4-neon"` with
+`effort = "low"`). It refuses an effort beside an id that names a level, and beside a
 model that has no levels. So a launch passes `effort` only with a model id that names
 no level, and not for a model that `agy models` lists without one. `agy models` prints
 the ids of the login's plan, and `contraagent check` compares a route's model with them.
@@ -208,7 +263,12 @@ A coding agent contraagent does not know is a subclass of
 class attributes say what it can do, as the table above does for the built-in
 ones: `light_launch`, `stop_hooks_file`, `watched_limits` (the budgets contraagent
 enforces for it, through `LimitsWatch`), `needs_inline_role_file`,
-`cost_is_session_total`, and `tool_deny_problem`. A backend that does not run a
+`cost_is_session_total`, `reports_cost`, and `tool_deny_problem`. Its
+`metered(credential, model)` says whether a launch of it on that credential is charged
+money for each call; a custom backend's `ambient` counts as metered unless it overrides it.
+A credential whose table declares its `billing` is what it declares, whatever `metered` says.
+`zero_cost_problem(credential, model)` says why a route of it reports a cost of 0 for
+every call, so that a kind with a spend cap is refused there on a metered credential. A backend that does not run a
 process (it plays replies, as `contraagent.testing.StubAgent` does) overrides
 `run`, and calls `mark_launch` once per launch so that the monitor can split its
 transcript into launches. The `Backend` docstring and those of its methods give

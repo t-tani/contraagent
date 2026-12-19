@@ -1,5 +1,6 @@
 """`WorkQueue`: every accepted task finishes once through `follow_up`, without recursion."""
 
+import dataclasses
 import inspect
 import json
 import random
@@ -11,7 +12,15 @@ from types import SimpleNamespace
 import contraagent._internal.dispatch.queue as queue_module
 from contraagent import DeferralCause, Task, TaskResult
 from contraagent._internal.dispatch.queue import FINISH_CHANCE
+from contraagent._internal.dispatch.task import TimeBox
 from contraagent.engine import Deferral, JournalEstimates, WorkQueue
+
+
+def shield(seconds: float = 3600.0, at: float | None = None) -> tuple[TimeBox, ...]:
+    """The time boxes of a task created in a shield box of `seconds` from now (`at`, on the queue's
+    clock): the flow's clean-up, which launches past the run's deadline within its grace window."""
+    now = time.monotonic() if at is None else at
+    return (TimeBox._of(deadline=None, deadline_s=seconds, deadline_at=now + seconds, slack_s=seconds / 4, shield=True, name="0#0"),)
 
 
 class Runner:
@@ -72,7 +81,7 @@ def test_a_deferred_task_finishes_through_follow_up_and_its_follow_up_still_runs
     def follow_up(result: TaskResult) -> list[Task]:
         seen.append((result.task.key, result.stop))
         if result.stop == "deferred":
-            return [Task("report", key="report")]
+            return [Task("report", key="report", time_boxes=shield())]
         return []
 
     events: list[tuple[str, str]] = []
@@ -81,7 +90,6 @@ def test_a_deferred_task_finishes_through_follow_up_and_its_follow_up_still_runs
         runner,
         follow_up=follow_up,
         deadline_s=0.001,
-        finishing_kinds=("report",),
         on_event=lambda event, task, **f: events.append((event, task.key)),
     )
     q.add(Task("scan", key="scan"))
@@ -158,11 +166,11 @@ def test_a_dependency_chain_longer_than_the_recursion_limit_is_ordered():
     assert summary["ok"] == n
 
 
-def test_a_finishing_task_after_a_deferred_one_launches():
+def test_a_task_of_a_shield_box_after_a_deferred_one_launches():
     runner = Runner()
-    q = WorkQueue(runner, deadline_s=0.001, finishing_kinds=("report",))
+    q = WorkQueue(runner, deadline_s=0.001)
     q.add(Task("scan", key="scan"))
-    q.add(Task("report", key="report", after=("scan",)))
+    q.add(Task("report", key="report", after=("scan",), time_boxes=shield()))
     time.sleep(0.01)
     summary = q.run()
     assert runner.launched == ["report"] and summary["deferred"] == ["scan"]
@@ -244,7 +252,7 @@ def test_a_task_waiting_longer_than_overdue_s_goes_before_a_higher_level_one():
 
 def test_before_the_deadline_less_slack_the_longest_work_goes_first_and_after_it_the_shortest():
     def order(slack_s: float) -> list[str]:
-        q, starts = starts_of(max_concurrent=1, deadline_s=60, slack_s=slack_s, finishing_kinds=("report",))
+        q, starts = starts_of(max_concurrent=1, deadline_s=60, slack_s=slack_s)
         q.add(Task("a", key="big", estimate_s=3, tail_s=2))
         q.add(Task("a", key="small", estimate_s=1))
         q.add(Task("report", key="report", estimate_s=2))
@@ -252,17 +260,28 @@ def test_before_the_deadline_less_slack_the_longest_work_goes_first_and_after_it
         return starts
 
     assert order(slack_s=0.0) == ["big", "report", "small"]
-    assert order(slack_s=60.0) == ["report", "small", "big"]  # finishing kinds first only from there
+    assert order(slack_s=60.0) == ["small", "report", "big"]  # the shortest first only from there
+
+
+def test_a_task_of_a_shield_box_is_not_ordered_for_the_deadlines_outside_it():
+    """In the run's endgame, the tasks held to its deadline come first; a task of a shield box is
+    not held to it, so it comes after them, by its own bottom level."""
+    q, starts = starts_of(max_concurrent=1, deadline_s=60, slack_s=60)
+    q.add(Task("a", key="big", estimate_s=3))
+    q.add(Task("report", key="report", estimate_s=1, time_boxes=shield()))
+    q.add(Task("a", key="small", estimate_s=2))
+    q.run()
+    assert starts == ["small", "big", "report"]
 
 
 def test_a_task_that_cannot_finish_before_the_deadline_is_deferred_when_other_tasks_take_the_slots():
     seen: list[tuple[str, str, str]] = []
-    q, starts = starts_of(max_concurrent=2, deadline_s=30, slack_s=30, finishing_kinds=("report",))
+    q, starts = starts_of(max_concurrent=2, deadline_s=30, slack_s=30)
     q.follow_up = lambda res: seen.append((res.task.key, res.stop, res.reason)) or []
     q.add(Task("a", key="huge", estimate_s=20, tail_s=100))
     q.add(Task("a", key="fits", estimate_s=1))
     q.add(Task("a", key="unknown"))  # no estimate: never deferred for the deadline
-    q.add(Task("report", key="report", estimate_s=100))  # a finishing task has the grace window
+    q.add(Task("report", key="report", estimate_s=100, time_boxes=shield()))  # held to its own box, not the run's
     summary = q.run()
     assert sorted(starts) == ["fits", "report", "unknown"]
     assert summary["deferred"] == ["huge"]
@@ -304,13 +323,13 @@ def test_priority_does_not_beat_an_overdue_task():
 
 
 def test_in_a_time_box_endgame_priority_breaks_ties_only():
-    q, starts = starts_of(max_concurrent=1, deadline_s=60, slack_s=60, finishing_kinds=("report",))
+    q, starts = starts_of(max_concurrent=1, deadline_s=60, slack_s=60)
     q.add(Task("a", key="plain", estimate_s=1))
     q.add(Task("a", key="high", estimate_s=1, priority=5))
     q.add(Task("a", key="short", estimate_s=0.5, priority=-3))
     q.add(Task("report", key="report", estimate_s=2))
     q.run()
-    assert starts == ["report", "short", "high", "plain"]
+    assert starts == ["short", "high", "plain", "report"]
 
 
 class Spans(Runner):
@@ -358,10 +377,10 @@ def finishes_after(deferred_key: str, *follow: Task):
 
 def test_a_task_a_rest_s_follow_up_queues_launches():
     """The H1 shape: a rest defers the only task, nothing runs, and its follow-up queues a
-    finishing Python task in the same pass. It launches (it was deferred as never queued)."""
+    Python task in the same pass. It launches (it was deferred as never queued)."""
     runner = Resting({"write"})
     follow_up, seen = finishes_after("write", Task("lint_check", key="lint_check"))
-    q = WorkQueue(runner, follow_up=follow_up, finishing_kinds=("lint_check",))
+    q = WorkQueue(runner, follow_up=follow_up)
     q.add(Task("write", key="write"))
     summary = q.run()
     assert runner.launched == ["lint_check"]
@@ -373,15 +392,15 @@ def test_a_task_queued_after_a_late_deferral_or_a_closed_box_launches():
     # Late: its bottom level does not fit in the time left.
     runner = Runner()
     follow_up, seen = finishes_after("huge", Task("report", key="report"))
-    q = WorkQueue(runner, follow_up=follow_up, max_concurrent=1, deadline_s=30, slack_s=30, finishing_kinds=("report",))
+    q = WorkQueue(runner, follow_up=follow_up, max_concurrent=1, deadline_s=30, slack_s=30)
     q.add(Task("a", key="huge", estimate_s=100))
     q.add(Task("a", key="fits", estimate_s=1))  # takes the only slot
     q.run()
     assert runner.launched == ["fits", "report"] and seen["huge"] == "deferred"
-    # Closed: past the deadline, only the finishing kinds launch.
+    # Closed: past the deadline, only the tasks of a shield box launch.
     runner = Runner()
-    follow_up, seen = finishes_after("scan", Task("report", key="report"))
-    q = WorkQueue(runner, follow_up=follow_up, deadline_s=0.001, finishing_kinds=("report",))
+    follow_up, seen = finishes_after("scan", Task("report", key="report", time_boxes=shield()))
+    q = WorkQueue(runner, follow_up=follow_up, deadline_s=0.001)
     q.add(Task("scan", key="scan"))
     time.sleep(0.01)
     q.run()
@@ -398,7 +417,7 @@ def test_a_dependency_that_never_comes_still_ends_deferred():
 
 def test_a_task_after_a_rested_one_launches_when_the_pass_met_it_first():
     """A rest defers a task in a pass that had already met the task after it: the endgame
-    orders a finishing kind first. The deferral marks the key done, so the task after it
+    orders the smaller bottom level first. The deferral marks the key done, so the task after it
     launches (it was deferred as a dependency never queued)."""
     runner = Resting({"write"})
     seen: dict[str, str] = {}
@@ -407,7 +426,6 @@ def test_a_task_after_a_rested_one_launches_when_the_pass_met_it_first():
         follow_up=lambda res: seen.update({res.task.key: res.stop}) or [],
         deadline_s=1000,
         slack_s=1000,
-        finishing_kinds=("report",),
     )
     q.add(Task("write", key="write"))
     q.add(Task("report", key="report", after=("write",)))
@@ -444,6 +462,34 @@ def test_the_queue_takes_only_the_fingerprint_of_the_task_a_runner_gives_as_it_s
     started = runner.ran[0]
     assert (started.id, started.kind, started.claims, started.after) == (task.id, "a", ("x",), ())
     assert (started.fingerprint, started.outside, started.fingerprint_parts) == ("f1", "o1", {"outside": "o1"})
+
+
+def test_a_retry_starts_with_the_fingerprint_of_the_task_s_first_start():
+    """The queue asks the runner for the task as it starts at its first attempt only: a retry
+    starts with the task that first start made, so every attempt of the task in an invocation
+    has one fingerprint, the one its life of emitted rows began with."""
+
+    class Changing(Runner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.asked = 0
+            self.ran: list[str] = []
+
+        def starting(self, task: Task) -> Task:
+            self.asked += 1
+            return dataclasses.replace(task, fingerprint=f"fp{self.asked}", outside=f"out{self.asked}")
+
+        def run(self, task: Task) -> TaskResult:
+            self.ran.append(task.fingerprint)
+            if len(self.ran) == 1:
+                return TaskResult(task=task, ok=False, stop="api_error", retryable=True)
+            return super().run(task)
+
+    runner = Changing()
+    q = WorkQueue(runner, retry_on=frozenset({"api_error"}), retry_wait_s=0)
+    q.add(Task("a", key="write", fingerprint_at_start=True))
+    summary = q.run()
+    assert runner.ran == ["fp1", "fp1"] and runner.asked == 1 and summary["ok"] == 1
 
 
 def test_a_resume_skips_a_task_after_one_a_rest_deferred_in_the_same_pass():
@@ -669,13 +715,15 @@ def test_no_slot_idles_while_a_task_can_start(monkeypatch):
                 return TaskResult(task=task, ok=True, stop="completed")
 
         def make(i: int, after: tuple[str, ...]) -> Task:
+            kind = rng.choice(["a", "b", "capped", "report"])
             return Task(
-                rng.choice(["a", "b", "capped", "report"]),
+                kind,
                 key=f"t{i}",
                 after=after,
                 estimate_s=rng.choice([None, 1.0, 20.0, 150.0]),
                 tail_s=rng.choice([None, 0.0, 90.0]),
                 claims=tuple(rng.sample(["x", "y"], rng.randint(0, 1))),
+                time_boxes=shield(120, at=clock.now) if kind == "report" else (),  # the clean-up
             )
 
         tasks = [make(i, tuple(f"t{j}" for j in range(i) if rng.random() < 0.3)) for i in range(n)]
@@ -686,7 +734,6 @@ def test_no_slot_idles_while_a_task_can_start(monkeypatch):
             deadline_s=100,
             slack_s=100,
             grace_s=50,
-            finishing_kinds=("report",),
             follow_up=lambda res, later=later: [later[res.task.key]] if res.task.key in later else [],
         )
         for t in tasks:
@@ -722,14 +769,16 @@ def test_no_slot_idles_when_rests_defer_tasks_and_a_resume_skips_some(monkeypatc
             def deferral(self, task: Task, resting=resting) -> Deferral | None:
                 return Deferral("personal rests", DeferralCause(cause="rest")) if task.key in resting else None
 
-        def make(i: int, after: tuple[str, ...]) -> Task:
+        def make(i: int, after: tuple[str, ...], endgame: bool = case % 2 == 1) -> Task:
+            kind = rng.choice(["a", "b", "capped", "report"])
             return Task(
-                rng.choice(["a", "b", "capped", "report"]),
+                kind,
                 key=f"t{i}",
                 after=after,
                 estimate_s=rng.choice([None, 1.0, 20.0]),
                 claims=tuple(rng.sample(["x", "y"], rng.randint(0, 1))),
                 fingerprint_at_start=rng.random() < 0.5,
+                time_boxes=shield(2000, at=clock.now) if kind == "report" and endgame else (),  # the clean-up
             )
 
         tasks = [make(i, tuple(f"t{j}" for j in range(i) if rng.random() < 0.3)) for i in range(n)]
@@ -740,7 +789,7 @@ def test_no_slot_idles_when_rests_defer_tasks_and_a_resume_skips_some(monkeypatc
             ended.setdefault(res.task.key, []).append(res.stop)
             return [later[res.task.key]] if res.task.key in later else []
 
-        endgame = {"deadline_s": 1000, "slack_s": 1000, "finishing_kinds": ("report",)} if case % 2 else {}
+        endgame = {"deadline_s": 1000, "slack_s": 1000} if case % 2 == 1 else {}
         q = Checked(
             Resting(), max_concurrent=rng.randint(1, 4), follow_up=follow_up, skip=lambda task, s=done_before: task.key in s, **endgame
         )

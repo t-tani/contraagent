@@ -76,9 +76,9 @@ describe('transcript model', () => {
     expect(t.rounds[0]!.items[0]).toMatchObject({ summary: 'needle', output: 'hit' });
   });
 
-  it('events before any launch open an implicit round; notices, retries, summaries and echoed prompts', () => {
+  it('events before any launch open an implicit round; session lines, retries, summaries and echoed prompts', () => {
     const { t, shown } = fold([
-      { type: 'notice', text: 'session init:  cwd=/w   model=claude-x tools=3' },
+      { type: 'session_line', text: 'session init:  cwd=/w   model=claude-x tools=3' },
       { type: 'message_start', role: 'user', text: 'the prompt' },
       { type: 'message_start', role: 'assistant', text: 'ignored' },
       { type: 'turn_end', thinking: 'summary' },
@@ -92,22 +92,22 @@ describe('transcript model', () => {
     expect(r.launch).toBeNull();
     expect(r.who).toEqual({ agent: '', model: 'claude-x', role: '' });
     expect(r.items).toMatchObject([
-      { type: 'notice', text: 'session init: cwd=/w model=claude-x tools=3' },
+      { type: 'line', text: 'session init: cwd=/w model=claude-x tools=3' },
       { type: 'prompt', text: 'the prompt' },
       { type: 'reasoning', text: 'summary' },
       { type: 'event', icon: '↻', text: '429' },
     ]);
   });
 
-  it('a session-init notice does not replace a model the argv named', () => {
-    const { t } = fold([launch('m1'), { type: 'notice', text: 'session init: model=other' }]);
+  it('a session line of its start does not replace a model the argv named', () => {
+    const { t } = fold([launch('m1'), { type: 'session_line', text: 'session init: model=other' }]);
     expect(t.rounds[0]!.who?.model).toBe('m1');
   });
 
   it('item ids are stable when the same events are folded again', () => {
     const events: TranscriptEvent[] = [
       launch('m'),
-      { type: 'notice', text: 'n' },
+      { type: 'session_line', text: 'n' },
       { type: 'tool_execution_start', tool: 'x', cmd: '', intent: '', call: '' },
     ];
     expect(fold(events).t.rounds[0]!.items.map((i) => i.id)).toEqual(fold(events).t.rounds[0]!.items.map((i) => i.id));

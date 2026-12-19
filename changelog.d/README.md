@@ -7,7 +7,8 @@ bullet of the next release in `CHANGELOG.md`.
   `_` (`time-boxes.added.md`); `+<slug>.<type>.md` for a fragment that names no
   topic of its own.
 - **Type**, Keep a Changelog's sections: `added`, `changed`, `deprecated`,
-  `removed`, `fixed`, `security`.
+  `removed`, `fixed`, `security`. `fixed` is for what a release shipped: a fix
+  to a change that no release has yet goes into that change's fragment.
 - **Text**: Markdown, unindented; it becomes one bullet, so a sublist or a table
   is fine. A renamed public name is written as old → new.
 

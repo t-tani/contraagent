@@ -10,10 +10,15 @@ from pathlib import Path
 import pytest
 
 from contraagent import CredentialError
+from contraagent._internal.backends.opencode import catalogue
 from contraagent._internal.backends.opencode.backend import LIGHT_AGENT
 from contraagent.backends import Launch, OpencodeBackend, Stop
-from contraagent.config import ApiKey, Gateway, Limits, Subscription
+from contraagent.config import Ambient, ApiKey, Gateway, Limits, Subscription
 from test_backends_offline import fake_cli
+
+#: `opencode models --verbose` as opencode 1.19.0 printed it where it stores a ChatGPT login
+#: of `openai`, which prices each OpenAI model at 0 (`openai/gpt-5.6-luna` there).
+CATALOGUE = Path(__file__).parent / "fixtures" / "opencode" / "1.19.0" / "models-verbose.txt"
 
 OPENCODE = r"""
 import json, os, sys, time
@@ -193,3 +198,78 @@ def test_a_gateway_is_a_provider_opencode_knows_or_an_openai_compatible_one():
     litellm = backend.bind_credential(Gateway(base_url="https://gw/v1", token="env:T"), "litellm/gpt-x", env=env)
     entry = json.loads(litellm.env["OPENCODE_CONFIG_CONTENT"])["provider"]["litellm"]
     assert entry["npm"] == "@ai-sdk/openai-compatible" and entry["models"] == {"gpt-x": {}} and litellm.isolated
+
+
+#: opencode's catalogue: the recording (`CATALOGUE`) where the stored logins are seen, and with
+#: no stored login (`OPENCODE_AUTH_CONTENT` `{}`, a credential's own key) each OpenAI model at
+#: its list price, as opencode 1.19.0 prices it for an OpenAI key. Each read is a line of
+#: `FAKE_READS`: the stored logins it saw.
+OPENCODE_CATALOGUE = r"""
+import os, sys
+if sys.argv[1:] == ["models", "--verbose"]:
+    seen = os.environ.get("OPENCODE_AUTH_CONTENT", "stored")
+    open(os.environ["FAKE_READS"], "a").write(seen + "\n")
+    text = open(os.environ["FAKE_CATALOGUE"], encoding="utf-8").read()
+    if seen == "{}":
+        text = text.replace('"input": 0,', '"input": 0.2,').replace('"output": 0,', '"output": 1.2,')
+    sys.stdout.write(text)
+"""
+#: What the routing check is told of `openai/gpt-5.6-luna` as `ambient` on `OPENCODE_CATALOGUE`.
+ZERO_COST = (
+    "opencode reports a cost of 0 for each call of openai/gpt-5.6-luna as credential ambient: "
+    "its model catalogue prices the model at 0 for that credential (opencode models --verbose)"
+)
+
+
+def priced_by_login(tmp_path: Path, stored: str = "oauth") -> tuple[OpencodeBackend, Path]:
+    """An opencode backend on `OPENCODE_CATALOGUE` that stores a ChatGPT login of `openai`
+    (`K` holds an OpenAI key), and the file of its catalogue's reads. `stored` `api`: the login
+    stored for `openai` is a key instead, which is metered, and its catalogue still prices the
+    model at 0 (as opencode prices a free model, or a gateway's model of a provider it does not
+    know)."""
+    data = tmp_path / "data"
+    (data / "opencode").mkdir(parents=True)
+    oauth = {"type": "oauth", "refresh": "r", "access": "a", "expires": 0}
+    login = {"openai": oauth if stored == "oauth" else {"type": "api", "key": "sk-stored"}}
+    (data / "opencode" / "auth.json").write_text(json.dumps(login))
+    reads = tmp_path / "reads.txt"
+    env = {
+        "PATH": f"{fake_cli(tmp_path, 'opencode', OPENCODE_CATALOGUE)}{os.pathsep}/usr/bin:/bin",
+        "HOME": str(tmp_path / "home"),
+        "XDG_DATA_HOME": str(data),
+        "FAKE_READS": str(reads),
+        "FAKE_CATALOGUE": str(CATALOGUE),
+        "K": "sk-test",
+    }
+    return OpencodeBackend(base_env=env), reads
+
+
+def test_the_catalogue_lists_the_models_it_prices_at_0():
+    listing = catalogue.parse(CATALOGUE.read_text())
+    assert listing.unpriced == {"openai/gpt-5.6-luna"}  # the ChatGPT login's, not opencode's own
+    assert catalogue.priced_at_zero({"cost": {"input": 0, "output": 0, "cache": {"read": 0, "write": 0}}})
+    assert not catalogue.priced_at_zero({"cost": {"input": 0, "output": 0, "tiers": [{"input": 0.4}]}})  # a tier priced
+    assert not catalogue.priced_at_zero({"cost": {}}) and not catalogue.priced_at_zero({})  # no price given
+    assert catalogue.parse("opencode/a\n").unpriced == frozenset()  # the plain list
+
+
+def test_a_model_the_catalogue_prices_at_0_for_the_credential_s_login_reports_a_cost_of_0(tmp_path):
+    backend, reads = priced_by_login(tmp_path)
+    assert backend.zero_cost_problem(Ambient(), "openai/gpt-5.6-luna") == ZERO_COST
+    chatgpt = Subscription(name="chatgpt", provider="openai")  # the stored ChatGPT login
+    assert backend.zero_cost_problem(chatgpt, "openai/gpt-5.6-luna") == ZERO_COST.replace("credential ambient", "credential chatgpt")
+    assert backend.zero_cost_problem(Ambient(), "opencode/gpt-5.6-luna") is None  # priced
+    assert backend.zero_cost_problem(Ambient(), "openai/unlisted") is None and backend.zero_cost_problem(Ambient(), "") is None
+    # An OpenAI key of the credential's own, and no stored login: the list price, also when its
+    # secret is not set where the check runs.
+    assert backend.zero_cost_problem(ApiKey(name="k", provider="openai", key="env:K"), "openai/gpt-5.6-luna") is None
+    assert backend.zero_cost_problem(ApiKey(name="u", provider="openai", key="env:UNSET"), "openai/gpt-5.6-luna") is None
+    assert backend.models() is not None and backend.zero_cost_problem(Ambient(), "openai/gpt-5.6-luna") == ZERO_COST
+    # One read for each binding, kept: the stored logins (`ambient`, the OAuth login and
+    # `models`), then each key's.
+    assert reads.read_text().splitlines() == ["stored", "{}", "{}"]
+
+
+def test_a_catalogue_that_cannot_be_read_tells_no_price(tmp_path):
+    backend = OpencodeBackend(base_env={"PATH": str(tmp_path)})  # no opencode
+    assert backend.zero_cost_problem(Ambient(), "openai/gpt-5.6-luna") is None

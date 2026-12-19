@@ -10,6 +10,11 @@ the connection ended itself (at its deadline, on a cancel, at a cut) is never re
 is the connection's, and the runner takes no output and no change of it, whatever the worker
 sends after.
 
+The worker also relays the requests of a launch's coding agent (contraagent's MCP server and
+notice hooks on its host): `request` decides which task's such a request is, the launch's own,
+while the launch runs on an open connection, and refuses it once the connection is cut or the
+launch ended.
+
 `Connection` decides and does nothing else: each method returns what it decided, as events in
 the order they happen (`SentLaunch` and `SentCancel` are frames to write to the worker,
 `LaunchEnded` the end the runner gets). The caller writes the frames and wakes the threads that
@@ -125,13 +130,17 @@ class _Launch:
 
 
 class Connection:
-    """The run's side of one connection to a worker. `grace_s`: how long past a launch's
+    """The run's side of one connection to a worker. `timeout_grace_s`: how long past a launch's
     `timeout_s` it waits for the worker's end. `kill_grace_s`: how long after it ends a launch
-    itself it waits for the worker's `Ended` before it cuts the connection."""
+    itself it waits for the worker's `Ended` before it cuts the connection. `lease_s`: how long
+    the worker goes on with no frame from the run before it stops its launches, as at the end of
+    its connection (the run's hello tells the worker; the run writes a frame at least four
+    times within it)."""
 
-    def __init__(self, grace_s: float, kill_grace_s: float) -> None:
-        self.grace_s = grace_s
+    def __init__(self, timeout_grace_s: float, kill_grace_s: float, lease_s: float = 0.0) -> None:
+        self.timeout_grace_s = timeout_grace_s
         self.kill_grace_s = kill_grace_s
+        self.lease_s = lease_s
         self.closed = False
         self._next = 1
         self._launches: list[_Launch] = []
@@ -147,7 +156,7 @@ class Connection:
         for other in self._launches:
             if other.key == key or other.workspace == workspace:
                 return Waits(other.id), []
-        launch = _Launch(self._next, key, workspace, now + timeout_s + self.grace_s)
+        launch = _Launch(self._next, key, workspace, now + timeout_s + self.timeout_grace_s)
         self._launches.append(launch)
         self._next += 1
         return Sent(launch.id), [SentLaunch(launch.id, key, workspace)]
@@ -187,6 +196,22 @@ class Connection:
         self.closed = True
         events.append(Cut(unresponsive))
         return events
+
+    def request(self, id: int) -> str | None:
+        """The task a request of launch `id` is recorded as of, the launch's own, while the launch
+        runs on an open connection; None (the request is refused) once the connection is cut, and
+        for a launch it never sent, released or ended."""
+        launch = self._find(id)
+        if self.closed or launch is None or launch.stop is not None:
+            return None
+        return launch.key
+
+    def free_after(self, lost_at: float) -> float:
+        """From when the run starts another attempt of a task whose launch, not released, was on
+        this connection, which the run lost at `lost_at`: once the worker, hearing nothing for
+        `lease_s`, has asked the launch's group to stop, and `kill_grace_s` has let it kill what
+        was left. The hello of the next connection to the worker says as much sooner."""
+        return lost_at + self.lease_s + self.kill_grace_s
 
     def tick(self, now: float) -> list[Event]:
         """Each launch past its deadline ends `timeout`, and the worker is asked to stop its group;

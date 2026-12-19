@@ -58,6 +58,20 @@ export const graphStyles = [
     .forecast .expected-mark { display: inline-block; width: 18px; height: 10px; border: 1.5px dotted var(--line2); border-radius: var(--radius-pill); margin-right: 4px; }
     .unawaited { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
     .card .down { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    .card .wide { grid-column: 1 / -1; }
+    /* An arrival order: a line an item (its place, its task's name, its emitted row or its result), a divider where a
+       resume chose anew, and the count of the items past the first twelve, which opens them. */
+    .arrived, .arrived ol { list-style: none; margin: 0; padding: 0; }
+    .arrived .ar { display: grid; grid-template-columns: 2em minmax(0, 1fr) auto; column-gap: 8px; align-items: baseline; line-height: 1.35; }
+    .arrived .n { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+    .arrived .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .arrived .who .taskchip { padding: 0; border: 0; background: none; line-height: inherit; color: var(--text); }
+    .arrived .who .taskchip:hover { color: var(--accent); text-decoration: underline; }
+    .arrived .what { white-space: nowrap; color: var(--text-2); }
+    .arrived .more summary { margin-left: calc(2em + 8px); line-height: 1.35; color: var(--text-muted); cursor: pointer; }
+    .arrived .anew { display: flex; align-items: center; gap: 8px; margin: 3px 0 1px; line-height: 1.35; color: var(--text-2); }
+    .arrived .anew::after { content: ''; flex: 1; border-top: 1px solid var(--line2); }
+    .arrivals { display: grid; grid-template-columns: fit-content(30%) minmax(0, 1fr); gap: 4px 12px; margin: 0 0 8px; }
 
     /* The outline: a column beside the graph, or a part above it on a narrow frame. */
     .whole, .whole > .g { display: flex; flex-direction: column; flex: auto; min-height: 0; min-width: 0; }

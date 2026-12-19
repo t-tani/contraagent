@@ -1,13 +1,14 @@
 // Pure functions from contraagent's run data to what the generic elements of
 // `@contraagent/elements` take: the lists' filters, the columns of the tasks
-// list and the history, the figures' tiles, the timeline's lanes, a checked
-// file's rows, the pipeline graph's layers and loops' passes, and a transcript's
-// sections.
+// list and the history, the figures' tiles, the timeline's lanes, the
+// overview's tasks on a time axis, a checked file's rows, the pipeline graph's
+// layers and loops' passes, and a transcript's sections.
 export * from './filters.js';
 export * from './task-columns.js';
 export * from './journal-columns.js';
 export * from './kpi-tiles.js';
 export * from './lanes.js';
+export * from './waterfall.js';
 export * from './check-rows.js';
 export * from './model-shares.js';
 export * from './trends.js';

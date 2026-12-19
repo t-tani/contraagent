@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$comment": "One line of `flow_calls.jsonl` in a run directory of run format 1.",
+  "$comment": "One line of `flow_calls.jsonl` in a run directory of run format 2.",
   "$defs": {
     "Frame": {
       "description": "One frame of a flow path (outermost first): a call site in flow code where a task\nwas created. A comprehension is not a loop.",
@@ -66,49 +66,47 @@
       "type": "object"
     },
     "TimeBoxRecord": {
-      "description": "A flow call's own deadline (`time_box`, `TimeBox`), as `flow_calls.jsonl` records it.",
+      "description": "A time box that the code of a flow call entered (`contraagent.time_box`, `TimeBox`), as\n`flow_calls.jsonl` records it.",
       "properties": {
-        "started_at": {
-          "description": "when the flow call started, where its deadline counts from (UTC ISO 8601)",
-          "title": "Started At",
+        "number": {
+          "description": "its number among the time boxes of its flow call, from 0",
+          "minimum": 0,
+          "title": "Number",
+          "type": "integer"
+        },
+        "deadline": {
+          "description": "when it passes, fixed as the flow call entered it (UTC ISO 8601)",
+          "title": "Deadline",
           "type": "string"
         },
         "deadline_s": {
-          "description": "seconds from `started_at` to the deadline",
+          "description": "the seconds it was made with",
           "title": "Deadline S",
           "type": "number"
         },
-        "grace_s": {
-          "description": "seconds past the deadline its `finishing_kinds` still launch",
-          "title": "Grace S",
-          "type": "number"
+        "shield": {
+          "default": false,
+          "description": "a shield box (`time_box(seconds, shield=True)`): its tasks launch past the deadlines of the boxes outside it, up to its own and the end of the run's grace window",
+          "title": "Shield",
+          "type": "boolean"
         },
-        "slack_s": {
-          "description": "seconds before the deadline from which its tasks are ordered for it",
-          "title": "Slack S",
-          "type": "number"
-        },
-        "finishing_kinds": {
-          "default": [],
-          "description": "the kinds that still launch past the deadline",
-          "items": {
-            "type": "string"
-          },
-          "title": "Finishing Kinds",
-          "type": "array"
+        "expired": {
+          "default": false,
+          "description": "it caught the deferral of a task it deferred, which ended its block; the box's row is written again then",
+          "title": "Expired",
+          "type": "boolean"
         }
       },
       "required": [
-        "started_at",
-        "deadline_s",
-        "grace_s",
-        "slack_s"
+        "number",
+        "deadline",
+        "deadline_s"
       ],
       "title": "TimeBoxRecord",
       "type": "object"
     }
   },
-  "description": "One line of `runs/<run>/flow_calls.jsonl`. `event` `start`: `parent`, `function`,\n`flow` (the flow path where the parent created it; empty for a top flow call) and, for a\nflow call started through `time_box`, `time_box`; `end`: `state` (`returned`, `raised`,\n`closed`) and `error` (`\"<type>: <message>\"` or null), for one that `raised`,\n`raised_at` and `raised_by` when known, and for a top flow call `unawaited` when it\ncreated a task nothing used. A row holds only its event's fields.",
+  "description": "One line of `runs/<run>/flow_calls.jsonl`. `event` `start`: `parent`, `function` and\n`flow` (the flow path where the parent created it; empty for a top flow call); `time_box`:\n`time_box`, a time box the flow call's code entered, as it entered it (`contraagent.time_box`),\nso a flow call's rows of this event are its boxes in order; `end`: `state` (`returned`, `raised`,\n`closed`) and `error` (`\"<type>: <message>\"` or null), for one that `raised`,\n`raised_at` and `raised_by` when known, and for a top flow call `unawaited` when it\ncreated a task nothing used. A row holds only its event's fields.",
   "properties": {
     "ts": {
       "title": "Ts",
@@ -121,6 +119,7 @@
     "event": {
       "enum": [
         "start",
+        "time_box",
         "end"
       ],
       "title": "Event",

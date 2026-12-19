@@ -4,11 +4,26 @@ Runs argv to completion under the `Limits` deadline, streams stdout
 through an optional capture file, and kills the whole process group on
 timeout or stall. Knows nothing about claude vs omp output shapes.
 
+`run_process` returns only once no process of the launch's group is alive, however the
+launch ended: a command the agent left running, or one that outlives the agent's own end
+when it is stopped, is stopped with the group (`stop_group`). On Linux a launch that no
+wrapper starts runs under a reaper of its own (`platform/reaper.py`, `reaped`), the first
+process of its group: a process that leaves the group (a session of its own) stays below the
+reaper, which stops it, so it ends with the launch too. On macOS a process that leaves the
+group is not stopped. So the runner, which starts a task's next attempt only after its launch
+returned, never has two attempts of a task alive. The reaper starts the command only once the
+group is registered (`watched`), and so known to the watchdog of a run's process killed outright
+(`live_processes`).
+
 A launch also stops when its task is cancelled: the runner of the task marks the
 launches it makes (`stopped_by`), and once the mark is set, `run_process` refuses to
 start a process and stops the group of the one it runs, within a second, as it stops
 one past its deadline. A backend that runs its process without `run_process` asks
 `stop_requested()` itself.
+
+A launch may also start under a wrapper: a worker that confines a launch starts each process
+the launch makes inside its confinement (`wrapped_by`), and `run_process` starts the command
+the wrapper gives in place of the launch's own.
 """
 
 from __future__ import annotations
@@ -19,11 +34,13 @@ import errno
 import json
 import os
 import queue
+import socket
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Generator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -31,8 +48,9 @@ from contraagent._internal.backends import live_processes
 from contraagent._internal.backends.launch import STDIN_THRESHOLD, Launch, Stop
 from contraagent._internal.backends.transcript import Transcript
 from contraagent._internal.errors import ContraagentError
+from contraagent._internal.platform import reaper
 from contraagent._internal.platform.commands import commands
-from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, groups
+from contraagent._internal.platform.groups import KILL_AFTER_S, REAP_S, ended, groups
 from contraagent._internal.runs import failures, layout
 
 # How much of a (possibly very large, stdin-fed) prompt the launch marker
@@ -61,7 +79,13 @@ class LaunchError(ContraagentError):
     """The child process could not be started (missing binary, bad cwd, ...)."""
 
 
-class SpawnRefused(LaunchError):
+class NotStarted(LaunchError):
+    """The launch started no process: the run is stopping (`live_processes.REFUSED`), its task
+    was cancelled (`STOPPED`), or the operating system did not start its command. Its coding
+    agent never ran, so the launch cost nothing (a known 0, not an unknown cost)."""
+
+
+class SpawnRefused(NotStarted):
     """The operating system refused to start the process for its own command: its arguments
     and environment are too long (`E2BIG`), its executable is not one it can run
     (`ENOEXEC`), or it may not run it (`EACCES`). Every launch of the same command fails the
@@ -77,12 +101,73 @@ REFUSED_ERRNOS = frozenset({errno.E2BIG, errno.ENOEXEC, errno.EACCES})
 _WINDOWS_TOO_LONG = 206
 
 
-def spawn_error(exc: OSError) -> LaunchError:
-    """The `LaunchError` of a process that `exc` kept from starting: `SpawnRefused` for one
+def spawn_error(exc: OSError) -> NotStarted:
+    """The `NotStarted` of a process that `exc` kept from starting: `SpawnRefused` for one
     of `REFUSED_ERRNOS` (on Windows also a command line too long), else a plain one."""
     if exc.errno in REFUSED_ERRNOS or getattr(exc, "winerror", None) == _WINDOWS_TOO_LONG:
         return SpawnRefused(f"the operating system refuses to start this command, on every launch: {exc}")
-    return LaunchError(str(exc))
+    return NotStarted(str(exc))
+
+
+#: How long a launch's reaper waits, once the command ended or a stop came, before it kills what
+#: is left below it: shorter than `KILL_AFTER_S`, after which the run kills the group, reaper and all.
+REAPER_GRACE_S = KILL_AFTER_S - 1.0
+
+
+def reaped(started: Wrapped) -> tuple[Wrapped, socket.socket]:
+    """`started` under a reaper of its own (`platform/reaper.py`), and the run's end of the socket on
+    which the reaper waits for the run's word to start the command and says whether it did
+    (`watched`)."""
+    ours, theirs = socket.socketpair()
+    told = theirs.detach()  # closed with `started.fds` once the reaper is started
+    argv = [sys.executable, "-I", reaper.__file__, str(REAPER_GRACE_S), str(told), *started.argv]
+    return Wrapped(argv, started.env, (*started.fds, told)), ours
+
+
+def await_start(proc: subprocess.Popen, said: socket.socket, program: str) -> None:
+    """Tell the reaper `proc` to start the command (on `said`, which this closes) and wait for it to
+    say whether it did; raise the command's `spawn_error` when it did not, with the reaper waited
+    for."""
+    with said:
+        try:
+            said.sendall(reaper.GO, getattr(socket, "MSG_NOSIGNAL", 0))  # a reaper gone is an error, never a SIGPIPE
+            word = said.recv(32)
+        except OSError:
+            word = b""
+    if word == b"ok":
+        return
+    proc.wait()
+    for pipe in (proc.stdin, proc.stdout, proc.stderr):
+        if pipe is not None:
+            pipe.close()
+    if not word.isdigit():
+        raise NotStarted("its reaper ended before it started the command")
+    raise spawn_error(OSError(int(word), os.strerror(int(word)), program))
+
+
+def watched(proc: subprocess.Popen, said: socket.socket | None, program: str, since: int, task: str) -> None:
+    """Register the started `proc` with the run (`live_processes.register`, which tells the
+    watchdog its group), then, under a reaper (`said`), let the reaper start the command
+    (`await_start`). The reaper starts it only after the registration, and ends without starting
+    it when the run's process is gone first, so a run's process killed at any moment of a launch
+    leaves no command that its watchdog does not know of. Raises `LaunchError` when the run refuses
+    the launch (its group is stopped and waited for), or the command's `spawn_error`, with `proc`
+    forgotten."""
+    if not live_processes.register(proc, since=since, task=task):
+        if said is not None:
+            said.close()
+        stop_group(proc)
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe is not None:
+                pipe.close()
+        raise LaunchError(live_processes.REFUSED)
+    if said is None:
+        return
+    try:
+        await_start(proc, said, program)
+    except BaseException:
+        live_processes.unregister(proc)
+        raise
 
 
 #: Why a launch is refused once its task is cancelled (`stopped_by`).
@@ -95,7 +180,7 @@ _stop_mark: contextvars.ContextVar[threading.Event | None] = contextvars.Context
 @contextlib.contextmanager
 def stopped_by(mark: threading.Event) -> Generator[None]:
     """The launches made in the block stop once `mark` is set (another thread sets it): one
-    not started yet raises `LaunchError` (`STOPPED`), and `run_process` stops the group of
+    not started yet raises `NotStarted` (`STOPPED`), and `run_process` stops the group of
     the one it runs within a second, its kill reason None."""
     token = _stop_mark.set(mark)
     try:
@@ -108,6 +193,59 @@ def stop_requested() -> bool:
     """Whether the mark of the launches this thread makes is set (`stopped_by`)."""
     mark = _stop_mark.get()
     return mark is not None and mark.is_set()
+
+
+@dataclass(frozen=True)
+class Wrapped:
+    """A command as a wrapper starts it: its command line, its variables, and the descriptors it
+    is given, which `run_process` closes once it started."""
+
+    argv: list[str]
+    env: dict[str, str]
+    fds: tuple[int, ...] = field(default=())
+
+
+class Wrap(Protocol):
+    """How the launches of a block start (`wrapped_by`): the command that runs `argv` with the
+    variables `env` in the directory `cwd`."""
+
+    def __call__(self, argv: list[str], env: dict[str, str], cwd: Path, /) -> Wrapped: ...
+
+
+#: The wrapper of the launches this thread makes (`wrapped_by`).
+_wrap: contextvars.ContextVar[Wrap | None] = contextvars.ContextVar("contraagent_launch_wrap", default=None)
+
+
+@contextlib.contextmanager
+def wrapped_by(wrap: Wrap) -> Generator[None]:
+    """The processes the launches made in the block start as `wrap` gives them."""
+    token = _wrap.set(wrap)
+    try:
+        yield
+    finally:
+        _wrap.reset(token)
+
+
+#: The state directory of the confined launch this thread makes (`confined_in`).
+_confined_state: contextvars.ContextVar[Path | None] = contextvars.ContextVar("contraagent_confined_state", default=None)
+
+
+@contextlib.contextmanager
+def confined_in(state: Path) -> Generator[None]:
+    """The launches made in the block are confined, with `state` as their state directory: the
+    one writable directory of the worker's host they see besides their copy, where a backend
+    puts the files it makes for a launch (`Backend.scratch`) and which is their `HOME`."""
+    token = _confined_state.set(state)
+    try:
+        yield
+    finally:
+        _confined_state.reset(token)
+
+
+def confined_state() -> Path | None:
+    """The state directory of the confined launch this thread makes (`confined_in`); None when it
+    is not confined."""
+    return _confined_state.get()
 
 
 class Sink(Protocol):
@@ -171,24 +309,20 @@ def _drain(pipe, buf: list[str], sink: Sink | None = None, stops: list[Stop] | N
         return
 
 
-def _terminate(proc: subprocess.Popen) -> None:
-    """Stop the whole process group (`groups`): asked first, killed after `KILL_AFTER_S`. The child
-    itself is always waited for, so it is never left unreaped: with no group left to
-    signal (on macOS, `killpg` refuses a group whose processes have all ended), the child
-    has ended or is ended on its own."""
+def stop_group(proc: subprocess.Popen) -> None:
+    """Stop the whole process group (`groups`), whether its child has ended or not: asked first,
+    killed when a process of it is still alive `KILL_AFTER_S` later, and waited for until none
+    is (`ended`). The child itself is always waited for, so it is never left unreaped: with no
+    group left to signal (on macOS, `killpg` refuses a group whose processes have all ended),
+    the child has ended or is ended on its own."""
     try:
         if not groups.terminate(proc):
             if proc.poll() is None:
                 proc.kill()
-        try:
-            proc.wait(timeout=KILL_AFTER_S)
-        except subprocess.TimeoutExpired:
+        if not ended(proc, KILL_AFTER_S):
             groups.kill(proc)
             proc.kill()
-            try:
-                proc.wait(timeout=REAP_S)
-            except subprocess.TimeoutExpired:
-                pass  # stuck in the kernel; the caller still gets its result
+            ended(proc, REAP_S)  # one stuck in the kernel stays; the caller still gets its result
     finally:
         live_processes.unregister(proc)
 
@@ -259,29 +393,36 @@ def run_process(
     """
     started_wall = time.monotonic()
     if live_processes.launches_refused():
-        raise LaunchError(live_processes.REFUSED)
+        raise NotStarted(live_processes.REFUSED)
     if stop_requested():
-        raise LaunchError(STOPPED)
+        raise NotStarted(STOPPED)
     since = live_processes.epoch()
+    wrap = _wrap.get()
+    command = commands.resolve(argv, env.get("PATH"))
+    started = Wrapped(command, env) if wrap is None else wrap(command, env, Path(launch.cwd))
+    said = None
+    if wrap is None and reaper.AVAILABLE:  # a wrapper's confinement holds what leaves the group
+        started, said = reaped(started)
     try:
         proc = subprocess.Popen(
-            commands.resolve(argv, env.get("PATH")),
+            started.argv,
             cwd=launch.cwd,
-            env=env,
+            env=started.env,
             stdin=subprocess.PIPE if via_stdin(launch) else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             bufsize=0,
+            pass_fds=started.fds,
             **groups.popen_options(),
         )
     except OSError as exc:
+        if said is not None:
+            said.close()
         raise spawn_error(exc) from exc
-    if not live_processes.register(proc, since=since, task=launch.label):  # stopped already; waited for here
-        _terminate(proc)
-        for pipe in (proc.stdin, proc.stdout, proc.stderr):
-            if pipe is not None:
-                pipe.close()
-        raise LaunchError(live_processes.REFUSED)
+    finally:
+        for fd in started.fds:
+            os.close(fd)
+    watched(proc, said, command[0], since, launch.label)
     try:
         return _supervise(proc, argv, launch, sink, started_wall, stderr_sink, stdin_text)
     finally:
@@ -371,8 +512,7 @@ def _supervise(
                 killed = Stop.TIMEOUT
     finally:
         transcript.close()
-        if killed is not None or proc.poll() is None:
-            _terminate(proc)
+        stop_group(proc)  # also when the child ended on its own: what it left running ends with it
     exit_code = proc.returncode
     joined_by = time.monotonic() + 5
     for t in (th, reader):

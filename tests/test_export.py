@@ -26,7 +26,7 @@ class Note(BaseModel):
 
 
 # One attempt: note-b's failure is what an export redacts, and retrying it would only wait out a backoff.
-note = agent_task("note", instructions="Write a note on ${unit}.", output=Note, max_turns=3, timeout_s=60, retries=0)
+note = agent_task("note", instructions="Write a note on ${unit}.", output=Note, table={"max_turns": 3, "timeout_s": 60, "retries": 0})
 NOW = lambda: datetime(2026, 10, 14, 12, 0, tzinfo=UTC)
 
 
@@ -40,7 +40,7 @@ def runs(tmp_path: Path, ids=("first", "second")) -> Path:
         }
     )
     for i, run_id in enumerate(ids):
-        Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), log=lambda line: None).run(
+        Pipeline(None, runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), progress=lambda line: None).run(
             lambda: [note("a"), note("b")], run_id=run_id
         )
         later(tmp_path / "runs" / run_id / "journal.jsonl", seconds=i)

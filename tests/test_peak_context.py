@@ -8,14 +8,14 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import ConfigError, Pipeline, PipelineConfig, agent_task
+from contraagent import ConfigError, Pipeline, agent_task
 from contraagent._internal.backends.base import window_of
 from contraagent._internal.backends.omp.catalogue import parse_models as omp_models
 from contraagent._internal.backends.opencode.catalogue import parse_models as opencode_models
 from contraagent._internal.backends.pi import agent_dir
 from contraagent._internal.contracts.contract import fold_spend
 from contraagent.backends import Backend, CallUsage, EventFold, Launch, LaunchResult, OmpBackend, OpencodeBackend, PiBackend, Stop, Usage
-from contraagent.config import Limits
+from contraagent.config import Limits, PipelineConfig
 from contraagent.testing import StubAgent, writes
 
 
@@ -37,16 +37,16 @@ def test_limits_refuse_a_warning_that_is_not_a_percent_of_a_budget(pct, budget):
 
 
 def run(tmp_path, config: dict, *, peak: int, **declared):
-    task = agent_task("summarize", instructions="x", output=Note, max_turns=1, timeout_s=10, **declared)
+    task = agent_task("summarize", instructions="x", output=Note, table={"max_turns": 1, "timeout_s": 10, **declared})
     stub = StubAgent({"summarize": writes({"note": "n"}, peak_context=peak)})
     lines: list[str] = []
 
     async def flow():
         await task("alpha")
 
-    report = Pipeline(PipelineConfig(config), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), log=lines.append).run(
-        flow
-    )
+    report = Pipeline(
+        PipelineConfig(config), runs_dir=tmp_path / "runs", cwd=tmp_path, backends=stub.backends(), progress=lines.append
+    ).run(flow)
     [row] = [json.loads(line) for line in (report.run_dir / "journal.jsonl").read_text().splitlines()]
     return report, row, lines
 
@@ -78,7 +78,7 @@ def test_without_a_budget_the_row_has_none_and_no_warning(tmp_path):
 
 
 def test_a_warning_without_a_budget_is_refused_before_anything_launches(tmp_path):
-    task = agent_task("summarize", instructions="x", output=Note, max_turns=1, timeout_s=10, context_warn_pct=80)
+    task = agent_task("summarize", instructions="x", output=Note, table={"max_turns": 1, "timeout_s": 10, "context_warn_pct": 80})
 
     async def flow():
         await task("alpha")
@@ -99,7 +99,12 @@ def test_a_warning_that_is_not_a_whole_percent_is_a_config_error(value):
     PipelineConfig({"defaults": {"context_warn_pct": value}}).defaults(errors)
     assert errors and "[defaults].context_warn_pct" in errors[0]
     with pytest.raises(ConfigError, match="context_warn_pct"):
-        agent_task("summarize", instructions="x", output=Note, max_turns=1, timeout_s=10, context_budget=1000, context_warn_pct=value)
+        agent_task(
+            "summarize",
+            instructions="x",
+            output=Note,
+            table={"max_turns": 1, "timeout_s": 10, "context_budget": 1000, "context_warn_pct": value},
+        )
 
 
 def launch_on(model: str, peak: int, window: int | None) -> LaunchResult:
@@ -122,7 +127,7 @@ def test_folded_launches_keep_the_window_of_the_peak_context():
 
 
 def test_the_journal_records_the_reported_window_beside_the_peak_context(tmp_path):
-    task = agent_task("summarize", instructions="x", output=Note, max_turns=1, timeout_s=10)
+    task = agent_task("summarize", instructions="x", output=Note, table={"max_turns": 1, "timeout_s": 10})
     stub = StubAgent({"summarize": writes({"note": "n"}, peak_context=250_000, context_window=1_000_000)})
 
     async def flow():
@@ -142,14 +147,14 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def test_omp_s_catalogue_lists_each_model_s_window():
     """`omp models --json`, as omp 18.9.1 prints it."""
     models = omp_models((FIXTURES / "omp" / "18.9.1" / "models.json").read_text())
-    assert models == {"anthropic/claude-haiku-5-5": 100_000, "anthropic-wif/claude-haiku-5-5": 1_000_000, "opencode-go/omen-alpha": None}
+    assert models == {"anthropic/claude-haiku-5-5": 100_000, "anthropic-team/claude-haiku-5-5": 1_000_000, "opencode-go/omen-alpha": None}
     assert omp_models("not json") == {}
 
 
 def test_opencode_s_catalogue_lists_each_model_s_window():
     """`opencode models --verbose`, as opencode 1.19.0 prints it: `limit.context`, not `limit.input`."""
     models = opencode_models((FIXTURES / "opencode" / "1.19.0" / "models-verbose.txt").read_text())
-    assert models == {"opencode/gpt-5.6-luna": 1_050_000, "opencode-go/claude-haiku-5-5": 1_000_000}
+    assert models == {"opencode/gpt-5.6-luna": 1_050_000, "opencode-go/claude-haiku-5-5": 1_000_000, "openai/gpt-5.6-luna": 400_000}
     assert opencode_models("opencode/a\nopencode/b\n") == {"opencode/a": None, "opencode/b": None}  # the plain list
 
 

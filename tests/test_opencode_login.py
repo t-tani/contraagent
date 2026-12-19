@@ -220,7 +220,7 @@ def test_one_login_is_one_account_so_a_rest_on_one_agent_holds_on_the_others(tmp
     assert isinstance(reading, QuotaReading)
     rests.observe(reading.model_copy(update={"credential": "oc"}))  # as the runner labels a reading of the opencode launch
     for be in agents:
-        assert rests.rests("oc", "k", lambda name, be=be: be.account(sub, GO_MODEL)), be.name
+        assert rests.rests("oc", lambda name, be=be: be.account(sub, GO_MODEL)), be.name
     # Another key on the same credential name is another account: the reading does not hold it.
     other = OpencodeBackend(base_env=store(tmp_path / "b", {"opencode-go": {"type": "api", "key": OTHER}}))
-    assert not rests.rests("oc", "k", lambda name: other.account(sub, GO_MODEL))
+    assert not rests.rests("oc", lambda name: other.account(sub, GO_MODEL))

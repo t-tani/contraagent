@@ -1,7 +1,7 @@
 """The loops of flow code, and the pass of each, counted as the code runs.
 
-A **loop** is a `for` or `while` statement of an `async def` function of flow code
-(an async flow), named by
+A **loop** is a `for`, `async for` or `while` statement of an `async def` function of
+flow code (an async flow), named by
 its first line. Its **pass** is one iteration: 1 when the loop is entered, plus 1
 each time control goes back to the loop's start (a back edge: the end of the
 body, or `continue`), in that frame activation. When a loop goes back to its
@@ -10,14 +10,15 @@ next entered. A comprehension is not a loop: its tasks are a fan-out and have
 no pass of their own.
 
 **Static part** (`loops_of(code)`, once per code object). From the function's
-source, the `for` and `while` statements (not those of nested functions), each
-with its span; the region that runs once per pass excludes a `for`'s iterable
-(evaluated once, before the first pass) and an `else` clause. From the
-bytecode, the instructions a back edge goes to (a loop's **heads**): a `for`'s
-`FOR_ITER`, and a `while`'s first instruction of its test and of its first
-statement. Comprehension code is skipped. Code with no source falls back to the
-bytecode alone: each backward jump target is a loop (a `for` when the target is a
-`FOR_ITER`, else a `while`), named by the target's line; a `while` takes the
+source, the `for`, `async for` and `while` statements (not those of nested
+functions), each with its span; the region that runs once per pass excludes a
+`for`'s iterable (evaluated once, before the first pass) and an `else` clause. From
+the bytecode, the instructions a back edge goes to (a loop's **heads**): a `for`'s
+`FOR_ITER`, an `async for`'s `GET_ANEXT`, and a `while`'s first instruction of its
+test and of its first statement. Comprehension code is skipped. Code with no source
+falls back to the bytecode alone: each backward jump target is a loop (a `for` when
+the target is a `FOR_ITER` or a `GET_ANEXT`, else a `while`), named by the target's
+line; a `while` takes the
 smaller line of its target and of its back jumps, which is its `while` line on
 every Python version. Targets on one line are one loop. `is_while(file, line)`
 says which loops are `while` loops: `max_passes` bounds those only.
@@ -129,13 +130,22 @@ def bound(file: str, line: int) -> int | None:
 
 def max_passes[F: Callable[..., Any]](n: int, /) -> Callable[[F], F]:
     """A decorator: each `while` loop of the `async def` function it decorates may make `n`
-    passes, in every call of it, in place of the run's `max_passes` (`Pipeline(max_passes=)`,
-    `[defaults] max_passes`). A task call, or the creation of a child flow call, in a later
-    pass raises `TooManyPasses`. It returns the function itself. Loops with different bounds
-    go in functions of their own (`await helper()` runs one in the same flow call). An `n`
-    that is not a positive integer raises ValueError; a function that is not an `async def`
-    function, or has no `while` loop (a `for` loop ends with its iterable), raises
-    TypeError."""
+    passes, in every call of it, in place of the run's `max_passes` (`[run] max_passes`). A
+    task call, or the creation of a child flow call, in a later pass raises `TooManyPasses`.
+    It returns the function itself. Loops with different bounds go in functions of their own
+    (`await helper()` runs one in the same flow call). An `n` that is not a positive integer
+    raises ValueError; a function that is not an `async def` function, or has no `while` loop
+    (a `for` loop ends with its iterable), raises TypeError.
+
+    A pass is one iteration of one loop (`contraagent docs concepts`, pass): 1 as the loop is
+    entered, and one more each time it goes back to its start (the end of its body, or
+    `continue`), whether or not that iteration created a task. A loop entered again starts
+    again at pass 1, and each flow call counts its own: two flow calls of one function share
+    no passes. A `for` or `async for` loop and a comprehension have no bound. Passes are
+    counted from the loops' back edges as the flow runs (`sys.monitoring`, about 1 µs each);
+    when the two monitoring tool ids it can use (3 and 4) are both taken, a frame's pass is
+    null and no loop is bounded. A loop of code outside flow code (the standard library,
+    contraagent) is not counted."""
     if isinstance(n, bool) or not isinstance(n, int) or n < 1:
         raise ValueError(f"max_passes({n!r}): the passes of a `while` loop are a positive integer")
 
@@ -197,6 +207,10 @@ def _pos(ins: dis.Instruction) -> tuple[Pos, Pos] | None:
     return (p.lineno, p.col_offset), (p.end_lineno or p.lineno, p.end_col_offset if p.end_col_offset is not None else p.col_offset)
 
 
+#: The instruction a `for` loop goes back to: `FOR_ITER`, or `GET_ANEXT` for an `async for`.
+_FOR_HEADS = frozenset({"FOR_ITER", "GET_ANEXT"})
+
+
 def _from_source(code: CodeType, instructions: list[dis.Instruction]) -> _Code | None:
     """Loops and heads from the function's AST; None when its source cannot be read."""
     try:
@@ -215,7 +229,7 @@ def _from_source(code: CodeType, instructions: list[dis.Instruction]) -> _Code |
         (sl, sc), (el, ec) = _span(node, offset)
         return (sl, sc + indent), (el, ec + indent)
 
-    found: list[ast.For | ast.While] = []
+    found: list[ast.For | ast.AsyncFor | ast.While] = []
     comprehensions: list[tuple[Pos, Pos]] = []
     stack: list[ast.AST] = list(func.body)
     while stack:
@@ -225,7 +239,7 @@ def _from_source(code: CodeType, instructions: list[dis.Instruction]) -> _Code |
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
             comprehensions.append(span(node))
             continue
-        if isinstance(node, (ast.For, ast.While)):
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
             found.append(node)
         stack.extend(ast.iter_child_nodes(node))
     if not found:
@@ -234,7 +248,7 @@ def _from_source(code: CodeType, instructions: list[dis.Instruction]) -> _Code |
     info = _Code()
     for n in found:
         s = spans[id(n)]
-        once = [span(n.iter)] if isinstance(n, ast.For) else []
+        once = [span(n.iter)] if isinstance(n, (ast.For, ast.AsyncFor)) else []
         if n.orelse:
             once.append((span(n.orelse[0])[0], span(n.orelse[-1])[1]))
         inner = tuple(m.lineno + offset for m in found if m is not n and _inside(spans[id(m)], s))
@@ -243,15 +257,15 @@ def _from_source(code: CodeType, instructions: list[dis.Instruction]) -> _Code |
     def in_comprehension(p: tuple[Pos, Pos]) -> bool:
         return any(_inside(p, c) for c in comprehensions)
 
-    def innermost(p: tuple[Pos, Pos], kinds: tuple[type, ...]) -> ast.For | ast.While | None:
+    def innermost(p: tuple[Pos, Pos], kinds: tuple[type, ...]) -> ast.For | ast.AsyncFor | ast.While | None:
         around = [n for n in found if isinstance(n, kinds) and _inside(p, spans[id(n)])]
         return max(around, key=lambda n: spans[id(n)][0], default=None)
 
-    for ins in instructions:  # a `for` goes back to its FOR_ITER
+    for ins in instructions:  # a `for` goes back to its FOR_ITER, an `async for` to its GET_ANEXT
         p = _pos(ins)
-        if ins.opname != "FOR_ITER" or p is None or in_comprehension(p):
+        if ins.opname not in _FOR_HEADS or p is None or in_comprehension(p):
             continue
-        loop = innermost(p, (ast.For,))
+        loop = innermost(p, (ast.For,) if ins.opname == "FOR_ITER" else (ast.AsyncFor,))
         if loop is not None:
             info.heads.setdefault(ins.offset, loop.lineno + offset)
     for n in found:  # a `while` goes back to its test or to its first statement
@@ -278,7 +292,7 @@ def _from_bytecode(instructions: list[dis.Instruction]) -> _Code:
         p = ins.positions
         last = p.lineno if p is not None and p.lineno is not None else last
         line_at[ins.offset] = last
-    for_heads = {ins.offset for ins in instructions if ins.opname == "FOR_ITER"}
+    for_heads = {ins.offset for ins in instructions if ins.opname in _FOR_HEADS}
     opnames = {ins.offset: ins.opname for ins in instructions}
     ends: dict[int, int] = {}
     lines: dict[int, int] = {}
@@ -286,7 +300,7 @@ def _from_bytecode(instructions: list[dis.Instruction]) -> _Code:
         if _backward(ins) and opnames.get(int(ins.argval)) != "END_SEND":  # not an `await`'s cleanup
             target = int(ins.argval)
             ends[target] = max(ends.get(target, 0), ins.offset)
-            # A `for` goes back to its FOR_ITER, on its line. A `while` goes back to its
+            # A `for` goes back to its FOR_ITER, an `async for` to its GET_ANEXT, on its line. A `while` goes back to its
             # test, or (before 3.14) to its body from a copy of the test: the smaller
             # line of target and jump is the `while` line in both.
             here = line_at.get(target, 0)

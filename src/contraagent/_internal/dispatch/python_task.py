@@ -23,7 +23,7 @@ class InvalidInput(ValueError):
 
 @dataclass(frozen=True)
 class PythonTaskPayload:
-    """The payload of a Python task: the contracts it declares, and its retries.
+    """The payload of a Python task: the contracts it declares, its retries, and the rows it emits.
 
     The contracts are opaque here; `execution.python_tasks.PythonTaskRunner`
     checks them.
@@ -40,6 +40,11 @@ class PythonTaskPayload:
     #: The task's params as JSON (an input file among them as its `{"path", "sha256"}`, with `root` for one of an input root), as
     #: its contract record keeps them for the monitor; None when not known (opaque here).
     params: dict | None = None
+    #: The model of the rows its function emits while it runs (`@python_task(emits=)`, a pydantic
+    #: model; opaque here); None: it emits none.
+    emits: type | None = None
+    #: The most rows a life of the task may hold (its kind's `[tasks.<kind>] max_emitted`); None: no cap.
+    max_emitted: int | None = None
 
 
 def make_python_task(

@@ -158,7 +158,8 @@ def test_the_rounds_of_a_session_hold_its_spend_on_other_models():
 def test_the_monitor_s_plan_carries_the_models(tmp_path):
     from pydantic import BaseModel
 
-    from contraagent import Pipeline, PipelineConfig, agent_task
+    from contraagent import Pipeline, agent_task
+    from contraagent.config import PipelineConfig
     from contraagent.monitor import Monitor
     from contraagent.monitor.api import Plan
     from contraagent.testing import StubAgent, writes
@@ -166,7 +167,7 @@ def test_the_monitor_s_plan_carries_the_models(tmp_path):
     class Note(BaseModel):
         note: str
 
-    note = agent_task("note", instructions="x", output=Note, max_turns=3, timeout_s=60, agent="claude", model="haiku")
+    note = agent_task("note", instructions="x", output=Note, table={"max_turns": 3, "timeout_s": 60, "agent": "claude", "model": "haiku"})
     stub = StubAgent({"note": writes({"note": "n"}, cost_usd=0.02)})
     pipeline = Pipeline(PipelineConfig({}), runs_dir=tmp_path, backends=stub.backends(), cwd=tmp_path)
     report = pipeline.run(lambda: [note(u) for u in "ab"], run_id="r")

@@ -8,8 +8,14 @@ import type { Tone } from '@contraagent/elements';
 import { html } from 'lit';
 import { cellText } from '../words/panels.js';
 
-/** A row of a table body: a value per column id, and its status (`_tone`). */
-export type BodyRow = Readonly<Record<string, unknown>> & { _tone?: Tone | null };
+/**
+ * A cell's text in place of the one its value is written as, by column id: the value still orders the rows and
+ * sizes the bar. A symbol, so only the monitor's own bodies (the trends) carry one, never a panel's JSON.
+ */
+export const CELL_TEXT: unique symbol = Symbol('cell text');
+
+/** A row of a table body: a value per column id, its status (`_tone`), and the text of some cells (`CELL_TEXT`). */
+export type BodyRow = Readonly<Record<string, unknown>> & { _tone?: Tone | null; [CELL_TEXT]?: Readonly<Record<string, string>> };
 
 const TONES: readonly string[] = ['failed', 'attention', 'done', 'running', 'muted', 'neutral'];
 
@@ -66,10 +72,10 @@ export function bodyColumns(body: TableBody): DataColumn<BodyRow>[] {
       align: c.align ?? (numeric ? 'end' : 'start'),
       rowHeader: i === 0,
       compare: (a, b) => compareCells(a[c.id], b[c.id]),
-      text: (r) => cellText(r[c.id], c.format),
+      text: (r) => r[CELL_TEXT]?.[c.id] ?? cellText(r[c.id], c.format),
       cell: (r) => {
         const v = r[c.id];
-        const text = cellText(v, c.format);
+        const text = r[CELL_TEXT]?.[c.id] ?? cellText(v, c.format);
         const url = c.link ? cellUrl(r[c.link]) : null;
         if (url) return html`<a href=${url} target="_blank" rel="noopener noreferrer">${text}</a>`;
         if (!c.bar || typeof v !== 'number') return text;

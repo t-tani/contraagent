@@ -227,8 +227,7 @@ def test_every_endpoint_carries_what_the_core_computed(demo_runs):
         for key in {n["key"] for n in mon.plan(run)["nodes"]}:
             assert c.get(f"/api/runs/{run}/task/{key}").json() == raw(mon.task_detail(run, key))
         local = run.removesuffix("@h1")
-        for f in sorted((demo_runs / local / "streams").glob("*.stream.jsonl")):
-            key = f.name.removesuffix(".stream.jsonl")
+        for key in sorted(n["key"] for n in mon.plan(run)["nodes"] if (demo_runs / local / layout.stream(n["key"])).exists()):
             page, total = mon.stream(run, key, 0)
             got = c.get(f"/api/runs/{run}/stream/{key}").json()
             assert got == raw({**page, "total": total}) and got["events"]

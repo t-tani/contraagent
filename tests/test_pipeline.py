@@ -4,6 +4,8 @@ import errno
 import json
 import logging
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -12,12 +14,12 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from contraagent import PipelineConfig, RunLocked, Task
+from contraagent import ContraagentError, RunLocked, Task
 from contraagent._internal.backends.omp import wire as omp_trace
 from contraagent._internal.platform import processes
 from contraagent._internal.runs import layout
 from contraagent.backends import Backend, Launch, LaunchResult, QuotaRefusal, Stop, register_normalizer
-from contraagent.config import Route
+from contraagent.config import Limits, PipelineConfig, Route
 from contraagent.engine import CursorStore, RetryingRunner, Router, RoutingPlan, Run, TaskAdapter
 from contraagent.monitor import Monitor
 
@@ -85,7 +87,7 @@ def load_config(tmp_path):
 
 def build(tmp_path, backend, *, routers=None, kinds=("write", "read")):
     plan = RoutingPlan.build(load_config(tmp_path), kinds, {"stub": backend})
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     runner = run.agent_runner(backend, plan.configs, adapter=Adapter(), routers=routers, keep_transcripts=True, cwd=tmp_path)
     return run, runner, plan
 
@@ -94,8 +96,8 @@ def test_config_routing_and_budgets(tmp_path, caplog):
     backend = StubBackend()
     run, runner, plan = build(tmp_path, backend)
     assert plan.configs["write"].model == "m-write" and plan.configs["write"].effort == "high"
-    with pytest.raises(ValueError, match="has no budget"):  # a kind with no [tasks.other] table
-        RoutingPlan.build(load_config(tmp_path), ["write", "read", "other"], {"stub": backend})
+    other = RoutingPlan.build(load_config(tmp_path), ["write", "read", "other"], {"stub": backend}).configs["other"]
+    assert (other.max_turns, other.timeout_s) == (50, 600)  # a kind with no [tasks.other] table: the defaults
     with caplog.at_level(logging.WARNING, logger="contraagent._internal.routing"):
         RoutingPlan.build(load_config(tmp_path), ["write"], {"stub": backend})  # a table no kind reads:
     assert "[tasks.read] is not a kind of this run" in caplog.text  # said, not fatal
@@ -129,14 +131,14 @@ def test_queue_runs_dag_journals_and_resumes(tmp_path):
 
 
 def test_python_steps_and_run_lock(tmp_path):
-    run = Run("r2", tmp_path / "runs", log=lambda line: None)
+    run = Run("r2", tmp_path / "runs", progress=lambda line: None)
     order = []
     run.run_python_steps([("one", lambda: order.append(1)), ("two", lambda: order.append(2))])
     assert order == [1, 2]
     assert [(r["kind"], r["executor"], r["agent"]) for r in run.rows()] == [("one", "python", ""), ("two", "python", "")]
     with pytest.raises(RunLocked):
         Run("r2", tmp_path / "runs")
-    boom = Run("r3", tmp_path / "runs", log=lambda line: None)
+    boom = Run("r3", tmp_path / "runs", progress=lambda line: None)
     with pytest.raises(RuntimeError):
         boom.run_python_steps([("bad", lambda: (_ for _ in ()).throw(RuntimeError("x"))), ("never", lambda: None)])
     assert [r["kind"] for r in boom.rows()] == ["bad"]
@@ -176,7 +178,65 @@ def test_retry_then_exhausted(tmp_path):
         Task("read", key="r", unit="u")
     )
     assert not res.ok and len(backend.launches) == 2 and seen == ["r"]
-    assert [row["attempt"] for row in run.rows()] == [0, 1]
+    assert [row["attempt"] for row in run.rows()] == [0]  # the attempt it returns is its caller's to journal
+
+
+def test_on_attempt_gets_the_attempts_the_runner_does_not_return(tmp_path):
+    """The result `RetryingRunner.run` returns is its caller's to record (the queue journals it,
+    `Run.queue`): `on_attempt` gets the attempts before it, each as a fresh attempt follows."""
+    backend = StubBackend(lambda launch, n: Stop.ERROR if n < 3 else Stop.COMPLETED)
+    _, runner, _ = build(tmp_path, backend)
+    runner.configs["read"] = runner.configs["read"].with_(retries=2, retry_backoff_base=0.0)
+    seen: list[tuple[int, str]] = []
+    res = RetryingRunner(runner, on_attempt=lambda r: seen.append((r.task.attempt, r.stop))).run(Task("read", key="r", unit="u"))
+    assert res.ok and res.task.attempt == 2
+    assert seen == [(0, "error"), (1, "error")]
+
+
+def test_the_queue_journals_the_result_an_agent_runner_returns_as_it_ends_the_task(tmp_path):
+    """The journal row of the result an agent task's runner returns is written as the queue ends
+    the task, on the queue's thread, so the journal holds the rows in the order the queue ended the
+    tasks; those of the attempts before it are written as each fresh attempt follows, and mark no
+    result (`followed`)."""
+    backend = StubBackend(lambda launch, n: Stop.ERROR if n == 1 else Stop.COMPLETED)
+    run, runner, _ = build(tmp_path, backend)
+    runner.configs["read"] = runner.configs["read"].with_(retries=1, retry_backoff_base=0.0)
+    written: list[tuple[str, int, bool, bool]] = []
+    record = run._journal_attempt
+
+    def recording(result, *, followed):
+        written.append((result.task.key, result.task.attempt, threading.current_thread() is threading.main_thread(), followed))
+        record(result, followed=followed)
+
+    run._journal_attempt = recording  # type: ignore[method-assign]
+    q = run.queue(RetryingRunner(runner, on_attempt=run.record_attempt), max_concurrent=1)
+    q.add(Task("read", unit="u", key="read-u"))
+    q.add(Task("write", unit="u", key="write-u", after=("read-u",)))
+    q.run()
+    assert written == [("read-u", 0, False, True), ("read-u", 1, True, False), ("write-u", 0, True, False)]
+    rows = [(r["key"], r["attempt"], r["stop"], r["attempt_id"]) for r in run.rows()]
+    assert [row[:3] for row in rows] == [("read-u", 0, "error"), ("read-u", 1, "completed"), ("write-u", 0, "completed")]
+    assert run.journal.attempt_of("read-u") == rows[1][3]  # the row of the result the queue ended
+
+
+def test_the_queue_journals_the_result_of_an_agent_task_whose_runner_raised(tmp_path):
+    """A runner that raises ends its task `launch_failed` (`WorkQueue`); the journal records that
+    result as it records any other, and the queue's retry of it."""
+
+    class Raises:
+        def config(self, task):
+            return type("Config", (), {"max_concurrent": None})()
+
+        def run(self, task):
+            raise RuntimeError("the runner broke")
+
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
+    q = run.queue(Raises(), max_concurrent=1, retry_wait_s=0)
+    q.add(Task("write", unit="u", key="write-u"))
+    q.run()
+    rows = run.rows()
+    assert [(r["key"], r["stop"]) for r in rows] == [("write-u", "launch_failed"), ("write-u", "launch_failed")]
+    assert "the runner broke" in rows[-1]["reason"]
 
 
 def test_a_launch_stopped_on_its_turn_cap_gets_no_fresh_attempt(tmp_path):
@@ -189,15 +249,16 @@ def test_a_launch_stopped_on_its_turn_cap_gets_no_fresh_attempt(tmp_path):
 
 
 def test_an_on_attempt_that_raises_is_logged_and_the_result_stands(tmp_path, caplog):
-    backend = StubBackend(lambda launch, n: Stop.COMPLETED)
+    backend = StubBackend(lambda launch, n: Stop.ERROR if n == 1 else Stop.COMPLETED)
     _, runner, _ = build(tmp_path, backend)
+    runner.configs["write"] = runner.configs["write"].with_(retries=1, retry_backoff_base=0.0)
 
     def on_attempt(result):
         raise OSError(28, "No space left on device")
 
     with caplog.at_level(logging.WARNING, logger="contraagent"):
         res = RetryingRunner(runner, on_attempt=on_attempt).run(Task("write", key="w", unit="u"))
-    assert res.ok and len(backend.launches) == 1
+    assert res.ok and len(backend.launches) == 2  # the fresh attempt followed all the same
     [record] = [r for r in caplog.records if r.name == "contraagent._internal.execution.runner"]
     assert "[error] w: on_attempt raised" in record.getMessage() and record.exc_info is not None
 
@@ -343,7 +404,7 @@ def inflight_marker(run: Run, key: str, **fields) -> None:
 
 
 def test_an_in_flight_marker_whose_pid_another_process_now_has_is_not_running(tmp_path):
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     pid, ticks = os.getpid(), processes.start_ticks(os.getpid())
     assert ticks is not None
     inflight_marker(run, "python:mine", pid=pid, start_ticks=ticks)
@@ -356,22 +417,136 @@ def test_an_in_flight_marker_whose_pid_another_process_now_has_is_not_running(tm
 
 
 def test_a_resumed_run_removes_the_in_flight_markers_an_earlier_attempt_left(tmp_path):
-    run = Run("r1", tmp_path / "runs", log=lambda line: None)
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
     inflight_marker(run, "python:crashed", pid=os.getpid(), start_ticks=processes.start_ticks(os.getpid()))
     run.close()
-    unlocked = Run("r1", tmp_path / "runs", lock=False, log=lambda line: None)  # holds no lock: leaves them
-    assert [p.name for p in (unlocked.dir / layout.INFLIGHT).iterdir()] == ["python_crashed.json"]
-    resumed = Run("r1", tmp_path / "runs", log=lambda line: None)
+    unlocked = Run("r1", tmp_path / "runs", lock=False, progress=lambda line: None)  # holds no lock: leaves them
+    assert [p.name for p in (unlocked.dir / layout.INFLIGHT).iterdir()] == [f"{layout.file_name('python:crashed')}.json"]
+    resumed = Run("r1", tmp_path / "runs", progress=lambda line: None)
     assert list((resumed.dir / layout.INFLIGHT).iterdir()) == []
     assert Monitor(resumed.runs_dir).procs("r1")["python_tasks"] == []
     resumed.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_launch_names_its_agent_s_process_group_in_its_task_s_marker(tmp_path):
+    from contraagent._internal.backends.process import run_process
+    from contraagent._internal.execution.run import _Marking
+
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
+    seen: list[dict] = []
+
+    class Launching:
+        def run(self, task: Task):
+            launch = Launch(prompt="", cwd=tmp_path, limits=Limits(timeout_s=20))
+            code = "import time; time.sleep(0.5)"
+            marker = run.dir / layout.task_entry(layout.INFLIGHT, task.key)
+            threading.Timer(0.3, lambda: seen.append(json.loads(marker.read_text()))).start()
+            run_process([sys.executable, "-c", code], dict(os.environ), launch)
+
+    _Marking(Launching(), run._mark_started, on_cancel=lambda t: None, note=run._note_group).run(Task("write", key="w", unit="u"))
+    [group] = seen[0]["groups"]
+    assert isinstance(group["pgid"], int) and group["start"] is not None
+    run.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_resume_stops_the_agents_an_earlier_attempt_left_before_it_starts_a_task(tmp_path):
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
+    stubborn = "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print(flush=True); time.sleep(60)"
+    plain = "import time; print(flush=True); time.sleep(60)"
+    left = [subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, start_new_session=True) for code in (stubborn, plain)]
+    try:
+        for p in left:
+            assert p.stdout is not None and p.stdout.readline() == b"\n"  # ready
+        groups = [{"pgid": p.pid, "start": processes.start_ticks(p.pid)} for p in left]
+        inflight_marker(run, "agent:cut", pid=os.getpid(), start_ticks=processes.start_ticks(os.getpid()), groups=groups)
+        run.close()  # the earlier attempt ended without stopping its agents, as a process killed outright does
+        resumed = Run("r1", tmp_path / "runs", progress=lambda line: None)
+        assert [p.wait(timeout=1) for p in left] == [-signal.SIGKILL, -signal.SIGTERM]
+        resumed.close()
+    finally:
+        for p in left:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            if p.stdout is not None:
+                p.stdout.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_resume_that_cannot_stop_an_agent_an_earlier_attempt_left_fails_in_bounded_time_naming_its_group(tmp_path, monkeypatch):
+    # As a process the kernel holds, or one this user may not signal: no signal ends it.
+    from contraagent._internal.execution import run as run_module
+    from contraagent._internal.platform import groups
+
+    run = Run("r1", tmp_path / "runs", progress=lambda line: None)
+    left = subprocess.Popen(
+        [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"], stdout=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        assert left.stdout is not None and left.stdout.readline() == b"\n"  # ready
+        me = {"pid": os.getpid(), "start_ticks": processes.start_ticks(os.getpid())}
+        inflight_marker(run, "agent:cut", **me, groups=[{"pgid": left.pid, "start": processes.start_ticks(left.pid)}])
+        run.close()
+        monkeypatch.setattr(groups, "signal_named", lambda pgid, start, signum: None)
+        monkeypatch.setattr(groups, "REAP_S", 0.2)
+        monkeypatch.setattr(run_module, "stop_named", lambda named: groups.stop_named(named, kill_after_s=0.2))
+        began = time.monotonic()
+        with pytest.raises(ContraagentError, match=f"process group {left.pid} of agents"):
+            Run("r1", tmp_path / "runs", progress=lambda line: None)
+        assert time.monotonic() - began < 5 and left.poll() is None
+    finally:
+        if left.poll() is None:
+            left.kill()
+            left.wait()
+        if left.stdout is not None:
+            left.stdout.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX process group")
+def test_a_run_resumed_from_another_stops_the_agents_that_run_left_and_waits_out_its_lost_launches(tmp_path):
+    # The new run runs the earlier run's unfinished tasks again in the same working directory:
+    # their agents stop first, and a task whose launch on a worker was lost waits out its lease.
+    from contraagent._internal.execution.resume_from import EarlierRun
+    from contraagent._internal.runs.times import iso_of
+
+    runs = tmp_path / "runs"
+    run = Run("r1", runs, progress=lambda line: None)
+    left = subprocess.Popen(
+        [sys.executable, "-c", "import time; print(flush=True); time.sleep(60)"], stdout=subprocess.PIPE, start_new_session=True
+    )
+    try:
+        assert left.stdout is not None and left.stdout.readline() == b"\n"  # ready
+        me = {"executor": "agent", "journal_rows": 0, "pid": os.getpid(), "start_ticks": processes.start_ticks(os.getpid())}
+        inflight_marker(run, "agent:cut", **me, groups=[{"pgid": left.pid, "start": processes.start_ticks(left.pid)}])
+        until = time.time() + 1.5
+        lost = {"worker": "far", "at": iso_of(time.time(), "milliseconds"), "until": iso_of(until, "milliseconds")}
+        inflight_marker(run, "agent:far", **me, lost=lost)
+        run.close()  # killed outright: its agent group is left, and so is the launch on the worker
+        earlier = EarlierRun(runs, "r1")
+        assert {"agent:cut", "agent:far"} <= earlier.unfinished  # the new run runs them again
+        new = Run("r2", runs, fresh=True, resumed_from=earlier.info, progress=lambda line: None)
+        earlier.copy_into(new.dir)
+        try:
+            assert left.wait(timeout=1) == -signal.SIGTERM
+            new._wait_lost(Task("prepare", key="agent:far"))  # as `_Marking` does before the task starts
+            assert time.time() >= until - 0.01
+        finally:
+            new.close()
+    finally:
+        if left.poll() is None:
+            left.kill()
+            left.wait()
+        if left.stdout is not None:
+            left.stdout.close()
 
 
 def test_python_tasks_are_checked_by_contracts(tmp_path):
     from contraagent._internal.dispatch import make_python_task
     from contraagent.engine import InputContract, OutputContract
 
-    run = Run("rc", tmp_path / "runs", log=lambda line: None)
+    run = Run("rc", tmp_path / "runs", progress=lambda line: None)
     out, src = tmp_path / "out.json", tmp_path / "src.json"
     ran = []
 
@@ -428,7 +603,10 @@ def test_an_off_contract_input_is_refused_once_and_shown_as_not_run(tmp_path):
     run, runner, _ = build(tmp_path, backend)
     runner.adapter = Needs()
     runner.configs["read"] = runner.configs["read"].with_(retries=2, retry_backoff_base=0.0)
-    res = RetryingRunner(runner, on_attempt=run.record_attempt).run(Task("read", key="r", unit="u"))
+    q = run.queue(RetryingRunner(runner, on_attempt=run.record_attempt), max_concurrent=1)
+    q.add(Task("read", key="r", unit="u"))
+    q.run()
+    [res] = q.results
     assert res.stop == "invalid_input" and backend.launches == []  # refused before any launch
     assert len(run.rows()) == 1  # and not retried: the file will not appear by itself
     out = Monitor(run.runs_dir).outputs("r1")

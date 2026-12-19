@@ -19,6 +19,7 @@ be resumed keeps its session in its `session_dir`, any other in memory.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -43,7 +44,7 @@ from contraagent._internal.backends.credentials import (
     model_provider,
     secret_value,
 )
-from contraagent._internal.backends.launch import Launch, LaunchResult, Stop, readable_roots, writable_out
+from contraagent._internal.backends.launch import Launch, LaunchResult, Stop, allowed_mcp_tools, readable_roots, writable_out
 from contraagent._internal.backends.opencode import catalogue
 from contraagent._internal.backends.opencode import wire as opencode_wire
 from contraagent._internal.backends.opencode_key import OpencodeKeyAccount
@@ -109,6 +110,16 @@ def _patterns(key: str, pattern: str, cwd: Path) -> list[str]:
     return [pattern]
 
 
+def mcp_permission(tool: str) -> str | None:
+    """An MCP tool in Claude Code's name as opencode's permission: `mcp__<server>__<tool>` as
+    `<server>_<tool>`, the name opencode gives the tool, and `mcp__<server>` (every tool of
+    it) as `<server>_*`; None for a name of another tool."""
+    if not tool.startswith("mcp__"):
+        return None
+    server, _, name = tool.removeprefix("mcp__").partition("__")
+    return f"{server}_{name or '*'}" if server else None
+
+
 def permission_rules(denied: tuple[str, ...], permission: dict[str, Any], cwd: Path) -> dict[str, Any]:
     """`permission` (opencode's, from a role's `tools:`) narrowed by `Limits.disallowed_tools`
     (Claude Code's names and patterns: `Bash(git push:*)`, `Read(secrets/**)`, `WebFetch`):
@@ -120,7 +131,7 @@ def permission_rules(denied: tuple[str, ...], permission: dict[str, Any], cwd: P
         m = _RULE_RE.match(rule.strip())
         if not m:
             continue
-        key = OpencodeBackend.PERMISSION_OF.get(m.group(1), m.group(1).lower())
+        key = mcp_permission(m.group(1)) or OpencodeBackend.PERMISSION_OF.get(m.group(1), m.group(1).lower())
         pattern = m.group(2)
         had = out.get(key, out.get("*", "allow"))
         if not pattern:
@@ -288,6 +299,7 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
         hooks = [(Path(p).resolve() / HOOKS_FILE).as_uri() for p in launch.plugin_dirs if (Path(p) / HOOKS_FILE).is_file()]
         if hooks:
             cfg["plugin"] = hooks
+        servers: dict[str, Any] = {}
         if launch.mcp_config:
             servers = mcp_servers(launch.mcp_config) if Path(launch.mcp_config).is_file() else {}
             if servers:
@@ -297,7 +309,10 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
         if launch.tools:
             allowed = list(launch.tools)
         if allowed is not None:
-            permission = {"*": "deny", **{self.PERMISSION_OF.get(t, t.lower()): "allow" for t in allowed}}
+            permission = {"*": "deny", **{mcp_permission(t) or self.PERMISSION_OF.get(t, t.lower()): "allow" for t in allowed}}
+        # An MCP tool the launch allows (`allowed_mcp_tools`), after the role's rules, so it outranks
+        # its `"*": "deny"`: opencode names it `<server>_<tool>`.
+        permission |= {f"{name}_{tool}": "allow" for name in servers for tool in allowed_mcp_tools(launch, name)}
         permission = permission_rules(launch.limits.disallowed_tools, permission, Path(launch.cwd))
         out = writable_out(launch)
         # The run's `out/`, where the agent writes its outputs, and the input roots, where it
@@ -398,6 +413,19 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
 
     # --- the account and its usage ---------------------------------------------
 
+    def metered(self, credential: Credential, model: str = "") -> bool:
+        """By the login opencode stores for the model's provider (`auth.json` in its data
+        directory), which a `subscription` names and `ambient` uses first: an OAuth login (the
+        ChatGPT login of `openai`) is flat-rate; a stored key (`api`), or none (`ambient` then
+        uses a key in the environment), is metered. An API key and a gateway are metered. An
+        OpenCode key on a model of `opencode-go` bills the Go subscription: flat-rate."""
+        provider = model_provider(model) or getattr(credential, "provider", "")
+        if opencode_key.go_subscription(credential, provider):
+            return False
+        if not isinstance(credential, (Ambient, Subscription)):
+            return super().metered(credential, model)
+        return (opencode_key.stored_login(provider, self._base_env) or {}).get("type") != "oauth"
+
     def billed_key(self, credential: Credential, model: str) -> tuple[str, str]:
         """The OpenCode key a launch of `model` as `credential` bills, and the endpoint it
         goes to ('' for opencode.ai's), as opencode picks it: the credential's own key, else
@@ -449,8 +477,49 @@ class OpencodeBackend(OpencodeKeyAccount, Backend):
         model (`limit.context`): exact. Read with `DEFAULT_ENV`, as a launch runs: no project
         config, so a provider that the `opencode.json` of this process's directory adds is not
         listed."""
-        out = self.run_catalogue(*catalogue.ARGS, env=DEFAULT_ENV)
-        return (catalogue.parse_models(out) or None) if out is not None else None
+        listing = self._listing({})
+        return (dict(listing.windows) or None) if listing is not None else None
+
+    def zero_cost_problem(self, credential: Credential, model: str) -> str | None:
+        """opencode reports what each call cost at the prices of its model catalogue (`cost` in
+        `opencode models --verbose`), so on a model the catalogue prices at 0 every call reports
+        a cost of 0. The prices depend on the login: with a ChatGPT login of the `openai`
+        provider, opencode prices each OpenAI model at 0 (a flat-rate login, `metered`, which is
+        not asked), and with an OpenAI key at its list price; a gateway's model of a provider
+        opencode does not know has no price, so 0 too, and so has a free model of a key.
+        The catalogue is read as a launch as `credential` reads it, with the config and the
+        stored logins of its binding (`bind_credential`): once for each binding, kept for the
+        backend's life, and for a binding that adds nothing (`ambient`, an OAuth login) the
+        read of `models`. None when the catalogue cannot be read, does not list `model`, or the
+        credential cannot bind (the routing check says why)."""
+        if not model:
+            return None
+        try:
+            binding = self.bind_credential(credential, model, env=self._base_env, label="catalogue")
+        except CredentialError:
+            try:  # a secret that is not set here: the prices do not depend on its value
+                binding = self.bind_credential(credential, model, label="catalogue")
+            except CredentialError:
+                return None
+        listing = self._listing(binding.env)
+        if listing is None or model not in listing.unpriced:
+            return None
+        return (
+            f"opencode reports a cost of 0 for each call of {model} as credential {credential.label}: "
+            f"its model catalogue prices the model at 0 for that credential (opencode models --verbose)"
+        )
+
+    def _listing(self, env: Mapping[str, str]) -> catalogue.Listing | None:
+        """`opencode models --verbose` as a launch with `env` (a credential's binding) over
+        `DEFAULT_ENV` lists it, read once for each `env` and kept for the backend's life; None
+        when it cannot be read. Kept by a digest of `env`, which may hold a key."""
+        digest = hashlib.sha256(json.dumps(sorted(env.items())).encode()).hexdigest()[:16]
+
+        def read() -> catalogue.Listing | None:
+            out = self.run_catalogue(*catalogue.ARGS, env={**DEFAULT_ENV, **env})
+            return catalogue.parse(out) if out is not None else None
+
+        return self._once(f"_listing_{digest}", read)
 
 
 #: Providers opencode knows by name (the ones a gateway credential is likely to stand in

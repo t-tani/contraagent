@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "One line of `spend.jsonl` in a run directory of run format 2.",
+  "description": "One line of `runs/<run>/spend.jsonl`, the run's spend log (`runs.spend`): a launch round of\nthe task `key` reserved what it may spend of the run spend cap before it launched\n(`reserved`), or a round ended and was charged what it cost (`charged`); a line holds one of the\ntwo, and the other is absent or null. A charge closes the last reservation of its task that\nis still open; as a resume opens the run, each reservation with no charge after it, of a\nlaunch the end of an earlier invocation cut, is charged at its amount. What the run spent is\nthe `charged` lines together. A reader passes over a line of another shape.",
+  "oneOf": [
+    {
+      "properties": {
+        "reserved": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "reserved"
+      ]
+    },
+    {
+      "properties": {
+        "charged": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "charged"
+      ]
+    }
+  ],
+  "properties": {
+    "key": {
+      "description": "the key of the task whose round it is",
+      "minLength": 1,
+      "title": "Key",
+      "type": "string"
+    },
+    "reserved": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the amount reserved, in USD: the round's cost cap is no larger",
+      "title": "Reserved"
+    },
+    "charged": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "what the round was charged, in USD: its own cost as the coding agent reports it, or, when its cost is not known (`unknown`), its reservation, 0 when it held none",
+      "title": "Charged"
+    },
+    "unknown": {
+      "default": false,
+      "description": "on a `charged` line, true when the round's cost is not known: its coding agent reported none, raised, or was killed before it reported, or the end of an invocation cut the round; absent otherwise",
+      "title": "Unknown",
+      "type": "boolean"
+    },
+    "billing": {
+      "anyOf": [
+        {
+          "enum": [
+            "metered",
+            "flat-rate"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "on a `charged` line, how the round's credential is billed, as its launch recorded it: `metered`, charged money for each call, or `flat-rate`, a login charged no money for a call (`charged` is then 0); absent when its launch returned no result (it raised, or the end of an invocation cut it)",
+      "title": "Billing"
+    },
+    "billing_from": {
+      "anyOf": [
+        {
+          "enum": [
+            "declared",
+            "agent"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "where `billing` came from: `declared`, the credential's table, or `agent`, what the coding agent tells from its host; absent with `billing`",
+      "title": "Billing From"
+    },
+    "at": {
+      "description": "when the line was written, in ISO 8601",
+      "title": "At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "key",
+    "at"
+  ],
+  "title": "SpendLogRow",
+  "type": "object"
+}
