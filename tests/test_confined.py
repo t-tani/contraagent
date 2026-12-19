@@ -59,6 +59,10 @@ def _cannot_confine() -> str:
 
 CANNOT = _cannot_confine()
 needs_bwrap = pytest.mark.skipif(bool(CANNOT), reason=CANNOT or "-")
+#: A test of what a worker does only on Linux, where it confines: its paths held by `O_PATH`, its
+#: options on a `memfd`, its canary, its egress at a socket's path of any length.
+on_linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a worker confines on Linux only")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 
 
 @pytest.fixture
@@ -134,6 +138,7 @@ def test_bubblewrap_s_mount_arguments_and_the_plan_s_mounts_correspond_one_to_on
     assert after[-2:] == ["--chdir", "/h/w/1/cwd"] and plan.cwd == ("h", "w", "1", "cwd")
 
 
+@on_linux
 def test_the_options_and_their_secrets_reach_bubblewrap_on_a_descriptor_not_its_command_line():
     given, plan = _plan()
     options = bwrap.arguments(plan, {p: 9 for p in given.kind_read}.__getitem__, given.kind_read)
@@ -182,6 +187,7 @@ def _ask(path: Path, request: bytes) -> bytes:
         return out
 
 
+@on_linux
 def test_the_egress_answers_over_its_socket_as_it_decides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     server = socket.create_server(("127.0.0.1", 0))
     port = server.getsockname()[1]
@@ -222,6 +228,7 @@ def test_the_egress_answers_over_its_socket_as_it_decides(tmp_path: Path, monkey
     assert not gate.path.exists()
 
 
+@on_linux
 def test_the_egress_passes_a_plain_request_to_the_server_by_its_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     server = socket.create_server(("127.0.0.1", 0))
     port = server.getsockname()[1]
@@ -275,6 +282,7 @@ def test_the_canary_fails_when_a_mechanism_is_left_out(outside_tmp: Path, monkey
     assert confine.Hello("linux", confine.Bwrap.FOUND, ran.outcomes).why() == confine.CanaryFailed(item)
 
 
+@on_linux
 def test_a_canary_under_tmp_gives_no_outcome_and_says_why(tmp_path: Path):
     records = tmp_path / "records.json"
     records.write_text("{}")
@@ -486,6 +494,7 @@ def test_a_worker_refuses_a_launch_that_would_show_a_file_its_coding_agent_keeps
     )
 
 
+@on_linux
 def test_a_worker_refuses_a_host_path_it_does_not_have_or_offer_its_links_resolved(tmp_path: Path):
     offered, elsewhere = tmp_path / "offered", tmp_path / "elsewhere"
     (offered / "set").mkdir(parents=True)
@@ -914,6 +923,7 @@ def _hiding_worker(tmp_path: Path, offer: Path) -> confined.Worker:
     return dataclasses.replace(worker, offer=(str(offer),))
 
 
+@on_linux
 def test_a_worker_shows_a_path_but_what_its_kind_hides_and_follows_no_link_on_the_way(tmp_path: Path):
     project = tmp_path / "project"
     for rel in ("src/a.py", "sessions/s1/notes", "sessions/s2/notes", "secret.txt"):
@@ -981,6 +991,7 @@ def test_a_worker_leaves_out_a_hidden_path_by_its_device_and_inode_whatever_the_
     assert isinstance(missing, str) and "is not in the listing of the directory that holds it" in missing
 
 
+@on_linux
 def test_a_path_in_a_hidden_one_is_shown_only_as_a_hole_its_declaration_made_whatever_builds_it(tmp_path: Path):
     """The hole rule is the confinement's own: building one refuses `P/{unit}/public` beside a
     hidden `P/private` (the unit `private` would show `P/private/public`), a literal path in a
@@ -1019,7 +1030,7 @@ def test_a_path_in_a_hidden_one_is_shown_only_as_a_hole_its_declaration_made_wha
     assert isinstance(said, str) and "is not one entry below a path it hides" in said
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
+@on_linux
 def test_a_worker_refuses_a_launch_shown_a_socket_under_a_kind_s_path_a_mount_or_its_own_read(tmp_path: Path):
     from contraagent._internal.backends.launch import Launch
 
@@ -1170,7 +1181,6 @@ def flow():
 """
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a worker's host runs Linux or macOS")
 def test_check_workers_says_the_user_of_a_worker_whose_kinds_have_no_confinement_and_of_one_that_confines(
     tmp_path: Path, outside_tmp: Path
 ):
@@ -1240,6 +1250,7 @@ def _kind_input(root: Path, kind: confined.KindPaths, offer: Path) -> ConfineInp
     )
 
 
+@on_linux
 def test_a_worker_refuses_a_shown_path_that_names_a_hidden_file_by_device_and_inode(tmp_path: Path):
     """A path the kind shows that is a hidden file under another name (a hard link) refuses the
     launch, and so does one below a directory whose device and inode are a hidden path's (a bind
@@ -1413,6 +1424,7 @@ def test_a_worker_closes_the_descriptors_it_holds_whatever_ends_a_launch(tmp_pat
     assert count() == before
 
 
+@on_linux
 def test_a_walked_directory_shows_no_file_with_another_name(tmp_path: Path):
     """In a directory the worker shows entry by entry, a regular file with another name (a hard
     link beside a hidden directory to a file in it) is not shown, as a symbolic link is not; a file

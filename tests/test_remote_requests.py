@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,16 @@ HERE = Path(__file__).parent / "remote"
 
 class Row(BaseModel):
     text: str
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Generator[Path]:
+    """Where a test's socket goes, as a worker keeps its launches' (`serve._sockets_home`): under
+    `tmp_path` on Linux, elsewhere a short directory of its own under `/tmp`, removed after."""
+    made = serve._sockets_home(tmp_path)
+    yield made
+    if not made.is_relative_to(tmp_path):
+        shutil.rmtree(made, ignore_errors=True)
 
 
 def _launch(tmp_path: Path) -> tuple[Launch, Path, Path]:
@@ -161,11 +172,11 @@ def test_a_request_waiting_as_the_worker_s_connection_ends_is_refused(tmp_path: 
     assert got == [{"refused": "the worker's connection to the run has ended"}]
 
 
-def test_the_worker_relays_a_request_and_its_reply_through_the_launch_s_socket(tmp_path: Path):
+def test_the_worker_relays_a_request_and_its_reply_through_the_launch_s_socket(tmp_path: Path, home: Path):
     out = io.BytesIO()
     worker = serve.Worker(io.BytesIO(b""), out, tmp_path)
-    # a path longer than a socket's address may be: reached through its directory
-    path = tmp_path / ("d" * 60) / ("e" * 60) / "requests.sock"
+    # on Linux, a path longer than a socket's address may be: reached through its directory
+    path = (tmp_path / ("d" * 60) / ("e" * 60) if sys.platform.startswith("linux") else home) / "requests.sock"
     socket_ = RequestSocket(path, lambda request: worker.relay(7, request))
     socket_.start()
     try:
@@ -187,12 +198,12 @@ def test_the_worker_relays_a_request_and_its_reply_through_the_launch_s_socket(t
 
 
 def test_a_request_sent_again_after_the_worker_s_wait_gets_the_first_reply_and_reaches_the_run_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, home: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(serve, "REPLY_S", 0.3)
     out = io.BytesIO()
     worker = serve.Worker(io.BytesIO(b""), out, tmp_path)
-    path = tmp_path / "requests.sock"
+    path = home / "requests.sock"
     relayed: list[dict[str, Any]] = []
     socket_ = RequestSocket(path, lambda request: (relayed.append(request), worker.relay(7, request))[1])
     socket_.start()
@@ -215,8 +226,8 @@ def test_a_request_sent_again_after_the_worker_s_wait_gets_the_first_reply_and_r
         socket_.close()
 
 
-def test_a_request_the_run_never_replies_to_is_sent_again_until_the_ask_s_wait_has_passed(tmp_path: Path):
-    path = tmp_path / "requests.sock"
+def test_a_request_the_run_never_replies_to_is_sent_again_until_the_ask_s_wait_has_passed(home: Path):
+    path = home / "requests.sock"
     ids: list[str] = []
     socket_ = RequestSocket(path, lambda request: (ids.append(request["id"]), {"again": "the run did not reply"})[1])
     socket_.start()
@@ -249,13 +260,13 @@ def test_a_worker_off_linux_keeps_its_sockets_in_a_short_directory_of_its_own(tm
         shutil.rmtree(home)
 
 
-def test_the_mcp_tool_of_a_launch_on_a_worker_says_when_the_run_cannot_be_reached_or_refuses(tmp_path: Path):
+def test_the_mcp_tool_of_a_launch_on_a_worker_says_when_the_run_cannot_be_reached_or_refuses(tmp_path: Path, home: Path):
     launch, log, _ = _launch(tmp_path)
     env = {envvars.CALL: launch.env[envvars.CALL], envvars.SESSION: "0.abc", envvars.ATTEMPT: "0"}
     gone = mcp_server.Emitter.from_env({**env, envvars.REQUESTS: str(tmp_path / "none.sock")})
     answer = gone.emit({"text": "a row"})
     assert answer.error and "could not reach the run" in answer.text
-    path = tmp_path / "requests.sock"
+    path = home / "requests.sock"
     refusing = RequestSocket(path, lambda request: {"refused": "the launch has ended"})
     refusing.start()
     try:
@@ -267,8 +278,8 @@ def test_the_mcp_tool_of_a_launch_on_a_worker_says_when_the_run_cannot_be_reache
 
 
 @pytest.mark.parametrize(("reply", "takes"), [({"pending": False}, False), ({"refused": "ended"}, False), ({"pending": True}, True)])
-def test_the_notice_hook_of_a_launch_on_a_worker_asks_the_run_whether_a_notice_waits(tmp_path: Path, reply: dict, takes: bool):
-    path = tmp_path / "requests.sock"
+def test_the_notice_hook_of_a_launch_on_a_worker_asks_the_run_whether_a_notice_waits(home: Path, reply: dict, takes: bool):
+    path = home / "requests.sock"
     asked: list[dict[str, Any]] = []
     socket_ = RequestSocket(path, lambda request: asked.append(request) or reply)
     socket_.start()
@@ -278,7 +289,7 @@ def test_the_notice_hook_of_a_launch_on_a_worker_asks_the_run_whether_a_notice_w
         import notice  # the hook as the agent runs it: the standard library alone
 
         assert notice.asked(str(path)) is takes
-        assert notice.asked(str(tmp_path / "none.sock")) is True  # left to the take, which says why
+        assert notice.asked(str(home / "none.sock")) is True  # left to the take, which says why
     finally:
         sys.path.remove(str(hook.parent))
         sys.modules.pop("notice", None)
@@ -286,8 +297,8 @@ def test_the_notice_hook_of_a_launch_on_a_worker_asks_the_run_whether_a_notice_w
     assert asked == [{"op": "pending"}]
 
 
-def test_notice_take_on_a_worker_takes_through_the_launch_s_socket(tmp_path: Path):
-    path = tmp_path / "requests.sock"
+def test_notice_take_on_a_worker_takes_through_the_launch_s_socket(home: Path):
+    path = home / "requests.sock"
     socket_ = RequestSocket(path, lambda request: {"words": f"took at {request['point']}"} if request["op"] == "take" else {})
     socket_.start()
     try:

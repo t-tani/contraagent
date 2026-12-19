@@ -30,6 +30,8 @@ from contraagent._internal.testing.stub import StubAgent
 from contraagent.config import PipelineConfig
 from test_confined import HERE, needs_bwrap, outside_tmp  # noqa: F401  (a fixture)
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
+
 ACCOUNT = "4f6c1c2e-7f0a-4f43-9a55-0d3e3b2a9c11"
 OTHER = "0b8e5d1a-2c3f-4e5d-8f9a-1b2c3d4e5f60"
 

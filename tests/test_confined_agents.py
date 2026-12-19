@@ -32,6 +32,8 @@ from contraagent.config import PipelineConfig
 from fake_cli import write_fake_cli
 from test_confined import needs_bwrap
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
+
 FIXTURES = Path(__file__).parent / "fixtures"
 SECRET = "sk-confined-test"
 
