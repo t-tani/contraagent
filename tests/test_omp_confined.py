@@ -313,15 +313,16 @@ def test_a_copy_holds_the_provider_s_row_alone_as_the_worker_keeps_it(tmp_path: 
     placed, own, copy = _placed(tmp_path)
     assert placed.placed == omp_data(ACCOUNT, 1, "own").encode()
     assert copy.stat().st_mode & 0o777 == 0o600
-    with closing(sqlite3.connect(copy)) as db:
+    with closing(sqlite3.connect(copy)) as db, closing(sqlite3.connect(own)) as host:
         assert sorted(r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")) == [
             "auth_credentials",
             "auth_schema_version",
             "sqlite_sequence",
         ]
-        assert db.execute("SELECT * FROM auth_credentials").fetchall() == [
-            r for r in sqlite3.connect(own).execute("SELECT * FROM auth_credentials WHERE id = 2")
-        ]
+        assert (
+            db.execute("SELECT * FROM auth_credentials").fetchall()
+            == host.execute("SELECT * FROM auth_credentials WHERE id = 2").fetchall()
+        )
         assert db.execute("SELECT version FROM auth_schema_version").fetchall() == [(9,)]
 
 
