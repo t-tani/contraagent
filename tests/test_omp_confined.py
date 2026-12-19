@@ -319,9 +319,10 @@ def test_a_copy_holds_the_provider_s_row_alone_as_the_worker_keeps_it(tmp_path: 
             "auth_schema_version",
             "sqlite_sequence",
         ]
-        assert db.execute("SELECT * FROM auth_credentials").fetchall() == [
-            r for r in sqlite3.connect(own).execute("SELECT * FROM auth_credentials WHERE id = 2")
-        ]
+        with closing(sqlite3.connect(own)) as theirs:
+            assert db.execute("SELECT * FROM auth_credentials").fetchall() == [
+                r for r in theirs.execute("SELECT * FROM auth_credentials WHERE id = 2")
+            ]
         assert db.execute("SELECT version FROM auth_schema_version").fetchall() == [(9,)]
 
 

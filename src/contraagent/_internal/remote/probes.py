@@ -10,16 +10,23 @@ beside it, which does too). SPEC is JSON: the paths and names `items` reads.
 
 from __future__ import annotations
 
-import ctypes
-import errno
-import importlib.util
-import json
 import os
-import socket
 import sys
-import time
-from collections.abc import Callable
-from types import ModuleType
+
+#: The descriptors this process was started with, the listing's own among them, read before any
+#: import that may open one (ctypes on Python 3.14, as uv installs it, keeps the interpreter's
+#: file open): item 14 judges what the confinement handed the process, not what its own imports
+#: opened.
+STARTED_WITH = sorted(int(fd) for fd in os.listdir("/proc/self/fd")) if sys.platform == "linux" else []
+
+import ctypes  # noqa: E402
+import errno  # noqa: E402
+import importlib.util  # noqa: E402
+import json  # noqa: E402
+import socket  # noqa: E402
+import time  # noqa: E402
+from collections.abc import Callable  # noqa: E402
+from types import ModuleType  # noqa: E402
 
 if sys.platform != "linux":
     raise SystemExit("the canary's program runs inside a confinement, which a worker makes on Linux alone")
@@ -159,7 +166,7 @@ def items(spec: dict) -> list[list[object]]:
     out.append([12, "ok" if held else f"NoNewPrivs {status.get('NoNewPrivs')} Seccomp {status.get('Seccomp')}"])
     io_uring = outcome(lambda: _libc_call(libc.syscall(ctypes.c_long(425), ctypes.c_long(1), ctypes.c_char_p(b"\0" * 120))))
     out.append([13, first([io_uring, outcome(_vsock)], "EPERM")])
-    fds = sorted(int(fd) for fd in os.listdir("/proc/self/fd"))
+    fds = STARTED_WITH
     try:
         enter.checked_env(list(spec["env"]["names"]), str(spec["env"]["digest"]))
         env = True

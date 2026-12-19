@@ -129,7 +129,11 @@ def landlock_abi() -> int:
 
 
 class _PathBeneath(ctypes.Structure):
+    # struct landlock_path_beneath_attr, packed: 12 bytes, the descriptor at offset 8. With no bit
+    # field, the packing ctypes has always used ("ms") lays it out as GCC does; Python 3.14 asks
+    # that the layout be named with _pack_, and refuses _pack_ with "gcc-sysv".
     _pack_ = 1
+    _layout_ = "ms"
     _fields_ = (("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32))
 
 
