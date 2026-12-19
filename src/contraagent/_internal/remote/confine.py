@@ -287,13 +287,14 @@ class ConfineInput:
     coding agent its kind asks for (`add_ons`: the directories where the coding agent keeps them
     and the paths their links lead to that the worker offers), shown read-only at their own
     path, where links of the state directory lead. Of the worker: the directory that holds its
-    records and its copies (`home`), `/tmp`, `/proc` and `/dev` (each made new), the links at
-    the root of its host that lead into a shared path (`links`: each link's path and the path it
-    leads to), what no plan shows (`hidden`: the file of records and the run's working
-    directory; the backend's `Needs.secrets` join them, `unshown`), its system directories, its
-    `read` and `network`, and the loopback port of the relay to the egress. Of the kind, too: the
-    paths of the worker's host it hides (`hide`), the holes in them its `read` fills in for the
-    task call (`holes`), and the directories a launch may list (`listable`)."""
+    records and its copies (`home`), `/tmp`, `/proc` and `/dev` (each made new), the links of
+    its host that lead into a shared path, apart from every shared path (those at the root, and
+    those on the way from the worker's Python to its installation, `bwrap.host`; `links`: each
+    link's path and the path it leads to), what no plan shows (`hidden`: the file of records and
+    the run's working directory; the backend's `Needs.secrets` join them, `unshown`), its system
+    directories, its `read` and `network`, and the loopback port of the relay to the egress. Of
+    the kind, too: the paths of the worker's host it hides (`hide`), the holes in them its `read`
+    fills in for the task call (`holes`), and the directories a launch may list (`listable`)."""
 
     agent: str
     copy: HostPath

@@ -52,9 +52,12 @@ def _outermost(paths: Sequence[HostPath]) -> tuple[HostPath, ...]:
 @dataclass(frozen=True)
 class Host:
     """What of its host a worker's plans show read-only (`system`: the system directories, its
-    Python and contraagent's installation), and the symbolic links at the root that lead into
-    them (`links`: each link's path and the path it leads to, such as `/bin` and `/usr/bin`),
-    which a plan makes again inside (`ConfineInput.links`)."""
+    Python and contraagent's installation), and the symbolic links that lead into them, which a
+    plan makes again inside (`links`, `ConfineInput.links`: each link's path and the path it leads
+    to): those at the root, such as `/bin` to `/usr/bin`, and those on the way from the worker's
+    Python, as it runs and as its environment names its installation, to the files they lead to,
+    such as a virtual environment's `python` that leads through a link uv keeps for a minor
+    version of Python (`cpython-3.12-linux-x86_64-gnu`)."""
 
     system: tuple[HostPath, ...]
     links: tuple[tuple[HostPath, HostPath], ...]
@@ -62,7 +65,8 @@ class Host:
 
 def host() -> Host:
     """This host's system directories, with every symbolic link followed, its Python's (the
-    environment's and the installation's) and the directory contraagent is imported from."""
+    environment's and the installation's) and the directory contraagent is imported from, and
+    the links that lead into them (`Host.links`)."""
     found: list[HostPath] = []
     links: list[tuple[HostPath, HostPath]] = []
     for name in SYSTEM:
@@ -74,7 +78,63 @@ def host() -> Host:
         found.append(_real(path))
     package = Path(__file__).resolve().parents[3]  # the directory `contraagent` is imported from
     found += [_real(sys.prefix), _real(sys.base_prefix), _real(package)]
-    return Host(_outermost(found), tuple(links))
+    system = _outermost(found)
+    for given in (python(), sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix):
+        for link, target in links_on_the_way(given, system):
+            if (link, target) not in links and any(_holds(s, target) for s in system):
+                links.append((link, target))
+    return Host(system, tuple(links))
+
+
+def python() -> str:
+    """The worker's Python as a confined process starts it: `sys.executable` in its directory with
+    every link resolved, its own name kept, so a virtual environment's `python` finds the
+    environment beside it; the links on the way from there to the installation are among those
+    `host` makes again."""
+    return os.path.join(os.path.realpath(os.path.dirname(sys.executable)), os.path.basename(sys.executable))
+
+
+def _holds(a: HostPath, b: HostPath) -> bool:
+    """Whether `b` is `a` or under it."""
+    return b[: len(a)] == a
+
+
+#: The most links `links_on_the_way` follows, as Linux follows at most 40 in one path.
+MOST_LINKS = 40
+
+
+def links_on_the_way(path: str, shown: Sequence[HostPath], followed: int = 0) -> list[tuple[HostPath, HostPath]]:
+    """The symbolic links that a process going to `path` as written passes through, each with the
+    path it leads to, every link resolved: a plan that makes each of them again leads the path
+    inside to the file it leads to outside. A link under a path of `shown` is shown as it is by
+    the mount of that path, so in its place come the links on the way to what it leads to as
+    written; a link elsewhere is made again, leading to its resolved path. At most `MOST_LINKS`
+    are followed."""
+    out: list[tuple[HostPath, HostPath]] = []
+    done: HostPath = ()
+    for name in host_path(path):
+        if name == "..":
+            done = done[:-1]
+            continue
+        here = (*done, name)
+        text = render_path(here)
+        if followed >= MOST_LINKS or not os.path.islink(text):
+            done = here
+            continue
+        followed += 1
+        if any(_holds(s, here) for s in shown):
+            target = os.readlink(text)
+            out += links_on_the_way(target if target.startswith("/") else f"{render_path(done)}/{target}", shown, followed)
+        else:
+            out.append((here, _real(text)))
+        done = _real(text)
+    return out
+
+
+def links_apart(links: Sequence[tuple[HostPath, HostPath]], shared: Sequence[HostPath]) -> tuple[tuple[HostPath, HostPath], ...]:
+    """The links a plan makes again (`Host.links`) but each under a path it shows (`shared`),
+    which the mount of that path shows as it is."""
+    return tuple(link for link in links if not any(_holds(s, link[0]) for s in shared))
 
 
 @dataclass
@@ -213,8 +273,18 @@ class Started:
 
 
 def _memfd(name: str, data: bytes) -> int:
+    """A descriptor of a file in memory that holds `data`, read from its start: made by
+    `os.memfd_create`, or by the C library's `memfd_create` when Python was built without it (the
+    standalone builds uv installs). It is not closed on exec, so bubblewrap reads it."""
     assert sys.platform == "linux"  # a worker confines on Linux alone
-    fd = os.memfd_create(name, 0)
+    if hasattr(os, "memfd_create"):
+        fd = os.memfd_create(name, 0)
+    else:
+        import ctypes
+
+        fd = ctypes.CDLL(None, use_errno=True).memfd_create(os.fsencode(name), 0)
+        if fd < 0:
+            raise OSError(ctypes.get_errno(), f"memfd_create: {os.strerror(ctypes.get_errno())}")
     os.write(fd, data)
     os.lseek(fd, 0, os.SEEK_SET)
     return fd
@@ -230,7 +300,7 @@ def command(bwrap: str, options: Sequence[str], inner: dict[str, object], argv: 
     fd = _memfd("contraagent-bwrap", b"".join(os.fsencode(o) + b"\0" for o in options))
     spec = _memfd("contraagent-enter", json.dumps(inner).encode("utf-8"))
     script = str(Path(enter.__file__).resolve())
-    line = [bwrap, "--args", str(fd), "--", sys.executable, "-I", "-S", script, str(spec), *argv]
+    line = [bwrap, "--args", str(fd), "--", python(), "-I", "-S", script, str(spec), *argv]
     return Started(line, (fd, spec, *held))
 
 

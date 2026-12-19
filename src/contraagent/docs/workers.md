@@ -85,6 +85,13 @@ sees no copy of another launch of any run there. A worker started with another c
 by another user or with another `XDG_CACHE_HOME`, keeps its files where this worker does not
 look: offer no path that holds them.
 
+A launch sees each path of the host where its links lead. When a path of `read` or `offer`, or a
+directory above it, is a symbolic link (a home directory that is itself a link, say), the
+launch finds what lies under it at the path the link leads to; the path as written leads there
+only when a path the launch is shown holds the link. Write the path the link leads to in the
+config and in what the task is told. `contraagent check` warns of each path that a confined
+kind or its worker's `read` shows whose links lead elsewhere on the run's host.
+
 A socket under a path a launch is shown lets the launch connect to the process outside that
 listens there, which could then act for it. Before each launch, the worker looks for a socket
 under each path of the host the kind shows, by `read` or `mount`, and under each path of its
@@ -142,7 +149,11 @@ and the contraagent it runs must not be under `/tmp`: a launch sees them at thei
 where its new `/tmp` would hide them. The canary's plan then cannot be made, so the worker
 does not confine, and `contraagent check --workers` and the run's start say why, naming the
 two paths as placed so that a plan could show what it must not. Install them elsewhere, as
-`uv tool install` and a virtual environment in a project do.
+`uv tool install` and a virtual environment in a project do. A virtual environment whose
+`python` leads, through symbolic links, to an installation elsewhere (one that uv installs, say)
+runs inside too: the worker shows the installation, and makes each link on the way to it again
+inside. A cache directory reached through a symbolic link is fine: the worker resolves its
+directory once as it starts, and the rule on `/tmp` holds for the path the link leads to.
 
 A confined launch runs in bubblewrap, in new namespaces, over an empty root. It sees the
 system directories of the worker's host, the worker's Python and contraagent, the coding

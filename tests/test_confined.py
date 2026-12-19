@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 from collections.abc import Generator
 from pathlib import Path
@@ -60,7 +61,8 @@ def _cannot_confine() -> str:
 CANNOT = _cannot_confine()
 needs_bwrap = pytest.mark.skipif(bool(CANNOT), reason=CANNOT or "-")
 #: A test of what a worker does only on Linux, where it confines: its paths held by `O_PATH`, its
-#: options on a `memfd`, its canary, its egress at a socket's path of any length.
+#: walk of a shown path, which tells a mount's root by statx, its options on a `memfd`, its canary,
+#: its egress at a socket's path of any length.
 on_linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a worker confines on Linux only")
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 
@@ -269,6 +271,101 @@ def test_the_canary_passes_on_this_host(outside_tmp: Path):
 
 
 @needs_bwrap
+def test_a_worker_whose_cache_is_under_a_symbolic_link_passes_its_canary_and_confines_a_launch(tmp_path: Path, outside_tmp: Path):
+    """A worker's cache directory reached through a symbolic link (a home or a cache directory that
+    is itself a link): the canary is handed the paths its plan mounts, and the worker resolves its
+    directory once as it starts, so the run names a launch's copy where the launch sees it."""
+    (outside_tmp / "real").mkdir()
+    cache = outside_tmp / "cache"
+    cache.symlink_to(outside_tmp / "real")
+    records = cache / "records.json"
+    records.write_text("{}")
+    ran = canary.run(cache, records, str(shutil.which("bwrap")), bwrap.host())
+    assert confine.Hello("linux", confine.Bwrap.FOUND, ran.outcomes).why() is None, ran
+    pipeline, project = _pipeline(tmp_path, cache)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
+    got: list[Attempted] = []
+
+    async def flow():
+        got.append(await fix("a"))
+
+    report = pipeline.run(flow)
+    assert report.ok, report
+    assert got[0].own["read_shown"] == "ok" and got[0].own["write_writable"] == "ok" and got[0].own["read_hidden"] == "ENOENT"
+    assert (project / "src" / "main.py").read_text() == "mainxx"
+    hello = json.loads(next((tmp_path / "runs").glob("*/workers.jsonl")).read_text())
+    assert hello["confines"] and [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 19))
+    row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
+    assert row["confinement"]["held"] and Path(row["confinement"]["egress"]).is_relative_to(outside_tmp / "real")
+
+
+@needs_bwrap
+def test_the_canary_judges_its_own_pid_namespace_alone_though_linux_gives_its_number_to_a_new_one():
+    """Item 15 looks for the processes left in the canary's PID namespace once the worker killed it.
+    Linux gives a new namespace the number of one that ended, so the processes of another
+    confinement on the host could pass for the canary's and fail the item: the worker holds the
+    namespace from before the kill, and while it holds it, no new namespace takes its number."""
+
+    def started() -> tuple[subprocess.Popen[str], int]:
+        """A process in a new PID namespace, which lives until killed, and the namespace's number."""
+        line = "stat -L -c %i /proc/self/ns/pid; exec sleep 30"
+        options = ["--unshare-pid", "--unshare-user", "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev"]
+        proc = subprocess.Popen([str(shutil.which("bwrap")), *options, "sh", "-c", line], stdout=subprocess.PIPE, text=True)
+        assert proc.stdout is not None
+        with proc.stdout:
+            return proc, int(proc.stdout.readline())
+
+    first, inode = started()
+    held = canary._hold_namespace(inode)
+    assert held is not None and canary._in_namespace(held[1])
+    first.kill()
+    first.wait()
+    others: list[tuple[subprocess.Popen[str], int]] = []
+    try:
+        others += [started() for _ in range(10)]
+        numbers = {number for _, number in others}
+        assert inode not in numbers and len(numbers) == len(others)
+        for _ in range(100):
+            if not canary._in_namespace(held[1]):
+                break
+            time.sleep(0.05)
+        assert canary._in_namespace(held[1]) == []
+    finally:
+        os.close(held[0])
+        for proc, _ in others:
+            proc.kill()
+            proc.wait()
+
+
+@needs_bwrap
+def test_a_worker_s_python_that_leads_through_a_link_outside_what_a_plan_shows_runs_inside(outside_tmp: Path):
+    """A virtual environment's `python` leads to the installation it was made from, often through a
+    link the installer keeps for a minor version (uv's `cpython-3.12-linux-x86_64-gnu`), which lies
+    beside the installation, outside every path a plan shows: the worker makes again each link on
+    the way to its Python, leading where it leads outside, so the program runs inside at the path
+    the worker starts it by."""
+    installs, venv = outside_tmp / "installs", outside_tmp / "venv"
+    (installs / "tool-1.2.3" / "bin").mkdir(parents=True)
+    (venv / "bin").mkdir(parents=True)
+    shutil.copy(str(shutil.which("true")), installs / "tool-1.2.3" / "bin" / "true")
+    (installs / "tool-1.2").symlink_to("tool-1.2.3")  # relative, as uv makes it
+    (venv / "bin" / "true").symlink_to(installs / "tool-1.2" / "bin" / "true")
+    host = bwrap.host()
+    shown = (*host.system, confine.host_path(str(venv)), confine.host_path(str(installs / "tool-1.2.3")))
+    links = bwrap.links_on_the_way(str(venv / "bin" / "true"), shown)
+    assert links == [(confine.host_path(str(installs / "tool-1.2")), confine.host_path(str(installs / "tool-1.2.3")))]
+    inside = (confine.host_path(str(venv / "bin" / "true")), confine.host_path(str(installs / "tool-1.2.3" / "bin" / "true")))
+    assert bwrap.links_apart([*links, inside], shown) == tuple(links)  # the mount of the environment shows its own link
+    without = _confined_input(outside_tmp, system=shown)
+    assert "No such file or directory" in _inside(without, [str(venv / "bin" / "true")]).stderr
+    given = _confined_input(outside_tmp, system=shown, links=(*host.links, *links))
+    ran = _inside(given, [str(venv / "bin" / "true")])
+    assert ran.returncode == 0, ran.stderr
+
+
+@needs_bwrap
 @pytest.mark.parametrize(
     ("left_out", "item"),
     [("--disable-userns", 11), ("--die-with-parent", 15), ("--new-session", 14)],
@@ -431,6 +528,39 @@ def test_a_confined_launch_sees_its_kind_s_host_paths_and_mounts_read_only_and_n
     assert (data / "lib" / "m.txt").read_text() == "lib/m.txt" and not (project / "vendor").exists()
     row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
     assert row["confinement"]["held"] and row["confinement"]["mount"] == {"vendor/lib": str(data / "lib")}
+
+
+@needs_bwrap
+def test_a_path_offered_through_a_symbolic_link_is_shown_where_the_link_leads_and_check_says_so(tmp_path: Path, outside_tmp: Path):
+    """A worker shows each path of its host where its links lead: a kind that names a path through
+    a link above its worker's offer (a home directory that is itself a link) is shown it at the
+    path the link leads to, read-only, and the path as written does not exist inside. `contraagent
+    check` names the path to write."""
+    data, link = outside_tmp / "data", outside_tmp / "link"
+    for rel in ("lib/m.txt", "set/s.txt", "other/o.txt"):
+        (data / rel).parent.mkdir(parents=True, exist_ok=True)
+        (data / rel).write_text(rel)
+    link.symlink_to(data)
+    shown = {"read": ["docs/**", "src/keep.txt", str(link / "set")], "write": ["src"], "mount": {"vendor/lib": str(link / "lib")}}
+    env = {"ATTEMPT_MOUNTED": "vendor/lib/m.txt", "ATTEMPT_KIND_READ": str(data / "set" / "s.txt")}
+    env |= {"ATTEMPT_OFFERED": str(data / "other" / "o.txt"), "ATTEMPT_WRITTEN": str(link / "set" / "s.txt")}
+    pipeline, _ = _pipeline(tmp_path, outside_tmp, confinement=shown, offer=[str(link)], env=env)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
+    got: list[Attempted] = []
+
+    async def flow():
+        got.append(await fix("a"))
+
+    warnings = pipeline.check(flow).warnings
+    assert any(w.startswith(f"workers: kind fix shows {link}/set, which leads to {data}/set on this host") for w in warnings)
+    assert any(w.startswith(f"workers: kind fix shows {link}/lib, which leads to {data}/lib on this host") for w in warnings)
+    report = pipeline.run(flow)
+    assert report.ok, report
+    expected = {"read_mounted": "ok", "write_mounted": "EROFS", "read_kind": "ok", "write_kind": "EROFS", "read_offered": "ENOENT"}
+    expected["read_written"] = "ENOENT"
+    assert {k: got[0].own[k] for k in expected} == expected and {k: got[0].child[k] for k in expected} == expected
 
 
 @needs_bwrap
@@ -948,6 +1078,7 @@ def test_a_worker_shows_a_path_but_what_its_kind_hides_and_follows_no_link_on_th
     assert isinstance(up, str) and "names .." in up
 
 
+@on_linux
 @pytest.mark.parametrize(
     ("on_disk", "written"),
     [
@@ -967,6 +1098,7 @@ def test_a_worker_refuses_a_hidden_path_that_is_not_on_its_host_as_written(tmp_p
     assert isinstance(said, str) and "which its confinement hides, is not on this worker's host as written" in said
 
 
+@on_linux
 def test_a_worker_leaves_out_a_hidden_path_by_its_device_and_inode_whatever_the_listing_spells(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

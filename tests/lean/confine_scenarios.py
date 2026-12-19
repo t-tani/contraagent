@@ -534,6 +534,18 @@ def play(scenario: dict[str, Any]) -> dict[str, Any]:
 # --- scenarios -------------------------------------------------------------------------------
 
 
+#: Links a plan makes again: at the root, and below it on the way to the worker's Python (one
+#: beside the installation it leads into, one inside a shared path, which the mount shows as it is
+#: and the plan refuses to make again).
+LINKS = [
+    [["bin"], ["usr", "bin"]],
+    [["lib64"], ["lib", "x"]],
+    [["sbin"], ["nowhere"]],
+    [["opt", "py", "3.12"], ["usr", "py", "3.12.8"]],
+    [["usr", "bin", "python3"], ["usr", "bin", "python3.12"]],
+]
+
+
 def _some[T](rng: random.Random, items: list[T], p: float = 0.5) -> list[T]:
     return [x for x in items if rng.random() < p]
 
@@ -561,7 +573,7 @@ def _launch_input(rng: random.Random) -> dict[str, Any]:
         "tmp": ["tmp"],
         "proc": ["proc"],
         "dev": ["dev"],
-        "links": _some(rng, [[["bin"], ["usr", "bin"]], [["lib64"], ["lib", "x"]], [["sbin"], ["nowhere"]]], 0.4),
+        "links": _some(rng, LINKS, 0.4),
         "workdir": rng.choice([[], ["cwd"], ["cwd", "src"]]),
         "home": ["h"],
         "hidden": _some(rng, [["h", "records.json"], ["run"]], 0.7),

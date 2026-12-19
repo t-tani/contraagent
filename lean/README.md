@@ -2372,7 +2372,7 @@ one or more for each promise of the documentation:
 - A launch's processes see nothing but what the confinement shows, what the launch needs and
   what the worker shows every launch, besides what is no path of the worker's host (a new
   `/tmp`, a new `/proc` of the launch's own PID namespace, a new `/dev` with bubblewrap's
-  devices, and the names of the links at the root, each of which leads under a shared path):
+  devices, and the names of the links the plan makes, each of which leads under a shared path):
   what a plan shows is under one of them, and any other path does not exist in it, but as a
   directory above a mount (`Plan.sees_listed`, `Plan.unlisted_absent`). Their working
   directory is under the copy (`Plan.cwd_shown`).
@@ -2406,7 +2406,8 @@ one or more for each promise of the documentation:
   names alone (`fillPath_parent`, `fillPath_named`, `fillPath_within`), and the worker shows it
   only when it passes through no link below the path of its `read` or `offer` that holds it, so
   the path the host resolves it to lies under the declared parent as that path resolves
-  (`throughNoLink_resolved`, `fill_resolved_within`).
+  (`throughNoLink_resolved`, `fill_resolved_within`). The worker shows it there, where its links
+  lead (`HostPath`), not at the path written through a link above the offer.
 - The coding agent's add-ons that a kind asks for are shown read-only at their own path, and
   no process writes under one (`Plan.addOn_read_only`). No file that the coding agent's backend
   names as holding a secret (its login, settings or config, `Needs.secrets`) is shown: nothing a

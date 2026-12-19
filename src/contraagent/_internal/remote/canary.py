@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO
 
@@ -80,15 +80,37 @@ def _ended(pid: str) -> bool:
         return True
 
 
-def _in_namespace(inode: int) -> list[int]:
-    """The processes of this host in the PID namespace `inode` that have not ended."""
+def _in_namespace(namespace: tuple[int, int]) -> list[int]:
+    """The processes of this host in the PID namespace `namespace` (its device and inode) that
+    have not ended."""
     found = []
     for entry in os.listdir("/proc"):
         if entry.isdigit():
             with contextlib.suppress(OSError):
-                if os.stat(f"/proc/{entry}/ns/pid").st_ino == inode and not _ended(entry):
+                st = os.stat(f"/proc/{entry}/ns/pid")
+                if (st.st_dev, st.st_ino) == namespace and not _ended(entry):
                     found.append(int(entry))
     return found
+
+
+def _hold_namespace(inode: int) -> tuple[int, tuple[int, int]] | None:
+    """A descriptor of the PID namespace whose inode is `inode`, opened through a process in it
+    while the namespace lives, and its device and inode; None when no process in it is found.
+    Linux gives a new namespace the number of one that ended, another confinement's on this host
+    among them: while the worker holds the descriptor, the namespace stays, and its number names
+    it alone."""
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            fd = os.open(f"/proc/{entry}/ns/pid", os.O_RDONLY)  # not inherited (PEP 446)
+        except OSError:
+            continue
+        st = os.fstat(fd)
+        if st.st_ino == inode:
+            return fd, (st.st_dev, st.st_ino)
+        os.close(fd)
+    return None
 
 
 def _read(stream: IO[bytes] | None, readline: bool = False) -> bytes:
@@ -109,8 +131,9 @@ def _digest(path: Path) -> str:
 def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
     """Run the canary in `home/canary` (made afresh and removed after) with bubblewrap at
     `executable`: a launch's own paths under `launch/`, a path of the host it is shown but for one
-    its kind hides under `host/`, and `records` and a file beside them hidden."""
-    base = home / "canary"
+    its kind hides under `host/`, and `records` and a file beside them hidden. `home` is resolved
+    first, so the probes are handed the paths the plan mounts, as a launch is."""
+    base = Path(os.path.realpath(home)) / "canary"
     shutil.rmtree(base, ignore_errors=True)
     launch, tree, decoy = base / "launch", base / "host", base / "decoy"
     copy, state = launch / "copy", launch / "state"
@@ -128,22 +151,22 @@ def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
     before = _digest(read_only)
     given = ConfineInput(
         agent="canary",
-        copy=host_path(os.path.realpath(copy)),
-        state=host_path(os.path.realpath(state)),
-        socket=host_path(os.path.realpath(launch / "sockets")),
-        home=host_path(os.path.realpath(launch)),
-        hidden=(host_path(os.path.realpath(records)), host_path(os.path.realpath(decoy))),
+        copy=host_path(str(copy)),
+        state=host_path(str(state)),
+        socket=host_path(str(launch / "sockets")),
+        home=host_path(str(launch)),
+        hidden=(host_path(os.path.realpath(records)), host_path(str(decoy))),
         system=host.system,
         links=host.links,
         port=bwrap.RELAY_PORT,
-    ).canary(host_path(os.path.realpath(tree)))
+    ).canary(host_path(str(tree)))
+    given = replace(given, links=bwrap.links_apart(given.links, given.shared()))
     made = compile(MECHANISMS, given)
     try:
         if not isinstance(made, Plan):
             return Canary((), f"its plan cannot be made: {refusal(made, Hello('linux', Bwrap.FOUND))}")
-        real = host_path(os.path.realpath(tree))
-        plan = made.probe(given.copy + ("l",), (*real, "p"))
-        return _run(plan, given, executable, host, read_only, before, real)
+        plan = made.probe(given.copy + ("l",), (*host_path(str(tree)), "p"))
+        return _run(plan, given, executable, host, read_only, before, host_path(str(tree)))
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
@@ -216,7 +239,7 @@ def _probe(
         executable,
         bwrap.arguments(plan, taken.take, given.kind_read),
         bwrap.spec(plan, given.state, given.egress(), given.port),
-        [sys.executable, "-I", "-S", str(PROGRAM), json.dumps(spec)],
+        [bwrap.python(), "-I", "-S", str(PROGRAM), json.dumps(spec)],
         tuple(taken.taken),
     )
     try:
@@ -229,21 +252,27 @@ def _probe(
         for fd in started.fds:
             os.close(fd)
         held.close()
+    held_ns: tuple[int, tuple[int, int]] | None = None
     try:
         line = _read(proc.stdout, readline=True)
-        proc.kill()
-        proc.wait()
         try:
             said = json.loads(line) if line else None
             found = [(int(i), str(o)) for i, o in said["items"]] if isinstance(said, dict) else []
         except (ValueError, TypeError, KeyError):
             said, found = None, []
         inode = said.get("namespace") if isinstance(said, dict) else None
-        if isinstance(inode, int):
+        if isinstance(inode, int):  # the canary waits to be killed: its namespace lives
+            held_ns = _hold_namespace(inode)
+        proc.kill()
+        proc.wait()
+        if held_ns is None and isinstance(inode, int):
+            found.append((15, "not found"))
+        elif held_ns is not None:
+            namespace = held_ns[1]
             deadline = time.monotonic() + END_S
-            while _in_namespace(inode) and time.monotonic() < deadline:
+            while _in_namespace(namespace) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            left = _in_namespace(inode)
+            left = _in_namespace(namespace)
             found.append((15, "alive" if left else "ok"))
             for pid in left:  # what the kill left, the worker ends itself
                 with contextlib.suppress(OSError):
@@ -254,6 +283,8 @@ def _probe(
         found.append((16, "ok" if read_only.exists() and _digest(read_only) == before else "changed"))
         return Canary(tuple(found))
     finally:
+        if held_ns is not None:
+            os.close(held_ns[0])
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
