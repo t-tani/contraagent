@@ -45,6 +45,11 @@ def _worker(tmp_path: Path) -> list[str]:
     return ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, "-m", "contraagent", "worker"]
 
 
+#: For a test that shows a path of this host as one of a worker's host: on Windows no path of this
+#: host starts with `/`, which the config asks of a path of a worker's host.
+posix_host = pytest.mark.skipif(sys.platform == "win32", reason="a path of a worker's host starts with /, and no Windows path does")
+
+
 #: Why the worker of `_worker` does not confine: on Linux, the bubblewrap its PATH lacks; on macOS,
 #: the system, which it names first.
 UNCONFINED = (
@@ -197,6 +202,7 @@ def test_check_refuses_a_host_path_the_worker_does_not_offer_and_a_mount_over_wh
     assert "kind fix's confinement mounts at '.git/hooks', which names a git directory" in said
 
 
+@posix_host
 def test_check_and_the_run_s_start_refuse_a_host_path_under_the_working_directory(tmp_path: Path):
     project = (tmp_path / "project").resolve()
     project.mkdir()
@@ -668,6 +674,7 @@ def test_check_reads_a_path_with_a_field_by_the_part_before_it(tmp_path: Path):
     assert confine.declared_parent("/srv/sessions/{unit}/notes") == "/srv/sessions" and confine.declared_parent("/a/b") == "/a/b"
 
 
+@posix_host
 @pytest.mark.parametrize("template", ["{unit}", "{unit}/data", "r{unit}"])
 def test_check_refuses_a_template_that_may_fill_in_to_the_run_s_working_directory(tmp_path: Path, template: str):
     """`/srv/{unit}` with the run in `/srv/run`: the unit `run` names the working directory, though
@@ -807,6 +814,7 @@ def test_the_directories_a_launch_may_list_take_time_in_proportion_to_what_it_is
     assert took < 5, took
 
 
+@posix_host
 def test_check_warns_of_a_git_directory_a_kind_shows_whole_and_names_the_hide_entry_to_add(tmp_path: Path):
     """A path of the host a confined kind shows whole that holds a git directory no `hide` entry
     covers gets a warning that names the entry to add; a hidden one gets none, and a hidden path

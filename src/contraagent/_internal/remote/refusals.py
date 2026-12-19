@@ -10,7 +10,7 @@ import platform
 import secrets
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 from contraagent._internal.backends.credentials import AMBIENT, Credential, Pool, model_provider
@@ -210,10 +210,11 @@ def git_messages(plan: RoutingPlan) -> list[str]:
         c = rc.confinement
         if c is None:
             continue
-        hidden = [Path(h) for h in c.hide]
+        hidden = [PurePosixPath(h) for h in c.hide]
         shown = [p for p in (*c.read, *c.mount.values()) if p.startswith("/") and "{" not in p]
         for top in shown:
-            for found in _git_dirs(Path(top)):
+            # each one named as a path of the worker's host, whatever this host's separator
+            for found in (PurePosixPath(top, *d.relative_to(top).parts) for d in _git_dirs(Path(top))):
                 if not any(found == h or found.is_relative_to(h) for h in hidden):
                     out.append(
                         f"workers: kind {kind_name(kind)} shows {top} whole, which holds the git directory {found} on this host: "
