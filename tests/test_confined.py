@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 from collections.abc import Generator
 from pathlib import Path
@@ -298,6 +299,44 @@ def test_a_worker_whose_cache_is_under_a_symbolic_link_passes_its_canary_and_con
     assert hello["confines"] and [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 19))
     row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
     assert row["confinement"]["held"] and Path(row["confinement"]["egress"]).is_relative_to(outside_tmp / "real")
+
+
+@needs_bwrap
+def test_the_canary_judges_its_own_pid_namespace_alone_though_linux_gives_its_number_to_a_new_one():
+    """Item 15 looks for the processes left in the canary's PID namespace once the worker killed it.
+    Linux gives a new namespace the number of one that ended, so the processes of another
+    confinement on the host could pass for the canary's and fail the item: the worker holds the
+    namespace from before the kill, and while it holds it, no new namespace takes its number."""
+
+    def started() -> tuple[subprocess.Popen[str], int]:
+        """A process in a new PID namespace, which lives until killed, and the namespace's number."""
+        line = "stat -L -c %i /proc/self/ns/pid; exec sleep 30"
+        options = ["--unshare-pid", "--unshare-user", "--die-with-parent", "--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev"]
+        proc = subprocess.Popen([str(shutil.which("bwrap")), *options, "sh", "-c", line], stdout=subprocess.PIPE, text=True)
+        assert proc.stdout is not None
+        with proc.stdout:
+            return proc, int(proc.stdout.readline())
+
+    first, inode = started()
+    held = canary._hold_namespace(inode)
+    assert held is not None and canary._in_namespace(held[1])
+    first.kill()
+    first.wait()
+    others: list[tuple[subprocess.Popen[str], int]] = []
+    try:
+        others += [started() for _ in range(10)]
+        numbers = {number for _, number in others}
+        assert inode not in numbers and len(numbers) == len(others)
+        for _ in range(100):
+            if not canary._in_namespace(held[1]):
+                break
+            time.sleep(0.05)
+        assert canary._in_namespace(held[1]) == []
+    finally:
+        os.close(held[0])
+        for proc, _ in others:
+            proc.kill()
+            proc.wait()
 
 
 @needs_bwrap

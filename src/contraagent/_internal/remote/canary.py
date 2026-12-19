@@ -80,15 +80,37 @@ def _ended(pid: str) -> bool:
         return True
 
 
-def _in_namespace(inode: int) -> list[int]:
-    """The processes of this host in the PID namespace `inode` that have not ended."""
+def _in_namespace(namespace: tuple[int, int]) -> list[int]:
+    """The processes of this host in the PID namespace `namespace` (its device and inode) that
+    have not ended."""
     found = []
     for entry in os.listdir("/proc"):
         if entry.isdigit():
             with contextlib.suppress(OSError):
-                if os.stat(f"/proc/{entry}/ns/pid").st_ino == inode and not _ended(entry):
+                st = os.stat(f"/proc/{entry}/ns/pid")
+                if (st.st_dev, st.st_ino) == namespace and not _ended(entry):
                     found.append(int(entry))
     return found
+
+
+def _hold_namespace(inode: int) -> tuple[int, tuple[int, int]] | None:
+    """A descriptor of the PID namespace whose inode is `inode`, opened through a process in it
+    while the namespace lives, and its device and inode; None when no process in it is found.
+    Linux gives a new namespace the number of one that ended, another confinement's on this host
+    among them: while the worker holds the descriptor, the namespace stays, and its number names
+    it alone."""
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            fd = os.open(f"/proc/{entry}/ns/pid", os.O_RDONLY)  # not inherited (PEP 446)
+        except OSError:
+            continue
+        st = os.fstat(fd)
+        if st.st_ino == inode:
+            return fd, (st.st_dev, st.st_ino)
+        os.close(fd)
+    return None
 
 
 def _read(stream: IO[bytes] | None, readline: bool = False) -> bytes:
@@ -229,21 +251,27 @@ def _probe(
         for fd in started.fds:
             os.close(fd)
         held.close()
+    held_ns: tuple[int, tuple[int, int]] | None = None
     try:
         line = _read(proc.stdout, readline=True)
-        proc.kill()
-        proc.wait()
         try:
             said = json.loads(line) if line else None
             found = [(int(i), str(o)) for i, o in said["items"]] if isinstance(said, dict) else []
         except (ValueError, TypeError, KeyError):
             said, found = None, []
         inode = said.get("namespace") if isinstance(said, dict) else None
-        if isinstance(inode, int):
+        if isinstance(inode, int):  # the canary waits to be killed: its namespace lives
+            held_ns = _hold_namespace(inode)
+        proc.kill()
+        proc.wait()
+        if held_ns is None and isinstance(inode, int):
+            found.append((15, "not found"))
+        elif held_ns is not None:
+            namespace = held_ns[1]
             deadline = time.monotonic() + END_S
-            while _in_namespace(inode) and time.monotonic() < deadline:
+            while _in_namespace(namespace) and time.monotonic() < deadline:
                 time.sleep(0.05)
-            left = _in_namespace(inode)
+            left = _in_namespace(namespace)
             found.append((15, "alive" if left else "ok"))
             for pid in left:  # what the kill left, the worker ends itself
                 with contextlib.suppress(OSError):
@@ -254,6 +282,8 @@ def _probe(
         found.append((16, "ok" if read_only.exists() and _digest(read_only) == before else "changed"))
         return Canary(tuple(found))
     finally:
+        if held_ns is not None:
+            os.close(held_ns[0])
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
