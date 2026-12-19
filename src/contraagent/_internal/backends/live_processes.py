@@ -32,6 +32,12 @@ agent itself is started as before, so its pid and exit status are its own.
 Each group is told with the start of its first process, and the watchdog signals
 a group only while that start is unchanged, so a group number reused after the
 agents are gone is left alone (`watchdog`).
+
+A group is held from its `register` on, which tells the watchdog (on Windows, puts
+the group in its job). On Linux a launch's first process is its reaper, which starts
+the agent only after `register` (`backends/process.watched`), so a kill at any moment
+leaves no agent running. On macOS and Windows the agent itself is the first process:
+it starts a moment before `register`, and a kill in that moment leaves it running.
 """
 
 from __future__ import annotations

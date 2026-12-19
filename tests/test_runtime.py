@@ -539,6 +539,96 @@ def test_an_agent_ends_with_the_pipeline_that_launched_it(tmp_path, how):
                 psutil.Process(pid).kill()
 
 
+#: Put before `_DRIVER`: the thread of the launch writes the file `sys.argv[4]` and waits there,
+#: `before` or `after` (`sys.argv[3]`) the run registers the launch's process group.
+_PAUSED = """
+import sys, time
+from contraagent._internal.backends import live_processes
+
+_register, _when, _mark = live_processes.register, sys.argv[3], sys.argv[4]
+
+
+def _pause():
+    open(_mark, "w").close()
+    time.sleep(120)
+
+
+def _paused(proc, since=None, task=""):
+    if _when == "before":
+        _pause()
+    registered = _register(proc, since=since, task=task)
+    if _when == "after":
+        _pause()
+    return registered
+
+
+live_processes.register = _paused
+"""
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        pytest.param(
+            "before",
+            marks=pytest.mark.xfail(
+                not reaper.AVAILABLE,
+                strict=True,
+                reason="only Linux's reaper waits for the registration: elsewhere the agent starts a moment before it, "
+                "and a kill then leaves the agent running",
+            ),
+        ),
+        "after",
+    ],
+)
+def test_a_pipeline_killed_as_its_launch_starts_leaves_no_agent(tmp_path, when):
+    """A kill of the pipeline (SIGKILL; TerminateProcess on Windows) just before or just after the
+    run registers a launch's process group leaves no process of the launch: the launch's reaper
+    starts the agent only once the group is registered, and so known to the watchdog, and ends
+    without starting it when the pipeline is gone first."""
+    token = f"contraagent-test-{os.getpid()}-{when}-{time.monotonic_ns()}"
+    script = tmp_path / "driver.py"
+    script.write_text(_PAUSED + _DRIVER)
+    mark = tmp_path / "paused"
+    driver = subprocess.Popen([sys.executable, str(script), token, str(tmp_path / "runs"), when, str(mark)], stderr=subprocess.DEVNULL)
+    launch = lambda: [pid for pid in _with_token(token, "sleep(300)") if pid != driver.pid]
+    try:
+        deadline = time.monotonic() + 30
+        while not mark.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert mark.exists() and launch(), "the launch never started"
+        driver.kill()
+        driver.wait(timeout=20)
+        deadline = time.monotonic() + 15
+        while launch() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert not launch(), f"a process of the launch outlived its pipeline, killed {when} the registration"
+    finally:
+        driver.kill()
+        driver.wait()
+        for pid in _with_token(token):
+            with contextlib.suppress(psutil.Error):
+                psutil.Process(pid).kill()
+
+
+@pytest.mark.skipif(not reaper.AVAILABLE, reason="only Linux starts a launch under a reaper, which waits for the registration")
+def test_a_launch_the_run_refuses_never_starts_its_command(tmp_path, monkeypatch):
+    """A launch whose registration is refused (a teardown began since the launch noted the
+    epoch) stops its process group; under a reaper, which starts the command only once the group
+    is registered, the command never started."""
+    register = live_processes.register
+
+    def refused(proc, since=None, task=""):
+        time.sleep(0.5)  # time enough for a command started at once to write its file
+        return register(proc, since=-1, task=task)
+
+    monkeypatch.setattr(live_processes, "register", refused)
+    ran = tmp_path / "ran"
+    with pytest.raises(LaunchError, match="refused"):
+        run_process(_py(f"open({str(ran)!r}, 'w').close()"), dict(os.environ), _launch(tmp_path))
+    assert not ran.exists(), "a refused launch started its command"
+
+
 @posix
 def test_run_lock_is_not_world_writable(tmp_path):
     run = Run("r", tmp_path)
