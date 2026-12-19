@@ -269,6 +269,37 @@ def test_the_canary_passes_on_this_host(outside_tmp: Path):
 
 
 @needs_bwrap
+def test_a_worker_whose_cache_is_under_a_symbolic_link_passes_its_canary_and_confines_a_launch(tmp_path: Path, outside_tmp: Path):
+    """A worker's cache directory reached through a symbolic link (a home or a cache directory that
+    is itself a link): the canary is handed the paths its plan mounts, and the worker resolves its
+    directory once as it starts, so the run names a launch's copy where the launch sees it."""
+    (outside_tmp / "real").mkdir()
+    cache = outside_tmp / "cache"
+    cache.symlink_to(outside_tmp / "real")
+    records = cache / "records.json"
+    records.write_text("{}")
+    ran = canary.run(cache, records, str(shutil.which("bwrap")), bwrap.host())
+    assert confine.Hello("linux", confine.Bwrap.FOUND, ran.outcomes).why() is None, ran
+    pipeline, project = _pipeline(tmp_path, cache)
+    fix = agent_task(
+        "fix", instructions="Fix.", output=Attempted, changes=["src/**"], table={"max_turns": 3, "timeout_s": 60, "max_corrections": 0}
+    )
+    got: list[Attempted] = []
+
+    async def flow():
+        got.append(await fix("a"))
+
+    report = pipeline.run(flow)
+    assert report.ok, report
+    assert got[0].own["read_shown"] == "ok" and got[0].own["write_writable"] == "ok" and got[0].own["read_hidden"] == "ENOENT"
+    assert (project / "src" / "main.py").read_text() == "mainxx"
+    hello = json.loads(next((tmp_path / "runs").glob("*/workers.jsonl")).read_text())
+    assert hello["confines"] and [i["item"] for i in hello["canary"] if i["passed"]] == list(range(1, 19))
+    row = json.loads(next((tmp_path / "runs").glob("*/launches.jsonl")).read_text().splitlines()[-1])
+    assert row["confinement"]["held"] and Path(row["confinement"]["egress"]).is_relative_to(outside_tmp / "real")
+
+
+@needs_bwrap
 @pytest.mark.parametrize(
     ("left_out", "item"),
     [("--disable-userns", 11), ("--die-with-parent", 15), ("--new-session", 14)],

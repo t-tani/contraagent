@@ -32,9 +32,11 @@ their records have left the file: no launch of its connection starts before, nor
 for a launch of theirs.
 
 The worker's own directory is `<cache>/contraagent/workers/<run uid>/<worker name>/`
-(`$XDG_CACHE_HOME`, else `~/.cache`): the file of records and its lock, the contents the run put
-(`blobs/<connection>/`), and the copies the launches work in (`w/<workspace>/`), each made
-afresh for a launch that starts a session and kept for the rounds that resume it. A confined
+(`$XDG_CACHE_HOME`, else `~/.cache`, its links resolved once as the worker starts, so that its
+canary, the copies the run names and a confined launch's mounts all name one path): the file
+of records and its lock, the contents the run put (`blobs/<connection>/`), and the copies the
+launches work in (`w/<workspace>/`), each made afresh for a launch that starts a session and
+kept for the rounds that resume it. A confined
 launch also has a state directory beside its copy (`s/<workspace>/`, its coding agent's `HOME`)
 and its egress's log (`egress/<connection>-<id>.jsonl`). The sockets of a launch are in a
 directory of its own while it runs (`e/<connection>-<id>/`; off Linux, where an address holds
@@ -250,7 +252,7 @@ class Worker:
         self.inp = inp
         #: The frames to the run, written by a thread of their own: no send waits for the run.
         self._out = frames.Writer(out, frames.WRITE_S)
-        self.root = root or worker_root()
+        self.root = Path(os.path.realpath(root or worker_root()))
         self._mine: dict[tuple[int, int], _Group] = {}
         self._groups = threading.Lock()  # over `_mine`, which the ticker and the launches change
         self._results: dict[int, dict[str, Any]] = {}

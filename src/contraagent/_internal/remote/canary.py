@@ -109,8 +109,9 @@ def _digest(path: Path) -> str:
 def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
     """Run the canary in `home/canary` (made afresh and removed after) with bubblewrap at
     `executable`: a launch's own paths under `launch/`, a path of the host it is shown but for one
-    its kind hides under `host/`, and `records` and a file beside them hidden."""
-    base = home / "canary"
+    its kind hides under `host/`, and `records` and a file beside them hidden. `home` is resolved
+    first, so the probes are handed the paths the plan mounts, as a launch is."""
+    base = Path(os.path.realpath(home)) / "canary"
     shutil.rmtree(base, ignore_errors=True)
     launch, tree, decoy = base / "launch", base / "host", base / "decoy"
     copy, state = launch / "copy", launch / "state"
@@ -128,22 +129,21 @@ def run(home: Path, records: Path, executable: str, host: bwrap.Host) -> Canary:
     before = _digest(read_only)
     given = ConfineInput(
         agent="canary",
-        copy=host_path(os.path.realpath(copy)),
-        state=host_path(os.path.realpath(state)),
-        socket=host_path(os.path.realpath(launch / "sockets")),
-        home=host_path(os.path.realpath(launch)),
-        hidden=(host_path(os.path.realpath(records)), host_path(os.path.realpath(decoy))),
+        copy=host_path(str(copy)),
+        state=host_path(str(state)),
+        socket=host_path(str(launch / "sockets")),
+        home=host_path(str(launch)),
+        hidden=(host_path(os.path.realpath(records)), host_path(str(decoy))),
         system=host.system,
         links=host.links,
         port=bwrap.RELAY_PORT,
-    ).canary(host_path(os.path.realpath(tree)))
+    ).canary(host_path(str(tree)))
     made = compile(MECHANISMS, given)
     try:
         if not isinstance(made, Plan):
             return Canary((), f"its plan cannot be made: {refusal(made, Hello('linux', Bwrap.FOUND))}")
-        real = host_path(os.path.realpath(tree))
-        plan = made.probe(given.copy + ("l",), (*real, "p"))
-        return _run(plan, given, executable, host, read_only, before, real)
+        plan = made.probe(given.copy + ("l",), (*host_path(str(tree)), "p"))
+        return _run(plan, given, executable, host, read_only, before, host_path(str(tree)))
     finally:
         shutil.rmtree(base, ignore_errors=True)
 
