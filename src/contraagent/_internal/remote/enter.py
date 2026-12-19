@@ -144,6 +144,8 @@ def landlock(rules: list[tuple[str, str]], abi: int) -> None:
     handles, or this fails."""
     if abi < MIN_ABI:
         raise Refused(f"Landlock ABI {abi}: a confinement needs ABI {MIN_ABI} at least")
+    if sys.platform != "linux":
+        raise Refused("Landlock needs Linux")
     handled = _handled(abi)
     files = _EXECUTE | _WRITE_FILE | _READ_FILE | (_TRUNCATE | _IOCTL_DEV) & handled
     attr = ctypes.c_uint64(handled)
@@ -236,8 +238,9 @@ UNIX_PATH_MAX = 107
 @contextlib.contextmanager
 def unix_path(path: str) -> Generator[str]:
     """`path` as a Unix socket's address takes it: through a descriptor of its directory when it
-    is longer than an address may be."""
-    if len(os.fsencode(path)) <= UNIX_PATH_MAX:
+    is longer than an address may be, on Linux (elsewhere such a path is refused where it is
+    used)."""
+    if len(os.fsencode(path)) <= UNIX_PATH_MAX or sys.platform != "linux":
         yield path
         return
     fd = os.open(os.path.dirname(path), os.O_PATH | os.O_CLOEXEC)
@@ -261,6 +264,7 @@ def _pipe(source: socket.socket, target: socket.socket) -> None:
 
 
 def _serve(client: socket.socket, path: str) -> None:
+    assert sys.platform == "linux"  # the relay runs inside a confinement
     with client:
         upstream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         with upstream:
@@ -278,6 +282,7 @@ def _serve(client: socket.socket, path: str) -> None:
 def relay(port: int, path: str) -> None:
     """Listen on the loopback port and pass each connection to the egress's socket, in a process
     of its own that holds none of the command's descriptors."""
+    assert sys.platform == "linux"
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
@@ -321,6 +326,8 @@ def checked_env(names: list[str], digest: str) -> dict[str, str]:
 
 def enter(spec: dict, command: list[str]) -> None:
     """Confine this process as `spec` says and replace it with `command`; raises `Refused`."""
+    if sys.platform != "linux":
+        raise Refused("a confinement starts on Linux only")
     if not command:
         raise Refused("no command")
     no_new_privs()

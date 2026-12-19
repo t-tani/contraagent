@@ -213,6 +213,7 @@ class Started:
 
 
 def _memfd(name: str, data: bytes) -> int:
+    assert sys.platform == "linux"  # a worker confines on Linux alone
     fd = os.memfd_create(name, 0)
     os.write(fd, data)
     os.lseek(fd, 0, os.SEEK_SET)

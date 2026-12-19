@@ -127,7 +127,7 @@ class RequestSocket:
         """Listen on the socket, made afresh, and answer each connection in a thread of its own."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.unlink(missing_ok=True)
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener = sockets.unix_socket()
         try:
             with sockets.address(str(self.path)) as where:
                 listener.bind(where)

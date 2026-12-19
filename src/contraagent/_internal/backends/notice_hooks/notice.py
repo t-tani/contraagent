@@ -69,11 +69,14 @@ def asked(path: str) -> bool:
     """Whether the run says that a notice waits for the launch's session, asked through the
     launch's socket at `path`: one request on a line, one reply on a line, as `platform.sockets`
     sends them; none when the run refuses the request. A socket that cannot be reached, or a reply
-    that does not read, is said to hold one, so that the take says why."""
+    that does not read, is said to hold one, so that the take says why. A worker runs on Linux
+    and macOS: on Windows, no socket is reached."""
+    if sys.platform == "win32":
+        return True
     fd = None
     try:
         where = path
-        if len(os.fsencode(path)) > 107:  # longer than an address may be: through its directory
+        if sys.platform == "linux" and len(os.fsencode(path)) > 107:  # longer than an address may be: through its directory
             fd = os.open(os.path.dirname(path), os.O_PATH | os.O_CLOEXEC)
             where = f"/proc/self/fd/{fd}/{os.path.basename(path)}"
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:

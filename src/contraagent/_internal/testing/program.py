@@ -41,6 +41,9 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+if sys.platform == "win32":
+    raise SystemExit("the process agent's program runs on Linux and macOS")
+
 #: The process agent's home: where its script is and where it notes its launches. Written in
 #: by `ProcessAgent` as it writes this program.
 HOME_DIR = ""

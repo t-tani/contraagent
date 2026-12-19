@@ -226,7 +226,7 @@ def write(root: Path, rel: str, data: bytes, mode: int = 0o600) -> Path:
             if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
                 raise Unfit(f"{rel} is not a regular file of one name")
             os.ftruncate(fd, 0)
-            os.fchmod(fd, mode)
+            os.chmod(fd, mode)
             out.write(data)
     return root / rel
 

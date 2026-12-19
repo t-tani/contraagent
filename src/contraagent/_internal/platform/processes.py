@@ -157,7 +157,10 @@ def environ(pid: int, prefix: str = "") -> dict[str, str]:
 
 
 def group_alive(pgid: int) -> bool:
-    """Whether a process of POSIX process group `pgid` has not ended (a zombie has ended)."""
+    """Whether a process of POSIX process group `pgid` has not ended (a zombie has ended); False
+    on Windows, which has no process groups."""
+    if sys.platform == "win32":
+        return False
     for p in psutil.process_iter(["status"]):
         try:
             if p.info["status"] != psutil.STATUS_ZOMBIE and os.getpgid(p.pid) == pgid:

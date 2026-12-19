@@ -21,6 +21,9 @@ import time
 from collections.abc import Callable
 from types import ModuleType
 
+if sys.platform != "linux":
+    raise SystemExit("the canary's program runs inside a confinement, which a worker makes on Linux alone")
+
 _CLONE_NEWUSER = 0x10000000
 
 

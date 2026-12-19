@@ -84,9 +84,17 @@ def ask(path: str, request: dict[str, Any], wait_s: float = WAIT_S) -> dict[str,
     raise TimeoutError(errno.ETIMEDOUT, f"no reply within {wait_s:g} s", path)
 
 
+def unix_socket() -> socket.socket:
+    """A new stream socket of the Unix family; `OSError` on Windows, where no worker runs (a
+    worker runs on Linux and macOS), so no launch sends its requests this way."""
+    if sys.platform == "win32":
+        raise OSError(errno.EAFNOSUPPORT, "no Unix socket on Windows")
+    return socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+
+
 def _exchange(path: str, request: dict[str, Any], wait_s: float) -> dict[str, Any]:
     """One request on a connection of its own to the socket at `path`, and its reply."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+    with unix_socket() as sock:
         sock.settimeout(wait_s)
         with address(path) as where:
             sock.connect(where)

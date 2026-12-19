@@ -153,6 +153,7 @@ def outside_pid() -> Generator[int]:
     """A process of the worker's namespace whose pid is at least `OUTSIDE_PID`, alive in the
     block: the worker itself, else a child of its own, made once the pids pass it (children that
     end at once take the numbers below) and ended after."""
+    assert sys.platform == "linux"  # a worker runs its canary on Linux alone (`serve.measured`)
     if os.getpid() >= OUTSIDE_PID:
         yield os.getpid()
         return
@@ -180,6 +181,7 @@ def _run(plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, rea
 def _probe(
     plan: Plan, given: ConfineInput, executable: str, host: bwrap.Host, read_only: Path, before: str, worker: int, tree: HostPath
 ) -> Canary:
+    assert sys.platform == "linux"
     held = hold(given.kind_read)  # the kind's paths, from descriptors as a launch's: bubblewrap must take --ro-bind-fd
     if isinstance(held, str):
         return Canary((), f"its paths cannot be held: {held}")

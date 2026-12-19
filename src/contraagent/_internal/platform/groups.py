@@ -371,8 +371,9 @@ def named_alive(pgid: int | None, start: int | None) -> bool:
 
 
 def signal_named(pgid: int | None, start: int | None, signum: int) -> None:
-    """Send `signum` to group `pgid` when it is still the group whose leader started at `start`."""
-    if isinstance(pgid, int) and named_alive(pgid, start):
+    """Send `signum` to group `pgid` when it is still the group whose leader started at `start`;
+    nothing on Windows, which has no process groups (`named_alive`)."""
+    if sys.platform != "win32" and isinstance(pgid, int) and named_alive(pgid, start):
         with contextlib.suppress(OSError):
             os.killpg(pgid, signum)
 

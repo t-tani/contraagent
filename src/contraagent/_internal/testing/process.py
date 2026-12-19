@@ -19,9 +19,10 @@ from pydantic import BaseModel
 
 from contraagent._internal.backends import Backend
 from contraagent._internal.backends.claude.backend import ClaudeBackend
-from contraagent._internal.testing import program
 
 _UNSET: Any = object()
+#: The program it runs as, a POSIX script that this module does not import.
+PROGRAM = Path(__file__).with_name("program.py")
 
 
 def _json(value: Any) -> Any:
@@ -234,6 +235,9 @@ class ProcessAgent:
     in another process and its resume in this one number their launches together.
     """
 
+    #: Its program, as it wrote it into its home.
+    _program: Path
+
     def __init__(
         self,
         script: Mapping[str, Acts | Sequence[Acts]],
@@ -257,7 +261,7 @@ class ProcessAgent:
         (self.home / "script.json").write_text(json.dumps(written, indent=2), encoding="utf-8", newline="\n")
         bindir = self.home / "bin"
         bindir.mkdir(exist_ok=True)
-        source = Path(program.__file__).read_text(encoding="utf-8")
+        source = PROGRAM.read_text(encoding="utf-8")
         program_file = bindir / "claude"
         program_file.write_text(
             f"#!{sys.executable} -I\n" + source.replace('HOME_DIR = ""', f"HOME_DIR = {str(self.home.resolve())!r}", 1),
@@ -287,6 +291,8 @@ class ProcessAgent:
     def alive(self) -> list[int]:
         """The processes its launches started, their own included, that are alive now; a
         process told by its pid and its start, a zombie not alive."""
+        from contraagent._internal.testing import program  # POSIX only, as this agent is
+
         return [pid for launch in self.launches for pid, start in launch.processes if start is not None and program._starts(pid) == start]
 
 

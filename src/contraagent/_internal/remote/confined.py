@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -467,7 +468,9 @@ def hold(paths: Sequence[HostPath]) -> Held | str:
             f"its kind shows {len(wanted)} paths of this worker's host, more than the {MOST_SHOWN} a launch may be shown (each"
             " is a mount): hide no path beside many entries, or name a directory nearer the hidden path"
         )
-    import resource  # a worker confines on Linux alone
+    if sys.platform != "linux":
+        return "a worker confines on Linux only"
+    import resource
 
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     above = {p[:n] for p in wanted for n in range(len(p))}

@@ -19,6 +19,7 @@ import threading
 from collections.abc import Callable, Collection, Sequence
 from pathlib import Path
 
+from contraagent._internal.platform import sockets
 from contraagent._internal.remote.confine import Address, Connect, EgressAsk, Http, Other, Pass, Refused, egress
 from contraagent._internal.remote.enter import unix_path
 from contraagent._internal.runs.times import now_iso
@@ -142,7 +143,7 @@ class Egress:
         """Listen on the socket, made afresh, and answer each connection in a thread of its own."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.unlink(missing_ok=True)
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener = sockets.unix_socket()
         with unix_path(str(self.path)) as address:
             listener.bind(address)
         os.chmod(self.path, 0o600)

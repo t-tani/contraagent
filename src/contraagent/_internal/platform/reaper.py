@@ -62,6 +62,7 @@ def below(me: int, proc_root: str = "/proc") -> list[int]:
 
 def _send(signum: int, outside_only: bool) -> None:
     """Send `signum` to every process below this one (`outside_only`: those outside its group)."""
+    assert sys.platform == "linux"  # where the reaper runs (`AVAILABLE`), as `main` checks
     mine = os.getpgid(0)
     for pid in below(os.getpid()):
         try:
@@ -73,6 +74,7 @@ def _send(signum: int, outside_only: bool) -> None:
 
 def _start(command: list[str]) -> tuple[int, bytes]:
     """Start `command` in a child; its pid and what its start said: empty when it started, else its errno."""
+    assert sys.platform == "linux"
     said, told = os.pipe()  # closed in the child when its command starts
     pid = os.fork()
     if pid == 0:
@@ -91,6 +93,7 @@ def _start(command: list[str]) -> tuple[int, bytes]:
 
 def _end_as(status: int) -> None:
     """End this process as a child that ended with `status` did."""
+    assert sys.platform == "linux"
     if os.WIFSIGNALED(status):
         signum = os.WTERMSIG(status)
         signal.signal(signum, signal.SIG_DFL)
@@ -100,6 +103,8 @@ def _end_as(status: int) -> None:
 
 
 def main(argv: list[str]) -> None:
+    if sys.platform != "linux":
+        raise SystemExit("the reaper runs on Linux only")
     grace, fd, command = float(argv[1]), int(argv[2]), argv[3:]
     os.set_inheritable(fd, False)
     ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)
