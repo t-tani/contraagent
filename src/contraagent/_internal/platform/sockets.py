@@ -93,13 +93,14 @@ def unix_socket() -> socket.socket:
 
 
 def _exchange(path: str, request: dict[str, Any], wait_s: float) -> dict[str, Any]:
-    """One request on a connection of its own to the socket at `path`, and its reply."""
+    """One request on a connection of its own to the socket at `path`, and its reply. Its newline
+    ends the request; the connection is not shut for writing after it, which macOS refuses
+    (`ENOTCONN`) once the other end has replied and closed."""
     with unix_socket() as sock:
         sock.settimeout(wait_s)
         with address(path) as where:
             sock.connect(where)
         write_line(sock, request)
-        sock.shutdown(socket.SHUT_WR)
         line = read_line(sock)
     if not line:
         raise ConnectionError(f"{path} closed with no reply")

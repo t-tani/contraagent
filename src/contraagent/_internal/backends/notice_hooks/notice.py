@@ -82,8 +82,7 @@ def asked(path: str) -> bool:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(60)
             sock.connect(where)
-            sock.sendall(b'{"op":"pending"}\n')
-            sock.shutdown(socket.SHUT_WR)
+            sock.sendall(b'{"op":"pending"}\n')  # its newline ends it, as `platform.sockets` writes one
             data = b""
             while b"\n" not in data:
                 chunk = sock.recv(4096)
