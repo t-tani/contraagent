@@ -93,9 +93,10 @@ LOG = Path("cache-server.log")
 def cache_server(name: str) -> Generator[str]:
     """The service of the claim name `cache`: a local HTTP server, in a process of its own, that
     serves the files of `CACHE` on a free port and writes each request to `LOG`. It gives its
-    address; its stop ends the process. Why it stops decides what becomes of the log: a restart
-    keeps it, so the restarted server writes after the lines of the one that failed; an
-    interrupted run keeps it too, to look into; the run's end removes it."""
+    address; its stop ends the server and waits until every process of it has ended. Why it
+    stops decides what becomes of the log: a restart keeps it, so the restarted server writes
+    after the lines of the one that failed; an interrupted run keeps it too, to look into; the
+    run's end removes it."""
     CACHE.mkdir(exist_ok=True)
     command = [sys.executable, "-u", "-m", "http.server", "0", "--bind", "127.0.0.1", "--directory", str(CACHE)]
     with LOG.open("ab") as log, subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log, encoding="utf-8") as server:
@@ -106,7 +107,11 @@ def cache_server(name: str) -> Generator[str]:
                 raise OSError("the cache server did not start")
             yield f"http://127.0.0.1:{port.group(1)}"
         finally:
-            server.terminate()  # leaving the block waits for its end
+            server.terminate()
+            # Its output ends when its last process has ended, which closes the log too. On Windows,
+            # the python.exe of a virtual environment starts the interpreter as a process of its own,
+            # which outlives the one that terminate() ends by a moment.
+            server.communicate(timeout=10)
     if service_stop_cause() == "run_end":
         LOG.unlink(missing_ok=True)
 

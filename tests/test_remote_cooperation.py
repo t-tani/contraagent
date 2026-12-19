@@ -31,6 +31,8 @@ from contraagent.config import PipelineConfig
 
 HERE = Path(__file__).parent / "remote" / "cooperating"
 
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
+
 
 def _cannot_confine() -> str:
     """Why this host cannot confine a launch; '' when it can."""

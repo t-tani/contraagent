@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -42,6 +43,18 @@ def _worker(tmp_path: Path) -> list[str]:
     """The command of a worker on this host that does not confine: no bubblewrap on its PATH."""
     given = {"PATH": str(HERE), "XDG_CACHE_HOME": str(tmp_path / "cache")}
     return ["env", *(f"{k}={v}" for k, v in given.items()), sys.executable, "-m", "contraagent", "worker"]
+
+
+#: For a test that shows a path of this host as one of a worker's host: on Windows no path of this
+#: host starts with `/`, which the config asks of a path of a worker's host.
+posix_host = pytest.mark.skipif(sys.platform == "win32", reason="a path of a worker's host starts with /, and no Windows path does")
+
+
+#: Why the worker of `_worker` does not confine: on Linux, the bubblewrap its PATH lacks; on macOS,
+#: the system, which it names first.
+UNCONFINED = (
+    "bubblewrap (bwrap) is not on its PATH" if sys.platform.startswith("linux") else "it runs on macOS, and a worker confines on Linux only"
+)
 
 
 def _fix(changes: tuple[str, ...] | list[str] = (), **table: object):
@@ -189,6 +202,7 @@ def test_check_refuses_a_host_path_the_worker_does_not_offer_and_a_mount_over_wh
     assert "kind fix's confinement mounts at '.git/hooks', which names a git directory" in said
 
 
+@posix_host
 def test_check_and_the_run_s_start_refuse_a_host_path_under_the_working_directory(tmp_path: Path):
     project = (tmp_path / "project").resolve()
     project.mkdir()
@@ -227,6 +241,7 @@ def test_check_refuses_a_worker_that_runs_confined_and_unconfined_kinds(tmp_path
     assert "workers" in report.topics
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
 def test_the_run_s_start_refuses_a_worker_that_does_not_confine(tmp_path: Path):
     fix = _fix()
     project = tmp_path / "project"
@@ -240,7 +255,7 @@ def test_the_run_s_start_refuses_a_worker_that_does_not_confine(tmp_path: Path):
     )
     stub = StubAgent()
     pipeline = Pipeline(config, runs_dir=tmp_path / "runs", backends=stub.backends(), cwd=project, progress=lambda line: None)
-    with pytest.raises(RoutingError, match=r"worker box does not confine: bubblewrap \(bwrap\) is not on its PATH"):
+    with pytest.raises(RoutingError, match=f"worker box does not confine: {re.escape(UNCONFINED)}"):
         pipeline.run(lambda: [fix("a")])
     assert not stub.launches
     assert not (tmp_path / "cache" / "contraagent" / "workers").exists() or not any(
@@ -266,7 +281,7 @@ def test_the_run_sends_no_confined_launch_to_a_worker_that_does_not_confine(tmp_
     finally:
         client.close()
     assert result.stop is Stop.LAUNCH_FAILED and not result.retryable
-    assert "worker box: it does not confine: bubblewrap (bwrap) is not on its PATH" in result.stderr_tail
+    assert f"worker box: it does not confine: {UNCONFINED}" in result.stderr_tail
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="a worker runs on Linux and macOS")
@@ -659,6 +674,7 @@ def test_check_reads_a_path_with_a_field_by_the_part_before_it(tmp_path: Path):
     assert confine.declared_parent("/srv/sessions/{unit}/notes") == "/srv/sessions" and confine.declared_parent("/a/b") == "/a/b"
 
 
+@posix_host
 @pytest.mark.parametrize("template", ["{unit}", "{unit}/data", "r{unit}"])
 def test_check_refuses_a_template_that_may_fill_in_to_the_run_s_working_directory(tmp_path: Path, template: str):
     """`/srv/{unit}` with the run in `/srv/run`: the unit `run` names the working directory, though
@@ -798,6 +814,7 @@ def test_the_directories_a_launch_may_list_take_time_in_proportion_to_what_it_is
     assert took < 5, took
 
 
+@posix_host
 def test_check_warns_of_a_git_directory_a_kind_shows_whole_and_names_the_hide_entry_to_add(tmp_path: Path):
     """A path of the host a confined kind shows whole that holds a git directory no `hide` entry
     covers gets a warning that names the entry to add; a hidden one gets none, and a hidden path

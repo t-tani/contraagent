@@ -203,7 +203,8 @@ def test_a_comment_allows_a_read_with_a_reason_and_one_that_does_not_read_as_one
         f"{later}: flow reads the clock (time.time)",
         f"{other}: flow reads the clock (time.time)",
     ]
-    by_line = {int(e.split(":")[2]): e for e in report.errors if "which a resume" in e}
+    # `flow: <file>:<line>: ...`, read from the right: a file on Windows starts with its drive, `C:`
+    by_line = {int(e.removeprefix("flow: ").partition(": ")[0].rpartition(":")[2]): e for e in report.errors if "which a resume" in e}
     assert "the comment there does not allow it: it names clok, which is none of clock, file, environment" in by_line[late]
     assert "the comment there does not allow it: it gives no reason after the names of what it allows" in by_line[later]
     assert "the comment there" not in by_line[other]  # a comment that allows another read is no mistake
