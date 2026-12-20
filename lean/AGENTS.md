@@ -157,6 +157,48 @@ are words of the glossary, so they name nothing of the specification itself.
   the queue's `finished` event, is the input of the other.
 - The package depends on Lean's core library and `Std` only.
 
+## Assumptions and their tests
+
+No proof covers what the specification assumes of the outside: the hypotheses that a theorem
+takes (`FlowDecides`, and the others that `Pipeline/Pipeline/Promises.lean` lists under "What
+the promises assume of the outside"), and the values that a description takes from the outside
+as given and no description computes, such as a task's fingerprint (`PipelineEnv.task`,
+`ResumeEnv.fingerprintOf`). So each one is paired with the code that makes it hold, and with a
+test that compares that code with a ground truth: what the kernel, the flow loop, another
+process or the provider does, not what the code expects of it. A test of chosen cases that
+checks the code's own answers is not such a test. The lists below name every assumption: a new
+one goes into the first, with its code and its test, or into the second, in the same change.
+
+These pairs exist:
+
+- `FlowDecides`: `pipeline/reads.py`, which `contraagent check` runs, against the flow loop's
+  refusals of a wait for a time and of a thread as flow code runs
+  (`tests/test_flow_reads_runtime.py`).
+- `LocalGroupStops`: `backends/process.py`, `platform/groups.py` and `platform/reaper.py`,
+  against the host's processes, of which none of a launch is alive once it returned
+  (`tests/test_runtime.py`, `tests/test_platform.py`).
+- `WaitsOver`: `remote/client.py`, against the coding agent's process on the worker
+  (`tests/test_remote.py`).
+- `KernelEnforces`, `EgressResolves` and `BwrapMounts` (H1, H4, H5 of
+  `Remote/Confine/Assumptions.lean`): a confinement's plan and bubblewrap's arguments, against
+  what the kernel and the egress refuse a confined coding agent and the child it starts, over
+  real sockets (`tests/test_confined.py`). `MeasuredAsSeen` (H2) is the canary's own
+  measurement on the worker's host.
+
+These have no such test yet:
+
+- A task's fingerprint: that it changes when what defines the task's work changes, and only
+  then (`pipeline/spec.py`, `pipeline/digests.py`, `dispatch/identity.py`).
+  `tests/test_identities.py` checks chosen cases, and that another process makes the same
+  digest; no test compares the digests of two definitions with what the two do.
+- `MeteredTrue` and `ReportsTrue`: the backends' tests compare what the code reads with a
+  coding agent's recorded output (`tests/test_claude_wire.py` and the others), not with what
+  the provider charged.
+- `IdsApart`: the random bits of `uuid4` make a collision unlikely, which no test can show.
+- `HostPlay`, `InLaunchGroups` and `LeaseFacts` (`Pipeline/Pipeline/Workers.lean`), and
+  `NoOutsideActs`, `WorkerAsInstalled`, `OnePathPerFile` and `NoHiddenAlias` (H3, H6, H7, H9):
+  facts of the worker's host, its kernel and its network.
+
 ## Changing a described module
 
 A pull request that changes what a described module decides changes its Lean file
