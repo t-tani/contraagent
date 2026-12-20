@@ -1,10 +1,11 @@
-// A tool call as a row on the transcript's line of time: its glyph on the
-// line, then its name, summary and status; open, its command and output (long
-// ones folded, each with a copy button), or a web search's query and the pages
-// it returned, or a page's URL. A call that runs or failed has a line in its
-// status colour along its start.
+// A tool call as a row on the transcript's line of time: a small square on the
+// line, then the tool's icon, its name, summary and status; open, its command and
+// output (long ones folded, each with a copy button), or a web search's query and
+// the pages it returned, or a page's URL. A call that runs or failed has its square
+// and a line along its start in its status colour.
 import { html, nothing, type TemplateResult } from 'lit';
 import { copyButton, type CopyHost } from './copy.js';
+import { toolIcon } from './marks.js';
 import type { ToolCard } from './types.js';
 
 /** Tool output longer than this is folded. */
@@ -123,8 +124,11 @@ function statusOf(h: CardHost, c: ToolCard): TemplateResult | typeof nothing {
   return html`<span class="st-int" title=${s.interruptedTip}><span aria-hidden="true">◌</span> ${s.interrupted}</span>`;
 }
 
-/** A card's class, by its call's status. */
-const STATUS_CLASS: Record<ToolCard['status'], string> = { running: 'run', error: 'err', ok: 'ok' };
+/** A card's class, by its call's status: a call still running in a transcript no longer live was interrupted (`int`). */
+const statusClass = (h: CardHost, c: ToolCard): string => {
+  if (c.status === 'running') return h.live ? 'run' : 'int';
+  return c.status === 'error' ? 'err' : 'ok';
+};
 
 /** What a card shows, as its `data-tool`: a web search, a page read, else its icon's key. */
 function toolKind(c: ToolCard): string {
@@ -137,8 +141,9 @@ export function toolCard(h: CardHost, c: ToolCard): TemplateResult {
   const { s } = h;
   const open = h.isOpen(c.id);
   const n = c.links?.length ?? 0;
-  const cls = `row toolcard ${STATUS_CLASS[c.status]}${h.revealed === c.id ? ' revealed' : ''}${h.fresh(c.id) ? ' fresh' : ''}`;
-  return html`<div class=${cls} part="tool" data-tool=${toolKind(c)} data-card=${c.id}>
+  const cls = `row toolcard ${statusClass(h, c)}${h.revealed === c.id ? ' revealed' : ''}${h.fresh(c.id) ? ' fresh' : ''}`;
+  const kind = toolKind(c);
+  return html`<div class=${cls} part="tool" data-tool=${kind} data-card=${c.id}>
     <span class="gut" aria-hidden="true"><i class="mk"></i></span>
     <div class="card">
       <div class="th" role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => h.toggle(c.id)} @keydown=${(
@@ -148,7 +153,7 @@ export function toolCard(h: CardHost, c: ToolCard): TemplateResult {
         e.preventDefault();
         (e.currentTarget as HTMLElement).click();
       }}>
-        <span class="tn">${c.name || s.tool}</span>${summaryLine(c.summary, c.full)}<span class="ti ${n ? '' : 'intent'}"
+        <span class="tn">${toolIcon(kind)}${c.name || s.tool}</span>${summaryLine(c.summary, c.full)}<span class="ti ${n ? '' : 'intent'}"
           >${n ? s.results(n) : c.intent}</span
         >${statusOf(h, c)}
       </div>

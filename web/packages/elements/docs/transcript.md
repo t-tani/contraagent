@@ -29,14 +29,16 @@ how the section ended, with a list (errors) or a note.
 
 ::code{file="../src/transcript/types.ts" from="export interface TranscriptSection {" to="/** Where the reader was in a transcript. */"}
 
-An item is a prompt, a message or reasoning (markdown), an event (a glyph, a
+An item is a prompt, a message or reasoning (markdown), an event (a mark, a
 title and a detail), a line of the agent's own log, or a tool call. A prompt
 and reasoning have a head; the agent's messages have none, and their mark
 carries the name (`strings.assistant`) as its accessible name and tooltip. A
-tool call shows its tool's glyph on the line, its name, its summary and, when
-it did not simply finish, its status; open, its command and its output each
-have a button that copies them. A call that runs has a line in the running
-colour along its start, and one that failed a line in the failed colour.
+tool call shows a small square on the line, then its tool's icon, its name, its
+summary and, when it did not simply finish, its status; open, its command and
+its output each have a button that copies them. A call that runs has its square
+and a line along its start in the running colour, and one that failed has them
+in the failed colour; one that was still running when the transcript stopped
+being live has its square in the attention colour.
 
 ::code{file="../src/transcript/types.ts" from="/** One tool call:" to="/** A labelled value in a section's head (who ran it). */"}
 

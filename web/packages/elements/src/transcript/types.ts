@@ -15,8 +15,8 @@ export interface ToolCard {
   id: string;
   name: string;
   /**
-   * The card's glyph: `bash`, `read`, `grep`, `glob`, `edit`, `write`, `task`
-   * or `agent`; any other key shows ⚒. A web search (`query`) and a page read
+   * The card's icon: `bash`, `read`, `grep`, `glob`, `edit`, `write`, `task`
+   * or `agent`; any other key shows a grid. A web search (`query`) and a page read
    * (`page`) have their own. Set as `data-tool` on the card. Three or more
    * `read`, `grep` and `glob` calls in a row that all returned (`ok`) fold
    * into one line.
@@ -48,7 +48,7 @@ export type TranscriptItem =
   | { type: 'message'; id: string; text: string }
   /** The model's reasoning, in markdown. */
   | { type: 'reasoning'; id: string; text: string }
-  /** Something that happened in the session: a glyph, a title and a detail. */
+  /** Something that happened in the session: its mark (`retry`; any other key, a square), a title and a detail. */
   | { type: 'event'; id: string; icon: string; title: string; text?: string }
   /** A line of the agent's own log, about its session: muted, on one line. */
   | { type: 'line'; id: string; text: string }

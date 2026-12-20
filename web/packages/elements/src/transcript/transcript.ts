@@ -10,6 +10,7 @@ import { base, prose } from '../styles/index.js';
 import { copyButton, type Copied } from './copy.js';
 import { FollowScroll } from './follow-scroll.js';
 import { groupCalls, type CallGroup, type Entry } from './groups.js';
+import { eventMark, verdictMark } from './marks.js';
 import { transcriptStyles } from './styles.js';
 import { toolCard, type CardHost } from './tool-card.js';
 import {
@@ -461,7 +462,7 @@ export class CaeTranscript extends LitElement {
       ${
         f
           ? html`<div class="row verdict" part="verdict" data-tone=${toneAttr(f.tone)}>
-            <span class="gut" aria-hidden="true"><i class="mk">${f.tone === 'done' ? '✓' : '✕'}</i></span>
+            <span class="gut" aria-hidden="true"><i class="mk">${verdictMark(f.tone === 'done')}</i></span>
             <div class="bd"><b>${f.title}</b>${
               f.list?.length
                 ? html`<ul>${f.list.map((e) => html`<li>${e}</li>`)}</ul>`
@@ -552,7 +553,14 @@ export class CaeTranscript extends LitElement {
   }
 
   /** A row on the line: its mark, then what it shows. */
-  private row(cls: string, part: string, id: string, body: TemplateResult, title?: string, mark: TemplateResult | string = '') {
+  private row(
+    cls: string,
+    part: string,
+    id: string,
+    body: TemplateResult,
+    title?: string,
+    mark: TemplateResult | typeof nothing = nothing,
+  ) {
     return html`<div class="row ${cls}${this.fresh(id) ? ' fresh' : ''}" part=${part} title=${title ?? nothing}>
       <span class="gut" aria-hidden="true"><i class="mk">${mark}</i></span>${body}
     </div>`;
@@ -588,7 +596,7 @@ export class CaeTranscript extends LitElement {
           it.id,
           html`<div class="bd"><span class="hd">${it.title}</span>${it.text ? html`<span class="meta">${it.text}</span>` : nothing}</div>`,
           undefined,
-          it.icon,
+          eventMark(it.icon),
         );
       case 'line':
         return this.row('sysline', 'line', it.id, html`<span class="tx">${it.text}</span>`);
