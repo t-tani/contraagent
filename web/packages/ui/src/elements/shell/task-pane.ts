@@ -139,7 +139,8 @@ export const taskPaneStyles = css`
      Narrower: the task over the view's end; a phone: the task over the whole view. */
   .work { position: relative; flex: 1 1 auto; min-height: 0; display: flex; }
   .work > main { flex: 1 1 auto; min-width: 0; }
-  .taskpane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--panel); container-type: size; }
+  /* as the stream tab's view: a column of the size the pane has, whose task view's header scrolls away above its content */
+  .taskpane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden auto; background: var(--panel); container-type: size; }
   .work.split > .taskpane { flex: none; width: var(--pane-w, clamp(400px, 42cqi, 640px)); border-inline-start: 1px solid var(--line); }
   /* the line between them: 1px drawn, 7px to take */
   .grip { flex: none; width: 7px; margin-inline: -3px -4px; z-index: 3; cursor: col-resize; position: relative; background: none; border: 0; padding: 0; touch-action: none; }
