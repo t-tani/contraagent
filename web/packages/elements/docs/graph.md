@@ -67,14 +67,27 @@ it is measured: the layers it spans along the flow and the items it stacks acros
 it at most, a cluster counted as what it holds; a host can choose the direction,
 or how much to draw, from it.
 
+## The canvas
+
+The element draws one panel, the canvas. A toolbar runs along its top edge: the
+`crumbs` slot at its start (where the graph is, and the host's own controls), "Graph
+| Table" at its end. An element in the `crumbs` slot with `display: contents` makes
+each of its children an item of the toolbar, so they wrap with the switch on a
+narrow screen. Under the toolbar, the `aside` slot is a column at the frame's start,
+as tall as the frame (an outline of the graph, a list of its parts); on a narrow
+screen it is above the frame. The host shows and hides it by filling the slot. The
+legend and the zoom buttons float over the frame's bottom corners, and the whole
+drawing keeps clear of them.
+
 ## Size
 
 The element is as wide as its container. Without a height, the frame is as tall
 as the whole drawing at that width (never scaled up), up to 70% of the window's
-height or 360 px, whichever is more; top to bottom, as tall as the drawing. With a
-height set on the element (or given by a flex or grid container), the `crumbs`
-slot and the row under the frame keep their height, and the frame takes the rest,
-with the whole drawing fitted and centred in it.
+height or 360 px, whichever is more, and taller for the `aside` column, up to the
+same limit; top to bottom, as tall as the drawing. With a height set on the element
+(or given by a flex or grid container), the toolbar and the line of key hints keep
+their height, and the frame takes the rest, with the whole drawing fitted and
+centred in it.
 
 ## Selection and events
 
@@ -83,9 +96,9 @@ does not select by itself: the host sets `selected`. Enter or a double click sen
 `cae-activate`, or `cae-drill` for an item with `drill` (an inner view). "Graph |
 Table" sends `cae-view-change`: the table is a row per node with the nodes it is
 joined to. With `matrix`, the frame shows a [mark matrix](matrix.md) as the table.
-With `controls` set to false, the row under the frame has no zoom buttons and no
-"Graph | Table", for a graph that is only shown; the wheel with Ctrl or ⌘ and
-dragging still zoom and pan.
+With `controls` set to false, there are no zoom buttons and no "Graph | Table", for
+a graph that is only shown, and no toolbar while the `crumbs` slot is empty; the
+wheel with Ctrl or ⌘ and dragging still zoom and pan.
 
 The card of the selected item is the host's content in the `inspector` slot,
 beside the item in the frame; its first heading and its `[data-status]` element
@@ -98,7 +111,7 @@ marks to light (a mark's id, or a series id, to the ids of the marks it lights).
 `related` gives a map, each lit mark takes a ring in the style of the edge it maps to
 (`LitMarks`), so the kind of link shows in the marks too.
 
-The line under the legend holds the key hints. It keeps its height at all times,
+The line under the canvas holds the key hints. It keeps its height at all times,
 and shows its words while the graph has the focus. On a screen with touch alone
 (no fine pointer) there is no line; `::part(keys) { display: none; }` removes it
 everywhere.
@@ -106,11 +119,17 @@ everywhere.
 ## Look
 
 The words are `strings` ([Strings](strings.md)). `renderIcon` draws the icons a
-node names (`icons`), and `iconStyles` adds styles for them. A mark has the state's
-look as `data-tone` and `data-shape`. The parts, for `::part()`:
+node names (`icons`), and `iconStyles` adds styles for them. A mark is a small
+square cell with the state's look as `data-tone` and `data-shape`. Each shape has a
+form of its own, so a state reads without its colour, in forced colours too: `round`
+a full cell, `square` a cell crossed out, `ring` a hollow cell, `half` a cell filled
+to half, `hatched` a hatched cell. A mark of the tone `running` has a ring around
+it, which pulses slowly; it stays still for a reader who asks for less motion. The
+parts, for `::part()`:
 
 | Part | What it is |
 |---|---|
+| `toolbar` | the line along the canvas's top edge |
 | `frame` | the frame every view is drawn in |
 | `stage` | what pans and zooms |
 | `node`, `node-header`, `node-name` | each node, its first line, its name |

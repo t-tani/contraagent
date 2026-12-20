@@ -146,11 +146,32 @@ describe('cae-layered-graph', () => {
     expect(root.querySelector('.tframe')?.getAttribute('data-scroll')).toBe('x');
   });
 
-  it('draws no zoom buttons and no view switch without controls', async () => {
-    expect((await drawn()).root.querySelector('.foot .tools cae-segmented')).not.toBeNull();
+  it("shows the host's crumbs at the toolbar's start and its aside as a column beside the frame", async () => {
+    const { el, root } = await drawn({ controls: false });
+    const crumbs = Object.assign(document.createElement('nav'), { slot: 'crumbs', textContent: 'top' });
+    const aside = Object.assign(document.createElement('ul'), { slot: 'aside' });
+    el.append(crumbs, aside);
+    await new Promise((r) => setTimeout(r));
+    await el.updateComplete;
+    expect(root.querySelector('.canvas > .bar:not(.none) > slot[name="crumbs"]')).not.toBeNull();
+    expect(root.querySelector('.body > .side:not(.none) > slot[name="aside"]')).not.toBeNull();
+    aside.remove();
+    await new Promise((r) => setTimeout(r));
+    await el.updateComplete;
+    expect(root.querySelector('.body > .side.none')).not.toBeNull();
+  });
+
+  it("draws the view switch at the toolbar's end and the zoom buttons over the frame; neither without controls", async () => {
+    const shown = (await drawn()).root;
+    expect(shown.querySelector('.canvas > .bar:not(.none) > cae-segmented.views')).not.toBeNull();
+    expect(shown.querySelector('.main > .hud .tools')).not.toBeNull();
+    expect(shown.querySelector('.main > .hud .legend')).not.toBeNull();
     const { root } = await drawn({ controls: false });
-    expect(root.querySelector('.foot .tools')).toBeNull();
-    expect(root.querySelector('.foot .legend')).not.toBeNull();
+    expect(root.querySelector('cae-segmented')).toBeNull();
+    expect(root.querySelector('.tools')).toBeNull();
+    // Nothing in the toolbar: no toolbar; the legend stays.
+    expect(root.querySelector('.canvas > .bar.none')).not.toBeNull();
+    expect(root.querySelector('.main > .hud .legend')).not.toBeNull();
   });
 
   it("draws an item's open and close control, which sends cae-toggle, and a cluster named by a path whose later parts drill", async () => {
