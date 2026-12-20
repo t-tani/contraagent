@@ -37,16 +37,18 @@ export class CaModelUsage extends LitElement {
       .wrap { overflow-x: auto; margin-top: 14px; border-radius: var(--radius-md); }
       /* The columns as wide as their contents, so a model's figures sit near its name. */
       table { border-collapse: collapse; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
-      th { font-weight: 500; color: var(--text-muted); text-align: right; padding: 0 0 6px 28px; white-space: nowrap; border-bottom: 1px solid var(--line); }
+      /* the column names and the figures in the face of figures */
+      th { font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; font-weight: 400; color: var(--text-muted); text-align: right;
+        padding: 0 0 6px 20px; white-space: nowrap; border-bottom: 1px solid var(--line); }
       th:first-child { text-align: left; padding-left: 0; }
       th.on { color: var(--text); font-weight: 600; }
-      td { padding: 7px 0 7px 28px; text-align: right; white-space: nowrap; color: var(--text-2); vertical-align: top; }
+      td { padding: 7px 0 7px 20px; text-align: right; white-space: nowrap; color: var(--text-2); vertical-align: top; font-family: var(--mono); }
       tr + tr td { border-top: 1px solid var(--line); }
-      td:first-child { text-align: left; padding-left: 0; }
+      td:first-child { text-align: left; padding-left: 0; font-family: inherit; }
       td.on { color: var(--text); }
       td.share { color: var(--text); font-weight: 600; }
       .model { display: grid; grid-template-columns: 10px max-content; column-gap: 8px; align-items: baseline; }
-      .model i { width: 10px; height: 10px; border-radius: 3px; align-self: center; }
+      .model i { width: 10px; height: 10px; border-radius: var(--radius-sm); align-self: center; }
       .model b { font-family: var(--mono); font-weight: 500; color: var(--text); }
       .model small { grid-column: 2; font-size: var(--font-size-xs); color: var(--text-muted); }
     `,

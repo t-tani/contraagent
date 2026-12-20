@@ -704,8 +704,8 @@ test.describe('the overview’s order', () => {
     const n = await parts.count();
     const band = (await page.locator('ca-overview .band.parts').boundingBox())!;
     const last = (await parts.nth(n - 1).boundingBox())!;
-    // The band's line is outside its parts: a part as wide as the row is the band less its two lines.
-    if (n % 2 === 1) expect(Math.round(last.width)).toBe(Math.round(band.width) - 2);
+    // The band runs from the overview's one edge to the other, no line at its sides: a part alone on its row is as wide as the band.
+    if (n % 2 === 1) expect(Math.round(last.width)).toBe(Math.round(band.width));
     else expect(last.width).toBeLessThan(band.width / 2 + 1);
   });
 });

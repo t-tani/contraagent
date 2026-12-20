@@ -134,7 +134,9 @@ export const tabStyles = css`
   }
   /* What the view filters by: a bar at the top of the view that stays there, over the list it filters. */
   .filter { position: sticky; top: calc(-1 * var(--view-top)); z-index: 4; display: flex; gap: 8px; align-items: center; min-height: 42px;
-    margin: calc(-1 * var(--view-top)) calc(-1 * var(--view-x)) 8px; padding: 0 var(--view-x); background: var(--bg); border-bottom: 1px solid var(--line); }
+    margin: calc(-1 * var(--view-top)) calc(-1 * var(--view-edge)) 8px; padding: 0 var(--view-x); background: var(--bg); border-bottom: 1px solid var(--line); }
+  /* over a ledger, the bar is its first strip */
+  main.ledger .filter { margin-bottom: 0; }
   /* a table's header that stays at the top of the view stays under the bar */
   main.filtered { --sticky-top: calc(42px - var(--view-top)); }
   .filter select, .filter input { height: 26px; background: var(--well); color: var(--text); border: 1px solid var(--line-field); border-radius: var(--radius-md);

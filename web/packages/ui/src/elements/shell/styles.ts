@@ -80,9 +80,13 @@ export const monitorStyles = css`
 
   .api-error { flex: none; margin: 0; padding: 6px 16px; color: var(--status-failed); font: var(--font-size-xs) var(--mono); overflow-wrap: anywhere; }
   .api-error:empty { padding: 0; }
-  /* --view-top: the room over the view, which a header that stays at the top of the view (a table's) covers */
-  main { --view-top: 12px; --view-x: 16px; --sticky-top: calc(-1 * var(--view-top)); flex: 1 1 auto; min-height: 0; overflow: auto;
-    padding: var(--view-top) var(--view-x) 32px; background: var(--bg); }
+  /* --view-top: the room over the view, which a header that stays at the top of the view (a table's) covers; --view-x: the room
+     between the view's edge and its text; --view-edge: the room between the view's edge and its parts */
+  main { --view-top: 12px; --view-x: 16px; --view-edge: var(--view-x); --sticky-top: calc(-1 * var(--view-top)); flex: 1 1 auto; min-height: 0;
+    overflow: auto; padding: var(--view-top) var(--view-edge) 32px; background: var(--bg); }
+  /* a ledger (the overview, the tasks, the history): its strips and rows run from the view's one edge to the other, a line under
+     each, and keep the room of --view-x inside */
+  main.ledger { --view-top: 0px; --view-edge: 0px; }
   /* the tab's view (its panel): a box of no size of its own, its content laid out as the main part's */
   .view { display: contents; }
   /* the task view fills the view; a header taller than the room left for the transcript scrolls away above it (cqb: this box's height) */

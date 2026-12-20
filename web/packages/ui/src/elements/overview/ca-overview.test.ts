@@ -83,12 +83,12 @@ describe('ca-overview', () => {
     expect(root.querySelector('ca-pipeline-graph')).toBeNull();
   });
 
-  it('heads the page with one strip: the state, the command line to copy, then each figure its label over its value', async () => {
+  it('heads the page with one strip: the state with the command line to copy beside its time, then each figure its label over its value', async () => {
     const root = await overview({ journal: [row('a', false), row('b', true)], procs: { ...procs(0), alive: false } });
     const head = root.querySelector('.head')!;
     expect(head.classList.contains('hairline-grid')).toBe(true);
     expect([...head.children].map((c) => c.className)).toEqual(['st', 'figs']);
-    expect(head.querySelector('.st ca-run-driver + button.cmd')).not.toBeNull();
+    expect(head.querySelector('.st ca-run-driver > button.cmd')).not.toBeNull();
     const fig = head.querySelector('.figs .fig')!;
     expect(text(fig.querySelector('dt'))).toBe('Progress');
     // The value in tabular digits; the bar a segment per status.
@@ -96,7 +96,7 @@ describe('ca-overview', () => {
     expect([...fig.querySelectorAll('.pbar i')].map((i) => i.getAttribute('data-tone'))).toEqual(['done', 'failed']);
   });
 
-  it('puts a cost’s sessions with no cost and the run cost limit on lines under the cost', async () => {
+  it('puts a cost’s sessions with no cost and the run cost limit beside the cost, a line each', async () => {
     const plan = { nodes: [], groups: [], run_spend: { max_run_spend_usd: 5, spent_usd: 1.5 } } as unknown as RunState['plan'];
     const root = await overview({ journal: [row('a', true, { cost_usd: 1.5 }), row('b', true, { cost_unknown: 1 })], plan });
     const cost = [...root.querySelectorAll('.fig')].find((f) => text(f.querySelector('dt')) === 'Cost')!;

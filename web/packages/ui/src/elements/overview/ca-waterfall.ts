@@ -72,10 +72,10 @@ export class CaWaterfall extends LitElement {
       /* A row is a grid of the task's name, its track and two figures; the tracks of every row share one axis,
          so the notes, the line at now and the line at the moment read are placed by the same sum: the name's
          width, then a share of the track. */
-      :host { display: block; container-type: inline-size; --nm: 15rem; --v: 4.5rem; --vs: calc(var(--v) * 2); --pad: 12px; }
+      :host { display: block; container-type: inline-size; --nm: 15rem; --v: 4.5rem; --vs: calc(var(--v) * 2); --pad: var(--view-x, 12px); }
       @container (max-width: 760px) { .wf { --nm: 10rem; } }
       @container (max-width: 600px) {
-        .wf { --nm: 8.5rem; --vs: 10px; --pad: 8px; }
+        .wf { --nm: 8.5rem; --vs: 10px; }
         .v { display: none; }
         /* the switch above the axis, the axis on a line of its own */
         .hd { grid-template-rows: auto 22px; }
@@ -85,19 +85,21 @@ export class CaWaterfall extends LitElement {
         .t .nm { flex-wrap: wrap; row-gap: 0; }
         .t .nm .jstop { margin-inline-start: 0; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
       }
-      /* one panel: the tasks and, under them, the tasks running at once */
-      .wf { position: relative; font-size: var(--font-size-xs); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); overflow: clip; }
+      /* one strip of the overview's ledger, its sides open: the tasks and, under them, the tasks running at once */
+      .wf { position: relative; font-size: var(--font-size-xs); background: var(--panel); overflow: clip; }
       .row { position: relative; display: grid; grid-template-columns: var(--nm) minmax(0, 1fr) var(--vs); align-items: center; min-height: 22px;
         border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
       .vals { display: grid; grid-template-columns: 1fr 1fr; }
-      .v { text-align: end; padding-inline-end: var(--pad); color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+      /* the figures, and the axis' times, in the face of figures, their digits as wide as each other */
+      .v { text-align: end; padding-inline-end: var(--pad); color: var(--text-2); font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
       .v.zero { color: var(--text-muted); }
       .hd { min-height: 30px; color: var(--text-muted); border-bottom-color: var(--line); }
-      .ax { position: relative; height: 100%; }
+      .hd .v { font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; color: var(--text-muted); }
+      .ax { position: relative; height: 100%; font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; }
       .ax span { position: absolute; bottom: 6px; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
       .ax span.first { transform: none; left: 0; }
-      /* the line at now, its time in a pill of the running status at its top */
-      .ax span.now { left: 100%; transform: translateX(-100%); bottom: 5px; padding: 0 6px; line-height: 16px; border-radius: var(--radius-pill);
+      /* the line at now, its time in a tag of the running status at its top */
+      .ax span.now { left: 100%; transform: translateX(-100%); bottom: 5px; padding: 0 6px; line-height: 16px; border-radius: var(--radius-sm);
         border: 1px solid var(--status-running); background: var(--panel); color: var(--status-running); z-index: 3; }
       /* the axis' marks as lines down every track, the line at now and the line at the moment read (its time a tag at its top), over the rows */
       .grid, .nowl { position: absolute; top: 30px; bottom: 0; pointer-events: none; }
@@ -107,7 +109,8 @@ export class CaWaterfall extends LitElement {
       .guide { position: absolute; top: 0; bottom: 0; width: 0; left: calc(var(--nm) + (100% - var(--nm) - var(--vs)) * var(--g)); border-left: 1px solid var(--text-2);
         pointer-events: none; z-index: 3; }
       .guide b { position: absolute; top: 6px; transform: translateX(var(--gx, -50%)); padding: 0 6px; line-height: 16px; border-radius: var(--radius-sm);
-        border: 1px solid var(--line2); background: var(--raise); color: var(--text); font-weight: 500; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        border: 1px solid var(--line2); background: var(--raise); color: var(--text); font-family: var(--mono); font-weight: 500; white-space: nowrap;
+        font-variant-numeric: tabular-nums; }
       .nm { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline: var(--pad) 8px; white-space: nowrap; overflow: hidden; }
       .nm > :is(.no, .jstop) { flex: none; }
       .nm .jstop { margin-inline-start: auto; font-size: var(--font-size-xs); }
@@ -122,8 +125,8 @@ export class CaWaterfall extends LitElement {
       button.task { font-family: var(--mono); color: var(--text-2); }
       :is(button.fold, button.task):hover { color: var(--accent); }
       .k > .nm > .lone { display: inline-flex; align-items: center; gap: 6px; padding-inline-start: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-      .no { display: inline-grid; place-items: center; min-width: 1.4em; height: 1.4em; padding: 0 3px; border-radius: 999px; border: 1px solid var(--tone);
-        color: var(--tone); font-family: var(--sans, inherit); font-size: 10px; font-weight: 600; line-height: 1; flex: none; }
+      .no { display: inline-grid; place-items: center; min-width: 1.4em; height: 1.4em; padding: 0 3px; border-radius: var(--radius-sm); border: 1px solid var(--tone);
+        color: var(--tone); font-family: var(--mono); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; flex: none; }
       /* the row the reader came to from its problem: a tint that fades */
       .row.hit { animation: hit 1.8s var(--ease) both; }
       @keyframes hit { from { background: var(--accent-bg); } to { background: transparent; } }
@@ -131,24 +134,28 @@ export class CaWaterfall extends LitElement {
       .row.cur { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
       .row.cur button.task { color: var(--text); }
       .tr { position: relative; height: 22px; }
-      /* A finished try: an agent task's a neutral bar with a line around it; a Python task's thinner and lighter, so the
-         two read apart by their shape. Colour only for a status: failed, partly done, running. */
-      .bar { --bar: color-mix(in oklab, var(--text-2) 40%, var(--track)); --bar-line: var(--line2);
-        position: absolute; top: 5px; height: 12px; min-width: 3px; box-sizing: border-box; border-radius: var(--radius-sm);
-        background: var(--bar); border: 1px solid var(--bar-line); }
-      .bar.py { --bar: color-mix(in oklab, var(--text-2) 26%, var(--track)); --bar-line: var(--bar); top: 8px; height: 6px; border-width: 0; }
-      .bar[data-tone='failed'] { --bar: var(--status-failed); --bar-line: var(--status-failed); }
-      .bar[data-tone='partial'] { --bar: var(--status-attention); --bar-line: var(--status-attention); }
-      .bar[data-tone='running'] { --bar: var(--status-running); --bar-line: var(--status-running); }
+      /* A finished try. An agent task's: a tint of the agents' colour with a line around it, its start a cap in that colour.
+         A Python task's: a caliper, a line between two ends, a tick for a try of no length. The two read apart by their shape;
+         colour fills a bar only for a status: failed, partly done, running. */
+      .bar { position: absolute; top: 5px; height: 12px; min-width: 3px; box-sizing: border-box; }
+      .bar:not(.sw), .bar.sw > .last { border-radius: var(--radius-sm); background: color-mix(in oklab, var(--agent) 18%, var(--panel2)); border: 1px solid var(--line2);
+        border-inline-start: 2.5px solid var(--agent); }
+      .bar.py { top: 7px; height: 8px; min-width: 2px; }
+      .bar.py:not(.sw), .bar.py.sw > .last { border-radius: 0; border: 0; border-inline: 1.5px solid var(--text-2);
+        background: linear-gradient(var(--text-2), var(--text-2)) center / 100% 1.5px no-repeat; }
+      .bar[data-tone='failed'] { --st: var(--status-failed); }
+      .bar[data-tone='partial'] { --st: var(--status-attention); }
+      .bar[data-tone='running'] { --st: var(--status-running); }
+      .bar[data-tone]:not(.sw), .bar.sw[data-tone] > .last { background: var(--st); border-color: var(--st); }
       /* a model switch: the hops before the last a failed outline, then a gap, then the last hop in its look */
-      .bar.sw { display: flex; gap: 2px; background: none; border: 0; }
-      .bar.sw > i { min-width: 1px; box-sizing: border-box; border-radius: var(--radius-sm); }
-      .bar.sw > .hop { flex: none; background: var(--status-failed-bg); border: 1px dashed var(--status-failed); }
-      .bar.sw > .last { flex: 1 1 0; background: var(--bar); border: 1px solid var(--bar-line); }
-      .bar.py.sw > .last { border-width: 0; }
+      .bar.sw { display: flex; gap: 2px; }
+      .bar.sw > i { min-width: 1px; box-sizing: border-box; }
+      .bar.sw > .hop { flex: none; border-radius: var(--radius-sm); background: var(--status-failed-bg); border: 1px dashed var(--status-failed); }
+      .bar.sw > .last { flex: 1 1 0; }
       .bar.wait { background: none; border: 1px dashed var(--text-muted); }
-      .k .bar { --bar: color-mix(in oklab, var(--text-2) 30%, var(--track)); top: 8px; height: 6px; border-width: 0; }
-      .k .bar.span { top: 10px; height: 2px; --bar: color-mix(in oklab, var(--text-2) 18%, var(--track)); }
+      /* a kind's row: its span from its first start to its last end a bracket, each task folded into it a bracket on the same line */
+      .k .tr > .bar { top: 10px; height: 3px; border: 0; border-top: 1px solid var(--line2); border-inline: 1px solid var(--text-muted); background: none;
+        border-radius: 0; }
       .note { position: absolute; top: 0; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); z-index: 1; }
       .note[data-tone='failed'] { color: var(--status-failed); }
       .note[data-tone='attention'] { color: var(--status-attention); }
@@ -160,19 +167,22 @@ export class CaWaterfall extends LitElement {
       .note.live { color: var(--text-2); }
       .note.live .f + .f { margin-inline-start: 0.8em; }
       .note.live .model { font-family: var(--mono); }
-      .note.live .el { font-variant-numeric: tabular-nums; color: var(--text); }
+      .note.live .el { font-family: var(--mono); font-variant-numeric: tabular-nums; color: var(--text); }
       /* narrow: a note takes its own line under its row's bars */
       @container (max-width: 600px) {
         .note:is(.after, .before) { position: static; grid-column: 1 / -1; max-width: none; padding-inline-start: calc(var(--pad) + 22px); text-align: start; line-height: 16px;
           padding-bottom: 3px; }
       }
+      /* Forced colours: an agent task's bar a line around it and its cap a wider line; a Python task's caliper its ends and the
+         line between them, which the gradient draws in the system's text colour; a bar of a status filled. */
       @media (forced-colors: active) {
-        .bar, .bar.sw > .last { background: CanvasText; border-color: CanvasText; }
-        .bar.sw { background: none; }
+        .bar:not(.sw), .bar.sw > .last { background: Canvas; border-color: CanvasText; }
+        .bar.py:not(.sw), .bar.py.sw > .last { forced-color-adjust: none; background: linear-gradient(CanvasText, CanvasText) center / 100% 1.5px no-repeat, Canvas;
+          border-color: CanvasText; }
         .bar.sw > .hop { background: Canvas; border-color: CanvasText; }
-        .bar[data-tone='failed'], .bar[data-tone='partial'], .bar[data-tone='running'],
-        .bar.sw[data-tone] > .last { background: Highlight; border-color: Highlight; }
+        .bar[data-tone]:not(.sw), .bar.sw[data-tone] > .last { background: Highlight; border-color: Highlight; }
         .bar.wait { background: none; border-color: CanvasText; }
+        .k .tr > .bar { background: none; border-color: CanvasText; }
         .nowl { border-color: Highlight; }
         .ax span.now, .guide b { border-color: CanvasText; }
         .guide { border-color: CanvasText; }
