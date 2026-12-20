@@ -134,24 +134,28 @@ export class CaWaterfall extends LitElement {
       .row.cur { background: var(--accent-bg); box-shadow: inset 2px 0 0 var(--accent); }
       .row.cur button.task { color: var(--text); }
       .tr { position: relative; height: 22px; }
-      /* A finished try: an agent task's a neutral bar with a line around it; a Python task's thinner and lighter, so the
-         two read apart by their shape. Colour only for a status: failed, partly done, running. */
-      .bar { --bar: color-mix(in oklab, var(--text-2) 40%, var(--track)); --bar-line: var(--line2);
-        position: absolute; top: 5px; height: 12px; min-width: 3px; box-sizing: border-box; border-radius: var(--radius-sm);
-        background: var(--bar); border: 1px solid var(--bar-line); }
-      .bar.py { --bar: color-mix(in oklab, var(--text-2) 26%, var(--track)); --bar-line: var(--bar); top: 8px; height: 6px; border-width: 0; }
-      .bar[data-tone='failed'] { --bar: var(--status-failed); --bar-line: var(--status-failed); }
-      .bar[data-tone='partial'] { --bar: var(--status-attention); --bar-line: var(--status-attention); }
-      .bar[data-tone='running'] { --bar: var(--status-running); --bar-line: var(--status-running); }
+      /* A finished try. An agent task's: a tint of the agents' colour with a line around it, its start a cap in that colour.
+         A Python task's: a caliper, a line between two ends, a tick for a try of no length. The two read apart by their shape;
+         colour fills a bar only for a status: failed, partly done, running. */
+      .bar { position: absolute; top: 5px; height: 12px; min-width: 3px; box-sizing: border-box; }
+      .bar:not(.sw), .bar.sw > .last { border-radius: var(--radius-sm); background: color-mix(in oklab, var(--agent) 18%, var(--panel2)); border: 1px solid var(--line2);
+        border-inline-start: 2.5px solid var(--agent); }
+      .bar.py { top: 7px; height: 8px; min-width: 2px; }
+      .bar.py:not(.sw), .bar.py.sw > .last { border-radius: 0; border: 0; border-inline: 1.5px solid var(--text-2);
+        background: linear-gradient(var(--text-2), var(--text-2)) center / 100% 1.5px no-repeat; }
+      .bar[data-tone='failed'] { --st: var(--status-failed); }
+      .bar[data-tone='partial'] { --st: var(--status-attention); }
+      .bar[data-tone='running'] { --st: var(--status-running); }
+      .bar[data-tone]:not(.sw), .bar.sw[data-tone] > .last { background: var(--st); border-color: var(--st); }
       /* a model switch: the hops before the last a failed outline, then a gap, then the last hop in its look */
-      .bar.sw { display: flex; gap: 2px; background: none; border: 0; }
-      .bar.sw > i { min-width: 1px; box-sizing: border-box; border-radius: var(--radius-sm); }
-      .bar.sw > .hop { flex: none; background: var(--status-failed-bg); border: 1px dashed var(--status-failed); }
-      .bar.sw > .last { flex: 1 1 0; background: var(--bar); border: 1px solid var(--bar-line); }
-      .bar.py.sw > .last { border-width: 0; }
+      .bar.sw { display: flex; gap: 2px; }
+      .bar.sw > i { min-width: 1px; box-sizing: border-box; }
+      .bar.sw > .hop { flex: none; border-radius: var(--radius-sm); background: var(--status-failed-bg); border: 1px dashed var(--status-failed); }
+      .bar.sw > .last { flex: 1 1 0; }
       .bar.wait { background: none; border: 1px dashed var(--text-muted); }
-      .k .bar { --bar: color-mix(in oklab, var(--text-2) 30%, var(--track)); top: 8px; height: 6px; border-width: 0; }
-      .k .bar.span { top: 10px; height: 2px; --bar: color-mix(in oklab, var(--text-2) 18%, var(--track)); }
+      /* a kind's row: its span from its first start to its last end a bracket, each task folded into it a bracket on the same line */
+      .k .tr > .bar { top: 10px; height: 3px; border: 0; border-top: 1px solid var(--line2); border-inline: 1px solid var(--text-muted); background: none;
+        border-radius: 0; }
       .note { position: absolute; top: 0; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); z-index: 1; }
       .note[data-tone='failed'] { color: var(--status-failed); }
       .note[data-tone='attention'] { color: var(--status-attention); }
@@ -169,13 +173,16 @@ export class CaWaterfall extends LitElement {
         .note:is(.after, .before) { position: static; grid-column: 1 / -1; max-width: none; padding-inline-start: calc(var(--pad) + 22px); text-align: start; line-height: 16px;
           padding-bottom: 3px; }
       }
+      /* Forced colours: an agent task's bar a line around it and its cap a wider line; a Python task's caliper its ends and the
+         line between them, which the gradient draws in the system's text colour; a bar of a status filled. */
       @media (forced-colors: active) {
-        .bar, .bar.sw > .last { background: CanvasText; border-color: CanvasText; }
-        .bar.sw { background: none; }
+        .bar:not(.sw), .bar.sw > .last { background: Canvas; border-color: CanvasText; }
+        .bar.py:not(.sw), .bar.py.sw > .last { forced-color-adjust: none; background: linear-gradient(CanvasText, CanvasText) center / 100% 1.5px no-repeat, Canvas;
+          border-color: CanvasText; }
         .bar.sw > .hop { background: Canvas; border-color: CanvasText; }
-        .bar[data-tone='failed'], .bar[data-tone='partial'], .bar[data-tone='running'],
-        .bar.sw[data-tone] > .last { background: Highlight; border-color: Highlight; }
+        .bar[data-tone]:not(.sw), .bar.sw[data-tone] > .last { background: Highlight; border-color: Highlight; }
         .bar.wait { background: none; border-color: CanvasText; }
+        .k .tr > .bar { background: none; border-color: CanvasText; }
         .nowl { border-color: Highlight; }
         .ax span.now, .guide b { border-color: CanvasText; }
         .guide { border-color: CanvasText; }
