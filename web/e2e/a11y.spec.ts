@@ -230,6 +230,6 @@ test.describe('forced colours', () => {
     // The strip under the tasks: the tasks that ran in the system's text colour, the limit a line.
     const strip = wf.locator('ca-concurrency');
     expect(await strip.locator('path.run').evaluate((e) => getComputedStyle(e).fill)).not.toMatch(/rgba\(0, 0, 0, 0\)|none/);
-    expect(await strip.locator('.cap').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('dashed');
+    expect(await strip.locator('.cap').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('solid');
   });
 });

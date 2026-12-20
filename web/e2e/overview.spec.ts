@@ -608,8 +608,15 @@ test.describe('the overview’s order', () => {
     await page.keyboard.press('End');
     await expect.poll(() => slider.getAttribute('aria-valuenow')).not.toBe(before);
     await expect(strip.locator('.tip')).toBeVisible();
+    // The moment read is a line through every row of the timeline, its time since the start at its top.
+    const guide = waterfall(page).locator('.guide');
+    await expect(guide.locator('b')).toHaveText(/^\d+(\.\d)?s$|^\d+m \d\ds$/);
+    const wf = await box(waterfall(page).locator('.wf'));
+    const line = await box(guide);
+    expect(line.height).toBeGreaterThan(wf.height - 4);
     await page.keyboard.press('Escape');
     await expect(strip.locator('.tip')).toHaveCount(0);
+    await expect(guide).toHaveCount(0);
   });
 
   test('a kind’s quiet tasks fold into its row, and the keyboard unfolds them', async ({ page }) => {
