@@ -97,14 +97,26 @@ nothing to report takes a line, not a card.
 - Sizes come from the scale (`--font-size-xs` to `--font-size-2xl`, in rem;
   `--radius-sm`, `--radius-md`, `--radius-lg`). A glyph drawn in a box of a fixed
   size is the only text sized in px.
-- A shape has one role. A pill is a status or a count. A value is a tag
-  (`--radius-sm`). A button, a field and a row have `--radius-md`. A panel and
-  what opens over the page have `--radius-lg`.
-- A panel is one flat surface with a line around it: no gradient, no shadow, no
-  box inside it but a discrete thing (a graph's node). Only what opens over the
-  page has a shadow.
-- A colour is a status, the accent or an identity. A state's words are in the
+- A shape has one role. A status, a count and a value are square tags
+  (`--radius-sm`): a status is tinted and marked, a value is not. A button, a
+  field and a row have `--radius-md`. What opens over the page has
+  `--radius-lg`. A switch is one row in a line, its chosen option in ink (the
+  text's colour, its colours turned over).
+- The overview, the tasks and the history are ledgers: their strips run from
+  edge to edge of the view, a line between each two, with no outer corners. A
+  panel elsewhere is one flat surface with a line around it: no gradient, no
+  shadow, no box inside it but a discrete thing (a graph's node). Only what opens
+  over the page has a shadow. A canvas that pans and zooms (the pipeline graph)
+  carries a faint grid of crosses, its only pattern.
+- A colour is a status, the accent or an identity. The accent is a pointer: the
+  focus, the chosen tab's line, a selection's edge. A state's words are in the
   text's colour and its mark carries the status.
+- Text is IBM Plex Sans; figures (counts, times, costs, an axis), the labels over
+  them, a table's column headings, identifiers and code are IBM Plex Mono, with
+  digits of one width. The monitor's page brings both faces (`apps/monitor/public/`,
+  their license beside them).
+- An icon is drawn in lines (SVG in `currentColor`), never a font glyph. The status
+  marks ✓ ✕ ◌ are text, beside a word.
 - What is drawn with a fill, a shadow or a gradient alone is gone in forced
   colours: a status and a selection get a line or a system colour there
   (`@media (forced-colors: active)`), and no layout uses a transparent border.
