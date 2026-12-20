@@ -1,5 +1,31 @@
 // The styles of `ca-task-view`: its header, its view tabs and its panes.
-import { css } from 'lit';
+import { css, unsafeCSS, type CSSResult } from 'lit';
+
+/**
+ * The life view's table `t` as blocks, for a width too narrow for its columns: each row a block, its
+ * number and time on the first line, then a line per field, its name before its value; a question
+ * or a notice its block beside its time; the values a row has open under it.
+ */
+const blockRows = (t: string): CSSResult =>
+  unsafeCSS(`
+    ${t} thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    ${t}, ${t} tbody { display: block; }
+    ${t} tr { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; padding: 8px 2px;
+      border-bottom: 1px solid var(--line); }
+    ${t} td { display: block; padding: 0; border: 0; }
+    ${t} td.n { grid-column: 1; text-align: left; width: auto; }
+    ${t} td.at { grid-row: 1; grid-column: 2; justify-self: end; width: auto; }
+    ${t} tr[data-item='ask'], ${t} tr[data-item='notice'] { grid-template-columns: minmax(0, 1fr) auto; }
+    ${t} tr[data-item='ask'] > td.n:empty, ${t} tr[data-item='notice'] > td.n:empty { display: none; }
+    ${t} td.item { grid-column: 1; grid-row: 1; }
+    ${t} tr.jrow { padding-top: 0; }
+    ${t} tr.jrow > td.n { display: none; }
+    ${t} tr.jrow > td { grid-column: 1 / -1; }
+    ${t} td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 8px; }
+    ${t} td[data-label] > .jtoggle { max-width: none; }
+    ${t} td[data-label]::before { content: attr(data-label); color: var(--text-muted); font-size: var(--font-size-xs); font-family: var(--mono);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 0.15em; }
+  `);
 
 export const taskViewStyles = css`
   /* The views come first: a short header, the view tabs, then the view, which takes the rest of the height. The rest
@@ -122,6 +148,11 @@ export const taskViewStyles = css`
   .tview:hover { color: var(--text-2); }
   .tview.sel { color: var(--text); font-weight: 600; padding-bottom: 6px; border-bottom: 2px solid var(--accent); }
   .tview .badge { margin-left: 6px; font-size: var(--font-size-xs); font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  /* a question waits for its answer: the count of what was sent and received in the tone of a state needing attention */
+  .tview .badge[data-tone] { color: var(--tone); background: var(--tone-bg); border-radius: var(--radius-pill); padding: 0 6px; font-weight: 600; }
+  @media (forced-colors: active) {
+    .tview .badge[data-tone] { border: 1px solid CanvasText; }
+  }
 
   /* A positioned box: what is placed in it (a screen reader's text) scrolls with it, not past the view's end. */
   .pane { overflow: auto; position: relative; }
@@ -168,19 +199,46 @@ export const taskViewStyles = css`
   .item .st[data-state='refused'] .mk { color: var(--status-failed); }
   .item .st[data-state='waiting'] .mk { color: var(--text-muted); }
   .item .st[data-state='asked'] .mk { color: var(--status-attention); }
-  /* a phone: each row a block, its number and time on the first line, then a line per field, its name before its value;
-     a question or a notice its block under its time */
+  /* the question that waits for its answer, tinted until the answer comes; in forced colours, a line before it */
+  .erows tr[data-state='asked'] { background: var(--status-attention-bg); }
+  @media (forced-colors: active) {
+    .erows tr[data-state='asked'] > td:first-child { border-inline-start: 3px solid CanvasText; }
+  }
+  /* what arrived a moment ago: a tint that fades, to the waiting question's own tint for one */
+  .erows tbody tr[data-fresh] { animation: rowin 1.4s var(--ease); }
+  .erows tbody tr[data-fresh][data-state='asked'] { animation-name: asked-in; }
+  @keyframes asked-in { from { background: color-mix(in srgb, var(--text) 10%, var(--status-attention-bg)); } }
+  /* A JSON value that opens: the value on one line, cut at two (three in a field), is the button; open, it stays tinted, and
+     its formatted text stands under it on a well, selectable, with a button at its corner that copies it. A field's text
+     takes a line under its row, as wide as the row, after the field's name. */
+  .jtoggle { display: block; min-width: 0; max-width: 100%; padding: 0; border: 0; border-radius: var(--radius-sm); background: none;
+    color: inherit; font: inherit; line-height: inherit; text-align: start; cursor: pointer; }
+  /* the tint reaches past the text without moving it */
+  .jtoggle:hover, .jtoggle[aria-expanded='true'] { background: var(--raise); box-shadow: 0 0 0 3px var(--raise); }
+  /* in a column of the table, a value asks for no more width than 40 characters: the strings beside it keep theirs */
+  .erows td[data-label] > .jtoggle { max-width: 40ch; }
+  .jblock { display: grid; grid-template-columns: minmax(0, 1fr); margin: 6px 0; }
+  .jblock.named { grid-template-columns: 9ch minmax(0, 1fr); column-gap: 8px; }
+  .jblock + .jblock { margin-top: 8px; }
+  .jname { color: var(--text-muted); font-size: var(--font-size-xs); padding-top: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jwell { position: relative; min-width: 0; background: var(--well); border: 1px solid var(--line); border-radius: var(--radius-md); }
+  .jwell pre { margin: 0; padding: 6px 36px 6px 8px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); line-height: 1.5; }
+  .erows tr.jrow > td { padding-top: 0; }
+  .jcopy { position: absolute; top: 4px; inset-inline-end: 4px; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    height: 24px; min-width: 24px; padding: 0 4px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted);
+    cursor: pointer; font: inherit; font-size: var(--font-size-xs); }
+  .jcopy:hover { background: var(--raise); color: var(--text); }
+  .jcopy .ic { width: 14px; height: 14px; }
+  /* for a moment after a copy, its result in words, on the well over the text */
+  .jcopy.said { background: var(--well); }
+  .jcopy.said .mk { font-weight: 700; }
+  .jcopy.said [data-done='true'] .mk { color: var(--status-done); }
+  .jcopy.said [data-done='false'] .mk { color: var(--status-failed); }
+  /* a phone, or a task pane for rows of more than three fields: each row a block (blockRows) */
   @container (max-width: 560px) {
-    .erows thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    .erows, .erows tbody { display: block; }
-    .erows tr { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; row-gap: 2px; padding: 8px 2px;
-      border-bottom: 1px solid var(--line); }
-    .erows td { display: block; padding: 0; border: 0; }
-    .erows td.n { grid-column: 1; text-align: left; width: auto; }
-    .erows td.at { grid-row: 1; grid-column: 2; justify-self: end; width: auto; }
-    .erows td.item { grid-column: 1 / -1; }
-    .erows td[data-label] { grid-column: 1 / -1; display: grid; grid-template-columns: 9ch minmax(0, 1fr); column-gap: 8px; }
-    .erows td[data-label]::before { content: attr(data-label); color: var(--text-muted); font-size: var(--font-size-xs); font-family: var(--mono);
-      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 0.15em; }
+    ${blockRows('.erows')}
+  }
+  @container (max-width: 760px) {
+    ${blockRows('.erows.many')}
   }
 `;

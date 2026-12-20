@@ -3850,6 +3850,11 @@
   <source>Stopped at the deadline</source>
   <target>締め切りで打ち切り</target>
 </trans-unit>
+<trans-unit id="se286c50f337aa78e">
+  <source>Copy JSON</source>
+  <target>JSON をコピー</target>
+  <note from="lit-localize">An icon button beside a JSON value shown whole: copies it</note>
+</trans-unit>
 </body>
 </file>
 </xliff>

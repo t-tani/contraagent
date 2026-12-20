@@ -56,11 +56,11 @@ export const isPy = (d: TaskDetail): boolean => isPython(d.io) || d.rows.some(is
 export const hadSession = (d: TaskDetail): boolean => !isPy(d) && (!!d.stream || d.launches.length > 0 || d.rows.some(isLaunched));
 
 /** The task's state in the run: running, waiting, not started, done ... */
-export const stateOf = (c: TaskContext): Outcome =>
+export const stateOf = (c: Pick<TaskContext, 'live' | 'outcomes' | 'detail'>): Outcome =>
   c.live ? 'running' : (c.outcomes.get(c.detail.key)?.outcome ?? outcomeOf(undefined, c.detail.rows));
 
 /** The task goes on in a run that is live: it runs, waits for an answer, or is queued; its current life may still take notices, rows and answers. */
-export const goesOn = (c: TaskContext): boolean => {
+export const goesOn = (c: Pick<TaskContext, 'live' | 'outcomes' | 'detail' | 'runLive'>): boolean => {
   const state = stateOf(c);
   return c.runLive && (state === 'running' || state === 'asked' || state === 'waiting');
 };

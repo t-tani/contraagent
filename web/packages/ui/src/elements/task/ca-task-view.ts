@@ -15,8 +15,10 @@ import {
 import { localized, msg } from '@lit/localize';
 import { LitElement, html, nothing, type PropertyValues } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
+import { keyed } from 'lit/directives/keyed.js';
 import { emit, type RoundInfo, type RoundsChangedDetail } from '../../core/events.js';
 import { TASK_VIEWS, type TaskView } from '../../core/view-route.js';
+import { FollowEndController } from '../../controllers/follow-end.js';
 import { TaskDetailController } from '../../controllers/task-detail.js';
 import { RovingFocusController } from '@contraagent/elements/primitives';
 import { base } from '@contraagent/elements/styles';
@@ -25,13 +27,14 @@ import { contractStyles } from '../shared/contract-parts.js';
 import './ca-transcript.js';
 import type { CaTranscript } from './ca-transcript.js';
 import { tagStyles } from '@contraagent/elements/transcript';
-import { isPy, type TaskContext } from './context.js';
+import { goesOn, isPy, type TaskContext } from './context.js';
 import { taskHeader, taskWho } from './header.js';
 import { noTranscript } from './panes/transcript.js';
 import { inputPane, outputPane } from './panes/io.js';
 import { definitionPane } from './panes/definition.js';
-import { itemCount, lifePane, livesOf, type Life } from './panes/life.js';
+import { itemCount, lifePane, LifeState, livesOf, shownLife, waitsForAnswer, type Life } from './panes/life.js';
 import { lifeViewLabel, lifeViewTip } from '../../words/life.js';
+import { outcomeLabel } from '../../words/outcome.js';
 import { taskViewStyles } from './styles.js';
 
 /** Each view's tab label, in the current locale (call at render time). */
@@ -109,6 +112,18 @@ export class CaTaskView extends LitElement {
   private lives: { from: readonly unknown[]; value: Life[] } = { from: [], value: [] };
   /** The life the reader chose to see; null shows the latest. */
   @state() private shownLife: number | null = null;
+  /** What arrived in the task's lives a moment ago, the values open in them and the value copied. */
+  private readonly lifeState = new LifeState(this);
+  /** The lives `lifeState` took last. */
+  private taken: Life[] | null = null;
+  /** The view scrolls (`.pane`): the life view follows its end while the reader is there. */
+  private readonly follow = new FollowEndController(this, () => this.renderRoot.querySelector<HTMLElement>('.pane'));
+  /** The task and the life the life view was placed in last (`task:life`); null while another view is shown. */
+  private placed: string | null = null;
+  /** The life view was placed at its end. */
+  private placedEnd = false;
+  /** The task goes on in a live run (`goesOn`). */
+  private going = false;
   /** The detail shown: the one fetched, with the task's attempts the run's journal brought since (`journal`); null while it loads. */
   private shown: TaskDetail | null = null;
   /** The detail fetched that `shown` was made from. */
@@ -123,6 +138,8 @@ export class CaTaskView extends LitElement {
       this.shownRound = -1;
       this.rounds = [];
       this.shownLife = null;
+      this.lifeState.reset();
+      this.taken = null;
     }
     this.outcomes = this.plan ? deriveRun(this.journal, this.plan).outcomes : new Map<string, TaskOutcome>();
     const fetched = this.detail.value;
@@ -142,6 +159,31 @@ export class CaTaskView extends LitElement {
     if (from.some((x, i) => x !== this.lives.from[i])) {
       this.lives = { from, value: livesOf(mergeEmitted(d?.emitted ?? [], fed ?? []), asks, notices) };
     }
+    this.going = !!d && goesOn({ detail: d, live: this.running, outcomes: this.outcomes, runLive: this.live });
+    if (d) this.placeLife(d);
+  }
+
+  /**
+   * What the life view does with what arrived: tint it (never what its task's detail first shows),
+   * and keep the end in view while the reader is there. A life just shown opens at its end while
+   * the task goes on in it (its detail came with sessions running, or the run says so, which may
+   * come later: then the life moves to its end if the reader has not moved it), else at its start.
+   */
+  private placeLife(d: TaskDetail): void {
+    const lives = this.lives.value;
+    const shown = this.shownView(d) === 'life' ? shownLife(lives, this.shownLife) : undefined;
+    if (lives !== this.taken) {
+      this.taken = lives;
+      if (this.lifeState.take(lives) && shown) this.follow.arrive();
+    }
+    const at = shown ? `${d.key}:${shown.life}` : null;
+    const end = !!shown && shown === lives[lives.length - 1] && (this.going || d.launches.length > 0);
+    const unmoved = !this.renderRoot.querySelector('.pane')?.scrollTop;
+    if (shown && (at !== this.placed || (end && !this.placedEnd && unmoved))) {
+      this.follow.show(end ? 'end' : 'start');
+      this.placedEnd = end;
+    }
+    this.placed = at;
   }
 
   /**
@@ -191,7 +233,7 @@ export class CaTaskView extends LitElement {
       this.more,
       () => (this.more = !this.more),
     );
-    return html`<div class="tv ${header.more ? '' : 'solo'}">${header.head} ${this.renderViews(d, view)}
+    return html`<div class="tv ${header.more ? '' : 'solo'}">${header.head} ${this.renderViews(d, view, waitsForAnswer(this.lives.value, this.going))}
       <div class="body" id="tv-body" role="tabpanel" aria-labelledby=${`tv-${view}`}>${
         d.stream
           ? html`<ca-transcript .run=${this.run} .stream=${d.stream} base-url=${this.baseUrl} .client=${this.client} .live=${c.live} .shownWho=${taskWho(c)}
@@ -205,7 +247,7 @@ export class CaTaskView extends LitElement {
             ? noTranscript(c)
             : nothing
       }
-      ${view !== 'transcript' ? html`<div class="pane">${this.renderPane(c, view)}</div>` : nothing}</div></div>`;
+      ${view !== 'transcript' ? keyed(view, html`<div class="pane">${this.renderPane(c, view)}</div>`) : nothing}</div></div>`;
   }
 
   /** One tab stop for the views' tab list. */
@@ -215,7 +257,8 @@ export class CaTaskView extends LitElement {
     wrap: true,
   });
 
-  private renderViews(d: TaskDetail, view: TaskView) {
+  /** The views' tabs, each with its count; while a question waits for its answer (`waits`), the count of what was sent and received in the tone of a state needing attention. */
+  private renderViews(d: TaskDetail, view: TaskView, waits: boolean) {
     const io = d.io;
     const py = isPy(d) && !d.stream;
     const lives = this.lives.value;
@@ -235,16 +278,21 @@ export class CaTaskView extends LitElement {
     return html`<div class="tviews" role="tablist" aria-label=${msg('Task detail')} data-scroll="x">
       ${shown.map((id) => {
         const label = viewLabel()[id];
+        const asked = id === 'life' && waits;
         return html`<button type="button" role="tab" id=${`tv-${id}`} aria-selected=${id === view ? 'true' : 'false'} aria-controls="tv-body" class="tview ${id === view ? 'sel' : ''}"
           title=${id === 'life' ? lifeViewTip() : nothing} @click=${() => emit(this, 'ca-navigate', { view: id })}>
-          ${label}${n[id] ? html`<span class="badge">${n[id]}</span>` : nothing}
+          ${label}${
+            n[id]
+              ? html`<span class="badge" data-tone=${asked ? 'attention' : nothing}>${n[id]}${asked ? html`<span class="sr">, ${outcomeLabel('asked')}</span>` : nothing}</span>`
+              : nothing
+          }
         </button>`;
       })}
     </div>`;
   }
 
   private renderPane(c: TaskContext, view: TaskView) {
-    if (view === 'life') return lifePane(c, this.lives.value, this.shownLife, (life) => (this.shownLife = life));
+    if (view === 'life') return lifePane(c, this.lives.value, this.shownLife, (life) => (this.shownLife = life), this.lifeState);
     if (view === 'input') return inputPane(c);
     if (view === 'output') return outputPane(c);
     return definitionPane(c);
