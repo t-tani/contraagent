@@ -111,6 +111,8 @@ export class CaeTranscript extends LitElement {
   private reloading = false;
   /** Where the reader was when they asked for earlier content: put back once it has arrived. */
   private anchor: { height: number; top: number } | null = null;
+  /** The lines asked for while they are on their way: the button stays, so nothing moves before they arrive. */
+  private asked = 0;
   private reanchor = false;
   private lastShown = -1;
   /** When each item arrived while the reader watched (epoch ms); 0 for those there from the start. */
@@ -188,6 +190,7 @@ export class CaeTranscript extends LitElement {
         // The content from further back: the same transcript, with more before what was shown.
         reload = true;
         this.reloading = false;
+        this.asked = 0;
         this.reanchor = true;
         this.lastShown = -1;
         this.total = total;
@@ -307,7 +310,9 @@ export class CaeTranscript extends LitElement {
 
   private loadEarlier(): void {
     const sc = this.scroller;
+    if (this.reloading) return;
     this.anchor = sc ? { height: sc.scrollHeight, top: sc.scrollTop } : null;
+    this.asked = this.earlier;
     this.reloading = true;
     emit(this, 'cae-load-earlier', {});
   }
@@ -371,9 +376,9 @@ export class CaeTranscript extends LitElement {
     return html`${this.renderBar(sections, shown, entries, s)}
       <div class="scroller" tabindex="0" @scroll=${() => this.onScroll()}>
         ${
-          this.earlier
-            ? html`<div class="earlier"><button type="button" class="back" @click=${() => this.loadEarlier()}>
-              ${s.loadEarlier(this.earlier)}</button></div>`
+          this.earlier || this.asked
+            ? html`<div class="earlier"><button type="button" class="back" aria-disabled=${this.asked ? 'true' : nothing}
+                @click=${() => this.loadEarlier()}>${s.loadEarlier(this.earlier || this.asked)}</button></div>`
             : nothing
         }
         ${section ? keyed(section.id, this.renderSection(section, entries, shown === sections.length - 1, s, cards)) : nothing}

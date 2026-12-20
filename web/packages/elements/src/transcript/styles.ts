@@ -39,6 +39,7 @@ export const transcriptStyles = css`
   .back { background: var(--card); border: 1px solid var(--line2); border-radius: var(--radius-md); padding: 3px 10px; cursor: pointer;
     color: var(--text-2); font-size: var(--font-size-xs); }
   .back:hover { color: var(--text); background: var(--raise); }
+  .back[aria-disabled='true'] { cursor: progress; color: var(--text-muted); background: var(--card); }
 
   /*
    * The line of time: a column at the start of each row holds a piece of the line, the row's mark, and
