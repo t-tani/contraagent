@@ -35,7 +35,7 @@ export class CaWorkers extends LitElement {
       .wk.idle { opacity: 0.45; border-style: dashed; }
       .wk-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
       .wk-top b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .wk-ic { width: 24px; height: 24px; border-radius: var(--radius-md); flex: none; display: grid; place-items: center; background: var(--raise); font-size: 12px; }
+      .wk-ic { width: 14px; height: 14px; flex: none; display: grid; place-items: center; }
       .wk.llm .wk-ic { color: var(--agent); }
       .wk.py .wk-ic { color: var(--text-muted); }
       .wk-el { margin-left: auto; font-family: var(--mono); font-size: var(--font-size-xs); color: var(--status-running); }

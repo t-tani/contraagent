@@ -1,4 +1,4 @@
-// Small icons: a glyph or a template, registered by name.
+// Small icons: a glyph or a template, registered by name, or a template given as it is.
 import { html, nothing, type TemplateResult } from 'lit';
 
 const icons = new Map<string, TemplateResult | string>();
@@ -15,11 +15,12 @@ export interface IconOptions {
 
 /**
  * The icon `name` (the name itself when nothing is registered under it, so a
- * glyph works as its own name). Without a label it is hidden from screen
- * readers; with one, the label is its tooltip and what a screen reader reads.
+ * glyph works as its own name), or the template given in its place. Without a
+ * label it is hidden from screen readers; with one, the label is its tooltip and
+ * what a screen reader reads.
  */
-export function icon(name: string, label?: string | null, o: IconOptions = {}): TemplateResult {
-  const glyph = icons.get(name) ?? name;
+export function icon(name: string | TemplateResult, label?: string | null, o: IconOptions = {}): TemplateResult {
+  const glyph = typeof name === 'string' ? (icons.get(name) ?? name) : name;
   return label
     ? html`<span class=${o.cls || nothing} part="icon" title=${label}><span aria-hidden="true">${glyph}</span><span class="sr">${label}</span></span>`
     : html`<span class=${o.cls || nothing} part="icon" aria-hidden="true">${glyph}</span>`;
