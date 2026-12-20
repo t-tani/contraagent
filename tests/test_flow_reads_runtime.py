@@ -50,7 +50,7 @@ async def x():
     await asyncio.sleep(1)
 
 
-class Holder:
+class Board:
     x = False
 
 
@@ -131,7 +131,7 @@ def test_the_check_reports_every_refusal_of_the_flow_loop_and_no_error_where_non
     (tmp_path / f"{helpers}.py").write_text(HELPERS, encoding="utf-8")
     text = FLOW.format(
         helpers=helpers,
-        holder=": Holder" if typed else "",
+        holder=": Board" if typed else "",
         worker=": Worker" if typed else "",
         body=textwrap.indent(body.format(helpers=helpers), "    "),
     )
@@ -141,13 +141,13 @@ def test_the_check_reports_every_refusal_of_the_flow_loop_and_no_error_where_non
         module = __import__(name)
         files = {"flow": str(tmp_path / f"{name}.py"), "helpers": str(tmp_path / f"{helpers}.py")}
         pipeline = Pipeline({}, runs_dir=tmp_path / "runs", backends=StubAgent({}).backends(), cwd=tmp_path, progress=lambda line: None)
-        report = pipeline.run(module.flow, module.Holder(), module.Worker())
+        report = pipeline.run(module.flow, module.Board(), module.Worker())
         refused = set()
         for call in report.flow_errors:
             assert isinstance(call.error, TypeError) and "needs a" in str(call.error), call.error
             frames = [f for f in traceback.extract_tb(call.error.__traceback__) if f.filename in files.values()]
             refused.add((frames[-1].filename, frames[-1].lineno))
-        checked = pipeline.check(module.flow, module.Holder(), module.Worker())
+        checked = pipeline.check(module.flow, module.Board(), module.Worker())
     finally:
         sys.path.remove(str(tmp_path))
         for module_name in (name, helpers):

@@ -40,7 +40,7 @@ HELPERS = """\
 from pathlib import Path
 
 
-def landed(unit: str) -> bool:
+def settled(unit: str) -> bool:
     return Path(unit).exists()
 
 
@@ -116,7 +116,7 @@ def test_an_attribute_is_no_global_nor_an_attribute_of_another_module(modules):
 
 
 def test_a_global_function_of_an_attribute_s_name_is_not_followed(modules):
-    """`h.landed` is no call of the helper module's `landed`, nor of a global `landed`."""
+    """`h.settled` is no call of the helper module's `settled`, nor of a global `settled`."""
     modules("cn_helpers", HELPERS)
     flows = modules(
         "cn_flows_landed",
@@ -127,20 +127,20 @@ def test_a_global_function_of_an_attribute_s_name_is_not_followed(modules):
 
 
         class Handle:
-            landed: bool = False
+            settled: bool = False
 
 
-        def landed(unit: str) -> bool:
+        def settled(unit: str) -> bool:
             return Path(unit).is_file()
 
 
         async def flow(h: Handle):
-            if not h.landed:
+            if not h.settled:
                 return helpers.label("u")
 
 
         async def untyped(h):
-            return h.landed
+            return h.settled
         """,
     )
     assert [f.__name__ for f in walk(flows.flow)[1]] == ["flow", "label"]
