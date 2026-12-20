@@ -517,3 +517,5 @@ def test_the_default_run_id_of_a_partial_is_its_function_s_name(tmp_path, plugin
 
     rep = pipeline(tmp_path, stub()).run(functools.partial(summary, "u"))
     assert rep.run_dir.name == "summary" and rep.ok
+    # the flow the monitor's forecast matches runs by: its function, the same in every process
+    assert json.loads((rep.run_dir / "run.json").read_text())["flow"] == f"{__name__}.{summary.__qualname__}"

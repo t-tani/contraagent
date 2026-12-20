@@ -258,6 +258,8 @@ async def cli_flow(units: list[str]):
 
 def test_the_cli_records_and_replays(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "path", list(sys.path))
+    # `run` loads this file anew under its name; the later tests' models stay the ones it names
+    monkeypatch.setitem(sys.modules, __name__, sys.modules[__name__])
     monkeypatch.chdir(tmp_path)
     args = ["run", f"{__file__}:cli_flow", "--kwargs", '{"units": ["alpha"]}', "--runs-dir", str(tmp_path / "runs")]
     assert main([*args, "--stub", "--record", "rec"]) == 0, capsys.readouterr().out

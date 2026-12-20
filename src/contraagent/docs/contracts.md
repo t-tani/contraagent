@@ -7,8 +7,10 @@ validators=[...])`; a Python task's from its return annotation.
 ## Output models
 
 Outputs are pydantic models. Define them at the top level of an importable
-module, not in the script you run and not inside a function: the check inside
-the agent's session imports them (`contraagent check` says when it cannot).
+module, not in the script you run and not inside a function, each under a name
+of its own: the check inside the agent's session imports them by their module
+and name, and a name that the module binds again to another model gives that
+other model (`contraagent check` says when it cannot import one).
 Their field descriptions reach the agent in the call file's JSON Schema. Each
 model's `examples` (its **example**) is what a stub run writes in place of the
 agent; give it one that passes the validators ([Checking and testing](testing.md)).

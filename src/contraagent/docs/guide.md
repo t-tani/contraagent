@@ -102,8 +102,9 @@ second part.
 
 ## Pitfalls
 
-- An output model in the script you run or inside a function: the agent's own
-  check cannot import it.
+- An output model in the script you run, inside a function, or under a name its
+  module binds to another object (a second `class Report`, or a `create_model` model
+  named like a class of the module): the agent's own check cannot import it.
 - A Python validator runs in the runner only, so the agent hears of its errors in
   a correction round. A rule the agent should meet before it stops is a
   `CommandValidator` (given `{call}` when it needs the params).

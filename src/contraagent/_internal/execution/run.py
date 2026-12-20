@@ -34,6 +34,7 @@ from contraagent._internal.backends.launch import RunSpend, Stop
 from contraagent._internal.contracts.input_file import input_files_of
 from contraagent._internal.dispatch import steps
 from contraagent._internal.dispatch.flow import FlowState
+from contraagent._internal.dispatch.identity import function_name
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
 from contraagent._internal.dispatch.python_task import make_python_task
 from contraagent._internal.dispatch.queue import (
@@ -405,13 +406,6 @@ def _part_name(part: str) -> str:
         "outside": "its outside state",
         "output_of": "the file it fills in (output_of)",
     }.get(part, part)
-
-
-def _name_of(fn: Callable[..., Any]) -> str:
-    """A callable's `module.qualname`, as `run.json` names a quota rule."""
-    fn = getattr(fn, "__func__", fn)
-    qualname = getattr(fn, "__qualname__", "") or type(fn).__qualname__
-    return f"{getattr(fn, '__module__', '') or ''}.{qualname}".lstrip(".")
 
 
 class RunLocked(ContraagentError):
@@ -1408,7 +1402,7 @@ class Run:
         and end of a rest."""
         rests = CredentialRests(credentials, rule, on_change=self._record_rest)
         caps = {c.credential: c.model_dump(exclude={"credential"}, exclude_none=True) for c in caps_of(credentials)}
-        self.update_info(quota_caps=caps, quota_rule=_name_of(rule) if rule is not None else "")
+        self.update_info(quota_caps=caps, quota_rule=function_name(rule) if rule is not None else "")
         source = DirectorySource(self.runs_dir)
         for run in recent_runs(source):
             for row in parse_rows(source.lines(run, layout.JOURNAL)[0]):
