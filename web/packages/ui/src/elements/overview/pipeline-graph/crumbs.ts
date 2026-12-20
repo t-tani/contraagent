@@ -1,4 +1,6 @@
-// The line above the frame: where the layer is, the pinned unit, and a layer the run does not have.
+// The toolbar's start (where the layer is, the pinned unit, the outline's control and
+// "Show all inside"), and the lines above the canvas: a layer the run does not have, the
+// forecast, the tasks no flow awaited.
 import type { Forecast, Plan } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
 import { forecastShown, notInPlan } from '../../../adapters/forecast.js';
@@ -21,22 +23,34 @@ export type OpenMode = 'auto' | 'all' | 'none';
 /** "Show all inside" and "Hide all inside": each sets its mode, and, pressed again, gives the choice back to the graph. */
 export function openControls(mode: OpenMode, set: (m: OpenMode) => void): TemplateResult {
   const button = (m: OpenMode, label: string) =>
-    html`<button type="button" class="switch" aria-pressed=${mode === m} @click=${() => set(mode === m ? 'auto' : m)}>${label}</button>`;
+    html`<button type="button" aria-pressed=${mode === m} @click=${() => set(mode === m ? 'auto' : m)}>${label}</button>`;
   return html`<span class="opens">${button('all', msg('Show all inside'))}${button('none', msg('Hide all inside'))}</span>`;
 }
 
+/** The outline's control (`controls`: the outline's id): a box with a column at its start. */
+export function outlineToggle(open: boolean, controls: string, toggle: () => void): TemplateResult {
+  const word = open ? msg('Hide outline of the flow') : msg('Show outline of the flow');
+  return html`<button type="button" class="otog" aria-expanded=${open} aria-controls=${controls} aria-label=${word} title=${word} @click=${toggle}>
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
+      <rect x="1.2" y="2" width="11.6" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></rect>
+      <path d="M5.2,2 V12" fill="none" stroke="currentColor" stroke-width="1.3"></path>
+    </svg>
+  </button>`;
+}
+
 /**
- * Where the layer is: "Pipeline", then every level down to the one shown, auto-descended
- * levels included; a nested loop's box is a level below the box it is in. `controls`
- * (the open controls) end the line.
+ * The toolbar's start: the outline's control (`toggle`), then where the layer is:
+ * "Pipeline", then every level down to the one shown, auto-descended levels included; a
+ * nested loop's box is a level below the box it is in; the pinned unit; `controls` (the
+ * open controls) at its end. Nothing when it has nothing to show.
  */
-export function crumbs(h: PipelineHost, controls: TemplateResult | null = null) {
+export function crumbs(h: PipelineHost, toggle: TemplateResult | null, controls: TemplateResult | null) {
   const segs = h.segments;
   const pinned = h.unit;
-  if (!segs.length && !pinned && !controls) return nothing;
+  if (!segs.length && !pinned && !controls && !toggle) return nothing;
   const { path, loop } = splitLayer(segs);
   const levels = [
-    ...path.map((fn, i) => ({ name: shortName(fn), tip: fn, to: path.slice(0, i + 1) })),
+    ...path.map((fn, i) => ({ name: shortName(fn), tip: fn, to: path.slice(0, i + 1), loop: false })),
     // A loop by where it is: two loops one in the other are told apart.
     ...(loop ? loop.slice(LOOP_SEGMENT.length).split('.') : []).map((line, i, lines) => {
       const id = LOOP_SEGMENT + lines.slice(0, i + 1).join('.');
@@ -46,22 +60,24 @@ export function crumbs(h: PipelineHost, controls: TemplateResult | null = null) 
         name: known ? msg(str`Loop at ${where(line, file)}`) : msg('Loop'),
         tip: known && file ? `${file}:${line}` : '',
         to: [...path, id],
+        loop: true,
       };
     }),
   ];
-  return html`<div class="bar">
+  return html`<div class="tbar" slot="crumbs">
+    ${toggle ?? nothing}
     ${
       segs.length
         ? html`<nav aria-label=${msg('Pipeline layer')}>
           <ol class="crumbs">
-            <li><button type="button" @click=${() => go(h, [])}>${msg('Pipeline')}</button></li>
+            <li><button type="button" class="top" @click=${() => go(h, [])}>${msg('Pipeline')}</button></li>
             ${levels.map((l, i) => {
               const last = i === levels.length - 1;
               return html`<li><span class="sep" aria-hidden="true">›</span>
                 ${
                   last
-                    ? html`<span aria-current="page" title=${l.tip || nothing}>${l.name}</span>`
-                    : html`<button type="button" title=${l.tip || nothing} @click=${() => go(h, l.to)}>${l.name}</button>`
+                    ? html`<span aria-current="page" class=${l.loop ? '' : 'fn'} title=${l.tip || nothing}>${l.name}</span>`
+                    : html`<button type="button" class=${l.loop ? '' : 'fn'} title=${l.tip || nothing} @click=${() => go(h, l.to)}>${l.name}</button>`
                 }</li>`;
             })}
           </ol>

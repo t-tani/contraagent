@@ -115,7 +115,7 @@ written are in `web/AGENTS.md`.
 | a function node or a loop box (their layer, their passes) | has a level below | 下の階層あり |
 | a function drawn open (`FlowBox`), its control; every function's | Show inside / Hide inside; Show all inside / Hide all inside | 中を表示/中を隠す; すべての中を表示/すべての中を隠す |
 | a chain of functions in one box (`FlowBox.parts`) | `a › b › c` (each part a link to its layer) | `a › b › c` |
-| the outline (`outlineTree`); an item folded or unfolded | Outline of the flow; Fold `x` / Unfold `x` | フローの構成; `x` を折りたたむ/`x` を展開 |
+| the outline (`outlineTree`); its control; an item folded or unfolded | Outline of the flow; Show outline of the flow / Hide outline of the flow; Fold `x` / Unfold `x` | フローの構成; フローの構成を表示/フローの構成を隠す; `x` を折りたたむ/`x` を展開 |
 | `executor` of a kind node | agent task / Python task | エージェントタスク/Python タスク |
 | selection, inspector | selected item; links: Task detail, Tasks of `kind`, Inside `function`, Passes of the loop | 選択中の項目; タスク詳細、`kind` のタスク、`function` の内部、ループの各周 |
 | an attempt of a later run start (`runStarts`) | attempt N \| resumed run | N 回目 \| 再開後 |

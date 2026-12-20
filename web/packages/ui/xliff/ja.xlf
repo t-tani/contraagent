@@ -3850,6 +3850,14 @@
   <source>Stopped at the deadline</source>
   <target>締め切りで打ち切り</target>
 </trans-unit>
+<trans-unit id="s546737cf8dd577f5">
+  <source>Hide outline of the flow</source>
+  <target>フローの構成を隠す</target>
+</trans-unit>
+<trans-unit id="s983e1e74d2e9d61c">
+  <source>Show outline of the flow</source>
+  <target>フローの構成を表示</target>
+</trans-unit>
 </body>
 </file>
 </xliff>

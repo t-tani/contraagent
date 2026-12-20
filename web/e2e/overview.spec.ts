@@ -525,13 +525,25 @@ test.describe('functions drawn open: the whole flow in one drawing', () => {
     await expect(outline.locator('[aria-current="location"]')).toHaveCount(1);
   });
 
-  test('on a narrower frame the outline is a part above the graph that opens', async ({ page }) => {
+  test('on a narrower frame the outline starts closed; the toolbar’s control opens it beside the frame and closes it', async ({ page }) => {
     await open(page, 'analyse');
-    const part = graph(page).locator('details.odet');
-    await expect(part).toBeVisible();
-    await expect(part.locator('nav.outline')).toBeHidden();
-    await part.locator('summary').click();
-    await expect(part.locator('nav.outline .oname').first()).toBeVisible();
+    const toggle = graph(page).getByRole('button', { name: 'Show outline of the flow' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(graph(page).locator('nav.outline')).toHaveCount(0);
+    const frame = graph(page).locator('.main > .frame');
+    const wide = (await frame.boundingBox())!;
+    await toggle.click();
+    const outline = graph(page).locator('nav.outline');
+    await expect(outline.locator('.oname').first()).toBeVisible();
+    // A column at the frame's start, inside the canvas: the frame gives it its room.
+    const o = (await outline.boundingBox())!;
+    const f = (await frame.boundingBox())!;
+    expect(o.x + o.width).toBeLessThanOrEqual(f.x + 1);
+    expect(f.width).toBeLessThan(wide.width - 150);
+    const hide = graph(page).getByRole('button', { name: 'Hide outline of the flow' });
+    await expect(hide).toHaveAttribute('aria-expanded', 'true');
+    await hide.click();
+    await expect(graph(page).locator('nav.outline')).toHaveCount(0);
   });
 });
 
