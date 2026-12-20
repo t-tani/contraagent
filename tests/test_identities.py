@@ -1,18 +1,23 @@
-"""What identifies a function is that thing, the same way in every process: a definition's
-digest tells apart two partials of one function and two closures of one factory, and a
-function without source has the same digest in the next process."""
+"""What identifies a function or a model is that thing, the same way in every process: a
+definition's digest tells apart two partials of one function and two closures of one factory,
+a function without source has the same digest in the next process, and a model is named for
+another process only by a name that gives it back."""
 
 import functools
+import importlib
 import json
 import os
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 from pydantic import BaseModel
 
-from contraagent import agent_task
+from contraagent import Pipeline, agent_task
+from contraagent._internal.contracts.calls import imported_schema, schema_ref_of
 from contraagent._internal.dispatch.identity import function_identity
+from contraagent.testing import StubAgent
 
 TABLE = {"max_turns": 3, "timeout_s": 60}
 
@@ -123,3 +128,42 @@ def test_a_python_task_without_source_is_told_apart_by_its_constants():
 
     assert made("len(unit) + 1").digest() != made("len(unit) + 2").digest()
     assert made("len(unit) + 1").digest() == made("len(unit) + 1").digest()
+
+
+MODELS = """
+from pydantic import BaseModel, create_model
+
+
+class Report(BaseModel):
+    verdict: str
+
+
+Kept = Report
+
+
+class Report(BaseModel):  # noqa: F811
+    pages: int
+
+
+Made = create_model("Draft", text=(str, ...))
+
+
+class Draft(BaseModel):
+    words: list[str]
+"""
+
+
+def test_a_model_is_named_for_another_process_only_by_a_name_that_gives_it_back(tmp_path, monkeypatch):
+    (tmp_path / "named_models.py").write_text(textwrap.dedent(MODELS))
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "named_models", raising=False)
+    models = importlib.import_module("named_models")
+    assert schema_ref_of(models.Kept) is None  # `Report` names another model now
+    assert schema_ref_of(models.Made) is None  # `Draft` names the class, not the model create_model made
+    ref = schema_ref_of(models.Report)
+    assert ref is not None and imported_schema(ref) is models.Report
+    report = Pipeline(None, backends=StubAgent({}).backends(), cwd=tmp_path).check(
+        lambda: agent_task("review", instructions="R.", output=models.Kept, table=TABLE)("a")
+    )
+    said = "review: output Report: named_models.Report does not give this model once its module is imported, so the in-session hook"
+    assert any(e.startswith(said) for e in report.errors), report.errors

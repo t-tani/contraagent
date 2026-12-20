@@ -42,6 +42,7 @@ from contraagent._internal.backends.launch import Launch
 from contraagent._internal.contracts.contract import Check, OutputContract, check_file, correction_prompt
 from contraagent._internal.contracts.rows import row_of, rows_file
 from contraagent._internal.contracts.validators import CommandValidator
+from contraagent._internal.dispatch.identity import found_by_name
 from contraagent._internal.dispatch.records import RecordModel
 from contraagent._internal.platform import envvars
 from contraagent._internal.runs import emitted, notices
@@ -160,12 +161,14 @@ def schema_ref_of(schema: type[BaseModel]) -> SchemaRef | None:
     file's schema (`RowsFile`) is imported by its row: the call file says the format.
 
     A schema defined in a script (`__main__`) or inside a function has no import
-    path; the hook then checks the JSON Schema's shape only through the
-    runner, after the turn.
+    path, nor has one that its module's name for it does not give back (`found_by_name`): a
+    name the module binds again to another model, or a model `create_model` made under a name
+    a class of its own has. Another process would import the other model. The hook then
+    checks the JSON Schema's shape only through the runner, after the turn.
     """
     schema = row_of(schema)
     module = sys.modules.get(schema.__module__)
-    if schema.__module__ == "__main__" or module is None or "<locals>" in schema.__qualname__:
+    if schema.__module__ == "__main__" or module is None or not found_by_name(schema):
         return None
     search_path = None
     file = getattr(module, "__file__", None)

@@ -432,10 +432,17 @@ def _schema_errors(specs: dict[str, Any]) -> list[str]:
             ref = schema_ref_of(schema)
             if ref is None:
                 model = row_of(schema)  # a rows output is imported by its row
-                errs.append(
-                    f"{kind}: {part} {model.__qualname__} is defined in {model.__module__}, where {_IMPORTER[part]} "
-                    "cannot import it; define it at the top level of an importable module"
-                )
+                name = f"{model.__module__}.{model.__qualname__}"
+                if model.__module__ != "__main__" and model.__module__ in sys.modules and "<locals>" not in name:
+                    errs.append(
+                        f"{kind}: {part} {model.__qualname__}: {name} does not give this model once its module is imported, "
+                        f"so {_IMPORTER[part]} cannot import it; bind the model to a name of its own at the top level of its module"
+                    )
+                else:
+                    errs.append(
+                        f"{kind}: {part} {model.__qualname__} is defined in {model.__module__}, where {_IMPORTER[part]} "
+                        "cannot import it; define it at the top level of an importable module"
+                    )
             else:
                 refs[f"{kind}{_PART}{part}"] = ref.model_dump()
     if refs:
