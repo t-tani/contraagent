@@ -15,6 +15,12 @@ const ALLOWED: Record<string, string> = {
   'packages/ui/src/elements/lists/ca-procs-view.ts|div.fl': 'a launch row: its name is a button that opens the same task',
   'packages/ui/src/elements/shell/ca-run-picker.ts|div.':
     'an option of a listbox: the focus stays on the search field (a combobox), which names the active option with aria-activedescendant',
+  'packages/ui/src/elements/shell/ca-command-palette.ts|div.item':
+    'an option of a listbox: the focus stays on the search field (a combobox), which names the active option with aria-activedescendant',
+  'packages/ui/src/elements/shell/ca-command-palette.ts|dialog.':
+    'the space around the dialog: closes it, which Escape does from the keyboard',
+  'packages/ui/src/elements/shell/ca-toasts.ts|div.toast':
+    'a toast, shown to a screen reader by its live region: the task it opens is in the header’s counts and the search',
   'packages/elements/src/graph/views/dag.ts|div.frame': 'the graph background: clears the selection, which Escape does from the keyboard',
   'packages/elements/src/graph/views/node-table.ts|div.frame':
     'the table background: clears the selection, which Escape does from the keyboard',

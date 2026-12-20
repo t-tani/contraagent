@@ -239,8 +239,10 @@ test.describe('docs: selecting, and where a selection leads', () => {
     // A reload keeps the selection.
     await page.reload();
     await expect(inspector(page).locator('h4')).toHaveText('prepare · zeta');
+    // Its task opens beside the overview.
     await inspector(page).locator('.go', { hasText: 'Task detail' }).click();
-    await expect.poll(() => params(page)).toMatchObject({ tab: 'stream', key: 'python:prepare-zeta', view: 'output' });
+    await expect.poll(() => params(page)).toMatchObject({ key: 'python:prepare-zeta', view: 'output' });
+    expect(params(page).tab).toBeUndefined();
   });
 
   test('a function node: a click selects it, its link opens its layer; a kind node links to its tasks', async ({ page }) => {
@@ -273,7 +275,7 @@ test.describe('docs: selecting, and where a selection leads', () => {
     await expect(cardOf(page)).toHaveCount(0);
     const summarize = graph(page).locator('.node', { has: page.locator('.name', { hasText: 'summarize' }) });
     await summarize.locator('.mark[title*="alpha"]').dblclick();
-    await expect.poll(() => params(page)).toMatchObject({ tab: 'stream', key: 'summarize-alpha' });
+    await expect.poll(() => params(page)).toMatchObject({ key: 'summarize-alpha' });
   });
 
   test('keyboard: the focus selects, Enter follows, Escape clears the selection, then goes up', async ({ page }) => {
@@ -622,10 +624,10 @@ test.describe('the overview’s order', () => {
     await page.keyboard.press('Enter');
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await expect.poll(() => rows.count()).toBeGreaterThan(before);
-    // A task's name opens it.
+    // A task's name opens it beside the timeline.
     await rows.first().locator('button.task').focus();
     await page.keyboard.press('Enter');
-    await expect.poll(() => params(page).tab).toBe('stream');
+    await expect.poll(() => params(page).key).toBeTruthy();
   });
 
   test('with nothing wrong, no line of problems, and the figures one line under the state', async ({ page }) => {

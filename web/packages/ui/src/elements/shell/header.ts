@@ -1,10 +1,13 @@
-// Parts of the monitor's header: the name, what is running now, and the
-// connection to the monitor server.
-import type { Activity } from '@contraagent/api';
+// Parts of the monitor's header: the name, the pages, the tasks that run or
+// wait for an answer now, the search, and the connection to the monitor server.
+import type { HostSummary, TaskRow } from '@contraagent/api';
 import { msg } from '@lit/localize';
 import { html, nothing, type TemplateResult } from 'lit';
+import type { Page } from '../../core/view-route.js';
 import { kindUnit } from '../../words/format.js';
-import { taskChip } from '../shared/task-chip.js';
+import { stateCount } from '../../words/outcome.js';
+import { trendsTip, trendsTitle } from '../../words/trends.js';
+import { hostsLine } from '../../words/hosts.js';
 
 /**
  * The brand mark (braces around a spark, the favicon's drawing) and the monitor's title.
@@ -32,18 +35,69 @@ export const brand = (title: string): TemplateResult =>
     <span title=${title}>${title}</span>
   </div>`;
 
-/** The tasks running now, the first three by name; each chip opens its task (sent from `host`). */
-export const nowLine = (host: EventTarget, acts: readonly Activity[]): TemplateResult =>
-  html`<span class="nowline">${
-    acts.length
-      ? msg(
-          html`Running ${acts.slice(0, 3).map((a) => taskChip(host, kindUnit(a), { key: a.key }))}${acts.length > 3 ? html` <span>+${acts.length - 3}</span>` : nothing}`,
-        )
-      : nothing
-  }</span>`;
+/** The tooltip of a count of tasks: their names, one per line, the first eight. */
+const names = (rows: readonly TaskRow[]): string =>
+  [...rows.slice(0, 8).map((t) => kindUnit(t)), ...(rows.length > 8 ? [`+${rows.length - 8}`] : [])].join('\n');
 
-/** Whether the feed is connected: a dot, with its words as its accessible name and its tooltip. */
+/** The task after `open` in `keys`, the first again past the last. */
+const after = (keys: readonly string[], open: string | null): string => keys[(keys.indexOf(open ?? '') + 1) % keys.length]!;
+
+/**
+ * The tasks that wait for an answer and those that run now, a count each, on every
+ * view of a live run: a click opens the next of them beside the view (from the first
+ * again past the last), their names in its tooltip.
+ */
+export function livePills(rows: readonly TaskRow[], open: string | null, go: (key: string) => void): TemplateResult {
+  const asked = rows.filter((t) => t.outcome === 'asked');
+  const running = rows.filter((t) => t.outcome === 'running');
+  const pill = (list: TaskRow[], tone: 'attention' | 'running') =>
+    list.length
+      ? html`<button type="button" class="lpill" data-tone=${tone} title=${names(list)} @click=${() =>
+          go(
+            after(
+              list.map((t) => t.key),
+              open,
+            ),
+          )}>
+          ${tone === 'running' ? html`<span class="live-dot" aria-hidden="true"></span>` : html`<span class="ic" aria-hidden="true">◌</span>`}
+          <span class="num">${stateCount(tone === 'running' ? 'running' : 'asked', list.length)}</span>
+        </button>`
+      : nothing;
+  return html`${pill(asked, 'attention')}${pill(running, 'running')}`;
+}
+
+/**
+ * The pages: the run's views, the trends, and on a hub (`hosts` not null) the hosts, marked
+ * while a host has no report. The run's views return to the run shown last.
+ */
+export function pageSwitch(page: Page, hosts: readonly HostSummary[] | null, go: (page: Page) => void): TemplateResult {
+  const quiet = !!hosts?.some((h) => !h.up);
+  const button = (p: Page, label: string, tip: string, mark = false) =>
+    html`<button type="button" aria-current=${p === page ? 'page' : nothing} title=${tip || nothing} @click=${() => go(p)}
+      >${mark ? html`<span class="ic" data-tone="attention" aria-hidden="true">◌</span>` : nothing}${label}</button>`;
+  return html`<nav class="pages" aria-label=${msg('Pages')}>
+    ${button('', msg('Runs', { id: 'page-runs', desc: 'The page of a run’s views, beside Trends and Hosts' }), '')}
+    ${button('trends', trendsTitle(), trendsTip())}
+    ${hosts ? button('hosts', msg('Hosts'), hostsLine(hosts), quiet) : nothing}
+  </nav>`;
+}
+
+/** The search's button: its name, and its keys when they work. */
+export function searchButton(keys: boolean, open: () => void): TemplateResult {
+  const mac = /Mac|iP(hone|ad)/.test(globalThis.navigator?.platform ?? '');
+  const chord = mac ? '⌘K' : 'Ctrl K';
+  return html`<button type="button" class="search" aria-haspopup="dialog" title=${keys ? `${msg('Search')} (${chord})` : msg('Search')} @click=${open}>
+    <svg viewBox="0 0 16 16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5 14 14" /></g></svg>
+    <span class="search-l">${msg('Search')}</span>${keys ? html`<kbd aria-hidden="true">${chord}</kbd>` : nothing}
+  </button>`;
+}
+
+/** Whether the feed is connected: a dot while it holds, with its words as its name and tooltip; once lost, the words on screen. */
 export const connection = (connected: boolean): TemplateResult => {
-  const words = connected ? msg('Connected to the monitor server') : msg('Not connected to the monitor server');
-  return html`<span role="img" aria-label=${words} title=${words}><span class="live-dot ${connected ? '' : 'off'}"></span></span>`;
+  if (!connected) {
+    const words = msg('Not connected to the monitor server');
+    return html`<span class="lpill off" data-tone="attention" title=${words}><span class="ic" aria-hidden="true">◌</span>${msg('Not connected')}</span>`;
+  }
+  const words = msg('Connected to the monitor server');
+  return html`<span role="img" aria-label=${words} title=${words}><span class="live-dot"></span></span>`;
 };

@@ -30,7 +30,7 @@ const CELLS = [
     /* the column names stay at the top of the view while the rows scroll under them: the table is never wider than
        its room (below), so it is not a scroller of its own (a header sticks to the nearest one, the view) */
     table { overflow-x: visible; }
-    thead { position: sticky; top: calc(-1 * var(--view-top, 0px)); z-index: 1; }
+    thead { position: sticky; top: var(--sticky-top, 0px); z-index: 1; }
     thead tr { color: var(--text-muted); font-size: var(--font-size-xs); background: var(--bg); }
     tbody tr[data-key]:hover { background: var(--card); }
     tbody tr[data-executor='python'] { opacity: 0.85; }
@@ -114,6 +114,8 @@ export class CaJournalTable extends LitElement {
   @property({ attribute: false }) extras: readonly string[] = [];
   /** The run is a replay that also launched (`mixedReplay`): each attempt played from its recording is marked, and counted in a filter. */
   @property({ type: Boolean, attribute: 'replay-marks' }) replayMarks = false;
+  /** The task open beside the table: the row of its latest attempt shown is marked as the current one. */
+  @property({ attribute: false }) taskKey: string | null = null;
 
   /** The counts of the rows, and the rows shown: for the rows (and filter) they were made from. */
   private counts: {
@@ -129,6 +131,12 @@ export class CaJournalTable extends LitElement {
   private open(rows: readonly JournalRow[], id: string): void {
     const e = rows.find((r) => rowId(r) === id);
     if (e) emit(this, 'ca-open-task', isPython(e) ? { key: e.key, view: 'output' } : { key: e.key });
+  }
+
+  /** The id of the row of the open task's latest attempt shown; null for none. */
+  private currentRow(rows: readonly JournalRow[]): string | null {
+    const e = this.taskKey === null ? undefined : rows.find((r) => r.key === this.taskKey);
+    return e ? rowId(e) : null;
   }
 
   override render() {
@@ -171,6 +179,7 @@ export class CaJournalTable extends LitElement {
         .columns=${columns}
         .rows=${rows}
         .rowKey=${rowId}
+        .selected=${this.currentRow(rows)}
         .rowTone=${(e: JournalRow) => (isLaunched(e) && isBad(e) ? 'failed' : undefined)}
         .rowAttrs=${(e: JournalRow) => ({
           'data-executor': isPython(e) ? 'python' : 'agent',

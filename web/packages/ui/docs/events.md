@@ -23,9 +23,11 @@ the URL (or in memory, with `history="memory"`):
 
 ::code{file="../src/core/view-route.ts" from="export interface ViewRoute" to="export type ViewRoutePatch"}
 
-Moving to another place (a tab, a task, a view, a round, a definition, a run)
-pushes a history entry, so Back returns. Changing a filter replaces the entry,
-so typing does not fill the history.
+A task opens beside the view of the tab shown (`key` on any tab), and fills the
+view on the `stream` tab. Moving to another place (a tab, a task, a view, a round,
+a definition, a run) pushes a history entry, so Back returns. Changing a filter,
+or stepping to the task before or after the open one, replaces the entry, so
+typing and stepping do not fill the history.
 
 ## The reader's place
 

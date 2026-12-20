@@ -73,6 +73,8 @@ export class CaTaskTable extends LitElement {
   @property({ type: Boolean }) live = false;
   /** The run id: paths in a cause are shown relative to it. */
   @property() run = '';
+  /** The task open beside the table: its row is marked as the current one. */
+  @property({ attribute: false }) taskKey: string | null = null;
 
   /** The rows shown, for the rows, kind and text they were filtered and sorted from. */
   private shown: { all: readonly TaskRow[]; kind: string; q: string; rows: TaskRow[] } | null = null;
@@ -96,6 +98,7 @@ export class CaTaskTable extends LitElement {
       .columns=${columns}
       .rows=${rows}
       .rowKey=${(t: TaskRow) => t.key}
+      .selected=${this.taskKey}
       .rowTone=${(t: TaskRow) => (t.outcome === 'running' ? 'running' : undefined)}
       .rowAttrs=${(t: TaskRow) => ({ 'data-executor': isPython(t) ? 'python' : 'agent' })}
       .cellStyles=${CELLS}

@@ -115,8 +115,11 @@ test('a task’s row in the timeline is reached and opened from the keyboard', a
   await page.locator('ca-monitor .runbtn').focus();
   await tabUntil(page, (f) => /\btask\b/.test(f?.cls ?? ''), 120);
   await expect(name).toBeFocused();
+  // Enter opens the task beside the overview, which stays.
   await page.keyboard.press('Enter');
-  await expect.poll(() => params(page).tab).toBe('stream');
+  await expect.poll(() => params(page).key).toBeTruthy();
+  expect(params(page).tab).toBeUndefined();
+  await expect(page.locator('ca-monitor aside.taskpane ca-task-view')).toBeVisible();
 });
 
 test('a definition is a button the keyboard picks', async ({ page }) => {

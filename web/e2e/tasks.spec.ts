@@ -27,8 +27,20 @@ test('the tasks tab counts and lists as many tasks as the header', async ({ page
   const zeta = page.locator('ca-task-table tbody tr', { hasText: 'zeta' });
   await expect(zeta).toHaveCount(1);
   await expect(zeta.locator('.pill')).toHaveText('failed');
+  // A row opens its task beside the table, its row marked as the open one; the task can fill the view, and go back beside it.
   await zeta.click();
-  await expect(page).toHaveURL(/tab=stream/);
+  await expect(page).toHaveURL(/tab=tasks&key=/);
+  const inspector = page.locator('ca-monitor aside.taskpane');
+  await expect(inspector.locator('ca-task-view')).toBeVisible();
+  await expect(zeta).toHaveAttribute('aria-current', 'true');
+  await inspector.getByRole('button', { name: 'Show full width' }).click();
+  await expect(page).toHaveURL(/tab=stream&key=/);
+  await expect(page.getByRole('tab', { name: 'Task detail' })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: 'Show beside the view' }).click();
+  await expect(page).toHaveURL(/tab=tasks&key=/);
+  await inspector.getByRole('button', { name: 'Close task detail' }).click();
+  await expect(page).toHaveURL(/tab=tasks$/);
+  await expect(inspector).toHaveCount(0);
 });
 
 /** The tag of the element that has the focus, through shadow roots. */
@@ -58,9 +70,23 @@ for (const [tab, list] of [
     await expect(rows.first()).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(rows.nth(1)).toBeFocused();
+    // Enter opens the task beside the list; the row keeps the focus, so the next row opens the same way.
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/tab=stream/);
-    expect(new URL(page.url()).searchParams.get('key')).toBeTruthy();
+    await expect(page).toHaveURL(new RegExp(`tab=${tab}&key=`));
+    const first = new URL(page.url()).searchParams.get('key');
+    expect(first).toBeTruthy();
+    await expect(rows.nth(1)).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => new URL(page.url()).searchParams.get('key')).not.toBe(first);
+    // ] and [ step through the list beside the task; Escape closes it.
+    const second = new URL(page.url()).searchParams.get('key');
+    await page.keyboard.press(']');
+    await expect.poll(() => new URL(page.url()).searchParams.get('key')).not.toBe(second);
+    await page.keyboard.press('[');
+    await expect.poll(() => new URL(page.url()).searchParams.get('key')).toBe(second);
+    await page.keyboard.press('Escape');
+    await expect.poll(() => new URL(page.url()).searchParams.get('key')).toBeNull();
   });
 }
 

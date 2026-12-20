@@ -47,7 +47,11 @@ written are in `web/AGENTS.md`.
 | slot (`max_workers`, `max_concurrent`) | running at once | 同時実行 |
 | journal (tab) | history | 実行履歴 |
 | plan | scheduled tasks | 登録済みのタスク |
-| stream (tab) | task detail | タスク詳細 |
+| stream (tab) and the task pane (`ViewRoute.key` on any other tab of a run: the task open beside its view) | task detail (the tab while the task fills the view; the task pane's name); its bar: Previous task, Next task, its place in the list beside it (3 of 44), Show next problem (a task failed, partly done, not started or waiting for an answer), Show full width, Show beside the view, Close task detail; the line between them: Width of the task detail | タスク詳細; 前のタスク、次のタスク、3/44、次の問題を表示、全幅で表示、横に並べて表示、タスク詳細を閉じる; タスク詳細の幅 |
+| the pages (`ViewRoute.page`: a run's views, `trends`, `hosts`), the header's switch | Pages (its name for a screen reader); Runs, Trends, Hosts (◌ while a host has no report) | ページ; 実行、推移、ホスト一覧 |
+| the search (`<ca-command-palette>`: the run's tasks, its views, the pages, the runs) | Search; Search tasks, views and runs; No matches; its groups: Tasks, Views, Runs; its keys: Move, Open, Close | 検索; タスク・ビュー・実行を検索; 該当なし; タスク、ビュー、実行; 移動、開く、閉じる |
+| the tasks of a live run that wait for an answer or run now, in the header | N waiting for an answer, N running (a count each; a click opens the next of them) | 回答待ち N 件、実行中 N 件 |
+| the feed to the monitor server, lost | Not connected (tooltip: Not connected to the monitor server) | 未接続 |
 | run not live | not running / finished | 実行中ではありません/終了 |
 | TaskAdapter (a kind without a plugin) | defined in Python code | Python コードで定義 |
 | panel (`monitor.Panel`) | custom view | カスタムビュー |
@@ -93,7 +97,7 @@ written are in `web/AGENTS.md`.
 | loop (a loop box) | loop | ループ |
 | the overview's timeline (`<ca-waterfall>`: every task under its kind, each attempt a bar on one time axis) and the switch to the pipeline graph (view route `chart`) | Timeline / Graph (the switch); Now `time` (the line at now); a task's short words beside its bars, their detail in the tooltip: Failed N → done (N failed attempts: `reason`), Model switched (Model switch `a (stop) → b`), Corrections N (N corrections), N of M running at once (a task that waits) | 時間軸/グラフ; 現在 `time`; 失敗 N → 完了（失敗 N 回: `reason`）、モデル切替（モデル切り替え `a`（`stop`） → `b`）、修正 N（修正依頼 N 回）、同時実行 N/M |
 | the tasks running at once under the timeline (`<ca-concurrency>`: the run's slots `max_workers`, a kind's own `max_concurrent`) and the tasks a limit held back; the tasks the queue deferred at a moment | Running at once \| Peak N of M (a lane); N of M running; N waiting at the run's limit; N waiting at their kind's limit; N not run: `cause` | 同時実行 \| 最大 N/M; 実行中 N/M; 同時実行の上限で待機 N; 種別の上限で待機 N; 未実行 N: `cause` |
-| a toast (`<ca-toasts>`), away from the overview only: a failed attempt, the end of the run | `kind · unit`: failed, then its reason on its own line; `run`: and how it ended, in the overview's state words | `kind · unit`: 失敗、その下に理由; `run`: と終わり方（概要の状態の言葉） |
+| a toast (`<ca-toasts>`), away from the overview only: a failed attempt (a click opens its task), the end of the run | `kind · unit`: failed, then its reason on its own line; `run`: and how it ended, in the overview's state words; its button: Close | `kind · unit`: 失敗、その下に理由; `run`: と終わり方（概要の状態の言葉）; 閉じる |
 | the tasks done after a retry, a correction or a model switch (the overview's quiet line) | N tasks done after a retry, a correction or a model switch | 再試行・修正・モデル切替のあと完了 N 件 |
 | such a task's status in the tasks table and its detail, each in the look of done after retrying | done after retrying; Done after N corrections; Done after a model switch | リトライ後に完了; 修正依頼 N 回で完了; モデル切り替え後に完了 |
 | a failure's source in its case (`raised`: the line it raised on, marked) | Show all N lines; Show the lines around it | 全 N 行を表示; 前後の行だけ表示 |

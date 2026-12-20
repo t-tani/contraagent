@@ -22,11 +22,14 @@ export interface ViewRoute {
   /** The run; '' until one is picked. */
   run: string;
   tab: Tab;
-  /** stream tab: the task key whose transcript is open (null: the latest, `latestTask`). */
+  /**
+   * The task open: beside the view of any run tab (the inspector), or on its own
+   * on the stream tab. null: none beside a view; on the stream tab, the latest (`latestTask`).
+   */
   key: string | null;
-  /** stream tab: what the task view shows. */
+  /** What the task view of the open task shows. */
   view: TaskView;
-  /** stream tab: the round shown, 1-based (null: follow the latest). */
+  /** The round the open task's transcript shows, 1-based (null: follow the latest). */
   round: number | null;
   /** definitions tab: the selected kind (null: the default one). */
   def: string | null;
@@ -127,13 +130,15 @@ export function parseViewRoute(search: string): ViewRoute {
   };
 }
 
+/** The fields of the open task, which every tab of a run names in the URL: the task view beside the tab's view, or on its own. */
+const TASK_FIELDS: readonly (keyof ViewRoute)[] = ['key', 'view', 'round'];
+
 /**
- * The fields of a run's view route each tab names in the URL, besides `run` and `tab`.
- * The filters of the Tasks and History tabs are kept while another tab is shown (going
- * back finds them), and named in the URL only on their tabs.
+ * The fields of a run's view route each tab names in the URL, besides `run`, `tab` and
+ * the open task's. The filters of the Tasks and History tabs are kept while another tab
+ * is shown (going back finds them), and named in the URL only on their tabs.
  */
 const TAB_FIELDS: Partial<Record<Tab, readonly (keyof ViewRoute)[]>> = {
-  stream: ['key', 'view', 'round'],
   definitions: ['def'],
   overview: ['chart', 'layer', 'unit', 'sel'],
   tasks: ['kind', 'q'],
@@ -153,12 +158,12 @@ function trendsQuery(r: ViewRoute): URLSearchParams {
   return p;
 }
 
-/** The query of a run's views: the run, the tab, and the fields of that tab (`TAB_FIELDS`) that are set and not the default. */
+/** The query of a run's views: the run, the tab, the fields of that tab (`TAB_FIELDS`) and of the open task that are set and not the default. */
 function runQuery(r: ViewRoute): URLSearchParams {
   const p = new URLSearchParams();
   if (r.run) p.set('run', r.run);
   if (r.tab !== 'overview') p.set('tab', r.tab);
-  for (const f of TAB_FIELDS[r.tab] ?? []) {
+  for (const f of [...(TAB_FIELDS[r.tab] ?? []), ...TASK_FIELDS]) {
     const v = r[f];
     if (v != null && v !== '' && v !== DEFAULT_VIEW_ROUTE[f]) p.set(f, String(v));
   }

@@ -100,5 +100,5 @@ test('the settings have their Japanese words, and the keys that work', async ({ 
   await expect(control(page).locator('[data-theme="system"]')).toContainText('システム設定に合わせる');
   await expect(control(page).locator('[data-theme="high-contrast"]')).toHaveText('ハイコントラスト');
   await expect(control(page).locator('[role="group"]')).toHaveAccessibleName('エディタのテーマ');
-  await expect(control(page).locator('.keys dt')).toHaveText(['1–7', 'r', '/']);
+  await expect(control(page).locator('.keys dt')).toHaveText(['Ctrl K', '1–6', 'r', '/', '[', ']', 'Esc']);
 });

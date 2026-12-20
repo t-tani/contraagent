@@ -23,6 +23,7 @@ describe('toasts', () => {
       'failed',
       'review · a: failed',
       'tool crashed',
+      { key: 'review-a' },
     ]);
     expect(rowToast(row({}), 'r')).toBeNull();
     expect(rowToast(row({ stop: 'partial', reason: 'half' }), 'r')).toBeNull();

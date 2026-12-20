@@ -1758,10 +1758,6 @@
   <source>Passes of the loop at <x id="0" equiv-text="${where(b.loop, b.file)}"/></source>
   <target><x id="0" equiv-text="${where}"/> のループの各周</target>
 </trans-unit>
-<trans-unit id="hca6c01d40814d5b0">
-  <source>Running <x id="0" equiv-text="${acts.slice(0, 3).map((a) =&gt; taskChip(host, kindUnit(a), { key: a.key }))}${acts.length &gt; 3 ? html ` &lt;span&gt;+${acts.length - 3}&lt;/span&gt;` : nothing}"/></source>
-  <target>実行中 <x id="0" equiv-text="${acts.slice(0, 3).map((a) =&gt; taskChip(this, kindUnit(a), { key: a.key }))}${acts.length &gt; 3 ? html ` &lt;span&gt;+${acts.length - 3}&lt;/span&gt;` : nothing}"/></target>
-</trans-unit>
 <trans-unit id="h876bf17c2237f30a">
   <source>Earlier task <x id="0" equiv-text="${taskChip(c.host, kindUnit(up), up)}"/></source>
   <target>依存先タスク <x id="0" equiv-text="${taskChip(this, kindUnit(up), up)}"/></target>
@@ -3849,6 +3845,81 @@
 <trans-unit id="s606d9eaf6a2c72b0">
   <source>Stopped at the deadline</source>
   <target>締め切りで打ち切り</target>
+</trans-unit>
+<trans-unit id="s5fbcec390c345d6c">
+  <source>Search tasks, views and runs</source>
+  <target>タスク・ビュー・実行を検索</target>
+</trans-unit>
+<trans-unit id="s28d7266643f5992f">
+  <source>No matches</source>
+  <target>該当なし</target>
+</trans-unit>
+<trans-unit id="s379c18aec5654894">
+  <source>Move</source>
+  <target>移動</target>
+</trans-unit>
+<trans-unit id="s1f7698c061c208c9">
+  <source>Open</source>
+  <target>開く</target>
+</trans-unit>
+<trans-unit id="see3adeebce411ff1">
+  <source>Width of the task detail</source>
+  <target>タスク詳細の幅</target>
+</trans-unit>
+<trans-unit id="s5e8250fb85d64c23">
+  <source>Close</source>
+  <target>閉じる</target>
+</trans-unit>
+<trans-unit id="s6ac0c20ddc5c15ff">
+  <source>Pages</source>
+  <target>ページ</target>
+</trans-unit>
+<trans-unit id="s5d929ff1619ac0c9">
+  <source>Search</source>
+  <target>検索</target>
+</trans-unit>
+<trans-unit id="s801ca3f7c573aebd">
+  <source>Not connected</source>
+  <target>未接続</target>
+</trans-unit>
+<trans-unit id="s0649976316a1399d">
+  <source>Previous task</source>
+  <target>前のタスク</target>
+</trans-unit>
+<trans-unit id="s522d861300e9a0fd">
+  <source>Next task</source>
+  <target>次のタスク</target>
+</trans-unit>
+<trans-unit id="s116561c2defd0169">
+  <source>Close task detail</source>
+  <target>タスク詳細を閉じる</target>
+</trans-unit>
+<trans-unit id="sbc3f07e15079ee0e">
+  <source>Show beside the view</source>
+  <target>横に並べて表示</target>
+</trans-unit>
+<trans-unit id="s0cc3695312378f3d">
+  <source>Show full width</source>
+  <target>全幅で表示</target>
+</trans-unit>
+<trans-unit id="s787f593cb70ea1de">
+  <source>Show next problem</source>
+  <target>次の問題を表示</target>
+</trans-unit>
+<trans-unit id="sb2b44de8a70ae954">
+  <source><x id="0" equiv-text="${o.at + 1}"/> of <x id="1" equiv-text="${o.of}"/></source>
+  <target><x id="0" equiv-text="${o.at + 1}"/>/<x id="1" equiv-text="${o.of}"/></target>
+  <note from="lit-localize">The open task’s place in the list beside it: 3 of 44</note>
+</trans-unit>
+<trans-unit id="page-runs">
+  <source>Runs</source>
+  <target>実行</target>
+  <note from="lit-localize">The page of a run’s views, beside Trends and Hosts</note>
+</trans-unit>
+<trans-unit id="search-runs">
+  <source>Runs</source>
+  <target>実行</target>
+  <note from="lit-localize">The search’s group of runs</note>
 </trans-unit>
 </body>
 </file>

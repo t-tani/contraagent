@@ -23,8 +23,7 @@ describe('ca-run-picker', () => {
     document.body.append(el);
     await el.updateComplete;
     const items = [...el.shadowRoot!.querySelectorAll('.item')];
-    expect(items[0]!.textContent).toContain('Trends'); // the pages of no run come first
-    const names = items.slice(1).map((i) => i.querySelector('.nm')!);
+    const names = items.map((i) => i.querySelector('.nm')!);
     expect(names.map((n) => n.querySelector('.pill')?.textContent ?? '')).toEqual(['stub agent', '']);
     expect(names[0]!.querySelector('.pill')!.getAttribute('title')).toBe('Tasks played by the stub agent with scripted replies (stub)');
     el.remove();
@@ -49,9 +48,9 @@ describe('ca-run-picker', () => {
 
   it('leaves Enter, Escape and the arrow keys to an input method while it composes text', async () => {
     const el: CaRunPicker = document.createElement('ca-run-picker');
-    Object.assign(el, { runs: [run('docs'), run('analyse')], current: 'docs', open: true });
+    Object.assign(el, { runs: [run('docs'), run('analyse')], current: 'analyse', open: true });
     const sent: string[] = [];
-    for (const name of ['ca-select-run', 'ca-navigate', 'ca-close']) el.addEventListener(name, () => sent.push(name));
+    for (const name of ['ca-select-run', 'ca-close']) el.addEventListener(name, () => sent.push(name));
     document.body.append(el);
     await el.updateComplete;
     const input = el.shadowRoot!.querySelector('input')!;
@@ -65,7 +64,7 @@ describe('ca-run-picker', () => {
     expect(sent).toEqual([]);
     expect(el.shadowRoot!.querySelector('.item.kb')).toBeNull();
     key('Enter');
-    expect(sent).toEqual(['ca-close', 'ca-navigate']); // the first option: the trends
+    expect(sent).toEqual(['ca-close', 'ca-select-run']); // the first option: docs
     el.remove();
   });
 });

@@ -23,7 +23,9 @@ function typing(e: KeyboardEvent): boolean {
 /**
  * Calls `onKey` for each key the reader presses in the scope `scope()` names,
  * while the host is connected; never in a text field, with Ctrl, Alt or Meta,
- * or for a key another listener already handled (`defaultPrevented`).
+ * or for a key another listener already handled (`defaultPrevented`). A key with
+ * Ctrl or Meta goes to `onChord` instead, in a text field too; it returns whether
+ * it was one of the host's.
  */
 export class ShortcutsController implements ReactiveController {
   /** The target listened on now, and its scope. */
@@ -32,7 +34,12 @@ export class ShortcutsController implements ReactiveController {
 
   private readonly listener = (e: Event): void => {
     const k = e as KeyboardEvent;
-    if (k.defaultPrevented || typing(k) || k.metaKey || k.ctrlKey || k.altKey) return;
+    if (k.defaultPrevented) return;
+    if (k.metaKey || k.ctrlKey) {
+      this.onChord?.(k);
+      return;
+    }
+    if (typing(k) || k.altKey) return;
     this.onKey(k);
   };
 
@@ -40,6 +47,7 @@ export class ShortcutsController implements ReactiveController {
     private readonly host: ReactiveControllerHost & HTMLElement,
     private readonly onKey: (e: KeyboardEvent) => void,
     private readonly scope: () => ShortcutScope,
+    private readonly onChord?: (e: KeyboardEvent) => boolean,
   ) {
     host.addController(this);
   }
