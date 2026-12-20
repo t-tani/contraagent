@@ -44,11 +44,12 @@ from contraagent._internal.contracts.pointers import schema_error, syntax_error
 from contraagent._internal.contracts.rows import is_rows, rows_file, rows_model
 from contraagent._internal.contracts.validators import Validator
 from contraagent._internal.dispatch.code import flow_code
-from contraagent._internal.dispatch.identity import code_identity, function_identity, function_name
+from contraagent._internal.dispatch.identity import function_name
 from contraagent._internal.dispatch.python_task import InvalidInput, checked_retries
 from contraagent._internal.dispatch.task import GLOB_CHARACTERS, OnResume, Partial
 from contraagent._internal.dispatch.templates import PARAM_FIELD
 from contraagent._internal.errors import did_you_mean
+from contraagent._internal.pipeline.digests import code_identity, function_identity
 from contraagent._internal.pipeline.graph import Pending, current_graph
 from contraagent._internal.plugins import Plugin, PluginError
 from contraagent._internal.plugins.plugin import body
@@ -300,8 +301,8 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         tools. A function among them (a validator, `outside_state`) counts by its
         `module.qualname` alone when its module gives it back by that name; else by that name
         and what the name does not determine: a `functools.partial`'s function and arguments; a
-        closure's or a lambda's bytecode, constants, what it holds and its defaults; a bound
-        method's object; a callable object's attributes."""
+        closure's or a lambda's bytecode, constants, the names it uses, what it holds and its
+        defaults; a bound method's object; a callable object's attributes."""
         return _digest(self._defined())
 
     def differences(self, other: AgentTask[Any, Any]) -> list[str]:
@@ -1340,9 +1341,10 @@ class PythonTask[**P, Out]:
 
     def digest(self) -> str:
         """A digest of what defines this kind of task, part of each task's fingerprint: the
-        function's source (when it has none, its bytecode, constants and parameters), its
-        output schema, its validators, its `outside_state` function and the schema of the rows
-        it emits (`emits`). A validator and `outside_state` count as `AgentTask.digest` says."""
+        function's source (when it has none, its bytecode, constants, the names it uses and its
+        parameters), its output schema, its validators, its `outside_state` function and the
+        schema of the rows it emits (`emits`). A validator and `outside_state` count as
+        `AgentTask.digest` says."""
         fn = inspect.unwrap(self.fn)
         try:
             source = inspect.getsource(fn)

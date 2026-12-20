@@ -17,7 +17,8 @@ from pydantic import BaseModel
 
 from contraagent import Pipeline, agent_task
 from contraagent._internal.contracts.calls import imported_schema, schema_ref_of
-from contraagent._internal.dispatch.identity import function_identity, function_name
+from contraagent._internal.dispatch.identity import function_name
+from contraagent._internal.pipeline.digests import function_identity
 from contraagent.testing import StubAgent
 
 TABLE = {"max_turns": 3, "timeout_s": 60}
@@ -129,6 +130,43 @@ def test_a_python_task_without_source_is_told_apart_by_its_constants():
 
     assert made("len(unit) + 1").digest() != made("len(unit) + 2").digest()
     assert made("len(unit) + 1").digest() == made("len(unit) + 1").digest()
+
+
+#: Two bodies of equal bytecode: one loads another global (`len`, `max`), one reads another
+#: attribute (`.lower`, `.upper`); only the names the instructions use tell them apart.
+NAMED = [("len(text)", "max(text)"), ("len(text.lower())", "len(text.upper())")]
+
+
+def test_code_that_differs_only_in_a_name_it_uses_is_another_definition():
+    """A lambda, a closure and a Python task without source, each made twice from bodies that
+    differ only in a global or an attribute they use, are two definitions."""
+    from contraagent import python_task
+
+    def made(text: str, body: str) -> dict:
+        ns: dict = {"python_task": python_task}
+        exec(text.replace("BODY", body), ns)  # no source: inspect cannot read it back
+        return ns
+
+    def lambda_(body: str):
+        return made("check = lambda path, value: [str(BODY) for text in [value.text]]", body)["check"]
+
+    def closure(body: str):
+        return made(
+            "def factory(n):\n    def check(path, value):\n        text = value.text\n        return [BODY][:n]\n    return check", body
+        )["factory"](1)
+
+    def task(body: str):
+        return made("@python_task\ndef count(text: str) -> int:\n    return BODY\n", body)["count"]
+
+    for one, other in NAMED:
+        for make in (lambda_, closure):
+            a, b = make(one), make(other)
+            assert a.__code__.co_code == b.__code__.co_code
+            assert function_identity(a) != function_identity(b)
+            assert note(a).digest() != note(b).digest()
+            assert note(a).digest() == note(make(one)).digest()
+        assert task(one).digest() != task(other).digest()
+        assert task(one).digest() == task(one).digest()
 
 
 MODELS = """

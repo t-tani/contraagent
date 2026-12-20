@@ -26,8 +26,8 @@ Layers, bottom up (each imports only the ones above it in this list):
                 `records`: the facts a run records (hops, rests, deferral causes, flow
                 paths), one type each; `steps`: the points where the code makes the steps
                 of a run that flow code observes, which whoever watches wraps; `identity`:
-                what names a function, and what identifies a function or a value in a
-                digest, the same way in every process
+                what names a function the same way in every process, and whether that
+                name gives it back
 * `backends/`   one coding-agent CLI behind `Backend`: one `Launch` in, one `LaunchResult` out
 * `contracts/`  `OutputContract`/`InputContract` (`contract`): files checked by pydantic and
                 `validators`; `run_until_valid` resumes the session until they hold;
@@ -46,7 +46,9 @@ Layers, bottom up (each imports only the ones above it in this list):
                 confinement (`confine`): what a launch may read, write and connect to
 * `plugins/`    an agent task's implementation, as the coding agent loads it;
                 hooks declared once and rendered into each agent's own hook system
-* `pipeline/`   `agent_task`, `@python_task`, `Pipeline`: the API a pipeline is written in
+* `pipeline/`   `agent_task`, `@python_task`, `Pipeline`: the API a pipeline is written in;
+                `code_names`: what code names, read from its instructions, the one reader;
+                `digests`: what identifies a function or a value in a definition's digest
 * `monitor/`    a read-only live view of a run, as a library and a web UI (`static/`, built
                 from `web/`) with its OpenAPI document (`openapi.json`)
 * `hub/`        the runs of many hosts in one monitor: `contraagent relay` ships a host's runs,

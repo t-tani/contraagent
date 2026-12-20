@@ -32,6 +32,9 @@ Code that runs as part of a task, not on the flow loop, names nothing (`outside`
 to `python_task(...)`, a function decorated with `python_task` (by any name the code gives it,
 an import inside the function included), and an inner function given by its name to one of
 these. `nested(code, outside)` leaves that code out, by the line and column where it starts.
+
+`names_used(code)` is the table of names the instructions index, unresolved: for a digest,
+which tells code apart and resolves nothing (`pipeline/digests.py`).
 """
 
 from __future__ import annotations
@@ -118,6 +121,16 @@ def closure_of(fn: FunctionType) -> dict[str, Any]:
         except ValueError:  # an empty cell
             continue
     return out
+
+
+def names_used(code: CodeType) -> tuple[str, ...]:
+    """The table of names `code`'s instructions use by name (globals, attributes, imports, a
+    class body's names, loaded, stored or deleted alike), as the instructions index it. Beside
+    the bytecode, which says how each is used, it tells two code objects apart; it says nothing
+    of what a name is, so a reader that resolves names takes `refs`. The kind of a `Ref` and
+    whether there is one are no substitute: an attribute of a module counts as `module` only in
+    a process that has imported the module, and a stored global is no `Ref`."""
+    return code.co_names
 
 
 def free_names(code: CodeType) -> tuple[str, ...]:
