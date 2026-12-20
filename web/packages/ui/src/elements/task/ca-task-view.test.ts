@@ -424,6 +424,35 @@ describe('ca-task-view', () => {
     el.remove();
   });
 
+  it("asks for a live task's detail again when its state or its attempts change, and shows the one held meanwhile", async () => {
+    const plan = (state: string) =>
+      ({
+        nodes: [
+          { key: 'review-a', kind: 'review', unit: 'a', state, after: [], executor: 'agent', flow: [], created_from: [], flow_call: '0' },
+        ],
+        groups: [],
+      }) as unknown as Plan;
+    const first = review.rows[0]!;
+    // While it runs, its output is not checked yet.
+    const details: Record<string, TaskDetail> = { 'review-a': { ...review, rows: [first], io: { ...review.io, outputs: [] } } };
+    const { client, asked } = fakeClient(details);
+    const el = await view({ client, taskKey: 'review-a', view: 'output', plan: plan('running'), journal: [first], live: true });
+    expect(asked).toEqual(['review-a']);
+    expect(root(el).textContent).not.toContain('a.json');
+    el.requestUpdate();
+    await el.updateComplete;
+    expect(asked).toEqual(['review-a']); // nothing of it changed
+    // Its second attempt ended, done: asked again; the output checked since shows once the answer comes.
+    details['review-a'] = review;
+    el.journal = [...review.rows];
+    el.plan = plan('done');
+    await el.updateComplete;
+    expect(asked).toEqual(['review-a', 'review-a']);
+    expect(root(el).querySelector('.taskmeta')?.textContent).not.toMatch(/Loading…/);
+    await vi.waitFor(() => expect(root(el).textContent).toContain('a.json'));
+    el.remove();
+  });
+
   it('sends ca-navigate for a view tab and ca-open-task for a later task', async () => {
     const { client } = fakeClient({ 'review-a': review });
     const el = await view({ client, taskKey: 'review-a', view: 'output' });

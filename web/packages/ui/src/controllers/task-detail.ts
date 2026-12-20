@@ -1,6 +1,6 @@
 // One task's detail (`MonitorClient.task`), fetched for the element that shows
-// it: again whenever the run, the task or the client changes, and only the
-// latest request's answer is kept.
+// it: again whenever the run, the task or the client changes, or the element asks
+// again (`refresh`), and only the latest request's answer is kept.
 import type { MonitorClient, TaskDetail } from '@contraagent/api';
 import type { ReactiveControllerHost } from 'lit';
 
@@ -37,12 +37,23 @@ export class TaskDetailController {
     void this.fetch(token, client, run, key);
   }
 
-  private async fetch(token: number, client: MonitorClient, run: string, key: string): Promise<void> {
+  /**
+   * Fetch the detail of `key` again, keeping the one held until the new one arrives: a
+   * live task's attempts, sessions, transcript and checked files change as it runs. A
+   * request that fails keeps the detail held.
+   */
+  refresh(client: MonitorClient | undefined, run: string, key: string | null): void {
+    if (!run || !key || !client) return;
+    void this.fetch(++this.token, client, run, key, true);
+  }
+
+  private async fetch(token: number, client: MonitorClient, run: string, key: string, again = false): Promise<void> {
     let d: TaskDetail;
     let error: unknown = null;
     try {
       d = await client.task(run, key);
     } catch (e) {
+      if (again) return;
       d = emptyDetail(key);
       error = e;
     }

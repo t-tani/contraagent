@@ -1,0 +1,1 @@
+The monitor fetches a task's detail again when the task's state or its number of attempts changes, and shows the detail it holds until the new one comes. It fetched the detail once, when the task was opened: a task opened while it waited showed no transcript once it started, and a running task's checked files stayed as they were when it was opened.

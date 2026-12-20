@@ -130,9 +130,12 @@ export class CaTaskView extends LitElement {
   private shownFrom: TaskDetail | null = null;
   /** The task runs now: the plan says so, or, for a task the plan does not list, its detail came with sessions running. */
   private running = false;
+  /** The task's state and its number of attempts when its detail was asked for last. */
+  private fetchedAt = '';
 
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has('run') || changed.has('taskKey') || changed.has('client')) {
+    const opened = changed.has('run') || changed.has('taskKey') || changed.has('client');
+    if (opened) {
       this.detail.load(this.client, this.run, this.taskKey);
       this.launches = [];
       this.shownRound = -1;
@@ -142,8 +145,16 @@ export class CaTaskView extends LitElement {
       this.taken = null;
     }
     this.outcomes = this.plan ? deriveRun(this.journal, this.plan).outcomes : new Map<string, TaskOutcome>();
-    const fetched = this.detail.value;
     const key = this.taskKey;
+    // A live task's detail changes as it runs (its sessions, its transcript, its checked files): fetched again
+    // whenever its state or its attempts change, the detail held shown until the new one comes.
+    const state = key ? `${this.outcomes.get(key)?.outcome ?? ''}|${this.journal.filter((r) => r.key === key).length}` : '';
+    if (opened) this.fetchedAt = state;
+    else if (state !== this.fetchedAt) {
+      this.fetchedAt = state;
+      this.detail.refresh(this.client, this.run, key);
+    }
+    const fetched = this.detail.value;
     // An attempt that ended after the detail came: the journal has it, the detail does not. Made again only when one came.
     const attempts = fetched ? this.journal.filter((r) => r.key === fetched.key) : [];
     if (!fetched || attempts.length <= fetched.rows.length) this.shown = fetched;
