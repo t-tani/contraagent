@@ -22,9 +22,9 @@ export function fillNode(n: GraphNodeInput, states: StateStyles, words: (done: n
   return { ...n, marks, loose, counts: n.counts ?? counts, progress: n.progress ?? { done, total, label: words(done, total) } };
 }
 
-/** How a node lays out its series marks: as many columns as series up to 12, then 10, then 20; smaller marks as they grow. */
+/** How a node lays out its series marks: as many columns as series up to 12, then 10, then 20 smaller cells. */
 export function markGrid(series: number): { cols: number; size: number } {
-  if (series <= 12) return { cols: Math.max(1, series), size: 12 };
+  if (series <= 12) return { cols: Math.max(1, series), size: 10 };
   if (series <= 100) return { cols: 10, size: 10 };
   return { cols: 20, size: 6 };
 }

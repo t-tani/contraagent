@@ -15,11 +15,11 @@ describe('a node of many marks', () => {
 });
 
 describe('markGrid', () => {
-  it('one row up to 12 units, then 10 and 20 columns of smaller marks', () => {
+  it('one row up to 12 units, then 10 columns, then 20 columns of smaller cells', () => {
     expect([0, 6, 12, 13, 100, 101, 2000].map(markGrid)).toEqual([
-      { cols: 1, size: 12 },
-      { cols: 6, size: 12 },
-      { cols: 12, size: 12 },
+      { cols: 1, size: 10 },
+      { cols: 6, size: 10 },
+      { cols: 12, size: 10 },
       { cols: 10, size: 10 },
       { cols: 10, size: 10 },
       { cols: 20, size: 6 },

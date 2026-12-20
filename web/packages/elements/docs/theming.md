@@ -93,7 +93,8 @@ A colour means one thing, on every screen and in every theme:
   at 0 it is neutral, with its words ("All attempts done"). A total is never
   coloured by its worst part.
 - **A status also has a shape and a word**, so it reads without colour: ✓ done,
-  ✕ failed, ◌ not started, a round mark for done and a square one for failed.
+  ✕ failed, ◌ not started; in a graph, a full cell for done and a crossed-out one
+  for failed.
 - **One rule set draws every status.** An element that shows a status carries
   `data-tone`, its tone (`failed`, `attention`, `done`, `running`, `muted`; none
   for `neutral`), which picks its `--ca-status-*` colour and tint, and

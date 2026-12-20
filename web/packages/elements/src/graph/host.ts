@@ -88,7 +88,7 @@ export const slotsOf = (n: Pick<GraphNode, 'marks' | 'loose'>, series: readonly 
 export function gridOf(n: Pick<GraphNode, 'marks' | 'loose'>, series: number): Grid {
   const slots = n.marks.length + n.loose.length;
   const g = markGrid(n.marks.length ? series : slots);
-  return { cols: Math.min(g.cols, Math.max(1, slots)), size: g.size, gap: g.size >= 10 ? 4 : 2 };
+  return { cols: Math.min(g.cols, Math.max(1, slots)), size: g.size, gap: g.size >= 10 ? 3 : 2 };
 }
 
 /** The first slot that holds a mark. */
