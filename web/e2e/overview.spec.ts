@@ -635,16 +635,35 @@ test.describe('the overview’s order', () => {
     await expect.poll(() => params(page).tab).toBe('stream');
   });
 
-  test('with nothing wrong, no line of problems, and the figures one line under the state', async ({ page }) => {
+  test('with nothing wrong, no line of problems, and the figures in one row beside the state', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/?run=analyse');
     await expect(page.locator('ca-overview .figs')).toBeVisible();
     await expect(page.locator('ca-overview .probs')).toHaveCount(0);
     // At most four figures; the header names the run and its state, no figure of its own.
-    expect(await page.locator('ca-overview .figs .fig').count()).toBeLessThanOrEqual(4);
+    const figs = page.locator('ca-overview .figs .fig');
+    expect(await figs.count()).toBeLessThanOrEqual(4);
     await expect(page.locator('header .runbtn .rs')).toHaveText('ended');
-    // One line of figures, each its label over its value: not two rows of them.
-    expect((await box(page.locator('ca-overview .figs'))).height).toBeLessThanOrEqual(64);
+    // One row of cells, the state's first, each figure its label over its value: not two rows of them.
+    await page.locator('ca-overview .head').evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+    const state = await box(page.locator('ca-overview .head .st'));
+    for (const fig of await figs.all()) {
+      const b = await box(fig);
+      expect(Math.abs(b.y - state.y)).toBeLessThan(2);
+      expect(b.x).toBeGreaterThan(state.x + state.width - 2);
+    }
+  });
+
+  test('at the width beside a task pane, the figures in one row under the state; on a phone, two to a row', async ({ page }) => {
+    const rows = async () =>
+      new Set(await Promise.all((await page.locator('ca-overview .figs .fig').all()).map(async (f) => Math.round((await box(f)).y)))).size;
+    await page.setViewportSize({ width: 720, height: 900 });
+    await page.goto('/?run=docs');
+    await expect(page.locator('ca-overview .figs .fig').first()).toBeVisible();
+    expect(await rows()).toBe(1);
+    expect((await box(page.locator('ca-overview .figs'))).y).toBeGreaterThan((await box(page.locator('ca-overview .head .st'))).y + 10);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(rows).toBe(2);
   });
 
   test('the switch beside the time axis draws the pipeline graph in its place, kept in the URL, and back', async ({ page }) => {

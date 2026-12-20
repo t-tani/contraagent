@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-// The overview's order: the run's state and its figures, the problems numbered as
-// their rows in the timeline, the first failure's case open, the tasks that
-// recovered in one line; then the timeline, or the pipeline graph in its place.
+// The overview's order: the run's state and its figures in one strip, an identity
+// paused, the problems numbered as their rows in the timeline (the tasks that wait
+// for an answer first), the first failure's case open, the tasks that recovered in
+// one line; then the timeline, or the pipeline graph in its place.
 import { emptyRunState, type Info, type JournalRow, type MonitorClient, type Procs, type RunState } from '@contraagent/api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import './ca-overview.js';
@@ -80,6 +81,91 @@ describe('ca-overview', () => {
     expect(text(root.querySelector('.figs .fig dd'))).toBe('1/2');
     expect(root.querySelector('.flow ca-waterfall')).not.toBeNull();
     expect(root.querySelector('ca-pipeline-graph')).toBeNull();
+  });
+
+  it('heads the page with one strip: the state, the command line to copy, then each figure its label over its value', async () => {
+    const root = await overview({ journal: [row('a', false), row('b', true)], procs: { ...procs(0), alive: false } });
+    const head = root.querySelector('.head')!;
+    expect(head.classList.contains('hairline-grid')).toBe(true);
+    expect([...head.children].map((c) => c.className)).toEqual(['st', 'figs']);
+    expect(head.querySelector('.st ca-run-driver + button.cmd')).not.toBeNull();
+    const fig = head.querySelector('.figs .fig')!;
+    expect(text(fig.querySelector('dt'))).toBe('Progress');
+    // The value in tabular digits; the bar a segment per status.
+    expect(fig.querySelector('dd .val.num b')?.textContent).toBe('1');
+    expect([...fig.querySelectorAll('.pbar i')].map((i) => i.getAttribute('data-tone'))).toEqual(['done', 'failed']);
+  });
+
+  it('puts a cost’s sessions with no cost and the run cost limit on lines under the cost', async () => {
+    const plan = { nodes: [], groups: [], run_spend: { max_run_spend_usd: 5, spent_usd: 1.5 } } as unknown as RunState['plan'];
+    const root = await overview({ journal: [row('a', true, { cost_usd: 1.5 }), row('b', true, { cost_unknown: 1 })], plan });
+    const cost = [...root.querySelectorAll('.fig')].find((f) => text(f.querySelector('dt')) === 'Cost')!;
+    expect(text(cost.querySelector('.val'))).toBe('$1.50');
+    expect([...cost.querySelectorAll('.sub')].map(text)).toEqual(['1 not reported', '$1.50 of the $5.00 run cost limit']);
+  });
+
+  it('heads the problems with the tasks that wait for an answer, each with the question it waits on', async () => {
+    const plan = {
+      nodes: [
+        { key: 'a', kind: 'k', unit: 'a', state: 'failed', after: [] },
+        { key: 'q', kind: 'review', unit: 'cache', state: 'asked', after: [] },
+      ],
+      groups: [],
+    } as unknown as RunState['plan'];
+    const ask = (number: number, answer: unknown = null) => ({
+      life: 0,
+      number,
+      after: 0,
+      attempt: 0,
+      session: 's',
+      at: '',
+      question: { tests: `t${number}` },
+      answer,
+    });
+    const asks = { q: [ask(0, { value: {} }), ask(1)] } as unknown as RunState['asks'];
+    const root = await overview({ journal: [row('a', false)], plan, asks });
+    const probs = [...root.querySelectorAll('.prob')];
+    expect(probs.map((p) => p.classList.contains('ask'))).toEqual([true, false]);
+    const first = probs[0]!;
+    expect(text(first.querySelector('.jstop'))).toBe('waiting for an answer');
+    expect(first.querySelector('.jstop')?.getAttribute('data-tone')).toBe('attention');
+    // The question it waits on: the latest with no answer, numbered from 1, its JSON whole in the tooltip.
+    expect(text(first.querySelector('.q'))).toBe('Question #2 {"tests":"t1"}');
+    expect(first.querySelector('.q')?.getAttribute('title')).toBe('{\n  "tests": "t1"\n}');
+    // Its name leads to its questions; it has no case to open, and the first failure keeps its case open.
+    const sent: unknown[] = [];
+    root.host.addEventListener('ca-open-task', (e) => sent.push((e as CustomEvent).detail));
+    first.querySelector<HTMLAnchorElement>('a.nm')!.click();
+    expect(sent).toEqual([{ key: 'q', view: 'life' }]);
+    expect(first.querySelector('button.line')).toBeNull();
+    expect(probs[1]!.querySelector('.case')?.getAttribute('data-tone')).toBe('failed');
+  });
+
+  it('says in one line under the head that an identity is paused, and leaves that rest out of the breakdowns', async () => {
+    const until = new Date(Date.now() + 3600e3).toISOString();
+    const plan = {
+      nodes: [],
+      groups: [],
+      rests: [
+        { credential: 'personal', window: 'five_hour', pct: 93, cap: 90, until, since: '2026-10-14T00:00:00Z' },
+        { credential: 'work', window: 'five_hour', pct: 95, cap: 90, since: '2026-10-14T00:00:00Z', ended: '2026-10-14T00:10:00Z' },
+      ],
+    } as unknown as RunState['plan'];
+    const root = await overview({ journal: [row('a', true)], plan });
+    const lines = [...root.querySelectorAll('.rest')];
+    expect(lines).toHaveLength(1);
+    expect([...lines[0]!.querySelectorAll('.f')].map(text).slice(0, 3)).toEqual([
+      'Identity personal paused',
+      '5-hour usage 93%',
+      'limit 90%',
+    ]);
+    expect(lines[0]!.previousElementSibling?.classList.contains('head')).toBe(true);
+    expect(root.querySelector('ca-quota')!.rests.map((r) => r.credential)).toEqual(['work']);
+  });
+
+  it('passes the task open beside it to the timeline', async () => {
+    const root = await overview({ journal: [row('a', true)] }, { taskKey: 'a' });
+    expect(root.querySelector('ca-waterfall')!.taskKey).toBe('a');
   });
 
   it('numbers the problems as the timeline numbers their rows, and opens the first failure as its case', async () => {
