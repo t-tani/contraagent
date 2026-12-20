@@ -75,7 +75,7 @@ pnpm add <checkout>/web/tarballs/contraagent-elements-*.tgz
 - [Check table](docs/check-table.md): named values checked one by one, each with what it must be, what it is and the verdict.
 - [Code](docs/code.md): a text highlighted by its language, its lines numbered and some marked, wrapped or scrolled, copied whole, and cut when long.
 - [Tree](docs/tree.md): items in a tree, folded and opened with the mouse and the keyboard, one of them selected, each with an icon and a badge.
-- [Transcript](docs/transcript.md): a conversation with an agent in sessions: bubbles, reasoning, tool cards and web searches, following the end as it grows.
+- [Transcript](docs/transcript.md): a conversation with an agent in sessions, on one line of time: messages, reasoning, tool calls (reads in a row folded into one line) and web searches, following the end as it grows.
 - [Building a page](docs/page.md): a CI pipeline's page from several elements: a theme switch, stat tiles, a sortable table, a graph with shards and a retry loop, and a detail panel.
 
 Every element's properties, events and parts are in `custom-elements.json`,

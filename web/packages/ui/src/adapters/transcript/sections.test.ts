@@ -53,18 +53,23 @@ describe('transcriptSections', () => {
     expect(sections[1]?.footer).toEqual({ tone: 'failed', title: 'Attempt 1 failed: tool crashed' });
   });
 
-  it('heads a round with who ran it, its command line and its prompt', () => {
+  it('heads a round with who ran it, its command line and its prompt, each with a copy button', () => {
     const s = sections[0]!;
+    // the picker names each round's model: its head does not name it again
     expect(s.tags?.map((t) => [t.label, t.value, t.look])).toEqual([
       ['coding agent', 'Claude Code', undefined],
-      ['model', 'claude-sonnet-x', 'mono'],
       ['role', 'writer', 'quiet'],
     ]);
-    expect(s.details?.map((d) => [d.id, d.summary, !!d.code])).toEqual([
-      ['cmd', 'Command line', true],
-      ['prompt', 'Prompt (35 characters; 12 characters not saved)', false],
+    expect(s.details?.map((d) => [d.id, d.summary, !!d.code, d.copy])).toEqual([
+      ['cmd', 'Command line', true, 'Copy command line'],
+      ['prompt', 'Prompt (35 characters; 12 characters not saved)', false, 'Copy prompt'],
     ]);
     expect(s.details?.[1]?.text.endsWith('(12 characters not saved)')).toBe(true);
+  });
+
+  it('names the model in the head of a round when there is no picker', () => {
+    const [only] = sectionsOf([launch('Do it.')], []);
+    expect(only!.tags?.map((t) => t.value)).toEqual(['Claude Code', 'claude-sonnet-x']);
   });
 
   it('gives the items as the element takes them, an API request sent again titled', () => {

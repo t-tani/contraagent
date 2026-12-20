@@ -1,6 +1,6 @@
 // What `<cae-transcript>` shows: a conversation with an agent in sections (one
-// session each), each a list of items: chat bubbles, reasoning, lines and
-// tool cards.
+// session each), each a list of items on one line of time: messages,
+// reasoning, lines and tool cards.
 import type { Tone } from '../core/tone.js';
 
 /** A page a tool returned (a web search's results). */
@@ -17,7 +17,9 @@ export interface ToolCard {
   /**
    * The card's glyph: `bash`, `read`, `grep`, `glob`, `edit`, `write`, `task`
    * or `agent`; any other key shows ⚒. A web search (`query`) and a page read
-   * (`page`) have their own. Set as `data-tool` on the card.
+   * (`page`) have their own. Set as `data-tool` on the card. Three or more
+   * `read`, `grep` and `glob` calls in a row that all returned (`ok`) fold
+   * into one line.
    */
   icon: string;
   /** One line: the command, pattern, path or URL. */
@@ -46,7 +48,7 @@ export type TranscriptItem =
   | { type: 'message'; id: string; text: string }
   /** The model's reasoning, in markdown. */
   | { type: 'reasoning'; id: string; text: string }
-  /** Something that happened in the session, as a bubble: a glyph, a title and a detail. */
+  /** Something that happened in the session: a glyph, a title and a detail. */
   | { type: 'event'; id: string; icon: string; title: string; text?: string }
   /** A line of the agent's own log, about its session: muted, on one line. */
   | { type: 'line'; id: string; text: string }
@@ -69,6 +71,8 @@ export interface TranscriptDetail {
   summary: string;
   text: string;
   code?: boolean;
+  /** The name of the button that copies `text` while it is open ("Copy prompt"); without it, no such button. */
+  copy?: string;
 }
 
 export interface TranscriptSection {
@@ -81,12 +85,12 @@ export interface TranscriptSection {
   verdict?: { tone: Tone; text: string; tip?: string };
   /** The section is still being written: a dot in the picker. */
   active?: boolean;
-  /** Chips at the head of the section. */
+  /** Facts at the head of the section (who ran it). */
   tags?: readonly TranscriptTag[];
   /** Folded texts at the head of the section. */
   details?: readonly TranscriptDetail[];
   items: readonly TranscriptItem[];
-  /** A box after the items: how the section ended, and a list (errors) or a note. */
+  /** After the items: how the section ended, and a list (errors) or a note. */
   footer?: { tone: Tone; title: string; list?: readonly string[]; note?: string };
 }
 
@@ -99,7 +103,9 @@ export interface TranscriptScroll {
 
 /**
  * Where a host keeps what the reader did across visits: the open tool cards
- * and the scroll position. Without one, they last as long as the element.
+ * and folded runs of calls, and the scroll position. Without one, they last as
+ * long as the element. The folded runs are kept as `group:<first card's id>`,
+ * and the switch that opens all of them as `groups`.
  */
 export interface TranscriptMemory {
   isOpen(id: string): boolean;
@@ -118,10 +124,10 @@ export interface TranscriptStrings {
   loadEarlier: (n: number) => string;
   /** The button shown when `n` items arrived below while the reader was scrolled up. */
   newBelow: (n: number) => string;
-  /** As `newBelow`, while another section than the latest is shown. */
-  newInLatest: (n: number) => string;
+  /** As `newBelow`, while another section than the latest is shown: it names the latest (its `title`). */
+  newSection: (title: string) => string;
   prompt: string;
-  /** The name of the agent's messages: their avatar's accessible name and tooltip (no head is shown). */
+  /** The name of the agent's messages: their mark's accessible name and tooltip (no head is shown). */
   assistant: string;
   reasoning: string;
   characters: (n: number) => string;
@@ -135,6 +141,8 @@ export interface TranscriptStrings {
   /** A call with no result in a transcript that is not `live`. */
   interrupted: string;
   interruptedTip: string;
+  /** The live end while no tool call runs: the session waits for its model. */
+  waiting: string;
   /** The label of a web search's query. */
   query: string;
   /** The label of a page's URL. */
@@ -143,6 +151,21 @@ export interface TranscriptStrings {
   fullText: string;
   showAll: (n: number) => string;
   showLess: string;
+  /** A folded run of calls: how many reads (`read`) and how many searches (`grep`, `glob`) it holds, each shown when above 0. */
+  reads: (n: number) => string;
+  searches: (n: number) => string;
+  /** The switch that opens every folded run of calls, and closes them again. */
+  expandGroups: string;
+  collapseGroups: string;
+  /** The failed tool calls of the section shown: `n` of them; `at`, the one shown last (from 1), or 0 before any. */
+  failedCalls: (n: number, at: number) => string;
+  /** The button beside `failedCalls` that shows the next of them. */
+  showNext: string;
+  copyCommand: string;
+  copyOutput: string;
+  /** What a copy button says for a moment after the text was copied, and when the browser did not copy it. */
+  copied: string;
+  notCopied: string;
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
@@ -152,7 +175,7 @@ export const DEFAULT_TRANSCRIPT_STRINGS: Readonly<TranscriptStrings> = {
   sectionsTip: '',
   loadEarlier: (n) => `Show ${plural(n, 'earlier line', 'earlier lines')}`,
   newBelow: (n) => `Show ${plural(n, 'new event', 'new events')}`,
-  newInLatest: (n) => `Show ${plural(n, 'new event', 'new events')} in the latest session`,
+  newSection: (title) => `Show ${title}`,
   prompt: 'Prompt',
   assistant: 'Assistant',
   reasoning: 'Reasoning',
@@ -164,9 +187,21 @@ export const DEFAULT_TRANSCRIPT_STRINGS: Readonly<TranscriptStrings> = {
   running: 'running',
   interrupted: 'interrupted',
   interruptedTip: 'Ended with no result',
+  waiting: 'Waiting for the model',
   query: 'query',
   page: 'page',
   fullText: 'Full text',
   showAll: (n) => `Show all (${n} characters)`,
   showLess: 'Show less',
+  reads: (n) => plural(n, 'read', 'reads'),
+  searches: (n) => plural(n, 'search', 'searches'),
+  expandGroups: 'Expand reads and searches',
+  collapseGroups: 'Collapse reads and searches',
+  failedCalls: (n, at) =>
+    at ? `${at} of ${plural(n, 'failed tool call', 'failed tool calls')}` : plural(n, 'failed tool call', 'failed tool calls'),
+  showNext: 'Show next',
+  copyCommand: 'Copy command',
+  copyOutput: 'Copy output',
+  copied: 'Copied',
+  notCopied: 'Not copied',
 };

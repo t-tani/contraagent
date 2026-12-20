@@ -29,8 +29,11 @@ const strings = (): TranscriptStrings => ({
   ].join('\n'),
   loadEarlier: (n) => (n === 1 ? msg('Show 1 earlier line') : msg(str`Show ${n} earlier lines`)),
   newBelow: (n) => (n === 1 ? msg('Show 1 new event') : msg(str`Show ${n} new events`)),
-  newInLatest: (n) =>
-    n === 1 ? msg('Show 1 new event in the running agent session') : msg(str`Show ${n} new events in the running agent session`),
+  newSection: (title) => {
+    // a round's name inside a sentence: "Show correction round 1"
+    const round = getLocale() === 'en' ? title.charAt(0).toLowerCase() + title.slice(1) : title;
+    return msg(str`Show ${round}`);
+  },
   prompt: msg('Prompt'),
   assistant: msg('Assistant'),
   reasoning: msg('Reasoning'),
@@ -42,19 +45,37 @@ const strings = (): TranscriptStrings => ({
   running: msg('running'),
   interrupted: msg('interrupted'),
   interruptedTip: msg('The run ended before the tool call returned'),
+  waiting: msg('Waiting for the model'),
   query: msg('query'),
   page: msg('page'),
   fullText: msg('Full text'),
   showAll: (n) => msg(str`Show all (${n} characters)`),
   showLess: msg('Show less'),
+  reads: (n) => (n === 1 ? msg('1 read') : msg(str`${n} reads`)),
+  searches: (n) => (n === 1 ? msg('1 search') : msg(str`${n} searches`)),
+  expandGroups: msg('Expand reads and searches'),
+  collapseGroups: msg('Collapse reads and searches'),
+  failedCalls: (n, at) =>
+    at
+      ? n === 1
+        ? msg(str`${at} of 1 failed tool call`)
+        : msg(str`${at} of ${n} failed tool calls`)
+      : n === 1
+        ? msg('1 failed tool call')
+        : msg(str`${n} failed tool calls`),
+  showNext: msg('Show next'),
+  copyCommand: msg('Copy command'),
+  copyOutput: msg('Copy output'),
+  copied: msg('Copied'),
+  notCopied: msg('Not copied'),
 });
 
 /**
  * The transcript of one task: every round (one session of the coding agent,
- * with its command line and prompt), chat bubbles, collapsible tool cards (a
- * web search shows its query and the pages it returned as links, a web page
- * read its URL as a link),
- * tailed live. A round is a try (a new session) or a fix-up (the same session,
+ * with its command line and prompt), its messages, reasoning and collapsible
+ * tool calls on one line of time (a web search shows its query and the pages
+ * it returned as links, a web page read its URL as a link), tailed live, its
+ * end saying what runs now. A round is a try (a new session) or a fix-up (the same session,
  * sent back because its output failed its checks); give it the task's journal
  * rows (`.rows`) and each round says how it ended. It draws them with
  * `<cae-transcript>`.
