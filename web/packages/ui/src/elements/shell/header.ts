@@ -7,7 +7,7 @@ import type { Page } from '../../core/view-route.js';
 import { kindUnit } from '../../words/format.js';
 import { stateCount } from '../../words/outcome.js';
 import { trendsTip, trendsTitle } from '../../words/trends.js';
-import { hostsLine } from '../../words/hosts.js';
+import { hostStateLabel, hostsLine } from '../../words/hosts.js';
 
 /**
  * The brand mark (braces around a spark, the favicon's drawing) and the monitor's title.
@@ -74,7 +74,9 @@ export function pageSwitch(page: Page, hosts: readonly HostSummary[] | null, go:
   const quiet = !!hosts?.some((h) => !h.up);
   const button = (p: Page, label: string, tip: string, mark = false) =>
     html`<button type="button" aria-current=${p === page ? 'page' : nothing} title=${tip || nothing} @click=${() => go(p)}
-      >${mark ? html`<span class="ic" data-tone="attention" aria-hidden="true">◌</span>` : nothing}${label}</button>`;
+      >${mark ? html`<span class="ic" data-tone="attention" aria-hidden="true">◌</span>` : nothing}${label}${
+        mark ? html`<span class="sr">${hostStateLabel({ up: false })}</span>` : nothing
+      }</button>`;
   return html`<nav class="pages" aria-label=${msg('Pages')}>
     ${button('', msg('Runs', { id: 'page-runs', desc: 'The page of a run’s views, beside Trends and Hosts' }), '')}
     ${button('trends', trendsTitle(), trendsTip())}

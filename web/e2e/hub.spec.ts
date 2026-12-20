@@ -89,7 +89,8 @@ test.describe('a hub', () => {
     await page.goto(`${HUB}/?run=docs@h1`);
     // The header's pages: the run's views, the trends and the hosts, marked while a host has no report.
     const pages = page.getByRole('navigation', { name: 'Pages' });
-    await expect(pages.getByRole('button')).toHaveText(['Runs', 'Trends', 'Hosts']);
+    await expect(pages.getByRole('button')).toHaveText(['Runs', 'Trends', /^◌Hosts/]);
+    await expect(pages.getByRole('button', { name: 'Hosts' })).toHaveAccessibleName('Hosts no report');
     await expect(pages.getByRole('button', { name: 'Hosts' })).toHaveAttribute('title', /no report/);
     await pages.getByRole('button', { name: 'Hosts' }).click();
     await expect.poll(() => page.url()).toBe(`${HUB}/?page=hosts`);
