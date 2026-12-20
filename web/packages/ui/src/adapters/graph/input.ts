@@ -60,12 +60,12 @@ function lookOf(n: GraphNode): GraphNodeInput['look'] {
   return c.done + c.skipped === c.total ? 'done' : undefined;
 }
 
-/** The executors' icons, as `executorIcon` draws them: `agent`, `python`. */
+/** The names of the marks of who runs a node's tasks, as the pipeline graph draws them (`renderIcon`): `agent`, `python`. */
 const iconsOf = (n: GraphNode): string[] => (n.executor === 'mixed' ? ['agent', 'python'] : n.executor ? [n.executor] : []);
 
 /**
- * The layer as the generic graph takes it: a node per kind or function (an agent
- * task's node with an accent, a function node with an inner view), a cluster per
+ * The layer as the generic graph takes it: a node per kind or function (the marks of
+ * who runs its tasks, a function node with an inner view), a cluster per
  * loop box (it cycles: its return is the loop's next pass), a solid edge per
  * `after` and a dashed one per `created_from`, and the units as the series. Its
  * nodes are in the plan's order, as `arrange` reads them. With `open`, a function node
@@ -99,7 +99,6 @@ export function graphInput(m: LayerModel, x: GraphWordsContext, open = false): G
       ...(pill ? { expected: pill } : {}),
       cluster: n.box,
       icons: iconsOf(n),
-      accent: n.executor === 'agent',
       drill: n.type === 'flow',
       marks: n.units.map((mk) => mk && mark(n, mk)),
       loose: n.single.map((mk) => mark(n, mk)),

@@ -22,11 +22,15 @@ export function fillNode(n: GraphNodeInput, states: StateStyles, words: (done: n
   return { ...n, marks, loose, counts: n.counts ?? counts, progress: n.progress ?? { done, total, label: words(done, total) } };
 }
 
+/** A mark's side, in px; a node of more than 100 marks draws them `SMALL_MARK_SIZE`. A mark this size or larger writes its badge in it. */
+export const MARK_SIZE = 8;
+export const SMALL_MARK_SIZE = 6;
+
 /** How a node lays out its series marks: as many columns as series up to 12, then 10, then 20 smaller cells. */
 export function markGrid(series: number): { cols: number; size: number } {
-  if (series <= 12) return { cols: Math.max(1, series), size: 10 };
-  if (series <= 100) return { cols: 10, size: 10 };
-  return { cols: 20, size: 6 };
+  if (series <= 12) return { cols: Math.max(1, series), size: MARK_SIZE };
+  if (series <= 100) return { cols: 10, size: MARK_SIZE };
+  return { cols: 20, size: SMALL_MARK_SIZE };
 }
 
 /** Above this many marks, a node shows a bar of its counts and lists its failed marks. */

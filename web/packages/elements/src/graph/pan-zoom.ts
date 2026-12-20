@@ -1,8 +1,9 @@
 // The graph's frame: fit the drawing in it, zoom, and pan. The view is written on
-// the stage directly, so panning and zooming do not render the element again.
+// the stage and the grid directly, so panning and zooming do not render the element
+// again.
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import { FRAME_MIN, FRAME_SHARE } from '../core/frame.js';
-import { fitView, zoomView, type View } from './view.js';
+import { fitView, gridTile, zoomView, type View } from './view.js';
 
 /** How far the view zooms: from half of the whole-drawing view (or of 1) up to this. */
 export const ZOOM_MAX = 2.5;
@@ -31,6 +32,8 @@ export interface PanZoomOptions {
   /** The frame, and the stage in it that the view moves. */
   frame: () => HTMLElement | null;
   stage: () => HTMLElement | null;
+  /** The pattern of the grid under the stage, which moves with it (`gridTile`); none by default. */
+  grid?: () => Element | null;
   /** What to fit, or null while there is nothing to fit (a view without the drawing). */
   drawing: () => Drawing | null;
   /** Ctrl (or ⌘) and the wheel zoom: the drawing is shown. */
@@ -224,11 +227,19 @@ export class PanZoomController implements ReactiveController {
     this.host.requestUpdate();
   }
 
-  /** Write the view on the stage; the host's next render writes the same. */
+  /** Write the view on the stage and the grid; the host's next render writes the same. */
   private setView(v: View): void {
     this.view = v;
     const stage = this.o.stage();
     if (stage) stage.style.transform = this.transform;
+    const grid = this.o.grid?.();
+    if (grid) {
+      const { step, x, y } = gridTile(v);
+      grid.setAttribute('x', String(x));
+      grid.setAttribute('y', String(y));
+      grid.setAttribute('width', String(step));
+      grid.setAttribute('height', String(step));
+    }
     this.o.onMove();
   }
 }

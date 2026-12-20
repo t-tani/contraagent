@@ -47,10 +47,8 @@ export interface GraphNodeInput {
   summary?: string;
   /** The innermost cluster it is drawn in, or null. */
   cluster: string | null;
-  /** Icon names (`registerIcon`) before its label. */
+  /** Icon names before its label, in its header: `renderIcon` draws each (by default, what `registerIcon` gave the name). */
   icons?: readonly string[];
-  /** An accent along its side: an identity, not a status. */
-  accent?: boolean;
   /** It has an inner view: it is drawn as a stack, and Enter and a double click send `cae-drill`. */
   drill?: boolean;
   /**
@@ -71,7 +69,7 @@ export interface GraphNodeInput {
   /** The line under its marks ("1 failed | 1 not started"). */
   notes?: readonly Fact[];
   /**
-   * Items expected and not in it yet, drawn after its marks as a dotted outline with a
+   * Items expected and not in it yet, drawn after its marks as a tag in a dotted line with a
    * short text ("+3") and its words (its tooltip, and part of the node's accessible name
    * through `summary`); none by default.
    */

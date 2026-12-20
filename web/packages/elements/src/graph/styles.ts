@@ -1,6 +1,6 @@
 // A layered graph's styles: the canvas (its toolbar, its column and its frame), the
-// drawing, the nodes and clusters, what floats over the frame, the node table and
-// the card.
+// grid, the drawing, the nodes and clusters, what floats over the frame, the node
+// table and the card.
 import { css } from 'lit';
 
 export const graphStyles = css`
@@ -36,6 +36,9 @@ export const graphStyles = css`
   .gframe { cursor: grab; touch-action: pinch-zoom; }
   .gframe.drag { cursor: grabbing; }
   .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  /* The grid under the drawing: a fine cross on every tile, the canvas's only pattern. It pans and zooms with the drawing. */
+  .grid { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .grid path { fill: none; stroke: var(--line); stroke-width: 1; }
   .gframe.down { touch-action: pan-y pinch-zoom; }
   /* A view's content fades in when the view changes; the frame stays. */
   .view { animation: view-in 0.1s var(--ease) both; }
@@ -48,7 +51,7 @@ export const graphStyles = css`
   /* The legend: words on the canvas, on a patch of it that what passes under them does not show through. */
   .hud .legend { min-width: 0; gap: 2px 14px; padding: 3px 6px; margin: -3px -6px; border-radius: var(--radius-md); background: var(--panel); }
   .hud .legend > span { display: inline-flex; align-items: center; gap: 6px; }
-  .hud .legend .mark { --m: 10px; display: inline-block; cursor: default; animation: none; }
+  .hud .legend .mark { --m: 8px; display: inline-block; cursor: default; animation: none; }
   .hud .legend svg path { stroke: var(--line2); stroke-width: 1.5; fill: none; }
   .hud .legend svg path.dotted { stroke-dasharray: 0.1 4; stroke-linecap: round; stroke-width: 2; }
   /* The zoom buttons: one group floating over the canvas. */
@@ -81,27 +84,31 @@ export const graphStyles = css`
   .stub { z-index: 1; font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-muted); padding: 2px 8px;
     border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--panel2); white-space: nowrap; }
 
-  /* A cluster: a region of the drawing, drawn with a dashed line; a cluster in a cluster a shade deeper. */
+  /* A cluster: a region of the drawing, drawn with a dashed line, the grid showing through it; a cluster in a cluster a shade
+     deeper. Its shade as one colour (--plate) is the patch its label sits on, so the grid does not cross the words. */
   .cluster { z-index: 1; box-sizing: border-box; border-radius: var(--radius-lg); border: 1px dashed var(--line2);
-    background: color-mix(in srgb, var(--text-muted) 3%, transparent); }
+    background: color-mix(in srgb, var(--text-muted) 3%, transparent); --plate: color-mix(in srgb, var(--text-muted) 3%, var(--panel)); }
+  .cluster .cluster { --plate: color-mix(in srgb, var(--text-muted) 5.9%, var(--panel)); }
+  .cluster .cluster .cluster { --plate: color-mix(in srgb, var(--text-muted) 8.7%, var(--panel)); }
   .cluster > .in { position: absolute; inset: 0; pointer-events: none; }
   .cluster > .in > * { pointer-events: auto; }
   /* Room on the right for the mark of an inner view: the cluster is as wide as its label. */
   .cluster > .hd { position: absolute; left: 11px; top: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
-    white-space: nowrap; padding-right: 22px; cursor: pointer; }
+    white-space: nowrap; padding-right: 22px; cursor: pointer; background: var(--plate); box-shadow: 0 0 0 3px var(--plate); }
   .cluster > .hd .line { display: flex; align-items: center; gap: 8px; }
   .cluster > .hd .name { display: inline-flex; align-items: center; gap: 5px; }
   .cluster.sel { outline: var(--focus-width) solid var(--accent); outline-offset: 2px; }
   .cluster > .hd .spread { font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
 
-  /* A node: a box of its own on the canvas, a line around it. */
-  .node { z-index: 1; width: max-content; min-width: 120px; box-sizing: border-box;
-    display: flex; flex-direction: column; gap: 8px; padding: 7px 10px 9px;
-    border-radius: var(--radius-md); border: 1px solid var(--line2); background: var(--panel2); transition: border-color 0.3s;
-    cursor: pointer; box-shadow: var(--ex, 0 0 transparent); }
-  /* An accent: a line along the node's start, inside its border; an identity, not a status. */
-  .node.accent { --ex: inset 2px 0 0 color-mix(in srgb, var(--agent) 75%, transparent); }
-  .node .nm { display: flex; align-items: center; min-width: 0; gap: 0; }
+  /* A node: a block of two compartments on the canvas, a line around it. Above, on a band of its own, its header: who runs
+     it, its name and its count. Under a rule, its marks (or the bar of its counts), the items expected and its notes. */
+  .node { z-index: 1; width: max-content; min-width: 120px; box-sizing: border-box; display: flex; flex-direction: column; gap: 0; padding: 0;
+    border-radius: var(--radius-md); border: 1px solid var(--line2); background: var(--panel); overflow: hidden; transition: border-color 0.3s;
+    cursor: pointer; }
+  .node > .hd { padding: 5px 9px; background: var(--panel2); }
+  .node > .hd:not(:last-child) { border-bottom: 1px solid var(--line); }
+  .node > .lower { display: flex; flex-direction: column; gap: 6px; padding: 7px 9px; }
+  .node .nm { display: flex; align-items: center; min-width: 0; gap: 6px; }
   .node .right { display: flex; align-items: center; gap: 8px; }
   /* the toggle at a node's end: its hit area stays inside the node's line */
   .node .right > .tog { margin-inline-end: 0; }
@@ -121,10 +128,12 @@ export const graphStyles = css`
   .cluster > .hd .part:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
   .node.sel { outline: var(--focus-width) solid var(--accent); outline-offset: 2px; }
   /* An inner view: a second card behind the node. */
-  .node.drill { box-shadow: var(--ex, 0 0 transparent), 3px 3px 0 -1px var(--panel), 3px 3px 0 0 var(--line2); }
-  .node[data-look='running'] { border-color: var(--status-running); }
-  .node.drill[data-look='running'] { box-shadow: var(--ex, 0 0 transparent), 3px 3px 0 -1px var(--panel), 3px 3px 0 0 var(--status-running); }
-  .node[data-look='failed'] { border-color: color-mix(in srgb, var(--status-failed) 65%, var(--line2)); }
+  .node.drill { box-shadow: 3px 3px 0 -1px var(--panel), 3px 3px 0 0 var(--line2); }
+  /* Running or failed tasks in it: its line in their status, and a heavier one along its top. */
+  .node[data-look='running'] { --look: var(--status-running); border-color: var(--status-running); }
+  .node.drill[data-look='running'] { box-shadow: 3px 3px 0 -1px var(--panel), 3px 3px 0 0 var(--status-running); }
+  .node[data-look='failed'] { --look: var(--status-failed); border-color: color-mix(in srgb, var(--status-failed) 65%, var(--line2)); }
+  .node:is([data-look='running'], [data-look='failed']) > .hd { box-shadow: inset 0 2px 0 var(--look); }
   .node:focus-within { border-color: var(--text-2); }
   .hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .name { all: unset; cursor: pointer; font-family: var(--mono); font-weight: 600; font-size: var(--font-size-sm); color: var(--text);
@@ -132,6 +141,7 @@ export const graphStyles = css`
   .name:hover { text-decoration: underline; }
   .name:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
   .count { font-size: var(--font-size-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .node .count { font-family: var(--mono); }
   /* The notes wrap at the node's width, which its header and marks set: they never widen it. */
   .ex { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: var(--font-size-xs); line-height: 1.5; contain: inline-size; }
   :is(.ex, .st) .err { color: var(--status-failed); }
@@ -142,9 +152,9 @@ export const graphStyles = css`
   /* A node's marks: a grid of status cells, a series at the same place in every node. */
   .marks { display: grid; grid-template-columns: repeat(var(--cols), var(--m)); gap: var(--g); }
   .slot { width: var(--m); height: var(--m); }
-  /* Items expected and not here yet: a dotted outline, apart from the marks of what is here. */
-  .expected { display: inline-block; align-self: flex-start; width: max-content; margin-top: 2px; padding: 0 7px; border: 1.5px dotted var(--line2); border-radius: var(--radius-pill);
-    font-size: var(--font-size-xs); line-height: 18px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  /* Items expected and not here yet: a tag in a dotted line, apart from the marks of what is here. */
+  .expected { display: inline-block; align-self: flex-start; width: max-content; padding: 0 5px; border: 1.5px dotted var(--line2); border-radius: var(--radius-sm);
+    font-family: var(--mono); font-size: var(--font-size-xs); line-height: 16px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .taskchip.sel { outline: var(--focus-width) solid var(--accent); outline-offset: 1px; }
   .hl .mark:not(.on) { opacity: 0.16; }
   /* A lit mark joined to the highlighted series: a ring in the style of the link's edge. */
@@ -202,6 +212,7 @@ export const graphStyles = css`
   @media not (any-pointer: fine) { .keys { display: none; } }
   @media (forced-colors: active) {
     .node[data-look='running'], .node[data-look='failed'] { border-width: 2px; }
+    .grid { display: none; }
   }
 
   /* The node table: across the frame's content box, the name and status as wide as their content, the relations sharing the rest. */

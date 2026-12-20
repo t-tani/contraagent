@@ -95,7 +95,9 @@ function sameLayKey(a: LayKey, b: LayKey | null): boolean {
  * Look: one panel, the canvas. A toolbar along its top edge holds the `crumbs` slot at
  * its start and "Graph | Table" at its end; the `aside` slot is a column at the frame's
  * start (above it on a narrow screen); the legend and the zoom buttons float over the
- * frame's bottom corners, and the whole drawing keeps clear of them.
+ * frame's bottom corners, and the whole drawing keeps clear of them. The drawing lies
+ * on a grid of fine crosses that pans and zooms with it. A node is a block of two
+ * compartments: its header on a band of its own, its marks under it.
  *
  * Size: the element is as wide as its container. Without a height set on it, the
  * frame is as tall as the whole drawing at that width (never scaled up), up to 70% of
@@ -122,8 +124,9 @@ function sameLayKey(a: LayKey, b: LayKey | null): boolean {
  * @csspart frame - the frame every view is drawn in
  * @csspart stage - what pans and zooms
  * @csspart node - each node
- * @csspart node-header - a node's first line
+ * @csspart node-header - a node's header: its icons, its name and its count
  * @csspart node-name - a node's name
+ * @csspart node-body - the compartment under a node's header: its marks, the items expected and its notes
  * @csspart mark - each mark
  * @csspart cluster - each cluster
  * @csspart cluster-label - a cluster's header
@@ -233,6 +236,7 @@ export class CaeLayeredGraph extends LitElement {
   private readonly pz = new PanZoomController(this, {
     frame: () => this.renderRoot.querySelector<HTMLElement>('.frame'),
     stage: () => this.renderRoot.querySelector<HTMLElement>('.stage'),
+    grid: () => this.renderRoot.querySelector('.grid pattern'),
     drawing: () =>
       this.lay && !this.matrix
         ? { w: this.lay.w, h: this.lay.h, down: this.down, room: this.card.room, beside: this.asideHeight(), below: this.band }

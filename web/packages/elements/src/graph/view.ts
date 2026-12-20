@@ -27,3 +27,23 @@ export function zoomView(v: View, factor: number, cx: number, cy: number, min: n
   const r = k / v.k;
   return { k, x: cx - (cx - v.x) * r, y: cy - (cy - v.y) * r };
 }
+
+/** The canvas grid's step at the drawing's own size, in px: a cross every 24 px. */
+export const GRID_STEP = 24;
+
+/**
+ * The tile of the canvas grid under view `v`, in the frame: a square `step` px wide
+ * (`GRID_STEP` scaled by the zoom, doubled or halved while it would be under 20 or
+ * from 40 px, so the crosses keep one density at every zoom; whole pixels, so each
+ * line is sharp), one of them with its corner at (`x`, `y`), which pans with the
+ * drawing.
+ */
+export function gridTile(v: View): { step: number; x: number; y: number } {
+  let s = GRID_STEP * v.k;
+  if (!(s > 0) || !Number.isFinite(s)) s = GRID_STEP;
+  while (s < 20) s *= 2;
+  while (s >= 40) s /= 2;
+  const step = Math.round(s);
+  const at = (n: number) => ((Math.round(n) % step) + step) % step;
+  return { step, x: at(v.x), y: at(v.y) };
+}

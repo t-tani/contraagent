@@ -113,8 +113,8 @@ call that caught a task's failure and returned still shows it failed. A node's
 count ("12/13") is its tasks done out of its tasks, those of its flow calls
 included, and the tasks not done follow by state ("1 failed | 1 not started");
 a function node also names its flow calls that stopped with an error. A kind node
-shows who runs its tasks: ✦ and a violet edge for an agent task, ⚙ for a Python
-task. A breadcrumb names the layer
+shows who runs its tasks by a mark before its name: a prompt in a square for an
+agent task, a lambda for a Python task. A breadcrumb names the layer
 (Pipeline › function › loop at flow.py:122), each loop by the file and first line
 it is at, so a loop and the loop inside it are told apart. An edge has one of three
 lineages: solid, the later tasks were given the earlier ones' output (`given_from`);

@@ -28,9 +28,9 @@ import { taskStateStyles } from '../../adapters/graph/words.js';
 import { emit } from '../../core/events.js';
 import { getLocale } from '../../core/i18n.js';
 import { flushMemory, RememberedSet } from '../../core/memory.js';
-import { executorIcon } from '../../words/executor.js';
 import { go, leavePasses, open, primary, select, tasksOf } from './pipeline-graph/actions.js';
 import { arrivalsLine } from './pipeline-graph/arrivals.js';
+import { executorMark } from './pipeline-graph/executor.js';
 import { crumbs, forecastNote, missingLine, openControls, outlineToggle, unawaitedLine, type OpenMode } from './pipeline-graph/crumbs.js';
 import type { PipelineHost } from './pipeline-graph/host.js';
 import { inspector } from './pipeline-graph/inspector.js';
@@ -77,27 +77,28 @@ const EMPTY_LAYER: LayerGraph = {
 };
 
 /**
- * The run as a graph of its flow, one layer at a time (`<cae-layered-graph>` draws
- * it). A layer shows the kinds of the tasks its function created (a kind node each,
- * joined to the ones it waits for) and the functions it called (a function node each,
- * holding their tasks); nodes created in one loop are drawn in a loop box, with its
- * last pass ("up to 3 passes") and, when its units ran different numbers of passes,
- * how many ran each ("1 pass: 4 | 2 passes: 1"); a nested loop's box is inside it, and
- * a dotted edge inside each box, from its last layer back to its first, is the return
- * to its next pass. A kind node names who runs its tasks (✦ and an accent: an agent
- * task; ⚙: a Python task); a function node and a loop box carry the mark of an inner
- * view (their layer, their passes). Inside a node, one mark per unit, at the same place
- * in every node, so a unit can be followed across the layer: a task in a kind node, a
- * flow call in a function node; in a loop box, the unit's latest pass, with the number
- * of passes it ran when more than 1. A mark of several tasks shows the most severe
- * state among them (failed, running, not started, waiting, skipped, done); a flow
- * call's mark counts every task of it and of the flow calls it started, and its own
- * error (raised or closed) as failed. A node's count is its tasks done of its tasks,
- * with the others by state, and a function node names its flow calls that stopped
- * with an error. A problem has a square mark (failed: red; not started: hatched),
- * every other state a round one. Above 200 marks, a node shows a bar of its counts and
- * names its failed marks. A solid edge waits for an output; a dashed edge was created
- * after a result; an edge from outside the layer starts at a named stub.
+ * The run as a graph of its flow, one layer at a time (`<cae-layered-graph>` draws it).
+ * A layer shows the kinds of the tasks its function created (a kind node each, joined
+ * to the ones it waits for) and the functions it called (a function node each, holding
+ * their tasks); nodes created in one loop are drawn in a loop box, with its last pass
+ * ("up to 3 passes") and, when its units ran different numbers of passes, how many ran
+ * each ("1 pass: 4 | 2 passes: 1"); a nested loop's box is inside it, and a dotted edge
+ * inside each box, from its last layer back to its first, is the return to its next
+ * pass. A kind node names who runs its tasks by a mark before its name (a prompt in a
+ * square: an agent task; a lambda: a Python task); a function node and a loop box carry
+ * the mark of an inner view (their layer, their passes). Inside a node, one mark per
+ * unit, at the same place in every node, so a unit can be followed across the layer: a
+ * task in a kind node, a flow call in a function node; in a loop box, the unit's latest
+ * pass, with the number of passes it ran when more than 1. A mark of several tasks
+ * shows the most severe state among them (failed, running, not started, waiting,
+ * skipped, done); a flow call's mark counts every task of it and of the flow calls it
+ * started, and its own error (raised or closed) as failed. A node's count is its tasks
+ * done of its tasks, with the others by state, and a function node names its flow calls
+ * that stopped with an error. A problem has a mark of its own form (failed: crossed
+ * out, in red; not started: hatched), every other state a full, hollow or half-filled
+ * one. Above 200 marks, a node shows a bar of its counts and names its failed marks. A
+ * solid edge waits for an output; a dashed edge was created after a result; an edge
+ * from outside the layer starts at a named stub.
  *
  * A click selects a mark, a node or a loop box (`sel`); the card beside it shows its
  * facts and links to where it leads: a mark to its task detail, a kind node to its
@@ -748,8 +749,8 @@ export class CaPipelineGraph extends LitElement {
 /** The outline's id: its control names it. */
 const OUTLINE_ID = 'outline';
 
-/** An executor's icon: `agent` or `python`. */
-const renderIcon = (name: string) => executorIcon(name === 'python');
+/** The mark of who runs a kind's tasks, by its icon name: `agent` or `python`. */
+const renderIcon = (name: string) => executorMark(name === 'python');
 
 /**
  * What a hovered or selected mark lights in a layer: for a unit (or the key of a mark

@@ -1,14 +1,15 @@
 // The pipeline graph's own styles: the lines above the canvas (a missing layer, the
 // forecast), and what it renders into the generic graph's slots: the toolbar's start
 // (where the layer is, the pinned unit, the outline's control, the open controls), the
-// outline and the card's content; and the executor icons the generic graph draws for it.
+// outline and the card's content; and the marks of who runs a task, as the generic graph
+// draws them for it.
 import { base, markStyles } from '@contraagent/elements/styles';
 import { css } from 'lit';
-import { executorIconStyles } from '../../../words/executor.js';
+import { executorMarkStyles } from './executor.js';
 
 export const graphStyles = [
   base,
-  executorIconStyles,
+  executorMarkStyles,
   markStyles,
   css`
     /* A column: a height set on the host is the graph's, less the lines above it. */
@@ -55,9 +56,8 @@ export const graphStyles = [
     .in-ic { color: var(--text-muted); }
     .card h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-family: var(--mono); font-size: var(--font-size-sm); font-weight: 600;
       color: var(--text); overflow-wrap: anywhere; }
-    .card h4 .mark { --m: 10px; display: inline-block; cursor: default; animation: none; }
+    .card h4 .mark { --m: 8px; display: inline-block; cursor: default; animation: none; }
     .card h4 .mark:hover { outline: none; }
-    .card h4 .k-ic { width: 18px; height: 18px; margin: 0; border-radius: var(--radius-sm); font-size: 10px; }
     .card .sub { color: var(--text-2); margin-top: -4px; }
     .card dl { display: grid; grid-template-columns: fit-content(42%) minmax(0, 1fr); gap: 3px 12px; margin: 0; line-height: 1.45; }
     .card dt { color: var(--text-muted); word-break: keep-all; overflow-wrap: break-word; }
@@ -77,7 +77,7 @@ export const graphStyles = [
     .switch:hover { color: var(--text); border-color: var(--line2); }
     .switch:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 1px; }
     .forecast { font-size: var(--font-size-xs); color: var(--text-muted); margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-    .forecast .expected-mark { display: inline-block; width: 18px; height: 10px; border: 1.5px dotted var(--line2); border-radius: var(--radius-pill); margin-right: 4px; }
+    .forecast .expected-mark { display: inline-block; width: 18px; height: 10px; border: 1.5px dotted var(--line2); border-radius: var(--radius-sm); margin-right: 4px; }
     .unawaited { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; }
     .card .down { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
     .card .wide { grid-column: 1 / -1; }
@@ -118,14 +118,10 @@ export const graphStyles = [
   `,
 ];
 
-/** The executor icons as the generic graph draws them: in a node's name, the legend, the table and a loop's passes. */
+/** The marks of who runs a task as the generic graph draws them: before a node's name, in the legend, the table and a loop's passes. */
 export const iconStyles = [
-  executorIconStyles,
+  executorMarkStyles,
   css`
-    .node .k-ic { width: 16px; height: 16px; margin-right: 6px; border-radius: var(--radius-sm); font-size: 9.5px; }
-    .legend .k-ic { width: 14px; height: 14px; margin: 0; border-radius: var(--radius-sm); font-size: 8.5px; }
-    .list .k-ic { width: 16px; height: 16px; border-radius: var(--radius-sm); font-size: 9.5px; }
-    .list .nm .k-ic { margin: 0 -2px 0 0; }
-    .matrix thead th.nh .k-ic { width: 14px; height: 14px; margin-right: 5px; border-radius: var(--radius-sm); font-size: 8.5px; vertical-align: -2px; }
+    .matrix thead th.nh .ic { display: inline-block; margin-inline-end: 5px; vertical-align: -1px; }
   `,
 ];

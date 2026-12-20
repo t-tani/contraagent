@@ -254,8 +254,8 @@ test.describe('docs: selecting, and where a selection leads', () => {
     // Who runs a kind's tasks: prepare is Python, summarize an agent.
     const prepare = graph(page).locator('.node', { has: page.locator('.name', { hasText: 'prepare' }) });
     const summarize = graph(page).locator('.node', { has: page.locator('.name', { hasText: 'summarize' }) });
-    await expect(prepare).not.toHaveClass(/accent/);
-    await expect(summarize).toHaveClass(/accent/);
+    await expect(prepare.locator('.hd .lambda-ic')).toHaveCount(1);
+    await expect(summarize.locator('.hd .prompt-ic')).toHaveCount(1);
     await expect(summarize).toHaveAttribute('aria-label', /Agent task/);
     await summarize.locator('.name').click();
     await expect(inspector(page)).toContainText('Agent task');
