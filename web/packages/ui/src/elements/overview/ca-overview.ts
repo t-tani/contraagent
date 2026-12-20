@@ -16,11 +16,11 @@ import {
   type RunState,
   type HostSummary,
   type RunSummary,
-  type TaskAsk,
   type TaskOutcome,
   type TaskRow,
   type CredentialRest,
 } from '@contraagent/api';
+import { awaitedQuestion } from '../../adapters/asks.js';
 import { localized, msg, str } from '@lit/localize';
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
@@ -118,12 +118,6 @@ function peek(v: unknown): string {
 
 /** The tasks that wait for the answer to a question, in plan order. */
 const asking = (rows: readonly TaskRow[]): TaskRow[] => rows.filter((t) => t.outcome === 'asked');
-
-/** The question a task waits on: its latest life's newest question with no answer; null when the run has not told it yet. */
-function awaited(asks: readonly TaskAsk[]): TaskAsk | null {
-  const latest = Math.max(...asks.map((q) => q.life));
-  return asks.findLast((a) => a.life === latest && !a.answer) ?? null;
-}
 
 /** A word of a command line as a shell reads it: quoted when it holds anything but plain characters. */
 const shellWord = (w: string): string => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`);
@@ -620,7 +614,7 @@ export class CaOverview extends LitElement {
    */
   private askedLine(p: Listed) {
     const t = p.task;
-    const q = awaited(this.state.asks[t.key] ?? []);
+    const q = awaitedQuestion(this.state.asks[t.key] ?? []);
     return html`<div class="prob ask"><div class="pl">${this.number(p)}<span class="line"><span class="chev" aria-hidden="true"></span>
       ${statusWord({ text: outcomeLabel('asked'), tone: 'attention' })}
       <a class="lnk nm" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-open-task', { key: t.key, view: 'life' }))}>${kindUnit(t)}</a>

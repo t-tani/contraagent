@@ -1,5 +1,6 @@
 // The top of `ca-task-view`: the task's name, how it ended and a line of facts;
 // then the rest about it (who ran it, what it spent, a chip per finished attempt).
+import { awaitedQuestion } from '../../adapters/asks.js';
 import {
   deferredBox,
   deferredIn,
@@ -81,10 +82,9 @@ const SHOWN_KEYS = new Set([
   'asks',
 ]);
 
-/** The question a task that waits for an answer waits on: its latest life's newest question with no answer, `Question #2 | {"tests": ...}`; '' when the run has not told it yet. */
-function awaitedQuestion(c: TaskContext): string {
-  const latest = Math.max(...c.asks.map((q) => q.life));
-  const q = c.asks.findLast((a) => a.life === latest && !a.answer);
+/** The question a task that waits for an answer waits on, `Question #2 | {"tests": ...}`; '' when the run has not told it yet. */
+function awaitedLine(c: TaskContext): string {
+  const q = awaitedQuestion(c.asks);
   return q ? facts(questionNumber(q.number + 1), JSON.stringify(q.question)) : '';
 }
 
@@ -114,7 +114,7 @@ function verdict(c: TaskContext): Verdict {
     case 'running':
       return { head: msg('Running'), why: '', tone: 'neutral' };
     case 'asked':
-      return { head: msg('Waiting for an answer'), why: awaitedQuestion(c), tone: 'attention' };
+      return { head: msg('Waiting for an answer'), why: awaitedLine(c), tone: 'attention' };
     case 'waiting': {
       const node = c.plan?.nodes.find((n) => n.key === c.detail.key);
       const cause = node?.deferred_cause;
