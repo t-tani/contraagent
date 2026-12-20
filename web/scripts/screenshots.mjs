@@ -78,12 +78,13 @@ const SHOTS = [
         clip: async (page) => box(0, 0, 880, (await boxOf(page, 'header')).height),
       },
       {
-        width: 900,
+        // The overview is a ledger, its strips from edge to edge: the view at 880 px, from the figures' top line to the timeline's last.
+        width: 880,
         height: 1400,
         clip: async (page) => {
           const head = await boxOf(page, 'ca-overview .head');
           const timeline = await boxOf(page, 'ca-waterfall');
-          return box(head.x - 6, head.y - 12, 880, bottom(timeline) - head.y + 24);
+          return box(0, head.y, 880, bottom(timeline) - head.y + 1);
         },
       },
     ],
