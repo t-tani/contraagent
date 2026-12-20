@@ -28,7 +28,7 @@ export const monitorStyles = css`
     font-size: var(--font-size-xs); font-weight: 500; cursor: pointer; white-space: nowrap; }
   .pages button + button { border-inline-start: 1px solid var(--line); }
   .pages button:hover { color: var(--text); }
-  .pages button[aria-current='page'] { background: var(--text); color: var(--panel); font-weight: 600; }
+  .pages button[aria-current='page'] { background: var(--text); color: var(--panel); }
   .pages .ic { color: var(--tone); font-weight: 700; margin-inline-end: 4px; }
   @media (forced-colors: active) {
     .pages button[aria-current='page'] { outline: 1px solid Highlight; }

@@ -38,10 +38,11 @@ export class CaeSegmented extends LitElement {
         border-radius: var(--cae-segmented-radius, var(--radius-md)); overflow: hidden; }
       button { min-width: 24px; height: var(--cae-segmented-height, 22px); line-height: var(--cae-segmented-height, 22px); padding: var(--cae-segmented-padding, 0 10px);
         margin: 0; border: 0; border-radius: 0; background: none; font-size: var(--cae-segmented-font-size, var(--font-size-xs)); text-align: center;
-        color: var(--text-2); cursor: pointer; transition: color 0.15s, background 0.15s; }
+        font-weight: 500; color: var(--text-2); cursor: pointer; transition: color 0.15s, background 0.15s; }
       button + button { border-inline-start: 1px solid var(--line); }
       button:hover { color: var(--cae-segmented-hover, var(--text)); }
-      button[aria-checked='true'] { background: var(--text); color: var(--panel); font-weight: 600; cursor: default; box-shadow: none; }
+      /* the chosen option is in ink, in the same weight as the others: choosing one moves nothing */
+      button[aria-checked='true'] { background: var(--text); color: var(--panel); cursor: default; box-shadow: none; }
       button:disabled { opacity: 0.5; cursor: default; }
       button:focus-visible { outline-offset: -2px; }
       /* forced colours: no fill and no shadow, so the chosen option has a line around it */
