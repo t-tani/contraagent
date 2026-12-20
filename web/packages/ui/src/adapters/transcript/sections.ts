@@ -37,9 +37,10 @@ function launchDetails(launch: LaunchEvent): TranscriptDetail[] {
   const prompt = launch.prompt || '';
   const trunc = launch.prompt_truncated || 0;
   return [
-    { id: 'cmd', code: true, summary: msg('Command line'), text: launch.argv.join(' ') },
+    { id: 'cmd', code: true, summary: msg('Command line'), text: launch.argv.join(' '), copy: msg('Copy command line') },
     {
       id: 'prompt',
+      copy: msg('Copy prompt'),
       summary: trunc
         ? msg(str`Prompt (${prompt.length} characters; ${trunc} characters not saved)`)
         : msg(str`Prompt (${prompt.length} characters)`),
@@ -85,6 +86,8 @@ export function transcriptSections(t: Transcript, rounds: readonly RoundInfo[], 
       facts: model ? [model.replace(/^claude-/, '')] : [],
       verdict: mark ? { tone: mark === '✓' ? 'done' : 'failed', text: word, tip } : undefined,
       active: i === last && ctx.active,
+      // the model the live end waits for, when the page does not name it already
+      model: model || undefined,
       tags: r.launch ? whoTags(whoBeyond(r.who, ctx.shownWho)) : [],
       details: r.launch ? launchDetails(r.launch) : [],
       // the model leaves an event's title to the reader's words: the only event is an API request sent again

@@ -29,8 +29,11 @@ const strings = (): TranscriptStrings => ({
   ].join('\n'),
   loadEarlier: (n) => (n === 1 ? msg('Show 1 earlier line') : msg(str`Show ${n} earlier lines`)),
   newBelow: (n) => (n === 1 ? msg('Show 1 new event') : msg(str`Show ${n} new events`)),
-  newInLatest: (n) =>
-    n === 1 ? msg('Show 1 new event in the running agent session') : msg(str`Show ${n} new events in the running agent session`),
+  newSection: (title) => {
+    // a round's name inside a sentence: "Show correction round 1"
+    const round = getLocale() === 'en' ? title.charAt(0).toLowerCase() + title.slice(1) : title;
+    return msg(str`Show ${round}`);
+  },
   prompt: msg('Prompt'),
   assistant: msg('Assistant'),
   reasoning: msg('Reasoning'),
@@ -42,11 +45,29 @@ const strings = (): TranscriptStrings => ({
   running: msg('running'),
   interrupted: msg('interrupted'),
   interruptedTip: msg('The run ended before the tool call returned'),
+  waiting: msg('Waiting for the model'),
   query: msg('query'),
   page: msg('page'),
   fullText: msg('Full text'),
   showAll: (n) => msg(str`Show all (${n} characters)`),
   showLess: msg('Show less'),
+  reads: (n) => (n === 1 ? msg('1 read') : msg(str`${n} reads`)),
+  searches: (n) => (n === 1 ? msg('1 search') : msg(str`${n} searches`)),
+  expandGroups: msg('Expand reads and searches'),
+  collapseGroups: msg('Collapse reads and searches'),
+  failedCalls: (n, at) =>
+    at
+      ? n === 1
+        ? msg(str`${at} of 1 failed tool call`)
+        : msg(str`${at} of ${n} failed tool calls`)
+      : n === 1
+        ? msg('1 failed tool call')
+        : msg(str`${n} failed tool calls`),
+  showNext: msg('Show next'),
+  copyCommand: msg('Copy command'),
+  copyOutput: msg('Copy output'),
+  copied: msg('Copied'),
+  notCopied: msg('Not copied'),
 });
 
 /**

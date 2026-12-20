@@ -1,8 +1,11 @@
-// A tool call as a card: its name, summary and status on one line; open, its
-// command and output (long ones folded), or a web search's query and the pages
-// it returned, or a page's URL.
+// A tool call as a row on the transcript's line of time: its glyph on the
+// line, then its name, summary and status; open, its command and output (long
+// ones folded, each with a copy button), or a web search's query and the pages
+// it returned, or a page's URL. A call that runs or failed has a line in its
+// status colour along its start.
 import { html, nothing, type TemplateResult } from 'lit';
-import type { ToolCard, TranscriptStrings } from './types.js';
+import { copyButton, type CopyHost } from './copy.js';
+import type { ToolCard } from './types.js';
 
 /** Tool output longer than this is folded. */
 const FOLD_AT = 1200;
@@ -10,8 +13,7 @@ const FOLD_AT = 1200;
 const SHOW_MAX = 4000;
 
 /** What a card needs of the element that draws it. */
-export interface CardHost {
-  s: TranscriptStrings;
+export interface CardHost extends CopyHost {
   live: boolean;
   /** The card scrolled to by `reveal`. */
   revealed: string;
@@ -19,6 +21,10 @@ export interface CardHost {
   toggle(id: string): void;
   /** The folded code blocks that are unfolded. */
   folds: Set<string>;
+  /** When the item `id` arrived while the reader watched (epoch ms); 0 when it was there from the start. */
+  arrived(id: string): number;
+  /** The item `id` arrived a moment ago: it takes a short tint. */
+  fresh(id: string): boolean;
   requestUpdate(): void;
 }
 
@@ -31,12 +37,14 @@ function hostOf(url: string): string {
   }
 }
 
-function codeBlock(h: CardHost, text: string, id: string): TemplateResult {
+/** A command or an output: its first part, folded when long, with a button that copies all of it. */
+function codeBlock(h: CardHost, text: string, id: string, copy: string): TemplateResult {
   const pre = html`<pre><code>${text.slice(0, SHOW_MAX)}</code></pre>`;
-  if (text.length <= FOLD_AT) return pre;
+  const button = text ? copyButton(h, id, copy, text) : nothing;
+  if (text.length <= FOLD_AT) return html`<div class="blk">${button}${pre}</div>`;
   const open = h.folds.has(id);
-  return html`<div>
-    <div class="fold ${open ? 'open' : ''}">${pre}</div>
+  return html`<div class="blk">
+    ${button}<div class="fold ${open ? 'open' : ''}">${pre}</div>
     <button type="button" class="foldbtn" @click=${() => {
       if (open) h.folds.delete(id);
       else h.folds.add(id);
@@ -72,14 +80,14 @@ function cardBody(h: CardHost, c: ToolCard) {
 /** A command's body: the command, then its output once there is one. */
 function commandBody(h: CardHost, c: ToolCard) {
   const out = c.output;
-  if (out === null) return codeBlock(h, c.body ?? '', `${c.id}:cmd`);
-  return html`${c.body ? codeBlock(h, c.body, `${c.id}:cmd`) : nothing}${codeBlock(h, out, `${c.id}:out`)}`;
+  const cmd = c.body ? codeBlock(h, c.body, `${c.id}:cmd`, h.s.copyCommand) : nothing;
+  return out === null ? cmd : html`${cmd}${codeBlock(h, out, `${c.id}:out`, h.s.copyOutput)}`;
 }
 
 /** A web call's output, its full text: folded under the pages when it returned any. */
 function webOutput(h: CardHost, c: ToolCard, folded: boolean) {
   if (c.output === null) return nothing;
-  const block = codeBlock(h, c.output, `${c.id}:out`);
+  const block = codeBlock(h, c.output, `${c.id}:out`, h.s.copyOutput);
   return folded ? html`<details class="rawfold"><summary>${h.s.fullText}</summary>${block}</details>` : block;
 }
 
@@ -97,15 +105,21 @@ function summaryLine(summary: string, full = summary): TemplateResult {
 }
 
 /**
- * A call's status in words, after its mark, for a call that did not simply finish: one that failed,
- * one running while the transcript is live, else one interrupted. A call that finished says nothing:
- * most calls finish, and the marks are for those that did not.
+ * A call's status in words, for a call that did not simply finish: one that failed, one
+ * running while the transcript is live (with the time since it started, when the reader
+ * saw it start), else one interrupted. A call that finished says nothing: most calls
+ * finish, and the marks are for those that did not.
  */
 function statusOf(h: CardHost, c: ToolCard): TemplateResult | typeof nothing {
   const { s } = h;
   if (c.status === 'ok') return nothing;
   if (c.status === 'error') return html`<span class="st-err"><span aria-hidden="true">✕</span> ${s.failed}</span>`;
-  if (h.live) return html`<span class="st-run"><i class="pdot"></i>${s.running}</span>`;
+  if (h.live) {
+    const since = h.arrived(c.id);
+    return html`<span class="st-run">${s.running}${
+      since ? html`<span class="num"><cae-elapsed .since=${since}></cae-elapsed></span>` : nothing
+    }</span>`;
+  }
   return html`<span class="st-int" title=${s.interruptedTip}><span aria-hidden="true">◌</span> ${s.interrupted}</span>`;
 }
 
@@ -123,18 +137,22 @@ export function toolCard(h: CardHost, c: ToolCard): TemplateResult {
   const { s } = h;
   const open = h.isOpen(c.id);
   const n = c.links?.length ?? 0;
-  return html`<div class="toolcard ${STATUS_CLASS[c.status]} ${h.revealed === c.id ? 'revealed' : ''}" part="tool" data-tool=${toolKind(c)} data-card=${c.id}>
-    <div class="th" role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => h.toggle(c.id)} @keydown=${(
-      e: KeyboardEvent,
-    ) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      e.preventDefault();
-      (e.currentTarget as HTMLElement).click();
-    }}>
-      <span class="tn">${c.name || s.tool}</span>${summaryLine(c.summary, c.full)}<span class="ti ${n ? '' : 'intent'}"
-        >${n ? s.results(n) : c.intent}</span
-      >${statusOf(h, c)}
+  const cls = `row toolcard ${STATUS_CLASS[c.status]}${h.revealed === c.id ? ' revealed' : ''}${h.fresh(c.id) ? ' fresh' : ''}`;
+  return html`<div class=${cls} part="tool" data-tool=${toolKind(c)} data-card=${c.id}>
+    <span class="gut" aria-hidden="true"><i class="mk"></i></span>
+    <div class="card">
+      <div class="th" role="button" tabindex="0" aria-expanded=${open ? 'true' : 'false'} @click=${() => h.toggle(c.id)} @keydown=${(
+        e: KeyboardEvent,
+      ) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        (e.currentTarget as HTMLElement).click();
+      }}>
+        <span class="tn">${c.name || s.tool}</span>${summaryLine(c.summary, c.full)}<span class="ti ${n ? '' : 'intent'}"
+          >${n ? s.results(n) : c.intent}</span
+        >${statusOf(h, c)}
+      </div>
+      ${open ? html`<div class="tb" part="tool-body">${cardBody(h, c)}</div>` : nothing}
     </div>
-    ${open ? html`<div class="tb" part="tool-body">${cardBody(h, c)}</div>` : nothing}
   </div>`;
 }
