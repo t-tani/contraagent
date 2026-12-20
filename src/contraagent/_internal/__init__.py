@@ -25,7 +25,9 @@ Layers, bottom up (each imports only the ones above it in this list):
                 and `FlowDriver` (async flows over it, on its `FlowLoop`); `make_python_task`;
                 `records`: the facts a run records (hops, rests, deferral causes, flow
                 paths), one type each; `steps`: the points where the code makes the steps
-                of a run that flow code observes, which whoever watches wraps
+                of a run that flow code observes, which whoever watches wraps; `identity`:
+                what names a function, and what identifies a function or a value in a
+                digest, the same way in every process
 * `backends/`   one coding-agent CLI behind `Backend`: one `Launch` in, one `LaunchResult` out
 * `contracts/`  `OutputContract`/`InputContract` (`contract`): files checked by pydantic and
                 `validators`; `run_until_valid` resumes the session until they hold;
