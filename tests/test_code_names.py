@@ -345,10 +345,8 @@ def test_a_loop_of_equal_code_in_another_file_is_bounded_too(modules, tmp_path: 
     assert run(first.poll, "a") == (["TooManyPasses"], 4)
 
 
-#: The one module that reads names from code; and the modules that still do while another change
-#: takes them out, each with what it reads. A module named here that no longer reads them fails.
+#: The one module that reads names from code.
 READER = "pipeline/code_names.py"
-KNOWN = {"pipeline/spec.py": {"co_names"}}
 BANNED = {"co_names", "co_freevars", "__globals__", "getclosurevars"}
 
 
@@ -375,7 +373,5 @@ def test_only_one_module_reads_names_from_code():
     root = Path(__file__).resolve().parent.parent / "src" / "contraagent" / "_internal"
     readers = {path.relative_to(root).as_posix(): found for path in sorted(root.rglob("*.py")) if (found := _reads_names(path))}
     assert READER in readers
-    others = {name: found for name, found in readers.items() if name != READER and not found <= KNOWN.get(name, set())}
+    others = {name: found for name, found in readers.items() if name != READER}
     assert others == {}, f"read the names of code through {READER} (code_names.refs, code_names.instructions)"
-    stale = {name for name in KNOWN if name not in readers}
-    assert stale == set(), "these modules no longer read names from code: remove them from KNOWN"
