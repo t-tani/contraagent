@@ -98,14 +98,14 @@ export function revealTab(root: ParentNode): void {
 }
 
 export const tabStyles = css`
-  nav { flex: none; display: flex; align-items: stretch; gap: 4px 16px; padding: 0 16px; border-bottom: 1px solid var(--line); }
+  nav { flex: none; display: flex; align-items: stretch; gap: 4px 16px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
   /* Scroll shades: a cover at each end of the tabs (moves with them) over a shade at each edge of the list (stays):
      the shade shows at an edge while more tabs lie past it. */
   .tabscroll { flex: 1 1 auto; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none;
     --shade: color-mix(in srgb, var(--text) 26%, transparent);
     background:
-      linear-gradient(to right, var(--backdrop) 40%, transparent) left / 32px 100% no-repeat local,
-      linear-gradient(to left, var(--backdrop) 40%, transparent) right / 32px 100% no-repeat local,
+      linear-gradient(to right, var(--panel) 40%, transparent) left / 32px 100% no-repeat local,
+      linear-gradient(to left, var(--panel) 40%, transparent) right / 32px 100% no-repeat local,
       radial-gradient(farthest-side at 0 50%, var(--shade), transparent) left / 12px 100% no-repeat scroll,
       radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) right / 12px 100% no-repeat scroll; }
   /* an older Safari, which hides the bar this way only */
@@ -120,8 +120,8 @@ export const tabStyles = css`
   .tab-label { display: inline-flex; flex-direction: column; }
   .tab-label::after { content: attr(data-label); content: attr(data-label) / ''; font-weight: 600; height: 0; overflow: hidden; visibility: hidden; }
   /* a count: a number after the name; the count of what runs now in its colour */
-  .badge { font-size: var(--font-size-xs); font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-  .badge[data-tone] { padding: 0 6px; border-radius: var(--radius-pill); background: var(--tone-bg); color: var(--tone); }
+  .badge { font-family: var(--mono); font-size: var(--font-size-xs); font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
+  .badge[data-tone] { padding: 0 5px; border-radius: var(--radius-sm); background: var(--tone-bg); color: var(--tone); border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); }
   .tab-sep { width: 1px; background: var(--line2); margin: 8px 0; flex: none; }
   .tab-ind { display: none; }
   /* Where the browser can tie one element's place to another's, the line slides from the tab left to the tab chosen. */
@@ -129,7 +129,7 @@ export const tabStyles = css`
     @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
       .tab.sel { anchor-name: --ca-tab; padding-block-end: 7px; border-block-end: 0; }
       .tab-ind { display: block; position: absolute; bottom: 0; height: 2px; left: anchor(--ca-tab left); right: anchor(--ca-tab right);
-        background: var(--accent); border-radius: 2px 2px 0 0; transition: left 0.22s var(--ease), right 0.22s var(--ease); }
+        background: var(--accent); border-radius: 0; transition: left 0.22s var(--ease), right 0.22s var(--ease); }
     }
   }
   /* What the view filters by: a bar at the top of the view that stays there, over the list it filters. */

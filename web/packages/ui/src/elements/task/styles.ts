@@ -157,9 +157,10 @@ export const taskViewStyles = css`
   .tview { background: none; border: 0; margin-bottom: -1px; color: var(--text-muted); padding: 6px 1px 8px; cursor: pointer; font-weight: 500; }
   .tview:hover { color: var(--text-2); }
   .tview.sel { color: var(--text); font-weight: 600; padding-bottom: 6px; border-bottom: 2px solid var(--accent); }
-  .tview .badge { margin-left: 6px; font-size: var(--font-size-xs); font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .tview .badge { margin-left: 6px; font-family: var(--mono); font-size: var(--font-size-xs); font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; letter-spacing: -0.03em; }
   /* a question waits for its answer: the count of what was sent and received in the tone of a state needing attention */
-  .tview .badge[data-tone] { color: var(--tone); background: var(--tone-bg); border-radius: var(--radius-pill); padding: 0 6px; font-weight: 600; }
+  .tview .badge[data-tone] { color: var(--tone); background: var(--tone-bg); border-radius: var(--radius-sm); padding: 0 5px; font-weight: 600;
+    border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent); }
   @media (forced-colors: active) {
     .tview .badge[data-tone] { border: 1px solid CanvasText; }
   }
@@ -170,7 +171,7 @@ export const taskViewStyles = css`
   .up-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 2px 0 6px; }
   .down { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
   /* How a task is joined to an earlier one, drawn as the graph draws its edge: given output solid, runs after dotted, created after result dashed. */
-  .lineage { font-size: var(--font-size-xs); color: var(--text-2); border: 1.5px solid var(--line2); border-radius: var(--radius-pill); padding: 0 7px; white-space: nowrap; }
+  .lineage { font-size: var(--font-size-xs); color: var(--text-2); border: 1.5px solid var(--line2); border-radius: var(--radius-sm); padding: 0 7px; white-space: nowrap; }
   .lineage[data-lineage='after'] { border-style: dotted; }
   .lineage[data-lineage='created_from'] { border-style: dashed; }
   .notrans { border: 1px dashed var(--line2); border-radius: var(--radius-lg); }

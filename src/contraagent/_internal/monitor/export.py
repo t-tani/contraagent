@@ -64,6 +64,8 @@ PAGE_FILES = ("index.html", "app.js", "ja.js")
 
 #: The page's icons, copied when the web UI has them.
 ICON_FILES = ("favicon.svg", "favicon-32.png", "apple-touch-icon.png")
+#: The fonts the page brings (IBM Plex Sans and Mono), and their license, which goes with them.
+FONT_FILES = ("plex-sans.woff2", "plex-mono.woff2", "plex-mono-semibold.woff2", "plex-ofl.txt")
 
 #: What an export takes out by default; `keep` puts them back.
 REDACTED = ("paths", "host")
@@ -274,7 +276,7 @@ def export(
     for name in PAGE_FILES:
         if name != "index.html":
             shutil.copyfile(static / name, out / name)
-    for name in ICON_FILES:
+    for name in (*ICON_FILES, *FONT_FILES):
         if (static / name).is_file():
             shutil.copyfile(static / name, out / name)
     (out / "index.html").write_text(_page(static, monitor.title, "data/"), encoding="utf-8", newline="\n")

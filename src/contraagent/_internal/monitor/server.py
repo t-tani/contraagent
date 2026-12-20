@@ -123,21 +123,24 @@ MISSING_EXTRA = (
 _EXTRA_MODULES = ("fastapi", "uvicorn", "sse_starlette")
 
 #: The media type of each kind of file the page loads.
-_MEDIA_TYPES = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "png": "image/png"}
+_MEDIA_TYPES = {"js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "png": "image/png", "woff2": "font/woff2"}
 
 
 #: A URL of the page's own (`./app.js`, `./favicon.svg`): relative to the page, as the build writes them.
 _PAGE_URL = re.compile(r'(\s(?:href|src)=")\./')
+#: A file of the page's own that its styles name (`url(plex-sans.woff2)`, a font): relative to the page too.
+_STYLE_URL = re.compile(r"url\((?:\./)?(?=[\w.-]+\))")
 
 
 def page(html_text: str, base: str) -> str:
     """The page `index.html` for a monitor served under the base path `base` (`base_path`):
-    `<ca-monitor base-url="<base>">`, and each URL of its own (scripts, styles, icons)
-    under `base`; for no base, the page as it is."""
+    `<ca-monitor base-url="<base>">`, and each URL of its own (scripts, styles, icons,
+    fonts) under `base`; for no base, the page as it is."""
     if not base:
         return html_text
     attr = html.escape(base, quote=True)
     html_text = _PAGE_URL.sub(lambda m: f"{m.group(1)}{attr}/", html_text)
+    html_text = _STYLE_URL.sub(lambda m: f"url({attr}/", html_text)
     return html_text.replace("<ca-monitor></ca-monitor>", f'<ca-monitor base-url="{attr}"></ca-monitor>', 1)
 
 
@@ -599,7 +602,7 @@ def create_app(
 
     @app.get("/{name}.{ext}", include_in_schema=False)
     def asset(name: str, ext: str) -> FileResponse:
-        if ext not in ("js", "css", "svg", "png") or not is_plain(name):  # the scripts, the styles, the page's icons
+        if ext not in _MEDIA_TYPES or not is_plain(name):  # the scripts, the styles, the page's icons and fonts
             raise HTTPException(404)
         path = static / f"{name}.{ext}"
         if not path.is_file():

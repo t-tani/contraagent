@@ -9,10 +9,10 @@ export const transcriptStyles = css`
   /* above the content: the section picker, then what the section shown holds at its end of the line */
   .bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 10px; }
   .rounds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 2px; }
-  .stab { padding: 3px 11px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--card); color: var(--text-muted);
+  .stab { padding: 3px 11px; border: 1px solid var(--line); border-radius: var(--radius-md); background: transparent; color: var(--text-muted);
     cursor: pointer; font-size: var(--font-size-xs); display: inline-flex; align-items: center; }
   .stab:hover { border-color: var(--line2); color: var(--text-2); }
-  .stab.sel { background: var(--accent-bg); border-color: var(--accent); color: var(--text); }
+  .stab.sel { background: var(--panel2); border-color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); color: var(--text); }
   .stab-m { font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-muted); margin-left: 4px; }
   /* on the selected tab's tint, the secondary words take the secondary text colour, which reads on it */
   .stab.sel .stab-m { color: var(--text-2); }

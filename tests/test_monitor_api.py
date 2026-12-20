@@ -308,8 +308,8 @@ def test_a_missing_extra_is_named_not_a_traceback(monkeypatch, capsys):
 
 # --- under a base path (behind a reverse proxy) ---------------------------------------
 
-#: Every URL the page names in an attribute, and its `<ca-monitor>` tag.
-PAGE_URLS = re.compile(r'\s(?:href|src)="([^"]*)"')
+#: Every URL the page names in an attribute or in its styles (a font).
+PAGE_URLS = re.compile(r'\s(?:href|src)="([^"]*)"|url\(([^)]*)\)')
 
 
 def test_without_a_base_path_the_page_is_served_as_built(tmp_path):
@@ -324,12 +324,16 @@ def test_under_a_base_path_the_page_names_it_in_every_url(tmp_path):
     page = c.get("/")
     assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
     assert '<ca-monitor base-url="/monitor"></ca-monitor>' in page.text
-    urls = PAGE_URLS.findall(page.text)
+    urls = [a or b for a, b in PAGE_URLS.findall(page.text)]
     assert {"/monitor/app.js", "/monitor/favicon.svg", "/monitor/favicon-32.png", "/monitor/apple-touch-icon.png"} <= set(urls)
+    assert {"/monitor/plex-sans.woff2", "/monitor/plex-mono.woff2", "/monitor/plex-mono-semibold.woff2"} <= set(urls)
     assert all(u.startswith("/monitor/") for u in urls), urls
     # the proxy takes the base path off: the server answers each of them at /
     for url in urls:
-        assert c.get(url.removeprefix("/monitor")).status_code == 200, url
+        got = c.get(url.removeprefix("/monitor"))
+        assert got.status_code == 200, url
+        if url.endswith(".woff2"):
+            assert got.headers["content-type"] == "font/woff2"
     assert c.get("/index.html").text == page.text
     assert c.get("/api/info").status_code == 200
     # and only there: a request that still carries the base path is a proxy that did not take it off
@@ -387,7 +391,7 @@ def test_a_base_path_that_is_not_a_path_is_refused(tmp_path, capsys, value, says
 def test_the_page_makes_no_third_party_requests():
     static = Path(server.STATIC)
     for f in static.iterdir():
-        if f.suffix == ".png":  # an image requests nothing
+        if f.suffix in (".png", ".woff2"):  # an image or a font requests nothing
             continue
         text = f.read_text(encoding="utf-8")
         assert "googleapis" not in text and "gstatic" not in text, f.name

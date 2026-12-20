@@ -23,11 +23,12 @@ export const monitorStyles = css`
   :host([live]) .logo-spark { animation: core-beat 1.8s var(--ease) infinite; }
   /* The run: its state, its name and its line of facts, in a field that opens the list of runs. */
   /* The pages: a row of buttons in one field, the page shown raised. */
-  .pages { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--panel2); border: 1px solid var(--line); }
-  .pages button { height: 22px; padding: 0 10px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted); font: inherit;
+  .pages { flex: none; display: flex; gap: 0; padding: 0; border-radius: var(--radius-md); background: var(--panel); border: 1px solid var(--line2); overflow: hidden; }
+  .pages button { height: 24px; padding: 0 10px; border: 0; border-radius: 0; background: none; color: var(--text-2); font: inherit;
     font-size: var(--font-size-xs); font-weight: 500; cursor: pointer; white-space: nowrap; }
+  .pages button + button { border-inline-start: 1px solid var(--line); }
   .pages button:hover { color: var(--text); }
-  .pages button[aria-current='page'] { background: var(--raise); color: var(--text); font-weight: 600; }
+  .pages button[aria-current='page'] { background: var(--text); color: var(--panel); font-weight: 600; }
   .pages .ic { color: var(--tone); font-weight: 700; margin-inline-end: 4px; }
   @media (forced-colors: active) {
     .pages button[aria-current='page'] { outline: 1px solid Highlight; }
@@ -51,7 +52,7 @@ export const monitorStyles = css`
   .hdr-right { margin-inline-start: auto; display: flex; align-items: center; gap: 12px; flex: none; white-space: nowrap; }
   /* The tasks that wait for an answer and run now: a count each, in its status, that steps through them. */
   .lpills { display: inline-flex; gap: 6px; }
-  .lpill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: var(--radius-pill); font: inherit;
+  .lpill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: var(--radius-sm); font: inherit;
     font-size: var(--font-size-xs); font-weight: 600; color: var(--text); background: var(--tone-bg); border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
     cursor: pointer; white-space: nowrap; }
   button.lpill:hover { border-color: var(--tone); }

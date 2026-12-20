@@ -90,8 +90,8 @@ export const TOKENS: readonly TokenInfo[] = [
   { name: 'font-size-lg', prop: '--ca-font-size-lg', derive: '0.9375rem' },
   { name: 'font-size-xl', prop: '--ca-font-size-xl', derive: '1.125rem' },
   { name: 'font-size-2xl', prop: '--ca-font-size-2xl', derive: '1.375rem' },
-  { name: 'radius-sm', prop: '--ca-radius-sm', derive: '3px' },
-  { name: 'radius-md', prop: '--ca-radius-md', derive: '5px' },
-  { name: 'radius-lg', prop: '--ca-radius-lg', derive: '8px' },
+  { name: 'radius-sm', prop: '--ca-radius-sm', derive: '1px' },
+  { name: 'radius-md', prop: '--ca-radius-md', derive: '2px' },
+  { name: 'radius-lg', prop: '--ca-radius-lg', derive: '3px' },
   { name: 'radius-pill', prop: '--ca-radius-pill', derive: '999px' },
 ];
