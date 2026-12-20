@@ -231,7 +231,7 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
   const identity = (cred: string | undefined) =>
     html`<td class="l" data-label=${col.identity} title=${credentialTip(cred) || nothing}>${credentialLabel(cred) || '—'}</td>`;
   return html`<h4 class="sect-h">${msg('Tokens and cost')}</h4>
-    <div class="usage-wrap" data-scroll="x"><table class="usage">
+    <div class=${quota || placed ? 'usage-wrap wide' : 'usage-wrap'} data-scroll="x"><table class="usage">
       <thead><tr>
         <th class="l"></th><th>${col.input}</th><th>${col.output}</th><th>${col.read}</th><th>${col.write}</th>
         <th>${col.calls}</th><th title=${costMeaning()}>${col.cost}</th><th class="l">${col.identity}</th>

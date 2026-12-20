@@ -1,6 +1,22 @@
 // The styles of `ca-task-view`: its header, its view tabs and its panes.
 import { css, unsafeCSS, type CSSResult } from 'lit';
 
+/** The tokens and cost table in `w` as blocks: an attempt a block, its name on a line, then its figures in a grid, each under its column's name. */
+const usageBlocks = (w: string): CSSResult =>
+  unsafeCSS(`
+    ${w} { overflow: visible; }
+    ${w} .usage, ${w} tbody { display: block; }
+    ${w} thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    ${w} tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 6px 12px; padding: 8px 0 10px;
+      border-bottom: 1px solid var(--line); }
+    ${w} td { padding: 0; border: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+    ${w} td:first-child, ${w} tr.hop td:first-child { grid-column: 1 / -1; padding: 0; color: var(--text); font-weight: 600; }
+    ${w} tr.hop td:first-child { font-weight: 500; }
+    ${w} td:empty { display: none; }
+    ${w} td[data-label]::before { content: attr(data-label); display: block; color: var(--text-muted); }
+    ${w} tr.hop { padding-inline-start: 16px; }
+  `);
+
 /**
  * The life view's table `t` as blocks, for a width too narrow for its columns: each row a block, its
  * number and time on the first line, then a line per field, its name before its value; a question
@@ -109,18 +125,12 @@ export const taskViewStyles = css`
   .usage th.l, .usage td.l { text-align: left; }
   .usage tr.hop td { padding-top: 4px; padding-bottom: 4px; color: var(--text-muted); }
   .usage tr.hop td:first-child { padding-left: 28px; }
-  /* a task pane or a phone: an attempt a block, its name on a line, then its figures in a grid, each under its column's name */
-  @container (max-width: 560px) {
-    .usage-wrap { overflow: visible; }
-    .usage, .usage tbody { display: block; }
-    .usage thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    .usage tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 6px 12px; padding: 8px 0 10px; border-bottom: 1px solid var(--line); }
-    .usage td { padding: 0; border: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; }
-    .usage td:first-child, .usage tr.hop td:first-child { grid-column: 1 / -1; padding: 0; color: var(--text); font-weight: 600; }
-    .usage tr.hop td:first-child { font-weight: 500; }
-    .usage td:empty { display: none; }
-    .usage td[data-label]::before { content: attr(data-label); display: block; color: var(--text-muted); }
-    .usage tr.hop { padding-inline-start: 16px; }
+  /* narrower than its columns (a task pane, a phone): the table as blocks (usageBlocks); wider with the usage readings or a worker */
+  @container (max-width: 680px) {
+    ${usageBlocks('.usage-wrap')}
+  }
+  @container (max-width: 940px) {
+    ${usageBlocks('.usage-wrap.wide')}
   }
   .runchip { font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
   .runchip .rc-f + .rc-f { margin-inline-start: 10px; }
