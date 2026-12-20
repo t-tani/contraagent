@@ -32,7 +32,7 @@ export class CaSpendBreakdown extends LitElement {
       .kind { font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bar { display: flex; height: 8px; border-radius: var(--radius-sm); overflow: hidden; background: var(--track); }
       .bar i { display: block; height: 100%; }
-      .num { font-variant-numeric: tabular-nums; text-align: right; font-size: var(--font-size-xs); white-space: nowrap; }
+      .num { font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right; font-size: var(--font-size-xs); white-space: nowrap; }
       .share { color: var(--text-muted); min-width: 3.5em; }
       .seg-input { background: var(--tok-input); }
       .seg-cache_read { background: var(--tok-cache-read); }

@@ -13,8 +13,11 @@ export const dataTableStyles = css`
   tr { display: grid; grid-template-columns: var(--cae-data-table-columns); column-gap: var(--cae-data-table-gap, 12px);
     align-items: center; padding: var(--cae-data-table-row-padding, 6px 12px); }
   th, td { display: block; min-width: 0; padding: 0; text-align: start; font-weight: inherit; }
-  [data-align='end'] { text-align: end; font-variant-numeric: tabular-nums; }
-  thead tr { color: var(--text-muted); font-size: var(--font-size-xs); border-bottom: 1px solid var(--line); }
+  /* a column of figures (its cells at the end): the face of figures, every digit as wide as the others */
+  [data-align='end'] { text-align: end; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  /* the column names: small, in the face of figures, spaced */
+  thead tr { color: var(--text-muted); font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em;
+    border-bottom: 1px solid var(--line); }
   tbody tr { border-bottom: 1px solid var(--line); }
   tbody tr[data-key] { cursor: pointer; }
   table.passive tbody tr[data-key] { cursor: default; }

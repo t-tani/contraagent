@@ -50,8 +50,8 @@ export class CaConcurrency extends LitElement {
       .nm > * { white-space: nowrap; }
       .nm .k { font-family: var(--mono); color: var(--text); }
       .nm .n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-      .v { display: flex; align-items: center; justify-content: flex-end; padding-inline-end: 8px; color: var(--text-muted); white-space: nowrap;
-        font-variant-numeric: tabular-nums; overflow: hidden; }
+      .v { display: flex; align-items: center; justify-content: flex-end; padding-inline-end: var(--pad, 8px); color: var(--text-muted); white-space: nowrap;
+        font-family: var(--mono); font-variant-numeric: tabular-nums; overflow: hidden; }
       /* a phone: the label wraps under its name, the figures column is gone */
       @container (max-width: 600px) {
         .v { display: none; }

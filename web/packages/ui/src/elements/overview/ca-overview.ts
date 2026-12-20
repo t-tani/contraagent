@@ -159,47 +159,64 @@ export class CaOverview extends LitElement {
   static override styles = [
     base,
     css`
-      :host { display: block; container-type: inline-size; }
-      .ov { display: flex; flex-direction: column; gap: 14px; }
-      /* The head: one panel of cells with a line between them, the run's state first, then its figures, each its
+      /* --gut: the room between a strip's edge and its text, the view's (12px on a phone's) */
+      :host { display: block; container-type: inline-size; --gut: var(--view-x, 16px); }
+      /* A ledger: strips from the overview's one edge to the other, on one surface, a line under each and none at their sides. */
+      .ov { display: flex; flex-direction: column; }
+      .ov > * { background: var(--panel); border-bottom: 1px solid var(--line); }
+      /* the strips of a ledger come in where they stand: a slide would part their lines */
+      .ov > .enter { animation-name: settle; }
+      @keyframes settle { from { opacity: 0; } }
+      /* The head: one strip of cells with a line between them, the run's state first, then its figures, each its
          label over its value; on a narrow page the state above the figures, and the figures two to a row, then one. */
-      .head { grid-template-columns: minmax(0, 1fr); }
-      @container (min-width: 760px) { .head { grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr); } }
-      .st { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 16px; }
-      @container (min-width: 760px) { .st { flex-direction: column; justify-content: flex-start; } }
+      .head { grid-template-columns: minmax(0, 1fr); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+      @container (min-width: 760px) { .head { grid-template-columns: fit-content(28rem) minmax(0, 1fr); } }
+      .head > .st { display: flex; align-items: center; padding: 7px var(--gut); }
       .head > .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 1px; margin: 0; padding: 0; }
-      .fig { min-width: 0; padding: 12px 16px; outline: 1px solid var(--line); }
-      .fig dt { font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .fig { position: relative; min-width: 0; padding: 7px var(--gut); outline: 1px solid var(--line); }
+      /* a figure's label and its value in the face of figures, its digits as wide as each other */
+      .fig dt { font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; line-height: 1.3; color: var(--text-muted);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .fig dt a { color: inherit; }
       .fig dt a:hover { color: var(--accent); }
-      .fig dd { margin: 2px 0 0; color: var(--text-2); }
-      .fig .val { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-lg); line-height: 1.25; }
-      .fig .val b { font-size: var(--font-size-2xl); font-weight: 650; letter-spacing: -0.01em; color: var(--text); }
+      .fig dd { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-width: 0; margin: 2px 0 0; color: var(--text-2); }
+      .fig .val { display: block; flex: none; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono);
+        font-variant-numeric: tabular-nums; font-size: var(--font-size-lg); line-height: 1.1; }
+      .fig .val b { font-size: var(--font-size-2xl); font-weight: 600; color: var(--text); }
       .fig .val .of { color: var(--text-2); }
       .fig .val.z, .fig .val.z b { color: var(--text-muted); font-weight: 400; }
-      .fig .sub { display: block; margin-top: 2px; font-size: var(--font-size-xs); color: var(--text-muted); overflow-wrap: anywhere; }
+      /* a value's second facts: beside it, a line each; under it in a cell too narrow for both */
+      .fig .subs { flex: 1 1 8rem; display: flex; flex-direction: column; min-width: 0; font-size: var(--font-size-xs); line-height: 1.2; color: var(--text-muted); }
+      .fig .sub { overflow-wrap: anywhere; }
       .fig .sub[data-tone] { color: var(--tone); }
-      /* the tasks by how each is: a segment per status, a line apart */
-      .pbar { display: flex; gap: 1px; height: 5px; margin-top: 8px; }
-      .pbar i { min-width: 2px; border-radius: 1px; background: var(--track); }
+      /* the tasks by how each is: a segment per status, a line apart, on the cell's lower edge */
+      .pbar { position: absolute; inset: auto 0 0 0; display: flex; gap: 1px; height: 3px; }
+      .pbar i { min-width: 2px; background: var(--track); }
       .pbar i[data-tone='done'] { background: var(--status-done); }
       .pbar i[data-tone='failed'] { background: var(--status-failed); }
       .pbar i[data-tone='attention'] { background: var(--status-attention); }
       .pbar i[data-tone='running'] { background: var(--status-running); }
-      button.cmd { padding: 3px 10px; border-radius: var(--radius-md); border: 1px solid var(--line2); background: var(--panel); color: var(--text-2); cursor: pointer;
-        font-size: var(--font-size-xs); white-space: nowrap; }
-      button.cmd:hover { border-color: var(--accent); color: var(--text); }
-      /* an identity paused: one line under the head, its mark in the attention colour */
-      .rest { display: flex; align-items: baseline; gap: 8px; margin: -4px 0 0; padding: 0 2px; font-size: var(--font-size-sm); color: var(--text); }
+      /* beside the run's time: a button of a line's height, its line its only look */
+      button.cmd { padding: 1px 6px; border-radius: var(--radius-md); border: 1px solid var(--line); background: none; color: var(--text-2); cursor: pointer;
+        font: inherit; font-size: calc(var(--font-size-xs) * 11 / 12); line-height: 1.35; white-space: nowrap; }
+      button.cmd:hover { border-color: var(--line2); color: var(--text); }
+      @media (pointer: coarse) {
+        button.cmd { padding-block: 6px; }
+      }
+      /* an identity paused: one strip under the head, its mark in the attention colour */
+      .rest { display: flex; align-items: baseline; gap: 8px; padding: 6px var(--gut); font-size: var(--font-size-sm); color: var(--text); }
       .rest .mk { color: var(--status-attention); font-weight: 700; flex: none; }
       .rest .words { min-width: 0; }
       .rest .f { color: var(--text-2); }
       .rest .f:first-child { color: var(--text); }
       /* the problems: a line each, open as a case; a number only where the rows need it */
-      .probs { display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-sm); }
+      .probs { display: flex; flex-direction: column; gap: 4px; padding-block: 8px; font-size: var(--font-size-sm); }
+      .probs > * { padding-inline: var(--gut); }
+      .probs > .prob.open { padding-inline: 0; }
       .pl { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-      button.no { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 3px; border-radius: 999px; border: 1px solid var(--tone);
-        background: none; color: var(--tone); font-size: 11px; font-weight: 600; line-height: 1; cursor: pointer; flex: none; align-self: center; }
+      button.no { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 3px; border-radius: var(--radius-sm); border: 1px solid var(--tone);
+        background: none; color: var(--tone); font-family: var(--mono); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1;
+        cursor: pointer; flex: none; align-self: center; }
       button.no:hover { background: var(--tone-bg); }
       button.line { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 2px 0; background: none; border: 0; cursor: pointer; text-align: start; color: inherit;
         font: inherit; }
@@ -210,9 +227,14 @@ export class CaOverview extends LitElement {
       button.line[aria-expanded='true'] .chev { transform: rotate(90deg); }
       .pl > .at, button.line .at { flex: none; font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
       /* a case: its line, its cause, what it stopped, where to go; beside them on a wide screen, the source around the line it raised on.
-         A card whose leading line is in its tone. */
-      .case { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 24px; padding: 6px 14px 12px 16px; border: 1px solid var(--line);
-        border-radius: var(--radius-lg); background: var(--panel); box-shadow: inset 3px 0 0 var(--tone); }
+         A band of the strip from its one edge to the other, a line above and under it, its leading line in its tone. */
+      .case { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 24px; padding: 6px var(--gut) 12px; border-block: 1px solid var(--line);
+        background: var(--panel2); box-shadow: inset 3px 0 0 var(--tone); }
+      /* a case first or last in its strip meets the strip's edge: the strip's line is its line */
+      .probs:has(> .prob.open:first-child) { padding-top: 0; }
+      .probs:has(> .prob.open:last-child) { padding-bottom: 0; }
+      .prob.open:first-child > .case { border-top: 0; }
+      .prob.open:last-child > .case { border-bottom: 0; }
       @container (min-width: 900px) { .case.quoted { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } }
       .cbody { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
       .case .cause { font-size: var(--font-size-md); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -249,13 +271,18 @@ export class CaOverview extends LitElement {
       a.lnk { color: var(--text-2); text-decoration: none; }
       a.lnk:hover, a.lnk:focus-visible { color: var(--accent); text-decoration: underline; }
       /* the breakdowns, closed under one heading */
-      details.parts-d > summary { cursor: pointer; font-size: var(--font-size-sm); font-weight: 600; color: var(--text-2); padding: 4px 0; }
+      details.parts-d > summary { cursor: pointer; font-size: var(--font-size-sm); font-weight: 600; color: var(--text-2); padding: 10px var(--gut); }
       details.parts-d > summary:hover { color: var(--accent); }
-      details.parts-d[open] > summary { margin-bottom: 8px; }
+      /* open: the breakdowns a band of the ledger, from its one edge to the other, a line between two */
+      details.parts-d > .band { border-inline: 0; border-bottom: 0; border-radius: 0; }
+      details.parts-d > .band > * { padding: 12px var(--gut); }
       /* the tasks: the timeline, or the pipeline graph; the switch heads it */
       .flow { min-width: 0; }
       .flow cae-segmented { --cae-segmented-height: 22px; --cae-segmented-font-size: var(--font-size-xs); --cae-segmented-padding: 0 10px; }
       .flow > cae-segmented { margin-bottom: 8px; }
+      .flow:has(> ca-pipeline-graph) { padding: 12px var(--gut) 16px; }
+      /* the custom views: a strip of their cards */
+      .ov > .views { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 12px var(--gut) 16px; }
       /* the breakdowns pair up, two to a row of one height; one alone (the last of an odd
          count, or the only one) takes the whole row */
       .band.parts { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(440px, calc((100% - 1px) / 2))), 1fr)); }
@@ -288,7 +315,6 @@ export class CaOverview extends LitElement {
         .ask .line { flex: 1 1 0; flex-wrap: wrap; row-gap: 0; }
         .ask .q { flex-basis: 100%; padding-inline-start: 20px; }
         .case :is(.src, blockquote) { display: none; }
-        .panel, .hairline-grid > *, .fig { padding: 10px 12px; }
       }
       @media (forced-colors: active) {
         .pbar { outline: 1px solid CanvasText; }
@@ -425,8 +451,7 @@ export class CaOverview extends LitElement {
     return html`<section class="head hairline-grid enter">
       <div class="st">
         <h3 class="sr">${msg('Run')}</h3>
-        <ca-run-driver compact .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
-        ${argv.length ? this.copyButton(argv) : nothing}
+        <ca-run-driver compact .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}>${argv.length ? this.copyButton(argv) : nothing}</ca-run-driver>
       </div>
       <dl class="figs">${this.progressFig()}${this.timeFig(live)}${this.costFig()}${live ? this.slotsFig() : nothing}</dl>
     </section>`;
@@ -464,7 +489,7 @@ export class CaOverview extends LitElement {
       : html`<div class="fig"><dt>${msg('Time')}</dt><dd><span class="val num"><b>${fmtDur(took)}</b></span></dd></div>`;
   }
 
-  /** What the run cost; under it, the agent sessions that reported none, and what it spent of its run cost limit. */
+  /** What the run cost; beside it, the agent sessions that reported none, and what it spent of its run cost limit. */
   private costFig() {
     const sp = spendOf(this.state.journal);
     const limit = this.state.plan.run_spend;
@@ -473,8 +498,15 @@ export class CaOverview extends LitElement {
     return html`<div class="fig">
       <dt>${msg('Cost')}</dt>
       <dd><span class="val num ${sp?.cost ? '' : 'z'}" title=${w.tip || nothing}><b>${w.value}</b></span>
-        ${w.rest ? html`<span class="sub num">${w.rest}</span>` : nothing}
-        ${limit ? html`<span class="sub num" data-tone=${limit.spent_usd >= limit.max_run_spend_usd ? 'attention' : nothing}>${runLimitLine(limit)}</span>` : nothing}</dd>
+        ${
+          w.rest || limit
+            ? html`<span class="subs">${w.rest ? html`<span class="sub num">${w.rest}</span>` : nothing}${
+                limit
+                  ? html`<span class="sub num" data-tone=${limit.spent_usd >= limit.max_run_spend_usd ? 'attention' : nothing}>${runLimitLine(limit)}</span>`
+                  : nothing
+              }</span>`
+            : nothing
+        }</dd>
     </div>`;
   }
 
@@ -596,7 +628,7 @@ export class CaOverview extends LitElement {
         ${open ? nothing : html`<span class="why" title=${cause}>${cause}${this.narrow ? html` ${place}` : nothing}</span>`}
       </button>`;
     if (!open) return html`<div class="prob"><div class="pl">${no}${line}${this.narrow ? nothing : place}</div></div>`;
-    return html`<div class="prob">${this.caseOf(p, cause, html`<div class="pl">${no}${line}${place}</div>`)}</div>`;
+    return html`<div class="prob open">${this.caseOf(p, cause, html`<div class="pl">${no}${line}${place}</div>`)}</div>`;
   }
 
   /** A problem's number, a button to its row in the timeline; nothing where the problems need no number. */

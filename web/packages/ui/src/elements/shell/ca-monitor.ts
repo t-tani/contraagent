@@ -78,6 +78,9 @@ import { trendsTitle } from '../../words/trends.js';
 /** Applies a typed filter to the URL after the reader stops typing, so the history is not written per key. */
 const Q_DEBOUNCE_MS = 250;
 
+/** The tabs whose strips and rows run from the view's one edge to the other (`main.ledger`). */
+const LEDGERS: ReadonlySet<Tab> = new Set<Tab>(['overview', 'tasks', 'journal']);
+
 /**
  * The whole monitor: header, run switcher, tabs, filters and the views, live.
  * It owns the data (`MonitorStore`) and the view route (`ViewRouter`); every view below
@@ -617,7 +620,7 @@ export class CaMonitor extends LitElement {
     const top = full && viewRoute.run ? this.renderBar(derived) : filter;
     return html`${this.renderTabs(derived, busy)} ${this.renderApiError()}
       <div class="work ${beside ? 'split' : ''}" style=${this.paneWidth ? `--pane-w: ${this.paneWidth}px` : nothing}>
-        <main class=${full ? 'stream' : filter === nothing ? '' : 'filtered'}
+        <main class=${full ? 'stream' : [LEDGERS.has(viewRoute.tab) ? 'ledger' : '', filter === nothing ? '' : 'filtered'].filter(Boolean).join(' ')}
           >${top}<div id="view" class="view" role="tabpanel" aria-labelledby=${tab >= 0 ? tabId(tab) : nothing}>${tabView(data)}</div></main>
         ${beside ? this.renderPane(derived, data) : nothing}
       </div>`;

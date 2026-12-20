@@ -16,10 +16,11 @@ const CELLS = [
   executorIconStyles,
   css`
     caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    /* a task's status stands beside its name and takes the spare width; the numbers sit tight together at the end, right-aligned */
-    tr { column-gap: 20px; padding: 7px 12px; align-items: baseline; }
-    tbody tr { border-bottom: 0; border-radius: var(--radius-md); transition: background 0.15s; }
-    thead tr { align-items: end; white-space: nowrap; padding: 4px 12px 8px; margin-bottom: 4px; }
+    /* a task's status stands beside its name and takes the spare width; the numbers sit tight together at the end, right-aligned.
+       A row of the view's ledger: from its one edge to the other, a line under it, its text the view's room from the edge. */
+    tr { column-gap: 20px; padding: 7px var(--view-x, 12px); align-items: baseline; }
+    tbody tr { transition: background 0.15s; }
+    thead tr { align-items: end; white-space: nowrap; padding: 8px var(--view-x, 12px); }
     .wall { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
     .wall .jdur { width: 56px; margin: 0; flex: none; }
     .grow { display: flex; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -27,7 +28,7 @@ const CELLS = [
     .pass { margin-left: 8px; font-size: var(--font-size-xs); color: var(--text-muted); font-family: var(--sans); }
     .cause { display: block; font-size: var(--font-size-xs); color: var(--text-muted); margin-top: 2px; white-space: normal; overflow-wrap: anywhere; }
     /* a second fact of a figure, on a line under it: how many sessions reported no cost */
-    .sub { display: block; font-size: var(--font-size-xs); color: var(--text-muted); white-space: normal; }
+    .sub { display: block; font-family: var(--sans); font-size: var(--font-size-xs); color: var(--text-muted); white-space: normal; }
     /* a narrow table (its container is <cae-data-table>): the task, its status and its time */
     @container (max-width: 760px) {
       tr { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 90px; }
@@ -36,7 +37,7 @@ const CELLS = [
     /* a phone: the same three tracks in every row, so the times and the statuses line up; a status with a cause takes a line
        of its own under the task, which takes two lines rather than be cut; the row says what each is without the column names */
     @container (max-width: 480px) {
-      tr { grid-template-columns: minmax(0, 1fr) 8em 3.5em; column-gap: 10px; padding: 7px 8px; }
+      tr { grid-template-columns: minmax(0, 1fr) 8em 3.5em; column-gap: 10px; padding: 7px var(--view-x, 8px); }
       [data-col='status'] .pill { white-space: normal; }
       thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       tbody tr:has(.cause) [data-col='status'] { grid-column: 1 / -1; grid-row: 2; }
@@ -60,7 +61,7 @@ const CELLS = [
 @customElement('ca-task-table')
 @localized()
 export class CaTaskTable extends LitElement {
-  static override styles = [base, css`:host { display: block; margin-top: 4px; }`];
+  static override styles = [base, css`:host { display: block; }`];
 
   /** The run's journal and plan: the tasks are the plan's, what happened to them the journal's. */
   @property({ attribute: false }) journal: JournalRow[] = [];
