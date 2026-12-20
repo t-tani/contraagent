@@ -200,11 +200,17 @@ export function taskWho(c: Pick<TaskContext, 'detail' | 'launches'>): Who {
   };
 }
 
+/** The header of a task (`head`), and whether it holds more than its name, its facts and its cause (`more`): the rest about the task. */
+export interface TaskHeader {
+  head: TemplateResult;
+  more: boolean;
+}
+
 /**
  * The header of task `key`: its name; one line of facts (its state, its cost, its time);
  * and the cause behind the state, when there is one. Under them, `.tm-more`: everything else
- * about the task, who ran it among it. A narrow view shows it while `open`, the facts line
- * being its button (`toggle`); a wide one shows it beside the views.
+ * about the task, who ran it among it, when there is any. A narrow view shows it while `open`,
+ * the facts line being its button (`toggle`); a wide one shows it beside the views.
  * `onSearch(query, nth)` is called when the reader picks one of its web searches (the
  * nth with that query).
  */
@@ -214,7 +220,7 @@ export function taskHeader(
   onSearch: (query: string, nth: number) => void,
   open: boolean,
   toggle: () => void,
-): TemplateResult {
+): TaskHeader {
   const d = c.detail;
   const { rows, launches } = d;
   const py = isPy(d);
@@ -234,47 +240,54 @@ export function taskHeader(
   const line = html`<span class="tm-state" data-tone=${toneAttr(tone)}>${head}</span>${
     cost ? html`<span class="tm-fig" title=${costTitle || nothing}>${cost}</span>` : nothing
   }${time ? html`<span class="tm-fig">${time}</span>` : nothing}`;
-  return html`<div class="taskmeta">
-      <div class="tm-top ${open ? 'open' : ''}">
+  const rest = [
+    planLines(node),
+    rerunMeta(rows, node?.rerun),
+    stoppedFlowCalls(c),
+    whoLine(c, tries),
+    launches.length
+      ? html`<div class="meta">${launches.length === 1 ? msg('1 agent session running') : msg(str`${launches.length} agent sessions running`)}</div>`
+      : nothing,
+    spendLine(spend, tries, quotaTip(c, tries)),
+    attemptChips(c, tries),
+    customLine(tries, d.row_extras ?? []),
+    searchFold(tries, onSearch),
+    changesFold(tries),
+    safetyFold(tries),
+    unreadLines(tries),
+    d.task_detail_error
+      ? html`<div class="meta v-bad">${msg(str`The task_detail callback failed: ${d.task_detail_error ?? ''}`)}</div>`
+      : nothing,
+    ...launches.map(launchFold),
+    ...Object.entries(d)
+      .filter(([k]) => !SHOWN_KEYS.has(k))
+      .map(([k, v]) => html`<details class="io-fold"><summary>${k}</summary><cae-json-tree .value=${v}></cae-json-tree></details>`),
+  ].filter((part) => part !== nothing);
+  const more = rest.length > 0;
+  // With nothing more about the task, the facts line is no button: it opens nothing.
+  const facts = more
+    ? html`<button type="button" class="tm-facts tm-toggle" aria-expanded=${open ? 'true' : 'false'} aria-controls="tm-more" @click=${toggle}>
+          ${line}<span class="chev" aria-hidden="true">▾</span>
+        </button>
+        <div class="tm-facts tm-static">${line}</div>`
+    : html`<div class="tm-facts">${line}</div>`;
+  const top = html`<div class="taskmeta">
+      <div class="tm-top ${open && more ? 'open' : ''}">
         <div class="tm-line" title=${`${kindName}\n${key}`}>
           <span class="tm-name">${named ? kindUnit(named) : key.replace(/^python:/, '')}</span>
           ${c.live ? pill({ text: msg('running'), tone: 'running' }) : nothing}
         </div>
-        <button type="button" class="tm-facts tm-toggle" aria-expanded=${open ? 'true' : 'false'} aria-controls="tm-more" @click=${toggle}>
-          ${line}<span class="chev" aria-hidden="true">▾</span>
-        </button>
-        <div class="tm-facts tm-static">${line}</div>
+        ${facts}
         ${why ? html`<div class="verdict" data-tone=${toneAttr(tone)} title=${why}>${why}</div>` : nothing}
       </div>
-      <div class="tm-more ${open ? 'open' : ''}" id="tm-more">
-        ${planLines(node)}
-        ${rerunMeta(rows, node?.rerun)}
-        ${stoppedFlowCalls(c)}
-        ${whoLine(c, tries)}
-        ${
-          launches.length
-            ? html`<div class="meta">${launches.length === 1 ? msg('1 agent session running') : msg(str`${launches.length} agent sessions running`)}</div>`
-            : nothing
-        }
-        ${spendLine(spend, tries, quotaTip(c, tries))}
-        ${attemptChips(c, tries)}
-        ${customLine(tries, d.row_extras ?? [])}
-        ${searchFold(tries, onSearch)}
-        ${changesFold(tries)}
-        ${safetyFold(tries)}
-        ${unreadLines(tries)}
-        ${d.task_detail_error ? html`<div class="meta v-bad">${msg(str`The task_detail callback failed: ${d.task_detail_error ?? ''}`)}</div>` : nothing}
-        ${launches.map(launchFold)}
-        ${Object.entries(d)
-          .filter(([k]) => !SHOWN_KEYS.has(k))
-          .map(([k, v]) => html`<details class="io-fold"><summary>${k}</summary><cae-json-tree .value=${v}></cae-json-tree></details>`)}
-      </div>
+      ${more ? html`<div class="tm-more ${open ? 'open' : ''}" id="tm-more">${rest}</div>` : nothing}
     </div>`;
+  return { head: top, more };
 }
 
 /** What the plan says of the task beyond its name: the locks it holds, its priority and its working directory. */
 function planLines(node: PlanNode | undefined) {
-  if (!node) return nothing;
+  if (!node || (!node.claims?.length && !node.priority && !node.cwd)) return nothing;
   return html`${
     node.claims?.length
       ? html`<div class="meta" title=${locksTip()}>
@@ -292,8 +305,10 @@ function whoLine(c: TaskContext, tries: JournalRow[]) {
   const who = taskWho(c);
   const byTs = c.detail.rows.slice().sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
   const others = [...new Set(byTs.map((r) => r.model).filter((x): x is string => !!x && x !== who.model))];
+  const tags = [...whoTags(who), ...identityTags(tries)];
+  if (!tags.length && !others.length) return nothing;
   return html`<div class="whos">
-    ${tagChips([...whoTags(who), ...identityTags(tries)])}
+    ${tagChips(tags)}
     ${
       others.length
         ? html`<span class="meta">${
@@ -319,14 +334,15 @@ function attemptChips(c: TaskContext, tries: JournalRow[]) {
 function unreadLines(tries: JournalRow[]) {
   const unread = unreadEvents(tries);
   const unknownUsage = usageUnknownWords(usageUnknown(tries));
+  if (!unread && !unknownUsage) return nothing;
   return html`${
     unread
       ? html`<div class="meta unread" title=${msg('Events this contraagent version could not read (unread_events)')}>
-              <span aria-hidden="true">⚠</span> ${msg(str`Unrecognized events: ${unread}`)}
+              <span aria-hidden="true">◌</span> ${msg(str`Unrecognized events: ${unread}`)}
             </div>`
       : nothing
   }
-    ${unknownUsage ? html`<div class="meta unread" title=${unknownUsage.tip}><span aria-hidden="true">⚠</span> ${unknownUsage.label}</div>` : nothing}`;
+    ${unknownUsage ? html`<div class="meta unread" title=${unknownUsage.tip}><span aria-hidden="true">◌</span> ${unknownUsage.label}</div>` : nothing}`;
 }
 
 /** An agent session running now: its process and key, and under them its plugin, model and role. */
@@ -419,6 +435,7 @@ function spendLine(s: Spend | null, tries: JournalRow[], usage: string) {
   if (!s) return nothing;
   const peak = peakTry(tries);
   const warned = tries.find((r) => r.context_warned);
+  if (!totalTokens(s) && !peak && !warned) return nothing;
   // How many tokens in all; which kinds, the API calls and the subscription's usage on demand.
   const tip = [
     msg(

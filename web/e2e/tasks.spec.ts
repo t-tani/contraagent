@@ -180,6 +180,15 @@ test("a task's questions are in the same column, each with its answer, and its a
   await expect(asks.nth(1).locator('.l1')).toHaveText('Question #2 {"tests":"tests/test_cache.py::test_eviction"}');
   await expect(asks.nth(1).locator('.l2')).toContainText('"passed":false');
   await expect(asks.nth(1).locator('.l2 .st')).toContainText('✓ handed');
+  // The answer's JSON opens under it, formatted, with a button that copies it; and closes again.
+  const answer = asks.nth(1).locator('.l2 .jtoggle');
+  await answer.click();
+  await expect(answer).toHaveAttribute('aria-expanded', 'true');
+  await expect(asks.nth(1).locator('.jblock pre')).toContainText('"passed": false,');
+  await expect(asks.nth(1).getByRole('button', { name: 'Copy JSON' })).toBeVisible();
+  await answer.press('Enter');
+  await expect(answer).toHaveAttribute('aria-expanded', 'false');
+  await expect(asks.nth(1).locator('.jblock')).toHaveCount(0);
   // No flow call read the questions of the other review: the run answered with no value.
   await page.goto('/?run=asks&tab=stream&key=review-docs&view=life');
   const none = view.locator('.erows tbody tr .l2 .jdim');

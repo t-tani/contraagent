@@ -171,6 +171,20 @@ for (const tab of ['overview', 'tasks', 'stream']) {
   });
 }
 
+for (const colorScheme of ['dark', 'light'] as const) {
+  test(`axe finds no serious or critical violation in what a task sent and received, a JSON value open: ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await page.goto('/?run=asks&tab=stream&key=review-cache&view=life');
+    await feedReady(page);
+    await page.waitForLoadState('networkidle');
+    await page.locator('ca-task-view tr[data-item="ask"]').nth(1).locator('.l2 .jtoggle').click();
+    await expect(page.locator('ca-task-view .jblock pre')).toBeVisible();
+    expect(await serious(page)).toEqual([]);
+  });
+}
+
 test('axe finds no serious or critical violation with the settings open', async ({ page }) => {
   await page.goto('/?run=docs&tab=overview');
   await feedReady(page);

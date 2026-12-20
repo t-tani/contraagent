@@ -3937,6 +3937,11 @@
   <source><x id="0" equiv-text="${asked - PROBLEMS_SHOWN}"/> more waiting for an answer</source>
   <target>ほかに回答待ち <x id="0" equiv-text="${asked - PROBLEMS_SHOWN}"/> 件</target>
 </trans-unit>
+<trans-unit id="se286c50f337aa78e">
+  <source>Copy JSON</source>
+  <target>JSON をコピー</target>
+  <note from="lit-localize">An icon button beside a JSON value shown whole: copies it</note>
+</trans-unit>
 </body>
 </file>
 </xliff>
