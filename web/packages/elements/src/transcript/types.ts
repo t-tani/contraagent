@@ -85,8 +85,6 @@ export interface TranscriptSection {
   verdict?: { tone: Tone; text: string; tip?: string };
   /** The section is still being written: a dot in the picker. */
   active?: boolean;
-  /** The model the session waits for: named at the live end while no tool call runs. */
-  model?: string;
   /** Facts at the head of the section (who ran it). */
   tags?: readonly TranscriptTag[];
   /** Folded texts at the head of the section. */
@@ -143,7 +141,7 @@ export interface TranscriptStrings {
   /** A call with no result in a transcript that is not `live`. */
   interrupted: string;
   interruptedTip: string;
-  /** The live end while no tool call runs: the session waits for its model (named after it when the section has `model`). */
+  /** The live end while no tool call runs: the session waits for its model. */
   waiting: string;
   /** The label of a web search's query. */
   query: string;

@@ -264,24 +264,20 @@ describe('cae-transcript', () => {
     el.remove();
   });
 
-  it('ends a live section with what runs now: a running last call is that end, one above later items is named, else the model waited for', async () => {
+  it('ends a live section with what runs now: a running last call is that end, one above later items is named, else the wait for the model', async () => {
     const running = call('b', 'bash', { summary: 'make check', output: null, status: 'running' });
-    const { el, root } = await mount({ sections: [section('a', [running], { model: 'small-2' })], live: true });
+    const { el, root } = await mount({ sections: [section('a', [running])], live: true });
     expect(root.querySelector('.live')).toBeNull(); // the running call is the live end
     // there from the start: when it started is not known
     expect(root.querySelector('[data-card=b] cae-elapsed')).toBeNull();
 
-    el.sections = [section('a', [running, { type: 'message', id: 'm', text: 'meanwhile' }], { model: 'small-2' })];
+    el.sections = [section('a', [running, { type: 'message', id: 'm', text: 'meanwhile' }])];
     await settle(el);
     expect(text(root.querySelector('.live'))).toBe('running bash make check');
     expect(root.querySelector('.live .sr')?.textContent).toBe('running');
 
     const later = call('c', 'read', { output: null, status: 'running' });
-    el.sections = [
-      section('a', [{ ...running, output: 'done', status: 'ok' }, { type: 'message', id: 'm', text: 'meanwhile' }, later], {
-        model: 'small-2',
-      }),
-    ];
+    el.sections = [section('a', [{ ...running, output: 'done', status: 'ok' }, { type: 'message', id: 'm', text: 'meanwhile' }, later])];
     await settle(el);
     // arrived while the reader watched: its time shows
     const since = root.querySelector<HTMLElement & { since: number }>('[data-card=c] cae-elapsed')!;
@@ -289,18 +285,14 @@ describe('cae-transcript', () => {
     expect(root.querySelector('[data-card=c]')!.classList.contains('fresh')).toBe(true);
 
     el.sections = [
-      section(
-        'a',
-        [
-          { ...running, output: 'done', status: 'ok' },
-          { type: 'message', id: 'm', text: 'meanwhile' },
-          { ...later, output: 'x', status: 'ok' },
-        ],
-        { model: 'small-2' },
-      ),
+      section('a', [
+        { ...running, output: 'done', status: 'ok' },
+        { type: 'message', id: 'm', text: 'meanwhile' },
+        { ...later, output: 'x', status: 'ok' },
+      ]),
     ];
     await settle(el);
-    expect(text(root.querySelector('.live'))).toBe('Waiting for the model small-2');
+    expect(text(root.querySelector('.live'))).toBe('Waiting for the model');
     el.live = false;
     await el.updateComplete;
     expect(root.querySelector('.live')).toBeNull();

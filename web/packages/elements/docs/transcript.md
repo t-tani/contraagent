@@ -60,7 +60,7 @@ and follows it again.
 `live` shows the end of the latest section as what runs now. A tool call that
 runs and is the last item is that end, its line pulsing; a call that runs above
 later items is named on a line of its own; with none, the line says the session
-waits for its model, named after it when the section has `model`. A time since
+waits for its model. A time since
 the start shows once the transcript saw it start: for an item that arrived
 while it was shown, not for one that was there when it first drew. Without
 `live`, a tool call with no result was interrupted.

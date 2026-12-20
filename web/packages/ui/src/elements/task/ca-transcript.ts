@@ -72,10 +72,10 @@ const strings = (): TranscriptStrings => ({
 
 /**
  * The transcript of one task: every round (one session of the coding agent,
- * with its command line and prompt), chat bubbles, collapsible tool cards (a
- * web search shows its query and the pages it returned as links, a web page
- * read its URL as a link),
- * tailed live. A round is a try (a new session) or a fix-up (the same session,
+ * with its command line and prompt), its messages, reasoning and collapsible
+ * tool calls on one line of time (a web search shows its query and the pages
+ * it returned as links, a web page read its URL as a link), tailed live, its
+ * end saying what runs now. A round is a try (a new session) or a fix-up (the same session,
  * sent back because its output failed its checks); give it the task's journal
  * rows (`.rows`) and each round says how it ended. It draws them with
  * `<cae-transcript>`.

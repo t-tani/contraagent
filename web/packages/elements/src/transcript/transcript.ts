@@ -369,7 +369,7 @@ export class CaeTranscript extends LitElement {
     };
     const said = this.copied ? (this.copied.ok ? s.copied : s.notCopied) : '';
     return html`${this.renderBar(sections, shown, entries, s)}
-      <div class="scroller" tabindex="-1" @scroll=${() => this.onScroll()}>
+      <div class="scroller" tabindex="0" @scroll=${() => this.onScroll()}>
         ${
           this.earlier
             ? html`<div class="earlier"><button type="button" class="back" @click=${() => this.loadEarlier()}>
@@ -602,7 +602,7 @@ export class CaeTranscript extends LitElement {
             ? html`<span class="sr">${s.running}</span> <span class="ln">${running.name || s.tool}</span>
                 <span class="ls" title=${running.full ?? running.summary}>${running.summary}</span>`
             : sec
-              ? html`<span>${s.waiting}</span> ${sec.model ? html`<span class="lm">${sec.model}</span>` : nothing}`
+              ? html`<span>${s.waiting}</span>`
               : html`<span>${s.running}</span>`
         }
         ${since ? html`<span class="num el"><cae-elapsed .since=${since}></cae-elapsed></span>` : nothing}

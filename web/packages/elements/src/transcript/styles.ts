@@ -180,7 +180,7 @@ export const transcriptStyles = css`
   .live { --lead: 14px; }
   .live .mk { background: var(--status-running); border-radius: 50%; animation: edge 1.6s ease-in-out infinite; }
   .live > .bd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 4px 0 8px; color: var(--text-2); font-size: var(--font-size-xs); min-width: 0; }
-  .ln, .lm, .ls { font-family: var(--mono); }
+  .ln, .ls { font-family: var(--mono); }
   .ln { color: var(--text); font-weight: 600; }
   .ls { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .el { color: var(--text-2); }
