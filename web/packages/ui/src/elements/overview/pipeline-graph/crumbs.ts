@@ -32,8 +32,8 @@ export function outlineToggle(open: boolean, controls: string, toggle: () => voi
   const word = open ? msg('Hide outline of the flow') : msg('Show outline of the flow');
   return html`<button type="button" class="otog" aria-expanded=${open} aria-controls=${controls} aria-label=${word} title=${word} @click=${toggle}>
     <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false">
-      <rect x="1.2" y="2" width="11.6" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></rect>
-      <path d="M5.2,2 V12" fill="none" stroke="currentColor" stroke-width="1.3"></path>
+      <rect x="1.15" y="2.15" width="11.7" height="9.7" fill="none" stroke="currentColor" stroke-width="1.3"></rect>
+      <path d="M5.15,2.15 V11.85" fill="none" stroke="currentColor" stroke-width="1.3"></path>
     </svg>
   </button>`;
 }
