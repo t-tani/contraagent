@@ -1,8 +1,9 @@
 import { localized, msg, str } from '@lit/localize';
-import { LitElement, css, html, nothing } from 'lit';
+import { LitElement, css, html, nothing, type PropertyValues } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import { base } from '@contraagent/elements/styles';
 import { stepAt, waitingCount, type Load, type LoadDeferral, type LoadLane, type LoadStep } from '../../adapters/concurrency.js';
+import { emit } from '../../core/events.js';
 import { getLocale } from '../../core/i18n.js';
 import { clockFormat } from '../../words/clock-format.js';
 import { facts } from '../../words/format.js';
@@ -27,9 +28,12 @@ interface Mark {
  * against the run's limit, and for each kind with a limit of its own, against that
  * one (a lane each); above the tasks that ran, the tasks that a limit held back; a
  * mark at each moment the queue left tasks not run. A pointer or
- * the arrow keys on a lane read its numbers at a moment.
+ * the arrow keys on a lane read its numbers at a moment, and the moment goes to
+ * the timeline (`ca-moment`), which draws a line through every row at it.
  *
  * Its rows take the waterfall's columns: `--nm` (the names), `--vs` (the figures).
+ *
+ * @fires ca-moment - `{at}`, not bubbling: the moment read on a lane, epoch ms; null once none is
  */
 @customElement('ca-concurrency')
 @localized()
@@ -40,8 +44,10 @@ export class CaConcurrency extends LitElement {
       :host { display: block; }
       .lane { position: relative; display: grid; grid-template-columns: var(--nm, 15rem) minmax(0, 1fr) var(--vs, 9rem); align-items: stretch;
         border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
-      .lane:first-child { border-top: 1px solid var(--line); margin-top: 6px; }
-      .nm { display: flex; align-items: center; gap: 6px; min-width: 0; padding-inline-end: 8px; white-space: nowrap; overflow: hidden; color: var(--text-2); }
+      .lane:last-child { border-bottom: 0; }
+      .lane:first-child { border-top: 1px solid var(--line); }
+      .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; padding-inline: var(--pad, 0) 8px; line-height: 1.25; overflow: hidden; color: var(--text-2); }
+      .nm > * { white-space: nowrap; }
       .nm .k { font-family: var(--mono); color: var(--text); }
       .nm .n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
       .v { display: flex; align-items: center; justify-content: flex-end; padding-inline-end: 8px; color: var(--text-muted); white-space: nowrap;
@@ -49,33 +55,33 @@ export class CaConcurrency extends LitElement {
       /* a phone: the label wraps under its name, the figures column is gone */
       @container (max-width: 600px) {
         .v { display: none; }
-        .nm { flex-wrap: wrap; row-gap: 0; white-space: normal; line-height: 1.2; padding-block: 2px; }
+        .nm { padding-block: 2px; }
       }
-      .tr { position: relative; height: 26px; outline-offset: -2px; touch-action: pan-y; }
-      .lane.kind .tr { height: 20px; }
+      .tr { position: relative; height: 30px; outline-offset: -2px; touch-action: pan-y; cursor: crosshair; }
+      .lane.kind .tr { height: 22px; }
       .tr:focus-visible { outline: 2px solid var(--accent); }
-      svg { position: absolute; inset: 4px 0 0 0; width: 100%; height: calc(100% - 4px); overflow: visible; }
-      .run { fill: color-mix(in srgb, var(--text) 34%, transparent); }
-      /* the tasks a limit held back: hatched over the tasks that ran */
-      .held { fill: color-mix(in srgb, var(--text) 4%, transparent); stroke: var(--text-muted); stroke-width: 1; }
-      .hatch line { stroke: var(--text-muted); stroke-width: 1.2; }
-      /* the limit: a line across the lane at its height */
-      .cap { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--text-2); pointer-events: none; }
+      svg { position: absolute; inset: 5px 0 3px 0; width: 100%; height: calc(100% - 8px); overflow: visible; }
+      /* the tasks that ran at once: a quiet area under a line, neutral as the bars above it, whose sum it is */
+      .run { fill: color-mix(in oklab, var(--text-muted) 18%, transparent); }
+      .run-top { fill: none; stroke: var(--text-muted); stroke-width: 1.5; stroke-linejoin: round; }
+      /* the tasks a limit held back, waiting: a band in the waiting tone over the tasks that ran, its top a dashed line */
+      .held { fill: var(--status-muted-bg); }
+      .held-top { fill: none; stroke: var(--status-muted); stroke-width: 1; stroke-dasharray: 3 2; }
+      /* the limit: a solid line across the lane at its height, apart from the dashed top of the tasks held back */
+      .cap { position: absolute; left: 0; right: 0; border-top: 1px solid color-mix(in oklab, var(--text-muted) 75%, transparent); pointer-events: none; }
       .dm { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid var(--status-attention); pointer-events: none; }
       .dm::before { content: ''; position: absolute; top: 0; left: -5px; border: 4px solid transparent; border-top: 5px solid var(--status-attention); }
-      .cur { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--text); pointer-events: none; z-index: 2; }
-      .tip { position: absolute; bottom: calc(100% + 4px); z-index: 3; padding: 4px 8px; border-radius: var(--radius-lg); border: 1px solid var(--line2);
+      .tip { position: absolute; bottom: calc(100% + 4px); z-index: 4; padding: 4px 8px; border-radius: var(--radius-lg); border: 1px solid var(--line2);
         background: var(--raise); box-shadow: 0 2px 8px rgb(0 0 0 / 0.18); color: var(--text); white-space: nowrap; pointer-events: none;
         font-variant-numeric: tabular-nums; }
-      .tip .t { color: var(--text-muted); }
       @media (forced-colors: active) {
         .run { fill: CanvasText; }
-        .held { fill: none; stroke: CanvasText; }
-        .hatch line { stroke: CanvasText; }
+        .run-top { stroke: CanvasText; }
+        .held { fill: Canvas; }
+        .held-top { stroke: CanvasText; }
         .cap { border-top-color: CanvasText; }
         .dm { border-left-color: Highlight; }
         .dm::before { border-top-color: Highlight; }
-        .cur { border-left-color: Highlight; }
         .tip { border-color: CanvasText; }
       }
     `,
@@ -89,7 +95,7 @@ export class CaConcurrency extends LitElement {
   /** The moment read (epoch ms) and the lane it is read on; null when none is. */
   @state() private at: number | null = null;
   @state() private lane = 0;
-  /** The width of a lane's track, px: its drawing is in px, so its hatching keeps its angle. */
+  /** The width of a lane's track, px: its drawing is in px, so its lines keep their width. */
   @state() private w = 0;
 
   private readonly resized =
@@ -105,6 +111,10 @@ export class CaConcurrency extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.resized?.disconnect();
+  }
+
+  protected override updated(changed: PropertyValues): void {
+    if (changed.has('at')) emit(this, 'ca-moment', { at: this.at }, { bubbles: false });
   }
 
   private x(t: number): number {
@@ -153,22 +163,6 @@ export class CaConcurrency extends LitElement {
         @pointermove=${(e: PointerEvent) => this.point(e, i)} @pointerdown=${(e: PointerEvent) => this.point(e, i)}
         @pointerleave=${() => this.leave()} @focus=${() => this.focusLane(l, i)} @blur=${() => this.leave(true)} @keydown=${(e: KeyboardEvent) => this.key(e, l, i)}>
         <svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">
-          <defs><pattern id="hatch-${i}" class="hatch" patternUnits="userSpaceOnUse" width="5" height="5" patternTransform="rotate(45)">
-            <line x1="0" y1="0" x2="0" y2="5"></line></pattern></defs>
-          <path class="held" vector-effect="non-scaling-stroke" d=${this.band(
-            l.steps,
-            (s) => s.running,
-            (s) => s.running + waitingCount(s.waiting),
-            y,
-            w,
-          )}></path>
-          <path fill="url(#hatch-${i})" d=${this.band(
-            l.steps,
-            (s) => s.running,
-            (s) => s.running + waitingCount(s.waiting),
-            y,
-            w,
-          )}></path>
           <path class="run" d=${this.band(
             l.steps,
             () => 0,
@@ -176,10 +170,18 @@ export class CaConcurrency extends LitElement {
             y,
             w,
           )}></path>
+          <path class="run-top" vector-effect="non-scaling-stroke" d=${this.top(l.steps, y, w)}></path>
+          <path class="held" d=${this.band(
+            l.steps,
+            (s) => s.running,
+            (s) => s.running + waitingCount(s.waiting),
+            y,
+            w,
+          )}></path>
+          <path class="held-top" vector-effect="non-scaling-stroke" d=${this.heldTop(l.steps, y, w)}></path>
         </svg>
-        ${l.limit ? html`<i class="cap" style="top:calc(4px + (100% - 4px) * ${(y(l.limit) / h).toFixed(4)})"></i>` : nothing}
+        ${l.limit ? html`<i class="cap" style="top:calc(5px + (100% - 8px) * ${(y(l.limit) / h).toFixed(4)})"></i>` : nothing}
         ${marks.map((m) => html`<i class="dm" style="left:${(m.x * 100).toFixed(2)}%"></i>`)}
-        ${this.at !== null ? html`<i class="cur" style="left:${(x * 100).toFixed(2)}%"></i>` : nothing}
         ${shown ? this.tip(reading, x) : nothing}
       </div>
       <div class="v"></div>
@@ -201,6 +203,41 @@ export class CaConcurrency extends LitElement {
     return `M${px(steps[0]!.start)},${y(lo(steps[0]!)).toFixed(2)}${up.join('')}${down.join('')}Z`;
   }
 
+  /**
+   * The line along the top of the tasks running, as a path of the lane's `viewBox`: over each stretch of steps
+   * with any running, up from the baseline and down to it at its ends; '' when none ran.
+   */
+  private top(steps: readonly LoadStep[], y: (v: number) => number, w: number): string {
+    const px = (t: number) => (this.x(t) * w).toFixed(2);
+    const base = y(0).toFixed(2);
+    let d = '';
+    let open = false;
+    for (const s of steps) {
+      if (!s.running) {
+        if (open) d += `L${px(s.start)},${base}`;
+        open = false;
+        continue;
+      }
+      const top = y(s.running).toFixed(2);
+      d += `${open ? 'L' : `M${px(s.start)},${base}L`}${px(s.start)},${top}L${px(s.end)},${top}`;
+      open = true;
+    }
+    const last = steps[steps.length - 1];
+    return open && last ? `${d}L${px(last.end)},${base}` : d;
+  }
+
+  /** The top of the tasks held back, only over the steps where a limit held any. */
+  private heldTop(steps: readonly LoadStep[], y: (v: number) => number, w: number): string {
+    const px = (t: number) => (this.x(t) * w).toFixed(2);
+    return steps
+      .filter((s) => waitingCount(s.waiting) > 0)
+      .map((s) => {
+        const top = y(s.running + waitingCount(s.waiting)).toFixed(2);
+        return `M${px(s.start)},${top}L${px(s.end)},${top}`;
+      })
+      .join('');
+  }
+
   /** What a lane says of a moment: its time, how many ran of its limit, how many waited for what, and the tasks not run then. */
   private reading(l: LoadLane, t: number, marks: Mark[]): string[] {
     const s = stepAt(l, t);
@@ -216,11 +253,13 @@ export class CaConcurrency extends LitElement {
     ].filter(Boolean);
   }
 
+  /** A moment's numbers beside the line at it; its time heads the line, over the timeline's axis. */
   private tip(reading: string[], x: number) {
-    const [time, ...rest] = reading;
+    const [, ...rest] = reading;
     const at = (x * 100).toFixed(2);
-    const style = x < 0.25 ? `left:${at}%` : x > 0.75 ? `right:${(100 - x * 100).toFixed(2)}%` : `left:${at}%;transform:translateX(-50%)`;
-    return html`<div class="tip" style=${style} aria-hidden="true"><div class="t">${time}</div>${rest.map((r) => html`<div>${r}</div>`)}</div>`;
+    // Beside the line, on the side with room.
+    const style = x > 0.6 ? `right:calc(${(100 - x * 100).toFixed(2)}% + 6px)` : `left:calc(${at}% + 6px)`;
+    return html`<div class="tip" style=${style} aria-hidden="true">${rest.map((r) => html`<div>${r}</div>`)}</div>`;
   }
 
   private point(e: PointerEvent, lane: number): void {

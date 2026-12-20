@@ -22,9 +22,9 @@ const MARK: Record<Tone, string> = { failed: '✕', attention: '◌', done: '✓
  * (`summary.unresponsive`) is neither: no report from its host, since `host.last_seen`.
  * Under it, the models the run's preflight found available, replaced or not
  * available (`plan.preflight`); a run its preflight ended names the kinds that did it.
- * `compact` sets it in a line that wraps: the mark, the state, its facts and
- * the preflight one after another, for a page that shows the limit of tasks at
- * once and the command line beside it.
+ * `compact` sets it in a narrow cell: the mark beside the state's words, when
+ * it started or ended under them, then the preflight, for a page that shows
+ * the limit of tasks at once and the command line beside it.
  */
 @customElement('ca-run-driver')
 @localized()
@@ -56,13 +56,15 @@ export class CaRunDriver extends LitElement {
       .pf-rows dt[data-tone] { color: var(--tone); }
       .pf-rows dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
       .drv-cmd code { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-all; color: var(--text-2); max-height: 120px; overflow: auto; }
-      /* compact: one line that wraps between its parts, the mark beside its first line; the state the largest words */
+      /* compact: the mark beside the state's words, its time under them, then the preflight; the state the largest words */
       :host([compact]) .drv { gap: 10px; }
-      :host([compact]) .drv-ic { width: 24px; height: 24px; font-size: 13px; border-radius: var(--radius-md); align-self: center; }
+      :host([compact]) .drv-ic { width: 24px; height: 24px; font-size: 13px; border-radius: var(--radius-md); }
       :host([compact]) .drv.on .drv-ic .spin { width: 12px; height: 12px; }
-      :host([compact]) .drv-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
+      :host([compact]) .drv-body { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
       :host([compact]) .drv-t { font-size: var(--font-size-lg); line-height: 24px; letter-spacing: 0; }
+      :host([compact]) .meta { font-variant-numeric: tabular-nums; }
       :host([compact]) :is(.drv-facts, .pf) { margin: 0; }
+      :host([compact]) .pf { margin-top: 4px; }
       :host([compact]) .pf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
       :host([compact]) .pf-h { margin: 0; }
       :host([compact]) .pf-rows { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }

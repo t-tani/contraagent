@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // The timeline of the overview: the kinds' rows, the tasks with something to report
 // under them and the quiet ones folded in, a phrase beside a task's bars, a task's
-// name that opens it, and a problem's row shown on demand.
+// name that opens it, a problem's row shown on demand, the task open beside it, what
+// a running task runs on, and the line at the moment read under it.
 import type { JournalRow, Plan, Procs } from '@contraagent/api';
 import { afterEach, describe, expect, it } from 'vitest';
 import './ca-waterfall.js';
@@ -106,12 +107,51 @@ describe('ca-waterfall', () => {
     expect(el.shadowRoot!.querySelector('.row.hit')?.getAttribute('data-key')).toBe('d');
   });
 
+  it('marks the row of the task open beside it, and shows it though its kind is folded', async () => {
+    const el = await waterfall({ journal, plan, taskKey: 'a' });
+    const root = el.shadowRoot!;
+    // `a` is done at once: a quiet task, folded into its kind, but the task open beside the timeline.
+    expect(rows(el)).toEqual(['a', 'b', 'c']);
+    expect([...root.querySelectorAll('.row.cur')].map((r) => (r as HTMLElement).dataset['key'])).toEqual(['a']);
+    expect(root.querySelector('.row.cur button.task')?.getAttribute('aria-current')).toBe('true');
+    expect(root.querySelectorAll('button.task[aria-current]')).toHaveLength(1);
+    // Its bar is its row's, no longer its kind's.
+    expect(root.querySelectorAll('.row.k')[0]!.querySelectorAll('.tr .bar:not(.span)')).toHaveLength(0);
+    el.taskKey = null;
+    await el.updateComplete;
+    expect(rows(el)).toEqual(['b', 'c']);
+    expect(root.querySelector('.row.cur')).toBeNull();
+  });
+
+  it('draws a model switch as its failed hops, a gap, then its last hop; a Python task’s bar apart from an agent task’s', async () => {
+    const hops = [
+      { model: 'primary', stop: 'rate_limited', wall_s: 1 },
+      { model: 'fallback', stop: 'completed', wall_s: 3 },
+    ];
+    const sw = { nodes: [node('s', 'sum', 'done'), node('p', 'prep', 'done')], groups: [] } as unknown as Plan;
+    const el = await waterfall({
+      journal: [row('s', 'sum', 4, { wall_s: 4, hops }), row('p', 'prep', 5, { executor: 'python', wall_s: 1 })],
+      plan: sw,
+    });
+    const bar = el.shadowRoot!.querySelector<HTMLElement>('.row.t[data-key="s"] .bar.sw')!;
+    expect([...bar.children].map((c) => c.className)).toEqual(['hop', 'last']);
+    expect((bar.children[0] as HTMLElement).style.flexBasis).toBe('calc(25.0% - 1px)');
+    // The Python task's bar is of its own class, which draws it thinner.
+    await el.reveal('p');
+    expect(el.shadowRoot!.querySelector('.row.t[data-key="p"] .bar')?.classList.contains('py')).toBe(true);
+  });
+
   it('while live: a line at now, and a task ready to start says the run runs as many at once as it may', async () => {
     const live = {
       nodes: [node('a', 'k', 'done'), node('b', 'k', 'running', ['a']), node('w', 'k', 'pending', ['a'])],
       groups: [],
     } as unknown as Plan;
-    const procs = { alive: true, launches: [{ key: 'b', age_s: 1 }], python_tasks: [], max_workers: 1 } as unknown as Procs;
+    const procs = {
+      alive: true,
+      launches: [{ key: 'b', age_s: 1, model: 'opus', worker: 'gpu' }],
+      python_tasks: [],
+      max_workers: 1,
+    } as unknown as Procs;
     const el = await waterfall({ journal: [row('a', 'k', 1)], plan: live, procs, live: true });
     const root = el.shadowRoot!;
     expect(root.querySelector('.nowl')).not.toBeNull();
@@ -119,10 +159,35 @@ describe('ca-waterfall', () => {
     expect(root.querySelector('.row.t[data-key="w"] .bar.wait')).not.toBeNull();
     // A running task's bar says it runs; its status is for a screen reader.
     expect(text(root.querySelector('.row.t[data-key="b"] .nm .sr'))).toBe('running');
+    // Beside its bar, the model it runs on, the worker and how long it has run; its time is not in the column yet.
+    expect([...root.querySelectorAll('.row.t[data-key="b"] .note.live .f')].map(text)).toEqual([
+      'opus',
+      'Worker gpu',
+      expect.stringMatching(/s$/),
+    ]);
+    expect(root.querySelector('.row.t[data-key="b"] .note.live cae-elapsed')).not.toBeNull();
+    expect(text(root.querySelector('.row.t[data-key="b"] .vals'))).toBe('');
     // Under the tasks, on their axis, the tasks running at once against the run's limit, the one waiting for it.
     const strip = root.querySelector('ca-concurrency')!;
     expect(strip.start).toBe(T0 - 1000);
     expect(strip.load?.lanes.map((l) => [l.kind, l.limit, l.peak])).toEqual([[null, 1, 1]]);
+    // The line at now, its time in a pill at its top.
+    expect(text(root.querySelector('.ax .now'))).toMatch(/^Now \d/);
+  });
+
+  it('draws the moment read on the tasks running at once as a line through every row, its time at its top', async () => {
+    const el = await waterfall({ journal, plan });
+    const root = el.shadowRoot!;
+    expect(root.querySelector('.guide')).toBeNull();
+    const strip = root.querySelector('ca-concurrency')!;
+    strip.dispatchEvent(new CustomEvent('ca-moment', { detail: { at: T0 + 4500 } }));
+    await el.updateComplete;
+    // The axis runs from the first try's start, 0s, to the last end, 9s.
+    expect(text(root.querySelector('.guide b'))).toBe('4.5s');
+    expect(root.querySelector<HTMLElement>('.guide')!.style.getPropertyValue('--g')).toBe('0.5000');
+    strip.dispatchEvent(new CustomEvent('ca-moment', { detail: { at: null } }));
+    await el.updateComplete;
+    expect(root.querySelector('.guide')).toBeNull();
   });
 
   it('names a mark of the axis by how long after the start it is, in the unit of its step', () => {

@@ -12,6 +12,12 @@ import { base } from '@contraagent/elements/styles';
 type Window = 'five_hour' | 'seven_day';
 
 /**
+ * A rest that stands at `at` (epoch ms): it has not ended, and its window has not reset; a rest with no
+ * reset time (a rule's) stands while the run is `live`.
+ */
+export const standing = (r: CredentialRest, live: boolean, at: number): boolean => !r.ended && (r.until ? Date.parse(r.until) > at : live);
+
+/**
  * Subscription usage over the run, per account (credential): for the weekly and
  * the 5-hour window, the account's first reading and its last, and when each
  * window resets. Readings come at session starts and are account-wide. The
@@ -103,7 +109,7 @@ export class CaQuota extends LitElement {
    */
   private paused(rests: readonly CredentialRest[]) {
     const at = Date.now();
-    const now = rests.find((r) => !r.ended && (r.until ? Date.parse(r.until) > at : this.live));
+    const now = rests.find((r) => standing(r, this.live, at));
     if (!now) return nothing;
     const text = now.until ? msg(str`paused until ${localTime(now.until, true)}`) : msg('paused');
     return pill({ text, tone: 'attention', title: restFacts(now) });
