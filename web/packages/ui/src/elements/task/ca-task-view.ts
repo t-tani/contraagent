@@ -109,6 +109,12 @@ export class CaTaskView extends LitElement {
   private lives: { from: readonly unknown[]; value: Life[] } = { from: [], value: [] };
   /** The life the reader chose to see; null shows the latest. */
   @state() private shownLife: number | null = null;
+  /** The detail shown: the one fetched, with the task's attempts the run's journal brought since (`journal`); null while it loads. */
+  private shown: TaskDetail | null = null;
+  /** The detail fetched that `shown` was made from. */
+  private shownFrom: TaskDetail | null = null;
+  /** The task runs now: the plan says so, or, for a task the plan does not list, its detail came with sessions running. */
+  private running = false;
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has('run') || changed.has('taskKey') || changed.has('client')) {
@@ -119,8 +125,16 @@ export class CaTaskView extends LitElement {
       this.shownLife = null;
     }
     this.outcomes = this.plan ? deriveRun(this.journal, this.plan).outcomes : new Map<string, TaskOutcome>();
-    const d = this.detail.value;
+    const fetched = this.detail.value;
     const key = this.taskKey;
+    // An attempt that ended after the detail came: the journal has it, the detail does not. Made again only when one came.
+    const attempts = fetched ? this.journal.filter((r) => r.key === fetched.key) : [];
+    if (!fetched || attempts.length <= fetched.rows.length) this.shown = fetched;
+    else if (this.shownFrom !== fetched || this.shown?.rows.length !== attempts.length) this.shown = { ...fetched, rows: attempts };
+    this.shownFrom = fetched;
+    const d = this.shown;
+    const planned = d ? this.outcomes.get(d.key)?.outcome : undefined;
+    this.running = !!d && this.live && (planned ? planned === 'running' : d.launches.length > 0);
     const fed = key ? this.emitted[key] : undefined;
     const asks = (key ? this.asks[key] : undefined) ?? d?.asks ?? [];
     const notices = (key ? this.notices[key] : undefined) ?? d?.notices ?? [];
@@ -151,13 +165,13 @@ export class CaTaskView extends LitElement {
     if (!key) {
       return html`<div class="blank"><b>${msg('No task selected')}</b></div>`;
     }
-    const d = this.detail.value;
+    const d = this.shown;
     if (!d) return html`<div class="taskmeta meta"><strong>${key}</strong> ${msg('Loading…')}</div>`;
     const c: TaskContext = {
       host: this,
       run: this.run,
       detail: d,
-      live: d.launches.length > 0 && this.live,
+      live: this.running,
       journal: this.journal,
       plan: this.plan,
       outcomes: this.outcomes,
@@ -170,13 +184,14 @@ export class CaTaskView extends LitElement {
       runLive: this.live,
     };
     const view = this.shownView(d);
-    return html`<div class="tv">${taskHeader(
+    const header = taskHeader(
       c,
       key,
       (q, nth) => this.revealSearch(q, nth),
       this.more,
       () => (this.more = !this.more),
-    )} ${this.renderViews(d, view)}
+    );
+    return html`<div class="tv ${header.more ? '' : 'solo'}">${header.head} ${this.renderViews(d, view)}
       <div class="body" id="tv-body" role="tabpanel" aria-labelledby=${`tv-${view}`}>${
         d.stream
           ? html`<ca-transcript .run=${this.run} .stream=${d.stream} base-url=${this.baseUrl} .client=${this.client} .live=${c.live} .shownWho=${taskWho(c)}

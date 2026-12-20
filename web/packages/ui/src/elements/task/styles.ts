@@ -3,8 +3,10 @@ import { css } from 'lit';
 
 export const taskViewStyles = css`
   /* The views come first: a short header, the view tabs, then the view, which takes the rest of the height. The rest
-     about the task (.tm-more) opens under the header on a narrow view and stands beside the views on a wide one. The view
-     is at least half as tall as the box around (cqb: the monitor's view), so what is open above it makes the box scroll. */
+     about the task (.tm-more) opens under the header on a narrow view (a task pane beside a tab's view, a phone) and stands
+     beside the views on a wide one. The widths are the element's own (container queries), never the window's. The view
+     is at least half as tall as the box around (cqb: the monitor's view, or the task pane), so what is open above it makes
+     the box scroll. */
   :host { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 0; position: relative; container-type: inline-size; }
   .tv { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); }
   .taskmeta { display: contents; }
@@ -22,9 +24,6 @@ export const taskViewStyles = css`
   .tm-top { padding: 0 2px 6px; color: var(--text-2); min-width: 0; }
   .tm-line { font-size: var(--font-size-lg); font-weight: 650; letter-spacing: -0.01em; color: var(--text); display: flex; gap: 8px; align-items: center; min-width: 0; }
   .tm-name { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-  .tm-av { width: 22px; height: 22px; border-radius: var(--radius-md); display: grid; place-items: center; font-size: var(--font-size-xs); flex: none;
-    background: var(--agent-bg); color: var(--agent); }
-  .tm-av.py { background: var(--raise); color: var(--text-muted); box-shadow: none; }
   /* the cause behind the state: one line, whole in its tooltip and when the rest is open */
   .verdict { font-size: var(--font-size-xs); color: var(--text-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tm-top.open .verdict { white-space: normal; overflow-wrap: anywhere; }
@@ -34,14 +33,15 @@ export const taskViewStyles = css`
   .tm-fig { margin-inline-start: 10px; }
   .tm-state[data-tone='failed'], .tm-state[data-tone='attention'] { color: var(--tone); }
   .tm-state[data-tone='muted'] { color: var(--text-muted); }
-  .tm-toggle { background: none; border: 0; padding: 2px 0; cursor: pointer; font: inherit; font-size: var(--font-size-xs); text-align: start; }
-  .tm-toggle:hover { color: var(--text); }
+  /* the facts line opens the rest: a control as wide as its facts, tinted under the pointer */
+  .tm-toggle { width: fit-content; max-width: 100%; background: none; border: 0; border-radius: var(--radius-sm); padding: 2px 0; cursor: pointer;
+    font: inherit; font-size: var(--font-size-xs); text-align: start; }
+  .tm-toggle:hover { color: var(--text); background: var(--raise); box-shadow: 0 0 0 4px var(--raise); }
   .tm-toggle .chev { color: var(--text-muted); font-size: 10px; transition: transform 0.2s var(--ease); }
   .tm-toggle[aria-expanded='true'] .chev { transform: rotate(180deg); }
   .tm-static { display: none; }
-  /* the rest, open on a narrow view: a box under the header no taller than half the monitor's view, which scrolls */
-  .tm-more { display: none; background: var(--panel); border: 1px solid var(--line);
-    border-radius: var(--radius-lg); padding: 4px 12px 10px; margin: 0 0 8px; color: var(--text-2); max-height: 50cqb; overflow: auto; }
+  /* the rest, open on a narrow view: a part of the header after a line, no taller than half the box around, which scrolls */
+  .tm-more { display: none; border-top: 1px solid var(--line); padding: 2px 2px 10px; color: var(--text-2); max-height: 50cqb; overflow: auto; }
   .tm-more.open { display: block; }
   .tm-more > :first-child { margin-top: 6px; }
   .tm-more .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -50,12 +50,14 @@ export const taskViewStyles = css`
   /* a wide view: the rest stands beside the views, as tall as they are, and scrolls on its own */
   @container (min-width: 1100px) {
     .tv { grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: auto auto minmax(0, 1fr); column-gap: 20px; }
+    /* nothing more about the task: no column for it */
+    .tv.solo { grid-template-columns: minmax(0, 1fr); }
     .tm-top { grid-area: 1 / 1; }
     .tviews { grid-area: 2 / 1; }
     .body { grid-area: 3 / 1; }
     /* beside the views: a column after a line, no box */
-    .tm-more { display: block; grid-area: 1 / 2 / -1 / 3; contain: size; max-height: none; margin: 0;
-      background: none; border: 0; border-inline-start: 1px solid var(--line); border-radius: 0; padding: 0 0 0 16px; }
+    .tm-more { display: block; grid-area: 1 / 2 / -1 / 3; contain: size; max-height: none; border: 0; border-inline-start: 1px solid var(--line);
+      padding: 0 0 0 16px; }
     .tm-toggle { display: none; }
     .tm-static { display: flex; }
     .verdict { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
@@ -81,6 +83,19 @@ export const taskViewStyles = css`
   .usage th.l, .usage td.l { text-align: left; }
   .usage tr.hop td { padding-top: 4px; padding-bottom: 4px; color: var(--text-muted); }
   .usage tr.hop td:first-child { padding-left: 28px; }
+  /* a task pane or a phone: an attempt a block, its name on a line, then its figures in a grid, each under its column's name */
+  @container (max-width: 560px) {
+    .usage-wrap { overflow: visible; }
+    .usage, .usage tbody { display: block; }
+    .usage thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+    .usage tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr)); gap: 6px 12px; padding: 8px 0 10px; border-bottom: 1px solid var(--line); }
+    .usage td { padding: 0; border: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+    .usage td:first-child, .usage tr.hop td:first-child { grid-column: 1 / -1; padding: 0; color: var(--text); font-weight: 600; }
+    .usage tr.hop td:first-child { font-weight: 500; }
+    .usage td:empty { display: none; }
+    .usage td[data-label]::before { content: attr(data-label); display: block; color: var(--text-muted); }
+    .usage tr.hop { padding-inline-start: 16px; }
+  }
   .runchip { font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums; }
   .runchip .rc-f + .rc-f { margin-inline-start: 10px; }
   .runchip > [aria-hidden] { display: inline-block; width: 1.2em; font-weight: 700; }
@@ -95,11 +110,13 @@ export const taskViewStyles = css`
   .qlink:hover { text-decoration: underline; }
 
   .tviews { flex: none; display: flex; flex-wrap: wrap; gap: 0 20px; margin: 2px 0 8px; border-bottom: 1px solid var(--line); }
-  /* a phone: the view tabs stay on one line, and scroll sideways when they do not fit */
-  @container (max-width: 480px) {
-    .tm-line { font-size: var(--font-size-md); }
+  /* a task pane or a phone: the view tabs stay on one line, and scroll sideways when they do not fit */
+  @container (max-width: 640px) {
     .tviews { gap: 0 16px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
     .tview { flex: none; white-space: nowrap; }
+  }
+  @container (max-width: 480px) {
+    .tm-line { font-size: var(--font-size-md); }
   }
   .tview { background: none; border: 0; margin-bottom: -1px; color: var(--text-muted); padding: 6px 1px 8px; cursor: pointer; font-weight: 500; }
   .tview:hover { color: var(--text-2); }

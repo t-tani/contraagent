@@ -469,7 +469,10 @@ describe('ca-task-view', () => {
     await el.updateComplete;
     expect(text(root(el).querySelector('.taskmeta'))).toBe('gone-x Loading…');
     await vi.waitFor(() => expect(text(root(el).querySelector('.tm-name'))).toBe('gone-x'));
-    expect(text(root(el).querySelector('.tm-static'))).toBe('Waiting');
+    // Nothing more about it than its facts: the facts line opens nothing, and a wide view has no column for the rest.
+    expect(text(root(el).querySelector('.tm-facts'))).toBe('Waiting');
+    expect(root(el).querySelector('.tm-toggle, .tm-more')).toBeNull();
+    expect(root(el).querySelector('.tv')?.classList.contains('solo')).toBe(true);
     el.remove();
   });
 
@@ -709,6 +712,35 @@ describe('ca-task-view', () => {
     const el = await view({ client, taskKey: 'review-a', view: 'life' });
     expect(text(root(el).querySelector('tr[data-item="ask"] .l2 .st'))).toBe('✕ not sent: task ended');
     expect(root(el).querySelector('tr[data-item="ask"] .ev.refused')).not.toBeNull();
+    el.remove();
+  });
+
+  it('takes the attempts the journal brought after its detail came, and runs while the plan says it runs', async () => {
+    const plan = (state: string) =>
+      ({ nodes: [{ key: 'review-a', kind: 'review', unit: 'a', after: [], state }], groups: [] }) as unknown as Plan;
+    const launch = {
+      key: 'review-a',
+      kind: 'review',
+      unit: 'a',
+      pid: 7,
+      age_s: 1,
+      plugin: '',
+      model: 'm',
+      role: '',
+      cmd: 'claude',
+      worker: '',
+    };
+    const { client } = fakeClient({ 'review-a': { ...review, rows: [], launches: [launch] } });
+    const el = await view({ client, taskKey: 'review-a', plan: plan('running'), live: true });
+    expect(text(root(el).querySelector('.tm-state'))).toBe('Running');
+    expect(root(el).querySelector('.tm-line .pill')).not.toBeNull();
+    // The attempt ended while the run goes on: its row came by the journal, and the plan no longer says it runs.
+    el.journal = [row('review-a', { wall_s: 2.5 })];
+    el.plan = plan('done');
+    await el.updateComplete;
+    expect([...root(el).querySelectorAll('.tm-static > span')].map(text)).toEqual(['Done', '2.5s']);
+    expect(root(el).querySelector('.tm-line .pill')).toBeNull();
+    expect(root(el).querySelectorAll('.runchip')).toHaveLength(1);
     el.remove();
   });
 
