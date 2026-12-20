@@ -36,6 +36,7 @@ from contraagent._internal.contracts.input_file import missing_roots
 from contraagent._internal.contracts.rows import is_rows, row_of
 from contraagent._internal.contracts.validators import CommandValidator
 from contraagent._internal.dispatch.flow import FlowDriver, generator_flow_error, never_awaited
+from contraagent._internal.dispatch.identity import function_name
 from contraagent._internal.dispatch.queue import claim_entry
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.errors import ContraagentError, did_you_mean
@@ -147,10 +148,9 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
         graph = Graph(Path(tmp) / "out", max_passes=passes, cwd=pipeline.cwd, input_roots=pipeline.input_roots)
         driver = FlowDriver(waits_for=graph.waits_for, answer=graph.answer, on_flow_call=graph.on_flow_call)
         graph.driver = driver
-        name = f"{getattr(flow, '__module__', '')}.{getattr(flow, '__qualname__', repr(flow))}"
         if inspect.isgeneratorfunction(flow):
             report.built = False
-            report.add("tasks", [f"flow: {generator_flow_error(name)}"])
+            report.add("tasks", [f"flow: {generator_flow_error(function_name(flow))}"])
             return report
         # The check's directory is the flow's current run: `pipeline_table` reads the config the
         # check is given, as a run's flow reads the one it was started with, and `log` and
@@ -211,7 +211,7 @@ def _first_steps(flow: Callable[..., Any], args: tuple, kwargs: dict[str, Any], 
             value = flow(*args, **kwargs)
             if isinstance(value, GeneratorType):
                 value.close()
-                raise generator_flow_error(f"{getattr(flow, '__module__', '')}.{getattr(flow, '__qualname__', repr(flow))}")
+                raise generator_flow_error(function_name(flow))
             if not inspect.iscoroutine(value):
                 return False
             try:

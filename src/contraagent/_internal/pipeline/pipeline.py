@@ -35,7 +35,6 @@ logs as the queue reports each task (`Run._on_event`).
 from __future__ import annotations
 
 import copy
-import functools
 import inspect
 import json
 import os
@@ -62,6 +61,7 @@ from contraagent._internal.dispatch.flow import (
     generator_flow_error,
     never_awaited,
 )
+from contraagent._internal.dispatch.identity import function_name
 from contraagent._internal.dispatch.interceptors import ResultEnricher, TaskScope
 from contraagent._internal.dispatch.queue import WorkQueue, summary_counts
 from contraagent._internal.dispatch.task import (
@@ -1532,9 +1532,10 @@ class Pipeline:
         if driven_here():
             raise RuntimeError(f"Pipeline.run_async(): {SECOND_RUN}")
         if inspect.isgeneratorfunction(flow):
-            raise generator_flow_error(_name(flow))
+            raise generator_flow_error(function_name(flow))
         suffix = "-stub" if self.stub is not None else "-replay" if self.replay is not None else ""
-        run_id = run_id or f"{portable(_flow_name(flow))}{suffix}"
+        name = function_name(flow).rpartition(".")[2]  # the function's own: `summary` for a partial of it
+        run_id = run_id or f"{portable(name)}{suffix}"
         if missing := missing_roots(self.input_roots):
             raise ValueError(f"Pipeline: {'; '.join(missing)}; an input root is a directory when the run starts")
         earlier = self._earlier(resume_from, run_id, resume)
@@ -1564,7 +1565,7 @@ class Pipeline:
                 for line in earlier.warnings:
                     run.progress(line, warning=True)
             run.stop_on_signals()  # SIGTERM or Ctrl-C stops the agents too (on the main thread)
-            run.update_info(flow=_name(flow))  # the runs of one flow: the monitor's forecast
+            run.update_info(flow=function_name(flow))  # the runs of one flow: the monitor's forecast
             run_spend = run._cap_spend(self._run["max_run_spend_usd"])  # every launch of every invocation together
             services = Services(
                 self.services,
@@ -1957,18 +1958,6 @@ def _checked_services(services: Mapping[str, Service] | None) -> dict[str, Servi
     return out
 
 
-def _name(flow: Callable[..., Any]) -> str:
-    return f"{getattr(flow, '__module__', '')}.{getattr(flow, '__qualname__', repr(flow))}"
-
-
-def _flow_name(flow: Callable[..., Any]) -> str:
-    """A function's name; for a `functools.partial`, its function's; for another callable
-    object, its class's."""
-    while isinstance(flow, functools.partial):
-        flow = flow.func
-    return getattr(flow, "__name__", None) or type(flow).__name__
-
-
 async def _start(
     flow: Callable[..., Any], args: tuple, kwargs: dict[str, Any], graph: Graph, driver: FlowDriver, run: Run
 ) -> tuple[Any, bool]:
@@ -1977,7 +1966,7 @@ async def _start(
 
     A flow that raises before a task is queued raises here: the static part of
     any flow, or the first step of an async flow that created no task."""
-    function = _name(flow)
+    function = function_name(flow)
     try:
         value = flow(*args, **kwargs)
     except Exception as exc:

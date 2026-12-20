@@ -1,7 +1,8 @@
-"""What identifies a function or a model is that thing, the same way in every process: a
-definition's digest tells apart two partials of one function and two closures of one factory,
-a function without source has the same digest in the next process, and a model is named for
-another process only by a name that gives it back."""
+"""What identifies a function, a model or a flow is that thing, the same way in every process:
+a definition's digest tells apart two partials of one function and two closures of one
+factory, a function without source has the same digest in the next process, a model is
+named for another process only by a name that gives it back, and a partial flow is named by
+its function."""
 
 import functools
 import importlib
@@ -16,7 +17,7 @@ from pydantic import BaseModel
 
 from contraagent import Pipeline, agent_task
 from contraagent._internal.contracts.calls import imported_schema, schema_ref_of
-from contraagent._internal.dispatch.identity import function_identity
+from contraagent._internal.dispatch.identity import function_identity, function_name
 from contraagent.testing import StubAgent
 
 TABLE = {"max_turns": 3, "timeout_s": 60}
@@ -167,3 +168,12 @@ def test_a_model_is_named_for_another_process_only_by_a_name_that_gives_it_back(
     )
     said = "review: output Report: named_models.Report does not give this model once its module is imported, so the in-session hook"
     assert any(e.startswith(said) for e in report.errors), report.errors
+
+
+async def main(times: int) -> None:
+    pass
+
+
+def test_a_partial_flow_is_named_by_its_function():
+    assert function_name(functools.partial(main, 1)) == f"{__name__}.main"
+    assert function_name(functools.partial(functools.partial(main), 1)) == f"{__name__}.main"
