@@ -96,10 +96,8 @@ const SHOTS = [
     url: '/?run=docs&tab=stream&key=write_note-alpha&round=1',
     height: 1100,
     ready: 'ca-task-view',
-    clip: async (page) => [
-      await card(page, 'ca-task-view .tm-top'),
-      await between(page, 'ca-task-view', '[part="picker"]', /^Output failed checks$/, 1),
-    ],
+    // One region, from the task's name to the failed checks: its facts, its views and its rounds between.
+    clip: async (page) => between(page, 'ca-task-view', '.tm-top', /^Output failed checks$/, 1),
   },
   {
     // A few rows of the summaries' history: the model switch, and the correction.
@@ -131,10 +129,7 @@ const SHOTS = [
     theme: 'contraagent-dark',
     height: 1100,
     ready: 'ca-task-view',
-    clip: async (page) => [
-      await card(page, 'ca-task-view .tm-top'),
-      await between(page, 'ca-task-view', '[part="picker"]', '[part="picker"]'),
-    ],
+    clip: async (page) => between(page, 'ca-task-view', '.tm-top', '[part="picker"]'),
   },
   {
     // The runs of a period added up: the totals, and the cost by day and kind.
