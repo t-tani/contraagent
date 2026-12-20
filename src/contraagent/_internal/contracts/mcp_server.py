@@ -208,7 +208,10 @@ class Emitter:
         if self._model is None:
             ref = self.emits.schema_ref
             if ref is None:
-                self._model = "the model of a row is defined in a script or inside a function, where no other process can import it"
+                self._model = (
+                    "the model of a row is defined in a script or inside a function, or its module gives its name to "
+                    "another object, so no other process can import it"
+                )
             else:
                 found = imported_schema(ref)
                 self._model = found if isinstance(found, type) else f"{ref.module}.{ref.qualname} cannot be imported here: {found}"
@@ -323,7 +326,10 @@ class Asker:
         if self._model is None:
             ref = self.asks.schema_ref
             if ref is None:
-                self._model = "the model of a question is defined in a script or inside a function, where no other process can import it"
+                self._model = (
+                    "the model of a question is defined in a script or inside a function, or its module gives its name to "
+                    "another object, so no other process can import it"
+                )
             else:
                 found = imported_schema(ref)
                 self._model = found if isinstance(found, type) else f"{ref.module}.{ref.qualname} cannot be imported here: {found}"

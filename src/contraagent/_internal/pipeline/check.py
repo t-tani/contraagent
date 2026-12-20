@@ -36,6 +36,7 @@ from contraagent._internal.contracts.input_file import missing_roots
 from contraagent._internal.contracts.rows import is_rows, row_of
 from contraagent._internal.contracts.validators import CommandValidator
 from contraagent._internal.dispatch.flow import FlowDriver, generator_flow_error, never_awaited
+from contraagent._internal.dispatch.identity import function_name
 from contraagent._internal.dispatch.queue import claim_entry
 from contraagent._internal.dispatch.task import kind_name
 from contraagent._internal.errors import ContraagentError, did_you_mean
@@ -44,7 +45,7 @@ from contraagent._internal.execution.pipeline_files import writing_into
 from contraagent._internal.execution.services import env_clashes
 from contraagent._internal.pipeline.adapter import SpecAdapter
 from contraagent._internal.pipeline.graph import Graph, Node, called_as, kind_clash, pending_guidance, unfilled
-from contraagent._internal.pipeline.reach import walk
+from contraagent._internal.pipeline.reach import reachable
 from contraagent._internal.pipeline.reads import WHAT, Read, flow_reads
 from contraagent._internal.pipeline.spec import role_tools_problem
 from contraagent._internal.platform import envvars
@@ -147,10 +148,9 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
         graph = Graph(Path(tmp) / "out", max_passes=passes, cwd=pipeline.cwd, input_roots=pipeline.input_roots)
         driver = FlowDriver(waits_for=graph.waits_for, answer=graph.answer, on_flow_call=graph.on_flow_call)
         graph.driver = driver
-        name = f"{getattr(flow, '__module__', '')}.{getattr(flow, '__qualname__', repr(flow))}"
         if inspect.isgeneratorfunction(flow):
             report.built = False
-            report.add("tasks", [f"flow: {generator_flow_error(name)}"])
+            report.add("tasks", [f"flow: {generator_flow_error(function_name(flow))}"])
             return report
         # The check's directory is the flow's current run: `pipeline_table` reads the config the
         # check is given, as a run's flow reads the one it was started with, and `log` and
@@ -178,11 +178,10 @@ def check_flow(pipeline: Pipeline, flow: Callable[..., Any], args: tuple, kwargs
     for node in graph.nodes:
         report.kinds[node.spec.kind] = report.kinds.get(node.spec.kind, 0) + 1
     specs = {node.spec.kind: node.spec for node in graph.nodes}
-    reached, functions = walk(flow, *args, *kwargs.values())
-    found = reached if driven else []
-    reads = [read for read in flow_reads(functions) if not read.allowed]
-    report.add("tasks", [_read_message(read) for read in reads if not read.by_name])
-    report.warnings += [_read_message(read) for read in reads if read.by_name]
+    found = reachable(flow, *args, *kwargs.values()) if driven else []
+    reads = [read for read in flow_reads([flow, *args, *kwargs.values()]) if not read.allowed]
+    report.add("tasks", [_read_message(read) for read in reads if not (read.by_name or read.through)])
+    report.warnings += [_read_message(read) for read in reads if read.by_name or read.through]
     report.add("tasks", _kind_clashes([*dict.fromkeys(node.spec for node in graph.nodes), *found]))
     if driven:
         _add_reachable(specs, found, report)
@@ -211,7 +210,7 @@ def _first_steps(flow: Callable[..., Any], args: tuple, kwargs: dict[str, Any], 
             value = flow(*args, **kwargs)
             if isinstance(value, GeneratorType):
                 value.close()
-                raise generator_flow_error(f"{getattr(flow, '__module__', '')}.{getattr(flow, '__qualname__', repr(flow))}")
+                raise generator_flow_error(function_name(flow))
             if not inspect.iscoroutine(value):
                 return False
             try:
@@ -288,7 +287,7 @@ _READS = {
     "file": "reads a file",
     "environment": "reads the environment",
     "randomness": "draws a random value",
-    "sleep": "sleeps",
+    "sleep": "waits for a time",
     "thread": "starts a thread",
 }
 
@@ -296,20 +295,27 @@ _READS = {
 def _read_message(read: Read) -> str:
     """What `check` says of a read of flow code that no comment allows (`reads.flow_reads`): a
     resume may find it otherwise, so it may take another path than the run took. An error for a
-    read resolved to the call it makes; a warning for one matched by a method's name alone, on a
-    value whose type the check cannot tell."""
+    read resolved to the call it makes, in code a call resolved to; a warning for one matched by
+    a method's name alone, on a value whose type the check cannot tell, and for one in code
+    reached only by a method's name or by syntax (`Read.through`), which says how."""
     comment = f"; the comment there does not allow it: {read.malformed}" if read.malformed else ""
     allow = f"'# contraagent: allow {read.what}: <reason>' on its line{comment} (contraagent docs tasks, What flow code keeps to)"
+    through = f", in code reached only through {read.through}" if read.through else ""
+    instead = (
+        "; when that call never reaches it, give the value there a type the check can tell (a parameter annotated with its class)"
+        if read.through
+        else ""
+    )
     if read.by_name:
         return (
             f"flow: {read.file}:{read.line}: {read.function} calls {read.name} on a value whose type the check cannot "
-            f"tell, matched by its name as a method of pathlib.Path that {_READS[read.what]}, which a resume may find "
-            f"otherwise and so take another path: {WHAT[read.what]}; when it is no path, give it as a parameter annotated "
-            f"with its type, or allow it with {allow}"
+            f"tell{through}, matched by its name as a method of pathlib.Path that {_READS[read.what]}, which a resume may find "
+            f"otherwise and so take another path: {WHAT[read.what]}{instead}; when it is no path, give it as a parameter "
+            f"annotated with its type, or allow it with {allow}"
         )
     return (
-        f"flow: {read.file}:{read.line}: {read.function} {_READS[read.what]} ({read.name}), which a resume may find "
-        f"otherwise and so take another path: {WHAT[read.what]}; when the path does not depend on it, allow it with {allow}"
+        f"flow: {read.file}:{read.line}: {read.function} {_READS[read.what]} ({read.name}){through}, which a resume may find "
+        f"otherwise and so take another path: {WHAT[read.what]}{instead}; when the path does not depend on it, allow it with {allow}"
     )
 
 
@@ -432,10 +438,17 @@ def _schema_errors(specs: dict[str, Any]) -> list[str]:
             ref = schema_ref_of(schema)
             if ref is None:
                 model = row_of(schema)  # a rows output is imported by its row
-                errs.append(
-                    f"{kind}: {part} {model.__qualname__} is defined in {model.__module__}, where {_IMPORTER[part]} "
-                    "cannot import it; define it at the top level of an importable module"
-                )
+                name = f"{model.__module__}.{model.__qualname__}"
+                if model.__module__ != "__main__" and model.__module__ in sys.modules and "<locals>" not in name:
+                    errs.append(
+                        f"{kind}: {part} {model.__qualname__}: {name} does not give this model once its module is imported, "
+                        f"so {_IMPORTER[part]} cannot import it; bind the model to a name of its own at the top level of its module"
+                    )
+                else:
+                    errs.append(
+                        f"{kind}: {part} {model.__qualname__} is defined in {model.__module__}, where {_IMPORTER[part]} "
+                        "cannot import it; define it at the top level of an importable module"
+                    )
             else:
                 refs[f"{kind}{_PART}{part}"] = ref.model_dump()
     if refs:

@@ -271,13 +271,25 @@ differ on a resume, and the flow may then create other tasks or wait for what ne
 | `file` | `open`, `Path.read_text`, `os.listdir` | reads the file in a Python task, or gives it to a task as an `InputFile` |
 | `environment` | `os.environ`, `os.getenv` | reads it in a Python task, or takes it as an argument of the flow |
 | `randomness` | `random`, `secrets`, `uuid.uuid4` | chooses in a Python task, or with `random.Random(seed)` of a seed the flow is given |
-| `sleep` | `asyncio.sleep`, `time.sleep` | waits through a time box |
-| `thread` | `threading.Thread`, `asyncio.to_thread` | runs the work in a Python task |
+| `sleep` | `asyncio.sleep`, `time.sleep`, `asyncio.wait_for`, `asyncio.timeout`, `loop.call_later` | waits through a time box |
+| `thread` | `threading.Thread`, `asyncio.to_thread`, `loop.run_in_executor` | runs the work in a Python task |
 
 A read that decides nothing of the path, such as a time that goes only into a log line, is
 allowed by a comment on its line: `# contraagent: allow clock: the time goes only into a log
-line`. `contraagent docs Pipeline.check` gives every call the check knows, the code it looks
-at, and what it cannot see.
+line`. A write is not reported: it gives the flow nothing to decide by. A resume runs flow code
+again, so a write there happens again, and a write that must happen once belongs in a Python
+task.
+
+The check looks at the code that runs when the flow runs. It follows each function the flow
+code names, and each method that the code calls on a value of a class it knows: a parameter
+annotated with the class, `self`, a field a model annotates, or a value made by calling the
+class. A method called on a value whose class it cannot tell is followed by its name, and a read
+found only that way is a warning that names the call. Give such a value a type, a parameter
+annotated with its class, and the warning becomes exact. A method that no code calls is not
+looked at, even in a class the flow defines or stores, and neither is code that runs as part of
+a task: a Python task's function, and a task's `outside_state`. `contraagent docs
+Pipeline.check` gives every call the check knows, how far it follows code, and what it cannot
+see.
 
 #### Resuming from another run
 

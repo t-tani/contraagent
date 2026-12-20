@@ -42,12 +42,14 @@ from contraagent._internal.contracts.mcp_server import ASK_TOOL, EMIT_TOOL
 from contraagent._internal.contracts.mcp_server import SERVER as MCP_SERVER
 from contraagent._internal.contracts.pointers import schema_error, syntax_error
 from contraagent._internal.contracts.rows import is_rows, rows_file, rows_model
-from contraagent._internal.contracts.validators import Validator, validator_name
+from contraagent._internal.contracts.validators import Validator
 from contraagent._internal.dispatch.code import flow_code
+from contraagent._internal.dispatch.identity import function_name
 from contraagent._internal.dispatch.python_task import InvalidInput, checked_retries
 from contraagent._internal.dispatch.task import GLOB_CHARACTERS, OnResume, Partial
 from contraagent._internal.dispatch.templates import PARAM_FIELD
 from contraagent._internal.errors import did_you_mean
+from contraagent._internal.pipeline.digests import code_identity, function_identity
 from contraagent._internal.pipeline.graph import Pending, current_graph
 from contraagent._internal.plugins import Plugin, PluginError
 from contraagent._internal.plugins.plugin import body
@@ -293,10 +295,14 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
         """A digest of what defines this kind of task, part of each task's fingerprint: its
         instructions, its role file's content, the skills of its plugins, its output schema,
         its validators, its params schema, its `changes` patterns, where its output arrives,
-        whose output file it writes (`output_of`), the parts of it to keep (`preserve`), the name of
-        its `outside_state` function, the schema of the rows it emits (`emits`), those of its
+        whose output file it writes (`output_of`), the parts of it to keep (`preserve`), its
+        `outside_state` function, the schema of the rows it emits (`emits`), those of its
         questions and their answers (`asks`, `answers`) and, for a light launch, that it has no
-        tools."""
+        tools. A function among them (a validator, `outside_state`) counts by its
+        `module.qualname` alone when its module gives it back by that name; else by that name
+        and what the name does not determine: a `functools.partial`'s function and arguments; a
+        closure's or a lambda's bytecode, constants, the names it uses, what it holds and its
+        defaults; a bound method's object; a callable object's attributes."""
         return _digest(self._defined())
 
     def differences(self, other: AgentTask[Any, Any]) -> list[str]:
@@ -338,7 +344,7 @@ class AgentTask[ParamsT: BaseModel | None, Out]:
             **({"preserve": list(self.preserve)} if self.preserve else {}),
             **({"output_of": self.output_of.kind} if self.output_of is not None else {}),
             **({"tools": list(self.tools)} if self.tools is not None else {}),
-            **({"outside_state": _function_name(self.outside_state)} if self.outside_state is not None else {}),
+            **({"outside_state": function_identity(self.outside_state)} if self.outside_state is not None else {}),
             **({"emits": _schema(self.emits)} if self.emits is not None else {}),
             **({"asks": _schema(self.asks)} if self.asks is not None else {}),
             **({"answers": _schema(self.answers)} if self.answers is not None else {}),
@@ -1335,21 +1341,21 @@ class PythonTask[**P, Out]:
 
     def digest(self) -> str:
         """A digest of what defines this kind of task, part of each task's fingerprint: the
-        function's source (its bytecode when it has none), its output schema, its
-        validators, the name of its `outside_state` function and the schema of the rows it
-        emits (`emits`)."""
+        function's source (when it has none, its bytecode, constants, the names it uses and its
+        parameters), its output schema, its validators, its `outside_state` function and the
+        schema of the rows it emits (`emits`). A validator and `outside_state` count as
+        `AgentTask.digest` says."""
         fn = inspect.unwrap(self.fn)
         try:
             source = inspect.getsource(fn)
         except (OSError, TypeError):
-            code = getattr(fn, "__code__", None)
-            source = repr((code.co_code, code.co_consts, code.co_names)) if code is not None else repr(fn)
+            source = code_identity(fn)
         return _digest(
             {
                 "source": source,
                 "output": _schema(self.output_schema) if self.output_schema is not None else None,
                 "validators": [_validator_identity(v) for v in self.validators],
-                **({"outside_state": _function_name(self.outside_state)} if self.outside_state is not None else {}),
+                **({"outside_state": function_identity(self.outside_state)} if self.outside_state is not None else {}),
                 **({"emits": _schema(self.emits)} if self.emits is not None else {}),
             }
         )
@@ -1368,7 +1374,7 @@ class PythonTask[**P, Out]:
             body["retries"] = self.retries
             body["retry_on"] = [_class_name(c) for c in self.retry_on]
         if self.outside_state is not None:
-            body["outside_state"] = _function_name(self.outside_state)
+            body["outside_state"] = function_name(self.outside_state)
         if self.on_resume != "keep":
             body["on_resume"] = self.on_resume
         if self.emits is not None:
@@ -1443,7 +1449,7 @@ class _ParamTypes:
                 self._adapters = _param_adapters(self._kind, self._fn)
             except NameError as exc:
                 raise TypeError(
-                    f"{self._kind}(...): an annotation of {_function_name(self._fn)} names {exc.name}, which is not defined "
+                    f"{self._kind}(...): an annotation of {function_name(self._fn)} names {exc.name}, which is not defined "
                     "when the task is called; import it where Python runs it, not under `if TYPE_CHECKING:` only"
                 ) from None
         return self._adapters
@@ -1704,12 +1710,11 @@ def _schema(model: type[BaseModel]) -> Any:
 
 
 def _validator_identity(v: Validator) -> Any:
-    """A command validator's command; a function's `module.qualname`."""
+    """A command validator's command; a function's `function_identity`."""
     to_dict = getattr(v, "to_dict", None)
     if callable(to_dict):
         return to_dict()
-    fn = inspect.unwrap(v) if callable(v) else v
-    return f"{getattr(fn, '__module__', '')}.{getattr(fn, '__qualname__', validator_name(v))}"
+    return function_identity(v)
 
 
 def _type_name(t: type) -> str:
@@ -1879,13 +1884,6 @@ def _check_output_name(owner: str, template: Any) -> None:
     if bad := [seg for seg in template.split("/") if seg in ("", ".", "..")]:
         segment = repr(bad[0]) if bad[0] else "empty"
         raise ValueError(f"{owner}: output_name {template!r} has a {segment} segment; it is a path inside the run's out/")
-
-
-def _function_name(fn: Callable[..., Any]) -> str:
-    """A function's `module.qualname`, as a definition names it."""
-    fn = inspect.unwrap(fn)
-    name = getattr(fn, "__qualname__", None) or type(fn).__qualname__
-    return f"{getattr(fn, '__module__', '') or ''}.{name}".lstrip(".")
 
 
 def _check_outside_state(owner: str, outside_state: Any, on_resume: Any) -> None:
