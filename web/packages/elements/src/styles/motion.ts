@@ -21,7 +21,6 @@ export const motionStyles = css`
   @keyframes toast-out { to { opacity: 0; transform: translateX(24px); } }
   @keyframes rowin { from { background: color-mix(in srgb, var(--text) 10%, transparent); } to { background: transparent; } }
   @keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.45; } 40% { transform: translateY(-5px); opacity: 1; } }
-  @keyframes core-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.72); } }
   /* a reader who asks for less motion: nothing moves or pulses; a colour still fades to its next value */
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition-property: color, background-color, border-color, outline-color, fill, stroke, opacity !important; }
