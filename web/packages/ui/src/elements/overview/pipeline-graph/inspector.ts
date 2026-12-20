@@ -12,7 +12,6 @@ import { causeOf } from '../../../adapters/graph/input.js';
 import type { Selected } from '../../../adapters/graph/selection.js';
 import type { GraphNode, LayerMark } from '../../../adapters/graph/types.js';
 import { doneOf, exceptions, executorWord, neighbours, notDone, stateWord, taskStateStyles, where } from '../../../adapters/graph/words.js';
-import { executorIcon } from '../../../words/executor.js';
 import { fmtDur, kindUnit, listText } from '../../../words/format.js';
 import { costText, costTip } from '../../../words/cost.js';
 import { passCount, passLabel, passSpread, passesRan, timeBoxFacts, timeBoxLabel, timeBoxLine, timeBoxTip } from '../../../words/index.js';
@@ -20,6 +19,7 @@ import { arrivalOrderLabel, stoppedAt, stoppedHere } from '../../../words/flow-c
 import { arrivedList, ordersOf } from './arrivals.js';
 import { taskChip } from '../../shared/task-chip.js';
 import { primary, select, tasksOf } from './actions.js';
+import { executorMark } from './executor.js';
 import type { PipelineHost } from './host.js';
 
 /** A selection of one type: a loop box, a node or a mark. */
@@ -65,7 +65,7 @@ function functionCard(h: PipelineHost, s: Of<'node'>) {
 /** A kind node: who runs its tasks, its kinds when more than one, its tasks and the nodes around it. */
 function kindCard(h: PipelineHost, s: Of<'node'>) {
   const n = s.node;
-  return html`<h4>${n.executor && n.executor !== 'mixed' ? executorIcon(n.executor === 'python') : nothing}${n.label}</h4>
+  return html`<h4>${n.executor && n.executor !== 'mixed' ? executorMark(n.executor === 'python') : nothing}${n.label}</h4>
     <div class="sub">${executorWord(n)}</div>
     <dl>
       ${n.kinds.length > 1 ? row(msg('Kinds'), listText(n.kinds)) : nothing}

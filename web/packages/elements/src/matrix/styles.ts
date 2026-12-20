@@ -36,7 +36,7 @@ export const matrixStyles = css`
   .matrix tbody th.none { font-family: var(--sans); font-weight: 500; color: var(--text-muted); }
   .matrix .pn { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .matrix .pn.many { color: var(--text); font-weight: 600; }
-  .matrix td.c { text-align: center; --m: 10px; }
+  .matrix td.c { text-align: center; --m: 8px; }
   .matrix td.c .mark { vertical-align: middle; }
   .matrix .g0 { border-left: 1px solid var(--line2); }
   .matrix .g1 { border-left: 1px dashed var(--line); }

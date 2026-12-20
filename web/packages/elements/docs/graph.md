@@ -34,7 +34,7 @@ marks whose state has the tone `done` of all its marks, in the words of
 An edge is `solid`, `dotted` or `dashed`: three kinds of link, which the legend
 names (`strings.solidEdge`, `dottedEdge`, `dashedEdge`) as soon as one that is not
 solid is drawn, and the node table gives a column each. A node's `expected` is a
-count of items not in it yet, drawn after its marks in a dotted outline.
+count of items not in it yet, drawn after its marks as a tag in a dotted line.
 
 A cluster is a box of nodes (and of other clusters). A cluster that `cycle`s draws
 a return from its last layer to its first, and an icon before its name whose
@@ -79,6 +79,11 @@ screen it is above the frame. The host shows and hides it by filling the slot. T
 legend and the zoom buttons float over the frame's bottom corners, and the whole
 drawing keeps clear of them.
 
+The drawing lies on a grid of fine crosses in the colour of `--line`, 24 px apart at
+the drawing's own size. The grid pans with the drawing and follows its zoom: its step
+doubles or halves to stay between 20 and 40 px, so the crosses keep one density. In
+forced colours there is no grid.
+
 ## Size
 
 The element is as wide as its container. Without a height, the frame is as tall
@@ -119,20 +124,29 @@ everywhere.
 ## Look
 
 The words are `strings` ([Strings](strings.md)). `renderIcon` draws the icons a
-node names (`icons`), and `iconStyles` adds styles for them. A mark is a small
-square cell with the state's look as `data-tone` and `data-shape`. Each shape has a
-form of its own, so a state reads without its colour, in forced colours too: `round`
-a full cell, `square` a cell crossed out, `ring` a hollow cell, `half` a cell filled
-to half, `hatched` a hatched cell. A mark of the tone `running` has a ring around
-it, which pulses slowly; it stays still for a reader who asks for less motion. The
-parts, for `::part()`:
+node names (`icons`), and `iconStyles` adds styles for them. `promptIcon()` (a prompt
+in a square) and `lambdaIcon()` (a lambda) are two icons it can return: drawn in
+`currentColor`, with the classes `prompt-ic` and `lambda-ic` for their colours.
+
+A node is a block of two compartments, split by a rule: its header on a band of its
+own (the icons, the name, the count) and under it the marks, the items expected and
+the notes. A node of the look `running` or `failed` has its line in that status and
+a heavier one along its top; in forced colours, a line twice as wide.
+
+A mark is a square cell 8 px wide (6 px in a node of more than 100 marks), its
+corners rounded by 1 px, with the state's look as `data-tone` and `data-shape`. Each
+shape has a form of its own, so a state reads without its colour, in forced colours
+too: `round` a full cell, `square` a cell crossed out, `ring` a hollow cell, `half` a
+cell filled to half, `hatched` a hatched cell. A mark of the tone `running` has a
+ring around it, which pulses slowly; it stays still for a reader who asks for less
+motion. The parts, for `::part()`:
 
 | Part | What it is |
 |---|---|
 | `toolbar` | the line along the canvas's top edge |
 | `frame` | the frame every view is drawn in |
 | `stage` | what pans and zooms |
-| `node`, `node-header`, `node-name` | each node, its first line, its name |
+| `node`, `node-header`, `node-name`, `node-body` | each node, its header, its name, the compartment under the header |
 | `mark` | each mark |
 | `expected` | a node's items not in it yet |
 | `cluster`, `cluster-label` | each cluster, its header |

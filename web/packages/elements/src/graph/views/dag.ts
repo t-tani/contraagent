@@ -8,22 +8,37 @@ import { isPoint } from '../arrange.js';
 import { BAR_LIST, firstMark, gridOf, hlKeyOf, markStep, slotsOf, type GraphHost, type MarkGroup, type Slot } from '../host.js';
 import { cycleIcon, innerIcon, toggleIcon } from '../icons.js';
 import type { Rect } from '../layout.js';
-import { asBar, barParts } from '../marks.js';
+import { asBar, barParts, MARK_SIZE } from '../marks.js';
 import { alongEdge } from '../nav.js';
 import { edgePath, returnPath } from '../paths.js';
 import type { GraphClusterInput, GraphNode } from '../types.js';
+import { gridTile } from '../view.js';
 
 /** A note's class by its tone: failed, attention, running, muted. */
 export const NOTE_CLASS: Partial<Record<Tone, string>> = { failed: 'err', attention: 'warn', running: 'live', muted: 'mut' };
 
-/** The graph in its frame: dragging pans, a click on the frame clears the selection. */
+/** The graph in its frame, on the grid: dragging pans, a click on the frame clears the selection. */
 export function dag(h: GraphHost) {
   const pz = h.pz;
   return html`<div class="frame gframe ${h.down ? 'down' : ''}" part="frame" style="height:${Math.round(pz.frameH)}px"
       @pointerdown=${pz.onPointerDown} @pointermove=${pz.onPointerMove} @pointerup=${pz.onPointerUp} @pointercancel=${pz.onPointerUp}
       @click=${(e: MouseEvent) => !(e.target as Element).closest('.node, .cluster, .stub, .tools') && h.select(null)}>
+      ${grid(h)}
       <div class="stage view" part="stage" style="transform:${pz.transform}">${graphView(h)}</div>
     </div>`;
+}
+
+/** The canvas's grid: a fine cross on every tile, under the drawing; it pans and zooms with it (`gridTile`, and the pan-zoom controller between renders). */
+function grid(h: GraphHost) {
+  const g = gridTile(h.pz.view);
+  return html`<svg class="grid" aria-hidden="true">
+    <defs>
+      <pattern id="cross" patternUnits="userSpaceOnUse" x=${g.x} y=${g.y} width=${g.step} height=${g.step}>
+        <path d="M0,2.5 H5 M2.5,0 V5"></path>
+      </pattern>
+    </defs>
+    <rect width="100%" height="100%" fill="url(#cross)"></rect>
+  </svg>`;
 }
 
 /** Where an item is drawn, from its parent's corner (a cluster's, inside its border), or hidden until laid out. */
@@ -174,7 +189,8 @@ function node(h: GraphHost, n: GraphNode, parent: Rect | null) {
     : { id: n.id, slots: all, grid: gridOf(n, series.length) };
   const sel = h.selected === n.id;
   const icons = (n.icons ?? []).map((x) => h.renderIcon(x));
-  return html`<section class="node ${n.drill ? 'drill' : ''} ${n.accent ? 'accent' : ''} ${sel ? 'sel' : ''}" part="node" role="group" data-id=${n.id}
+  const lower = bar || group.slots.length > 0 || !!n.expected || !!n.notes?.length;
+  return html`<section class="node ${n.drill ? 'drill' : ''} ${sel ? 'sel' : ''}" part="node" role="group" data-id=${n.id}
     data-look=${n.look && n.look !== 'neutral' ? n.look : nothing} aria-label=${n.summary ?? n.label}
     style="${at(h, n.id, parent)};--cols:${group.grid.cols};--m:${group.grid.size}px;--g:${group.grid.gap}px"
     @click=${(e: MouseEvent) => onItemClick(h, e, n.id)} @dblclick=${(e: MouseEvent) => onItemDblClick(h, e, n.id)}>
@@ -189,9 +205,15 @@ function node(h: GraphHost, n: GraphNode, parent: Rect | null) {
             : nothing
       }</span>
     </div>
-    ${bar ? statusBar(h, n, group) : marks(h, group)}
-    ${n.expected ? html`<span class="expected" part="expected" aria-hidden="true" title=${n.expected.label}>${n.expected.text}</span>` : nothing}
-    ${n.notes?.length ? html`<div class="ex" aria-hidden="true">${notes(n)}</div>` : nothing}
+    ${
+      lower
+        ? html`<div class="lower" part="node-body">
+          ${bar ? statusBar(h, n, group) : group.slots.length ? marks(h, group) : nothing}
+          ${n.expected ? html`<span class="expected" part="expected" aria-hidden="true" title=${n.expected.label}>${n.expected.text}</span>` : nothing}
+          ${n.notes?.length ? html`<div class="ex" aria-hidden="true">${notes(n)}</div>` : nothing}
+        </div>`
+        : nothing
+    }
   </section>`;
 }
 
@@ -222,7 +244,7 @@ function statusBar(h: GraphHost, n: GraphNode, g: MarkGroup) {
 /** A group's marks, with one tab stop. */
 function marks(h: GraphHost, g: MarkGroup) {
   const active = Math.min(h.active.get(g.id) ?? firstMark(g.slots), g.slots.length - 1);
-  return html`<div class="marks ${g.grid.size >= 10 ? 'big' : ''}" @keydown=${(e: KeyboardEvent) => onKey(h, e, g)}>
+  return html`<div class="marks ${g.grid.size >= MARK_SIZE ? 'big' : ''}" @keydown=${(e: KeyboardEvent) => onKey(h, e, g)}>
     ${g.slots.map((s, i) => (s ? mark(h, g, s, i, i === active) : html`<span class="slot"></span>`))}
   </div>`;
 }

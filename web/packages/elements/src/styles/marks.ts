@@ -9,7 +9,7 @@ import { css } from 'lit';
  * (half), a hatched cell (hatched). A running cell has a ring around it, which pulses.
  */
 export const markStyles = css`
-  .mark { width: var(--m); height: var(--m); padding: 0; margin: 0; border: 0; border-radius: 2px; background: var(--tone, var(--status-done)); opacity: 0.92;
+  .mark { width: var(--m); height: var(--m); padding: 0; margin: 0; border: 0; border-radius: 1px; background: var(--tone, var(--status-done)); opacity: 0.92;
     cursor: pointer; position: relative; flex: none; transition: opacity 0.2s, background-color 0.3s; }
   .mark:not([data-tone]) { --tone: initial; }
   .mark[data-tone='muted'] { opacity: 0.55; }
