@@ -116,7 +116,7 @@ def test_each_read_of_an_async_flow_is_an_error_with_its_file_line_and_what_to_d
         f"{lines['random.choice']}: flow draws a random value (random.choice)",
         f"{lines['uuid.uuid4']}: flow draws a random value (uuid.uuid4)",
         f"{lines['open(']}: flow reads a file (open)",
-        f"{lines['sleep(0.5)']}: flow sleeps (asyncio.sleep)",
+        f"{lines['sleep(0.5)']}: flow waits for a time (asyncio.sleep)",
         f"{lines['threading.Thread']}: flow starts a thread (threading.Thread)",
     ]
     (error,) = [e for e in report.errors if "(os.getenv)" in e]
@@ -621,7 +621,6 @@ NAMING = {
     "subclass": [],
     "module_getattr": [],
     "instance_attribute": [
-        ("Store.load", "pathlib.Path.read_text", False),
         ("instance_attribute", "pathlib.Path.exists", False),
         ("instance_attribute", "pathlib.Path.is_dir", False),
     ],
@@ -661,3 +660,141 @@ def test_each_way_flow_code_names_a_read_resolves_as_the_code_sees_it(naming: Mo
     _, functions = walk(getattr(naming, case))
     reads = [(r.function, r.name, r.by_name) for r in flow_reads(functions)]
     assert sorted(reads) == NAMING[case]
+
+
+MEMBERS = """
+class Store:
+    def first(self):
+        return Path("a").read_text()
+
+    def second(self):
+        return os.listdir(".")
+
+    def third(self):
+        return time.time()
+
+    def used(self):
+        return os.path.exists("x")
+
+
+KINDS = {"store": Store}
+
+
+async def typed(store: Store):
+    store.used()
+    await note("a")
+
+
+async def untyped(value):
+    value.used()
+    await note("a")
+
+
+async def stored():
+    await note(str(len(KINDS)))
+"""
+
+
+def test_a_method_is_checked_only_where_code_calls_it(tmp_path: Path):
+    """Of a class with many methods, only the one the flow calls is checked: an error on a value
+    of a known class, and a warning that names the call on a value whose class the check cannot
+    tell, as it may be another class's method of that name. A class the code only stores is no
+    call of its methods."""
+    module = _module(tmp_path, MEMBERS)
+    reads = [(r.function, r.name, r.through) for r in flow_reads([module.typed, module.Store()])]
+    assert reads == [("Store.used", "os.path.exists", "")]
+    (read,) = flow_reads([module.untyped, module.Store()])
+    assert (read.function, read.name, read.by_name) == ("Store.used", "os.path.exists", False)
+    where = f"{module.__file__}:{_line(module, 'value.used()')}"
+    assert read.through == f"Store.used, called as .used at {where} on a value whose class the check cannot tell"
+    assert flow_reads([module.stored]) == []
+    assert _reads(_check(module, "typed", store=module.Store())) == [
+        f"{_line(module, 'os.path.exists')}: Store.used reads a file (os.path.exists)"
+    ]
+    report = _check(module, "untyped", value=module.Store())
+    assert _reads(report) == [] and _reads(_check(module, "stored")) == []
+    (warning,) = [w for w in report.warnings if "which a resume" in w]
+    assert f"Store.used reads a file (os.path.exists), in code reached only through {read.through}, which a resume" in warning
+    assert "; when that call never reaches it, give the value there a type the check can tell" in warning
+
+
+def test_a_class_s_methods_run_where_code_makes_a_value_of_it_calls_a_base_or_uses_its_syntax(tmp_path: Path):
+    """A call of a class runs its `__init__`, and `super().__init__()` the base's; a method called
+    on a value of a base runs a subclass's override among the classes the flow reaches; a special
+    method runs by syntax (`with`), so a read there is a warning that says so."""
+    module = _module(
+        tmp_path,
+        """
+        class Base:
+            def __init__(self):
+                self.root = Path(".")
+
+            def run(self):
+                return 1
+
+
+        class Sub(Base):
+            def __init__(self):
+                super().__init__()
+                self.seed = os.getenv("SEED")
+
+            def run(self):
+                return time.time()
+
+
+        class Resource:
+            def __enter__(self):
+                return open("x")
+
+            def __exit__(self, *exc):
+                return None
+
+            def unused(self):
+                return os.listdir(".")
+
+
+        def made():
+            return Sub().run()
+
+
+        def overridden(base: Base, kinds=(Sub,)):
+            return base.run()
+
+
+        def entered():
+            with Resource():
+                pass
+        """,
+    )
+    assert sorted((r.function, r.name, r.through) for r in flow_reads([module.made])) == [
+        ("Sub.__init__", "os.getenv", ""),
+        ("Sub.run", "time.time", ""),
+    ]
+    assert [(r.function, r.name, r.through) for r in flow_reads([module.overridden])] == [("Sub.run", "time.time", "")]
+    (read,) = flow_reads([module.entered])
+    assert (read.function, read.name) == ("Resource.__enter__", "open")
+    assert read.through == "Resource.__enter__, which Python calls by syntax on a value of Resource"
+
+
+@pytest.mark.parametrize(
+    ("body", "reads"),
+    [
+        ("await asyncio.wait_for(aw, 5)", ["asyncio.wait_for"]),
+        ("await asyncio.wait_for(aw, None)", []),
+        ("await asyncio.wait_for(aw, timeout=None)", []),
+        ("async with asyncio.timeout(5):\n    await aw", ["asyncio.timeout"]),
+        ("async with asyncio.timeout(None):\n    await aw", []),
+        ("await asyncio.wait([aw])", []),
+        ("await asyncio.wait([aw], timeout=1)", ["asyncio.wait"]),
+        ("loop = asyncio.get_running_loop()\nloop.call_later(1, print)", ["loop.call_later"]),
+        ("await asyncio.get_running_loop().run_in_executor(None, print)", ["loop.run_in_executor"]),
+        ("await asyncio.sleep(0)", []),
+        ("Path('x').write_text('y')", []),
+    ],
+)
+def test_a_wait_for_a_time_or_a_thread_of_the_event_loop_is_found_and_a_write_is_no_read(tmp_path: Path, body: str, reads: list[str]):
+    """What needs the clock or a thread on the flow loop, which refuses it as it runs: a timeout
+    (but `None`, and no timeout given), a timer or an executor of the running loop. A write gives
+    the flow nothing to decide by, so it is no read."""
+    module = _module(tmp_path, "async def helper(aw):\n" + textwrap.indent(body, "    ") + "\n")
+    assert [r.name for r in flow_reads([module.helper])] == reads

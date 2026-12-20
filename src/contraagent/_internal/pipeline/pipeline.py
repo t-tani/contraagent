@@ -1286,13 +1286,14 @@ class Pipeline:
           since it creates the rest as it runs. Two reachable declarations of one kind
           that differ (a default argument the caller replaces) are a warning, and the
           kind is checked as the first one found;
-        * flow code: no call in the flow, or in a function of flow code it reaches, reads the
-          clock, a file, the environment or randomness, sleeps or starts a thread, unless a
+        * flow code: no call in the flow, or in code of flow code it calls, reads the clock, a
+          file, the environment or randomness, waits for a time or starts a thread, unless a
           comment `# contraagent: allow <what>: <reason>` on its line allows it
           (`contraagent docs tasks`, "What flow code keeps to"): a resume may read it
           otherwise and so take another path. A call resolved to such a read is an error; a
           method of `pathlib.Path` matched by its name alone, on a value whose type the check
-          cannot tell, is a warning (below, the calls it knows and the code it looks at);
+          cannot tell, and a read in code reached only by a method's name or by syntax, are
+          warnings that say so (below, the calls it knows and the code it looks at);
         * each task created: its parameters fit its `params` model;
         * the output files: no two kinds, reachable ones included, whose `output_name`
           templates name one file;
@@ -1336,33 +1337,51 @@ class Pipeline:
         `is_dir`, `iterdir`, `glob`, `rglob`, `stat`); `environment`, `os.environ`,
         `os.environb`, `os.getenv`, `os.getenvb`; `randomness`, the functions of `random`,
         `random.SystemRandom`, `secrets`, `os.urandom`, `os.getrandom`, `uuid.uuid1`,
-        `uuid.uuid4`; `sleep`, `asyncio.sleep` (but `asyncio.sleep(0)`) and `time.sleep`;
-        `thread`, `threading.Thread`, `threading.Timer`,
-        `concurrent.futures.ThreadPoolExecutor` and `ProcessPoolExecutor`, `asyncio.to_thread`.
+        `uuid.uuid4`; `sleep`, `asyncio.sleep` (but `asyncio.sleep(0)`), `time.sleep`,
+        `asyncio.wait_for` and `asyncio.timeout` (but with the timeout `None`), `asyncio.timeout_at`,
+        `asyncio.wait` and `asyncio.as_completed` with a timeout, and an event loop's `call_later` and
+        `call_at`; `thread`, `threading.Thread`, `threading.Timer`,
+        `concurrent.futures.ThreadPoolExecutor` and `ProcessPoolExecutor`, `asyncio.to_thread`, and
+        an event loop's `run_in_executor` and `call_soon_threadsafe`. A write is none of these: it
+        gives the flow nothing to decide by.
 
-        It looks at the flow and at each function of flow code the flow reaches, as it finds
-        the reachable kinds: the functions its code names, those of its closure and of its
-        default arguments, the methods of its classes, the function a decorator wraps (through
-        `__wrapped__`), the code nested in each (lambdas, comprehensions, inner functions), and
-        each function of flow code that this code names but the flow does not reach otherwise
-        (a function it imports inside a function, a method it calls on a value of a known
-        type). It resolves each name as the code sees it when the check runs, so `from time
-        import monotonic as now` is `time.monotonic`: a global, a builtin, a value of the
-        closure, a name the function imports itself, or a local name, which holds what the code
-        last bound to it in the order of its lines; a call of a `functools.partial` is a call of
-        the function it wraps. It knows the type of a value that exists as the check runs, of a
-        parameter whose annotation names one class (`path: Path`; string annotations and names
-        an `if TYPE_CHECKING:` block imports evaluate; `Path | None` is a `Path`), of `self` and
-        `cls` in a method of a class of flow code, and of a field or class attribute a class
-        annotates, and resolves a method on that type. A read through contraagent's own types
-        is none: an `InputFile` reads the content its hash pins. Of a value whose type it
-        cannot tell (a computed value, an attribute no class annotates, an annotation of two
-        classes or more), a call of one of the methods of `pathlib.Path` above is matched by
-        the method's name alone, a warning. It does not look at a Python task's own function
-        or a task's `outside_state`, which run as part of a task; at code of contraagent, of
-        the standard library or of an installed package; at a function the flow takes from a
-        value it computes; at a name a module gives only through its `__getattr__`; or at what
-        another library reads for the flow (`pandas.read_csv`).
+        It looks at the code that runs when the flow runs, and follows a function only where
+        that code calls it or names it as a value. From the flow and its arguments it follows
+        each function the code names (a global, a name it imports, even inside a function, an
+        attribute of a module, a value of its closure, a default argument, the function a
+        decorator or a `functools.partial` wraps), and the code nested in each (lambdas,
+        comprehensions, inner functions). A method is followed where the code calls it on a
+        value whose class the check knows, and so is the method of the same name of each class
+        the flow reaches that derives from that class; a call of a class follows its `__init__`,
+        `__new__` and `__post_init__`, and `super().name` the base's. A method called on a value
+        whose class the check cannot tell is followed by its name, in each class of flow code
+        the flow reaches, and so are the special methods (`__enter__`, `__iter__`, ...) of a
+        class whose values the code holds, which Python calls by syntax: a read found only that
+        way is a warning that names the call or the method it was reached through, as it may be
+        another class's that runs. A method of a class the flow only defines or stores, which
+        no code calls, is not looked at, and an attribute (`h.review`) is never taken for a
+        global or for an attribute of a module of the same name. It resolves each name as the
+        code sees it when the check runs, so `from time import monotonic as now` is
+        `time.monotonic`: a global, a builtin, a value of the closure, a name the function
+        imports itself, or a local name, which holds what the code last bound to it in the
+        order of its lines; a call of a `functools.partial` is a call of the function it wraps.
+        It knows the class of a value that exists as the check runs, of a parameter whose
+        annotation names one class (`path: Path`; string annotations and names an
+        `if TYPE_CHECKING:` block imports evaluate; `Path | None` is a `Path`), of `self` and
+        `cls` in a method of a class of flow code, of a field or class attribute a class
+        annotates, of what a call of a class of flow code makes, and of the event loop
+        `asyncio.get_running_loop()` gives, and resolves a method on that class. A read through
+        contraagent's own types is none: an `InputFile` reads the content its hash pins. Of a
+        value whose type it cannot tell (a computed value, an attribute no class annotates, an
+        annotation of two classes or more), a call of one of the methods of `pathlib.Path` above
+        is matched by the method's name alone, a warning. It does not look at code that runs as
+        part of a task: a Python task's own function, a task's `outside_state` and
+        `validators`, an inner function decorated with `@python_task`, a function or lambda
+        given as `outside_state=`, and what only these call; nor at code of contraagent, of the
+        standard library or of an installed package; at a function the flow takes from a value
+        it computes; at a method a library calls on its own (a pydantic validator); at a name a
+        module gives only through its `__getattr__`; or at what another library reads for the
+        flow (`pandas.read_csv`).
 
         A comment on the line of a read, or on the comment lines right above it, allows it:
         `# contraagent: allow clock: the time goes only into a log line`. It names one or more

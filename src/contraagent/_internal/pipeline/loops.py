@@ -52,9 +52,10 @@ tool id nothing is counted and every pass is None.
   and its `f_back`), as CPython runs a callback on top of the frame whose event it
   reports, and as coverage.py relies on too. On another implementation (or with no
   `sys.monitoring`) the tool is not taken and nothing is counted.
-* The analysis of a code object is kept only while the code object lives (`_codes` is a
-  `weakref.WeakKeyDictionary`), so code made anew by `exec` at each call does not make
-  it grow.
+* The analysis of a code object is kept only while the code object lives (`_codes` holds a
+  weak reference to it), so code made anew by `exec` at each call does not make it grow. It
+  is kept by the code object itself, not by equal code: two files may hold equal code, which
+  compares equal, and each has the loops of its own file.
 
 Cost: about 1 µs per back edge in flow code; nothing per back edge elsewhere
 after the first.
@@ -65,13 +66,12 @@ from __future__ import annotations
 import ast
 import contextlib
 import dataclasses
-import dis
 import inspect
 import sys
 import textwrap
 import threading
 import weakref
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from types import CodeType, FrameType
@@ -80,6 +80,8 @@ from typing import Any
 from contraagent._internal.dispatch.code import flow_code
 from contraagent._internal.dispatch.flowloop import not_flow_code
 from contraagent._internal.dispatch.records import Loop
+from contraagent._internal.pipeline import code_names
+from contraagent._internal.pipeline.code_names import Instruction
 
 #: The tool ids tried, in order: 0, 1, 2 and 5 are the debugger's, coverage's, the profiler's and the optimizer's.
 TOOL_IDS = (3, 4)
@@ -111,7 +113,33 @@ class _Code:
 
 
 _NONE = _Code()
-_codes: weakref.WeakKeyDictionary[CodeType, _Code] = weakref.WeakKeyDictionary()
+
+
+class _ByCode:
+    """The analysis of each code object, kept by the object itself while it lives."""
+
+    def __init__(self) -> None:
+        self._held: dict[int, tuple[weakref.ref[CodeType], _Code]] = {}
+
+    def __iter__(self) -> Iterator[CodeType]:
+        return iter([code for ref, _ in list(self._held.values()) if (code := ref()) is not None])
+
+    def get(self, code: CodeType) -> _Code | None:
+        held = self._held.get(id(code))
+        return held[1] if held is not None and held[0]() is code else None
+
+    def __setitem__(self, code: CodeType, info: _Code) -> None:
+        key = id(code)
+
+        def forget(ref: weakref.ref[CodeType]) -> None:  # runs as the code is freed: it raises nothing
+            held = self._held.get(key)
+            if held is not None and held[0] is ref:
+                self._held.pop(key, None)
+
+        self._held[key] = (weakref.ref(code, forget), info)
+
+
+_codes = _ByCode()
 _whiles: set[tuple[str, int]] = set()  # (file, line) of each `while` loop of the code analysed
 _bounds: dict[tuple[str, int], int] = {}  # (file, line) of a `while` loop -> its function's `max_passes(n)`
 
@@ -179,7 +207,7 @@ def loops_of(code: CodeType) -> _Code:
 
 def _analyse(code: CodeType) -> _Code:
     try:
-        instructions = list(dis.get_instructions(code))
+        instructions = code_names.instructions(code)
     except Exception:
         return _NONE
     info = _from_source(code, instructions)
@@ -200,7 +228,7 @@ def _inside(p: tuple[Pos, Pos], span: tuple[Pos, Pos]) -> bool:
     return span[0] <= p[0] and p[1] <= span[1]
 
 
-def _pos(ins: dis.Instruction) -> tuple[Pos, Pos] | None:
+def _pos(ins: Instruction) -> tuple[Pos, Pos] | None:
     p = ins.positions
     if p is None or p.lineno is None or p.col_offset is None:
         return None
@@ -211,7 +239,7 @@ def _pos(ins: dis.Instruction) -> tuple[Pos, Pos] | None:
 _FOR_HEADS = frozenset({"FOR_ITER", "GET_ANEXT"})
 
 
-def _from_source(code: CodeType, instructions: list[dis.Instruction]) -> _Code | None:
+def _from_source(code: CodeType, instructions: list[Instruction]) -> _Code | None:
     """Loops and heads from the function's AST; None when its source cannot be read."""
     try:
         lines, first = inspect.getsourcelines(code)
@@ -283,7 +311,7 @@ def _from_source(code: CodeType, instructions: list[dis.Instruction]) -> _Code |
     return info
 
 
-def _from_bytecode(instructions: list[dis.Instruction]) -> _Code:
+def _from_bytecode(instructions: list[Instruction]) -> _Code:
     """Loops from backward jumps alone: each target is a loop, named by its line, spanning
     the offsets from it to its last backward jump."""
     line_at: dict[int, int] = {}
@@ -317,7 +345,7 @@ def _from_bytecode(instructions: list[dis.Instruction]) -> _Code:
     return info
 
 
-def _backward(ins: dis.Instruction) -> bool:
+def _backward(ins: Instruction) -> bool:
     """A backward jump that may close a loop: not `JUMP_BACKWARD_NO_INTERRUPT`, the send
     loop of `yield from` and `await`."""
     return "JUMP" in ins.opname and ins.opname != "JUMP_BACKWARD_NO_INTERRUPT" and isinstance(ins.argval, int) and ins.argval < ins.offset
