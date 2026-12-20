@@ -16,6 +16,15 @@ describe('fitView', () => {
     expect(v.h).toBe(500);
     expect(v.x).toBe((1200 - 150) / 2);
   });
+
+  it('keeps a band at the bottom clear: the frame is taller by it, and the graph is centred above it', () => {
+    expect(fitView(600, 200, 1200, 600, 0, 40)).toEqual({ k: 1, x: 300, y: 0, h: 240 });
+    const v = fitView(600, 2000, 1200, 540, 0, 40);
+    expect(v.k).toBe(0.25);
+    expect(v.h).toBe(540);
+    expect(v.y).toBe(0);
+    expect(fitView(600, 100, 1200, 600, 300, 40).y).toBe((300 - 40 - 100) / 2);
+  });
 });
 
 describe('zoomView', () => {
