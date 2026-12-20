@@ -184,9 +184,10 @@ export class CaeTranscript extends LitElement {
   protected override willUpdate(changed: PropertyValues<this>): void {
     const total = this.count ?? this.sections.reduce((n, s) => n + 1 + s.items.length, 0);
     let reload = false;
-    if (changed.has('sections')) {
-      const was = changed.get('sections')?.length ?? 0;
-      if (this.reloading) {
+    if (changed.has('sections') || changed.has('earlier')) {
+      const was = changed.has('sections') ? (changed.get('sections')?.length ?? 0) : this.sections.length;
+      // The content from further back is in once the lines before it change (a live page may come first).
+      if (this.reloading && changed.has('earlier')) {
         // The content from further back: the same transcript, with more before what was shown.
         reload = true;
         this.reloading = false;
@@ -197,7 +198,15 @@ export class CaeTranscript extends LitElement {
         // its items are named anew: when any of them arrived is not known
         this.arrivals.clear();
         if (this.pinned !== null) this.pinned = Math.max(0, this.pinned + this.sections.length - was);
-      } else if (was && this.sections.length > was && this.shown === null && this.pinned === null && !this.follow.stick && !this.bulk) {
+      } else if (
+        changed.has('sections') &&
+        was &&
+        this.sections.length > was &&
+        this.shown === null &&
+        this.pinned === null &&
+        !this.follow.stick &&
+        !this.bulk
+      ) {
         // A new section while the reader is scrolled up in the latest one: keep showing the one being read.
         this.pinned = was - 1;
       }

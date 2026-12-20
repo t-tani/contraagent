@@ -1351,13 +1351,15 @@ def _any_of_items(schema: dict) -> None:
 
 
 class StreamPage(Closed):
-    """A page of one transcript. `total` is the file's line count: pass it back as
-    `since` for the next page. The first page (`since=0`) is the tail; `behind`
-    lines precede it, fetched by asking again with a smaller `since`."""
+    """A page of one transcript. `total` is the file's line count. The tail page
+    (`since=0` alone) holds the last lines, `behind` of them before it. A page from
+    `since` up to `until` holds the lines between them (line 0 included), at most
+    1500 events: `end` says where it stopped, and the rest is asked for from `end`."""
 
     events: list[AnyTranscriptEvent] = Field(json_schema_extra=_any_of_items)
     total: int
-    behind: int
+    behind: int = Field(description="the lines before the tail page; 0 for any other page")
+    end: int = Field(description="the line offset after the last line the page read: where the next page starts")
 
 
 # --- panel bodies ------------------------------------------------------------

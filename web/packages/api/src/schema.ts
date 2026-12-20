@@ -271,7 +271,8 @@ export type paths = {
         };
         /**
          * Api Stream
-         * @description A page of task `key`'s normalized transcript from line `since`; `since=0` is the tail page.
+         * @description A page of task `key`'s normalized transcript from line `since`; `since=0` alone is
+         *     the tail page. With `until`, the lines from `since` (0: the first) up to line `until`.
          */
         get: operations["api_stream_api_runs__run__stream__key__get"];
         put?: never;
@@ -3278,17 +3279,26 @@ export type components = {
         };
         /**
          * StreamPage
-         * @description A page of one transcript. `total` is the file's line count: pass it back as
-         *     `since` for the next page. The first page (`since=0`) is the tail; `behind`
-         *     lines precede it, fetched by asking again with a smaller `since`.
+         * @description A page of one transcript. `total` is the file's line count. The tail page
+         *     (`since=0` alone) holds the last lines, `behind` of them before it. A page from
+         *     `since` up to `until` holds the lines between them (line 0 included), at most
+         *     1500 events: `end` says where it stopped, and the rest is asked for from `end`.
          */
         StreamPage: {
             /** Events */
             events: (components["schemas"]["LaunchEvent"] | components["schemas"]["MessageUpdateEvent"] | components["schemas"]["ToolStartEvent"] | components["schemas"]["ToolEndEvent"] | components["schemas"]["ToolCallEchoEvent"] | components["schemas"]["ToolResultEchoEvent"] | components["schemas"]["MessageEvent"] | components["schemas"]["SessionLineEvent"] | components["schemas"]["RetryEvent"] | components["schemas"]["OtherEvent"])[];
             /** Total */
             total: number;
-            /** Behind */
+            /**
+             * Behind
+             * @description the lines before the tail page; 0 for any other page
+             */
             behind: number;
+            /**
+             * End
+             * @description the line offset after the last line the page read: where the next page starts
+             */
+            end: number;
         };
         /**
          * Substitution
@@ -5032,6 +5042,7 @@ export interface operations {
         parameters: {
             query?: {
                 since?: number;
+                until?: number | null;
             };
             header?: never;
             path: {

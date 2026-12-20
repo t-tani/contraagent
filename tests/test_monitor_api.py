@@ -123,7 +123,7 @@ CLAUDE = [
 def test_each_normalized_event_has_its_model(format, raw_event, model):
     [ev] = normalize_stream_line(format, json.dumps(raw_event))
     page = TypeAdapter(api.StreamPage)
-    parsed = page.validate_python({"events": [ev], "total": 1, "behind": 0})
+    parsed = page.validate_python({"events": [ev], "total": 1, "behind": 0, "end": 1})
     assert type(parsed.events[0]) is model
     assert json.loads(page.dump_json(parsed, exclude_unset=True))["events"] == [ev]  # the wire is unchanged
 
@@ -131,7 +131,7 @@ def test_each_normalized_event_has_its_model(format, raw_event, model):
 def test_plain_text_and_custom_events_pass_through():
     [text] = normalize_stream_line("omp", "plain narration")
     odd = {"type": "message_update", "delta": None, "mine": 1}  # a custom normalizer's own idea
-    parsed = TypeAdapter(api.StreamPage).validate_python({"events": [text, odd], "total": 2, "behind": 0})
+    parsed = TypeAdapter(api.StreamPage).validate_python({"events": [text, odd], "total": 2, "behind": 0, "end": 2})
     assert type(parsed.events[0]) is api.MessageUpdateEvent and type(parsed.events[1]) is api.OtherEvent
     assert parsed.model_dump(exclude_unset=True)["events"][1] == odd
 

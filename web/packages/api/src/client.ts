@@ -58,7 +58,8 @@ export interface MonitorClient {
   journal(run: string, since?: number): Promise<JournalPage>;
   definitions(run: string): Promise<TaskDefinition[]>;
   task(run: string, key: string): Promise<TaskDetail>;
-  stream(run: string, key: string, since?: number): Promise<StreamPage>;
+  /** A page of a transcript: the tail page (no `until`, `since` 0), else the lines from `since` (0: the first) up to `until`. */
+  stream(run: string, key: string, since?: number, until?: number): Promise<StreamPage>;
   panel(run: string, name: string): Promise<JsonObject>;
   /** What the runs of a period add up to. */
   trends(query?: TrendsQuery): Promise<Trends>;
@@ -110,7 +111,8 @@ export function createMonitorClient(options: ClientOptions = {}): MonitorClient 
     journal: (run, since = 0) => get('/api/runs/{run}/journal', { path: { run }, query: { since } }),
     definitions: (run) => get('/api/runs/{run}/definitions', { path: { run } }),
     task: (run, key) => get('/api/runs/{run}/task/{key}', { path: { run, key } }),
-    stream: (run, key, since = 0) => get('/api/runs/{run}/stream/{key}', { path: { run, key }, query: { since } }),
+    stream: (run, key, since = 0, until) =>
+      get('/api/runs/{run}/stream/{key}', { path: { run, key }, query: until === undefined ? { since } : { since, until } }),
     panel: (run, name) => get('/api/runs/{run}/panels/{name}', { path: { run, name } }),
     trends: (query = {}) => get('/api/trends', { query: { ...query } }),
     trendsPanel: (name, query = {}) => get('/api/trends/panels/{name}', { path: { name }, query: { ...query } }),

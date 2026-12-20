@@ -15,7 +15,7 @@ Endpoints (all GET; response models in `api.py`):
   /api/runs/<run>/cursor             CursorView: stage, completed stages, each unit's step
   /api/runs/<run>/procs              Procs: live process tree
   /api/runs/<run>/task/<key>         TaskDetail: one task: its journal rows, live launches, stream name
-  /api/runs/<run>/stream/<key>       StreamPage: one page of a transcript at an offset ("load earlier")
+  /api/runs/<run>/stream/<key>       StreamPage: one page of a transcript: its tail, or the lines since=N until=M ("load earlier")
   /api/runs/<run>/panels/<name>      one registered panel, a `PanelBody`
 
 Panels, a domain's own code, run on threads of their own (`PANEL_WORKERS`), so a slow
@@ -530,9 +530,10 @@ def create_app(
         return monitor.task_detail(run, key)
 
     @endpoint("/api/runs/{run}/stream/{key}", api.StreamPage)
-    def api_stream(run: str, key: str, since: int = 0) -> dict:
-        """A page of task `key`'s normalized transcript from line `since`; `since=0` is the tail page."""
-        page, total = monitor.stream(run, key, since)
+    def api_stream(run: str, key: str, since: int = 0, until: int | None = None) -> dict:
+        """A page of task `key`'s normalized transcript from line `since`; `since=0` alone is
+        the tail page. With `until`, the lines from `since` (0: the first) up to line `until`."""
+        page, total = monitor.stream(run, key, since, until=until)
         return {**page, "total": total}
 
     @app.get(

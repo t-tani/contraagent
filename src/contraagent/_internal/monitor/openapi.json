@@ -635,7 +635,7 @@
     "/api/runs/{run}/stream/{key}": {
       "get": {
         "summary": "Api Stream",
-        "description": "A page of task `key`'s normalized transcript from line `since`; `since=0` is the tail page.",
+        "description": "A page of task `key`'s normalized transcript from line `since`; `since=0` alone is\nthe tail page. With `until`, the lines from `since` (0: the first) up to line `until`.",
         "operationId": "api_stream_api_runs__run__stream__key__get",
         "parameters": [
           {
@@ -664,6 +664,22 @@
               "type": "integer",
               "default": 0,
               "title": "Since"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
             }
           }
         ],
@@ -6324,7 +6340,13 @@
           },
           "behind": {
             "type": "integer",
-            "title": "Behind"
+            "title": "Behind",
+            "description": "the lines before the tail page; 0 for any other page"
+          },
+          "end": {
+            "type": "integer",
+            "title": "End",
+            "description": "the line offset after the last line the page read: where the next page starts"
           }
         },
         "additionalProperties": false,
@@ -6332,10 +6354,11 @@
         "required": [
           "events",
           "total",
-          "behind"
+          "behind",
+          "end"
         ],
         "title": "StreamPage",
-        "description": "A page of one transcript. `total` is the file's line count: pass it back as\n`since` for the next page. The first page (`since=0`) is the tail; `behind`\nlines precede it, fetched by asking again with a smaller `since`."
+        "description": "A page of one transcript. `total` is the file's line count. The tail page\n(`since=0` alone) holds the last lines, `behind` of them before it. A page from\n`since` up to `until` holds the lines between them (line 0 included), at most\n1500 events: `end` says where it stopped, and the rest is asked for from `end`."
       },
       "Substitution": {
         "properties": {

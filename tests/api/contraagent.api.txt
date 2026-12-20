@@ -2948,7 +2948,14 @@ class Monitor
     runs_dir: Path
     source: RunSource
     static_dir: Path | None
-    def stream(self, run: str, key: str, since: int, limit: int = 1500) -> tuple[dict[str, Any], int]
+    def stream(
+        self,
+        run: str,
+        key: str,
+        since: int,
+        limit: int = 1500,
+        until: int | None = None,
+    ) -> tuple[dict[str, Any], int]
     stream_formats: dict[str, str]
     def stream_from(
         self,
@@ -2956,6 +2963,7 @@ class Monitor
         key: str,
         since: int | None,
         limit: int = 1500,
+        until: int | None = None,
     ) -> tuple[dict[str, Any], int]
     def stream_size(self, run: str, key: str) -> int
     def task_agent(self, run: str, key: str) -> str
@@ -3806,7 +3814,8 @@ class StreamMessage(Closed)
     model_config: ConfigDict = ConfigDict(extra='forbid')
 
 class StreamPage(Closed)
-    behind: int
+    behind: int = Field(description='the lines before the tail page; 0 for any other page')
+    end: int = Field(description='the line offset after the last line the page read: where the next page starts')
     events: list[AnyTranscriptEvent] = Field(json_schema_extra=_any_of_items)
     model_config: ConfigDict = ConfigDict(extra='forbid')
     total: int

@@ -339,18 +339,26 @@ describe('cae-transcript', () => {
     back.click();
     back.click(); // once on its way, asked for once
     expect(events.filter((e) => e.startsWith('cae-load-earlier'))).toEqual(['cae-load-earlier {}']);
-    el.earlier = 0;
+    // a live page arrives while they are on their way: the button stays, and nothing above the reader moves
+    el.sections = [
+      section('a', [
+        { type: 'message', id: 'm2', text: 'later' },
+        { type: 'message', id: 'm3', text: 'live' },
+      ]),
+    ];
     await el.updateComplete;
-    // the button stays until the lines arrive: nothing above the reader moves before
     expect(root.querySelector('.back')?.getAttribute('aria-disabled')).toBe('true');
-    // the content again, from further back: 600 px more of it above
+    expect(sc.scrollTop).toBe(40);
+    // the content again, from further back, with the lines before it: 600 px more of it above
     height = 1600;
     el.sections = [
       section('a', [
         { type: 'message', id: 'm1', text: 'earlier' },
         { type: 'message', id: 'm2', text: 'later' },
+        { type: 'message', id: 'm3', text: 'live' },
       ]),
     ];
+    el.earlier = 0;
     await el.updateComplete;
     expect(sc.scrollTop).toBe(640);
     expect(root.querySelector('.back')).toBeNull();
