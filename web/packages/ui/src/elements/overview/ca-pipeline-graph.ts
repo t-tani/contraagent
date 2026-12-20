@@ -30,7 +30,7 @@ import { getLocale } from '../../core/i18n.js';
 import { flushMemory, RememberedSet } from '../../core/memory.js';
 import { go, leavePasses, open, primary, select, tasksOf } from './pipeline-graph/actions.js';
 import { arrivalsLine } from './pipeline-graph/arrivals.js';
-import { executorMark } from './pipeline-graph/executor.js';
+import { executorMark } from '../../words/executor.js';
 import { crumbs, forecastNote, missingLine, openControls, outlineToggle, unawaitedLine, type OpenMode } from './pipeline-graph/crumbs.js';
 import type { PipelineHost } from './pipeline-graph/host.js';
 import { inspector } from './pipeline-graph/inspector.js';

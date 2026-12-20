@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { render } from 'lit';
+import { html, render } from 'lit';
 import { describe, expect, it } from 'vitest';
 import { icon } from './icon.js';
 import { legend } from './legend.js';
@@ -81,5 +81,8 @@ describe('legend and icon', () => {
     expect(named.title).toBe('Python task');
     expect(named.className).toBe('k-ic');
     expect(named.querySelector('.sr')!.textContent).toBe('Python task');
+    const drawn = draw(icon(html`<svg viewBox="0 0 12 12"><rect width="12" height="12"></rect></svg>`, 'Square')).querySelector('span')!;
+    expect(drawn.querySelector('[aria-hidden=true] svg rect')).not.toBeNull();
+    expect(drawn.title).toBe('Square');
   });
 });

@@ -106,7 +106,10 @@ describe('cae-transcript', () => {
     expect(root.querySelector('.say .mk')?.getAttribute('aria-label')).toBe('Assistant');
     expect(root.querySelector('.say .hd')).toBeNull();
     expect(root.querySelector('.verdict li')?.textContent).toBe('x: wrong');
-    expect(root.querySelector('.verdict .mk')?.textContent).toBe('✕');
+    // how the section ended: its tone on the row, a cross drawn on the line (no glyph of a font)
+    expect(root.querySelector<HTMLElement>('.verdict')?.dataset['tone']).toBe('attention');
+    expect(root.querySelector('.verdict .mk svg path')?.getAttribute('d')).toBe('M2.2 2.2l5.6 5.6M7.8 2.2l-5.6 5.6');
+    expect(root.querySelector('.verdict .mk')?.textContent?.trim()).toBe('');
     expect(events).toContain('cae-section-shown {"index":1}');
 
     tabs[0]!.click();
@@ -193,6 +196,10 @@ describe('cae-transcript', () => {
     await vi.waitFor(() => expect(copied).toBe('a\nb'));
 
     expect(web!.dataset['tool']).toBe('web-search');
+    // the tool's icon before its name, hidden from screen readers: the name is the card's words
+    expect(bash!.querySelector('.tn > svg.tic')?.getAttribute('aria-hidden')).toBe('true');
+    expect(bash!.querySelector('.tn')?.textContent).toBe('bash');
+    expect(web!.querySelector('.tic circle')).not.toBeNull();
     expect(web!.querySelector('.ti')?.textContent).toBe('1 result');
     const head = web!.querySelector<HTMLElement>('.th')!;
     expect(head.getAttribute('aria-expanded')).toBe('false');

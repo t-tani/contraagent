@@ -19,7 +19,7 @@ import { arrivalOrderLabel, stoppedAt, stoppedHere } from '../../../words/flow-c
 import { arrivedList, ordersOf } from './arrivals.js';
 import { taskChip } from '../../shared/task-chip.js';
 import { primary, select, tasksOf } from './actions.js';
-import { executorMark } from './executor.js';
+import { executorMark } from '../../../words/executor.js';
 import type { PipelineHost } from './host.js';
 
 /** A selection of one type: a loop box, a node or a mark. */

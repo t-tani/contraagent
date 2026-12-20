@@ -1,22 +1,24 @@
-// What ran a task, as a small icon before its name: ✦ an agent task, ⚙ a Python task.
+// What ran a task, as a small mark before its name: a prompt in a square for an
+// agent task, a lambda for a Python task, drawn in lines of the current colour.
+import { lambdaIcon, promptIcon } from '@contraagent/elements/graph';
 import { icon } from '@contraagent/elements/primitives';
 import { css, type TemplateResult } from 'lit';
 
-/** The glyph of who runs a task. */
-export const executorGlyph = (python: boolean): string => (python ? '⚙' : '✦');
+/** The mark of who runs a task, 12 × 12 px: a prompt in a square (an agent task) or a lambda (a Python task), as the graph draws them. */
+export const executorMark = (python: boolean): TemplateResult => (python ? lambdaIcon() : promptIcon());
 
 /**
- * Who ran a task, as an icon (`.k-ic`, `.k-ic.llm` for an agent task, unless `cls`
+ * Who ran a task, as a mark (`.k-ic`, `.k-ic.llm` for an agent task, unless `cls`
  * names other classes). With a label, the label is its tooltip and what a screen
  * reader reads; without one, it is hidden from screen readers.
  */
 export function executorIcon(python: boolean, label?: string | null, cls?: string): TemplateResult {
-  return icon(executorGlyph(python), label, { cls: cls ?? `k-ic ${python ? '' : 'llm'}` });
+  return icon(executorMark(python), label, { cls: cls ?? `k-ic ${python ? '' : 'llm'}` });
 }
 
-/** Who ran it (identity, a small cue): `.k-ic` for a Python task, `.k-ic.llm` for an agent task. */
+/** Who ran it (identity, a small cue): `.k-ic` for a Python task, `.k-ic.llm` for an agent task; lines only, no box behind them. */
 export const executorIconStyles = css`
-  .k-ic { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-md); margin-right: 7px;
-    font-size: var(--font-size-xs); background: var(--raise); color: var(--text-muted); flex: none; }
-  .k-ic.llm { background: var(--agent-bg); color: var(--agent); }
+  .k-ic { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 7px; flex: none; color: var(--text-muted); }
+  .k-ic svg { display: block; }
+  .k-ic.llm { color: var(--agent); }
 `;

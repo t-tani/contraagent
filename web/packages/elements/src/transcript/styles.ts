@@ -54,7 +54,8 @@ export const transcriptStyles = css`
   .gut::after { flex: 1 1 0; margin-top: 3px; }
   .spine > .row:first-child > .gut::before, .spine > .row:last-child > .gut::after { visibility: hidden; }
   .mk { flex: none; box-sizing: border-box; width: var(--mk); height: var(--mk); margin-top: 3px; display: grid; place-items: center;
-    font-style: normal; font-size: 11px; line-height: 1; color: var(--text-muted); }
+    font-style: normal; color: var(--text-muted); }
+  .mk > svg { display: block; }
   /* an item that arrived a moment ago: a short tint that fades */
   .row.fresh > :not(.gut) { animation: rowin 1.2s ease-out; }
 
@@ -96,7 +97,7 @@ export const transcriptStyles = css`
   .prompt, .event { --lead: 14px; }
   .prompt .mk { border: 1.5px solid var(--text-muted); border-radius: 1px; }
   .prompt > .bd, .event > .bd { padding: 4px 0 8px; }
-  .event { --mk: 14px; }
+  .event { --mk: 10px; }
   .event .meta { margin-left: 8px; }
 
   /* a line of the agent's own log */
@@ -104,16 +105,16 @@ export const transcriptStyles = css`
   .sysline .mk { background: var(--text-muted); border-radius: 50%; }
   .sysline > .tx { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 2px 0 4px; line-height: 18px; }
 
-  /* a tool call: its glyph on the line; its shape tells the tool, its colour stays neutral (a colour is a status) */
-  .toolcard, .group { --mk: 14px; --lead: 13px; }
-  .toolcard .mk::before { content: '⚒'; content: '⚒' / ''; }
-  .toolcard[data-tool='bash'] .mk::before { content: '❯'; content: '❯' / ''; }
-  .toolcard[data-tool='read'] .mk::before { content: '▤'; content: '▤' / ''; }
-  .toolcard:is([data-tool='grep'], [data-tool='glob']) .mk::before { content: '⌕'; content: '⌕' / ''; }
-  .toolcard:is([data-tool='edit'], [data-tool='write']) .mk::before { content: '✎'; content: '✎' / ''; }
-  .toolcard:is([data-tool='task'], [data-tool='agent']) .mk::before { content: '✦'; content: '✦' / ''; }
-  .toolcard[data-tool='web-search'] .mk::before { content: '◍'; content: '◍' / ''; }
-  .toolcard[data-tool='web-fetch'] .mk::before { content: '⇣'; content: '⇣' / ''; }
+  /*
+   * A tool call: a small square on the line, in its status colour while it runs, once it failed or when it
+   * was interrupted; the tool's icon before its name tells the tool, in a neutral colour (a colour is a status).
+   */
+  .toolcard, .group { --mk: 5px; --lead: 13px; }
+  .toolcard .mk { background: var(--line2); }
+  .toolcard.run .mk { background: var(--status-running); }
+  .toolcard.err .mk { background: var(--status-failed); }
+  .toolcard.int .mk { background: var(--status-attention); }
+  .tic { display: inline-block; vertical-align: -1px; margin-inline-end: 6px; color: var(--text-muted); }
   .card { position: relative; min-width: 0; padding: 1px 0; margin-inline-start: -8px; }
   /* a call that runs or failed: a line along its start in its status colour; one that runs pulses slowly */
   .toolcard:is(.run, .err) .card::before { content: ''; position: absolute; inset-block: 1px; inset-inline-start: 0; width: 2px; border-radius: 1px;
@@ -162,16 +163,16 @@ export const transcriptStyles = css`
   .plink:hover { text-decoration: underline; }
   .host { color: var(--text-muted); font-family: var(--mono); font-size: var(--font-size-xs); margin-left: 6px; }
 
-  /* calls that only read, folded into one line */
-  .group .mk::before { content: '≡'; content: '≡' / ''; font-size: 13px; }
+  /* calls that only read, folded into one line: the square of a call in a square's line */
+  .group .mk { background: var(--line2); outline: 1px solid var(--line2); outline-offset: 1px; }
   .gh { justify-self: start; display: inline-flex; align-items: center; gap: 12px; margin: 1px 0 1px -8px; padding: 2px 10px 2px 8px; line-height: 20px;
     border: 0; border-radius: var(--radius-md); background: none; color: var(--text-2); cursor: pointer; font-size: var(--font-size-xs); }
   .gh:hover { background: var(--raise); color: var(--text); }
   .gh .chev { margin-right: -6px; color: var(--text-muted); }
 
   /* how the section ended: its mark in its status colour, its words in the text's */
-  .verdict { --mk: 14px; --lead: 15px; }
-  .verdict .mk { color: var(--tone, var(--text-muted)); font-size: 12px; font-weight: 700; }
+  .verdict { --mk: 10px; --lead: 15px; }
+  .verdict .mk { color: var(--tone, var(--text-muted)); }
   .verdict > .bd { padding: 6px 0 10px; font-size: var(--font-size-xs); color: var(--text); }
   .verdict b { display: block; font-size: var(--font-size-sm); margin-bottom: 2px; }
   .verdict ul { margin: 4px 0 2px; padding-left: 16px; font-family: var(--mono); color: var(--text-2); }
@@ -197,6 +198,10 @@ export const transcriptStyles = css`
     .gut::before, .gut::after { background: none; width: 0; border-inline-start: 1px solid GrayText; }
     .mk { forced-color-adjust: none; color: CanvasText; }
     :is(.head, .say, .sysline, .live) .mk { background: CanvasText; }
+    :is(.toolcard, .group) .mk { background: GrayText; outline-color: GrayText; }
+    .toolcard:is(.run, .err, .int) .mk { background: CanvasText; }
+    /* an svg keeps a colour of its own in forced colours: the icon takes the text's */
+    .tic { color: CanvasText; }
     :is(.think, .prompt) .mk { border-color: CanvasText; }
     .toolcard:is(.run, .err) .card { border-inline-start: 2px solid CanvasText; }
     .toolcard:is(.run, .err) .th { padding-inline-start: 8px; }

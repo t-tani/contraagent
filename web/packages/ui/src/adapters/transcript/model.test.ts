@@ -95,7 +95,7 @@ describe('transcript model', () => {
       { type: 'line', text: 'session init: cwd=/w model=claude-x tools=3' },
       { type: 'prompt', text: 'the prompt' },
       { type: 'reasoning', text: 'summary' },
-      { type: 'event', icon: '↻', text: '429' },
+      { type: 'event', icon: 'retry', text: '429' },
     ]);
   });
 

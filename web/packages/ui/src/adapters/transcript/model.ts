@@ -170,7 +170,7 @@ function applyEvent(t: Transcript, e: KnownTranscriptEvent): boolean {
       addDelta(t, r, e.delta);
       return true;
     case 'auto_retry_start':
-      r.items.push({ type: 'event', id: newId(t), icon: '↻', title: '', text: e.err ?? '' });
+      r.items.push({ type: 'event', id: newId(t), icon: 'retry', title: '', text: e.err ?? '' });
       return true;
     case 'session_line':
       addSessionLine(t, r, e.text || '');

@@ -29,7 +29,7 @@ const sections: TranscriptSection[] = [
     facts: ['small-2'],
     verdict: { tone: 'done', text: 'answered' },
     items: [
-      { type: 'event', id: 'e1', icon: '↻', title: 'Request sent again', text: 'after a timeout' },
+      { type: 'event', id: 'e1', icon: 'retry', title: 'Request sent again', text: 'after a timeout' },
       {
         type: 'tool',
         id: 't2',
