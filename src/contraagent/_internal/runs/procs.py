@@ -138,8 +138,8 @@ def snapshot(source: DirectorySource, run: str, scan: Callable[[], dict[int, dic
     remote = _remote(source, run)
     inflight = _inflight(source, run, info)
     began = {m["key"]: m["started_at"] for m in inflight}
-    for lc in out["launches"]:
-        lc["started_at"] = began.get(lc["key"], "")
+    # A launch is also a node of the tree, which has no start time: the launch gets a copy.
+    out["launches"] = [{**lc, "started_at": began.get(lc["key"], "")} for lc in out["launches"]]
     for m in inflight:
         if m.pop("executor") == "python":
             out["python_tasks"].append(m)
