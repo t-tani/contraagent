@@ -13,6 +13,7 @@ export const TOKEN_MEANINGS: Readonly<Record<string, string>> = {
   track: 'the empty part of a bar',
   line: 'a line between two things: a row, a panel',
   line2: "a stronger line: a button's edge, a graph's edge",
+  'line-faint': "a fainter line: between a table's or a timeline's rows, a chart's grid",
   'line-field': 'the edge of a text field or a select, 3:1 against the surfaces',
   shadow: 'the colour of a shadow under a panel, a menu or a pop-up message',
   text: 'text, and every number that is not a problem count',
