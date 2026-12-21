@@ -15,15 +15,19 @@ export const monitorStyles = css`
   /* the name stays on one line and whole up to a third of the width; the run button gives up its width instead */
   .brand { flex: none; max-width: 30cqi; white-space: nowrap; }
   .brand span { overflow: hidden; text-overflow: ellipsis; }
-  .brand svg { width: 20px; height: 20px; flex: none; color: var(--text); }
-  .logo-spark { fill: var(--accent); }
-  /* a live run: the block fades out and back, slowly (no blink; it stays still for a reader who asks for less motion) */
-  :host([live]) .logo-spark { animation: mark-fade 2.4s ease-in-out infinite; }
-  @keyframes mark-fade { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+  .brand svg { width: 20px; height: 20px; flex: none; }
+  .logo-braces { stroke: var(--text); }
+  /* the spark is the brand's, as the favicon and the logo draw it, whatever the theme */
+  .spark-a { stop-color: #5b7cfa; }
+  .spark-b { stop-color: #a66bf6; }
+  .logo-spark { transform-origin: 60px 60px; }
+  /* a live run: the spark beats (it stays still for a reader who asks for less motion) */
+  :host([live]) .logo-spark { animation: core-beat 1.8s var(--ease) infinite; }
+  @keyframes core-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.72); } }
   /* an svg keeps its own colours in forced colours: the mark takes the text's */
   @media (forced-colors: active) {
-    .brand svg { color: CanvasText; }
-    .logo-spark { fill: CanvasText; }
+    .logo-braces { stroke: CanvasText; }
+    .spark-a, .spark-b { stop-color: CanvasText; }
   }
   /* The run: its state, its name and its line of facts, in a field that opens the list of runs. */
   /* The pages: a row of buttons in one field, the page shown raised. */
