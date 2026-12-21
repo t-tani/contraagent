@@ -1,1 +1,0 @@
-A notice is on disk when `contraagent notice send` returns: each change to the run directory's `notices/<key>.jsonl`, a notice sent and where an agent session was handed it, is written through to the disk before the call returns, so a power loss right after it loses no notice that was reported sent.
