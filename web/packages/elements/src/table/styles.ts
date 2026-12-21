@@ -18,7 +18,7 @@ export const dataTableStyles = css`
   /* the column names: small, in the face of figures, spaced */
   thead tr { color: var(--text-muted); font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em;
     border-bottom: 1px solid var(--line); }
-  tbody tr { border-bottom: 1px solid var(--line); }
+  tbody tr { border-bottom: 1px solid var(--line-faint); }
   tbody tr[data-key] { cursor: pointer; }
   table.passive tbody tr[data-key] { cursor: default; }
   tbody tr[data-key]:hover { background: var(--raise); }

@@ -32,7 +32,7 @@ const CELLS = [
   css`
     caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     /* a narrow screen scrolls the table sideways rather than cutting every cell */
-    tr { column-gap: 12px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: var(--font-size-xs); min-width: 560px; }
+    tr { column-gap: 12px; padding: 6px 12px; font-size: var(--font-size-xs); min-width: 560px; }
     th, td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     thead tr { color: var(--text-muted); font-size: var(--font-size-xs); }
     tbody [data-align='end'] { font-variant-numeric: tabular-nums; }

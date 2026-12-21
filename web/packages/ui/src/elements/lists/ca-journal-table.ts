@@ -23,7 +23,7 @@ const CELLS = [
   css`
     caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     /* a row of the view's ledger: from its one edge to the other, a line under it, its text the view's room from the edge */
-    tr { column-gap: 12px; row-gap: 2px; padding: 7px var(--view-x, 12px); border-bottom: 1px solid var(--line); font-size: var(--font-size-xs); }
+    tr { column-gap: 12px; row-gap: 2px; padding: 7px var(--view-x, 12px); font-size: var(--font-size-xs); }
     th, td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     tbody [data-col='outcome'], tbody [data-col='agent'], tbody [data-col='tokens'], tbody [data-col='reason'] { white-space: normal; }
     /* a cell takes the size of the one line it draws, so the line sits where it did as the cell itself */
@@ -56,10 +56,13 @@ const CELLS = [
     .sub .q { color: var(--text-2); font-family: var(--mono); white-space: nowrap; }
     .jstop .sub { font-weight: 400; }
     .cost { font-variant-numeric: tabular-nums; color: var(--text-2); }
+    /* a time and its bar on one line, as in the tasks list */
+    .wall { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+    .wall .jdur { width: 40px; margin: 0; flex: none; }
     /* narrower than every column needs: when it ended, the task, how it ended, its cost and its time; a reason on a line
        of its own under them, and none for a row without one; who ran it and its tokens are in the task's own view */
     @container (max-width: 1040px) {
-      tr { grid-template-columns: 64px minmax(0, 1.2fr) minmax(0, 1fr) 60px 76px; }
+      tr { grid-template-columns: 64px minmax(0, 1.2fr) minmax(0, 1fr) 60px 96px; }
       [data-col='agent'], [data-col='tokens'], [data-col^='x:'], thead [data-col='reason'] { display: none; }
       tbody [data-col='reason'] { grid-column: 2 / -1; }
       tbody [data-col='reason']:has(> .jwhy:empty) { display: none; }

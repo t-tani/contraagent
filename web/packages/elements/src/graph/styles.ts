@@ -220,6 +220,7 @@ export const graphStyles = css`
   /* As wide as the frame; on a narrow screen it keeps room for its relations and scrolls across inside the frame. */
   table.list { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
   .list th, .list td { text-align: left; vertical-align: middle; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .list tbody th, .list tbody td { border-bottom-color: var(--line-faint); }
   .list .fit { width: 1%; white-space: nowrap; }
   /* A header is as wide as its words, and stays at the top of the frame. */
   .list thead th { position: sticky; top: 0; z-index: 2; background: var(--panel); color: var(--text-muted); font-weight: 500; font-size: var(--font-size-xs);
