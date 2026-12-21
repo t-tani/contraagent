@@ -44,7 +44,7 @@ export const monitorStyles = css`
   /* a page of no run: the run the Runs page returns to, quieter */
   .runbtn.away { background: none; color: var(--text-2); }
   .runbtn.away .rn { font-weight: 500; }
-  .rn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; max-width: 40%; }
+  .rn { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 0; max-width: 40%; }
   .rs { color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chev { flex: none; width: 12px; height: 12px; color: var(--text-muted); margin-inline-start: 2px; }
   /* a hub: the run's host, after its name */
@@ -107,7 +107,8 @@ export const monitorStyles = css`
   @container ca-monitor (max-width: 760px) {
     header { gap: 8px; padding: 4px 12px; }
     /* the run button takes the rest of the first line; its run line gives up its width first */
-    .runbtn { flex: 1 1 0; min-width: 0; max-width: none; }
+    /* it keeps room for a run's name: when the line has none left, the controls after it wrap to a line of their own */
+    .runbtn { flex: 1 1 7rem; min-width: 7rem; max-width: none; overflow: hidden; }
     /* the run picker spans the header, 16px from each side */
     ca-run-picker { inset-inline: 16px; width: auto; }
     main { --view-x: 12px; }
@@ -117,7 +118,7 @@ export const monitorStyles = css`
   @container ca-monitor (max-width: 480px) {
     header { gap: 6px; padding-inline: 10px; }
     .brand span { display: none; }
-    .runbtn { padding: 0 8px; min-width: 0; }
+    .runbtn { padding: 0 8px; min-width: 6rem; }
     .pages button { padding: 0 8px; }
     /* the connection's dot: only its loss is shown */
     .hdr-right > [role='img'] { display: none; }

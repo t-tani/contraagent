@@ -49,7 +49,7 @@ export const graphStyles = css`
   .hud { position: absolute; inset-inline: 8px; bottom: 8px; z-index: 4; display: flex; align-items: flex-end; justify-content: space-between;
     gap: 8px; pointer-events: none; }
   /* The legend: words on the canvas, on a patch of it that what passes under them does not show through. */
-  .hud .legend { min-width: 0; gap: 2px 14px; padding: 3px 6px; margin: -3px -6px; border-radius: var(--radius-md); background: var(--panel); }
+  .hud .legend { min-width: 0; gap: 2px 14px; padding: 3px 6px; margin: -3px 0 -3px -6px; border-radius: var(--radius-md); background: var(--panel); }
   .hud .legend > span { display: inline-flex; align-items: center; gap: 6px; }
   .hud .legend .mark { --m: 8px; display: inline-block; cursor: default; animation: none; }
   .hud .legend svg path { stroke: var(--line2); stroke-width: 1.5; fill: none; }
