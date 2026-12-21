@@ -97,11 +97,14 @@ nothing to report takes a line, not a card.
 - Sizes come from the scale (`--font-size-xs` to `--font-size-2xl`, in rem;
   `--radius-sm`, `--radius-md`, `--radius-lg`). A glyph drawn in a box of a fixed
   size is the only text sized in px.
-- A shape has one role. A status, a count and a value are square tags
+- A shape has one role. A status, a count and a value are tags
   (`--radius-sm`): a status is tinted and marked, a value is not. A button, a
   field and a row have `--radius-md`. What opens over the page has
-  `--radius-lg`. A switch is one row in a line, its chosen option in ink (the
-  text's colour, its colours turned over).
+  `--radius-lg`. A switch is a quiet trough of options, its chosen option on the
+  panel's surface with a line round it.
+- Room and surfaces part things before lines do. A line parts the parts of a view
+  (`--line`); a faint line parts the rows of a table or a timeline
+  (`--line-faint`).
 - The overview, the tasks and the history are ledgers: their strips run from
   edge to edge of the view, a line between each two, with no outer corners. A
   panel elsewhere is one flat surface with a line around it: no gradient, no

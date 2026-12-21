@@ -10,17 +10,27 @@ import { trendsTip, trendsTitle } from '../../words/trends.js';
 import { hostStateLabel, hostsLine } from '../../words/hosts.js';
 
 /**
- * The brand mark (angular braces around a slash and a small block, the favicon's drawing) and
- * the monitor's title. The braces and the slash take the text colour and the block the accent,
- * so the mark follows the theme; while the run is live the block fades in and out.
+ * The brand mark (braces around a spark, the favicon's and the logo's drawing) and the
+ * monitor's title. The braces take the text colour; the spark is the brand's gradient, blue
+ * to violet, in every theme; the gradient's id is unique in the element's shadow root.
  */
 export const brand = (title: string): TemplateResult =>
   html`<div class="brand">
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path class="logo-braces" d="M8 3H5v6l-2 3 2 3v6h3M16 3h3v6l2 3-2 3v6h-3" fill="none" stroke="currentColor" stroke-width="2"
-        stroke-linecap="square" stroke-linejoin="miter" />
-      <path d="M13.5 6.5L9.5 17.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" />
-      <rect class="logo-spark" x="13" y="13.5" width="3.5" height="3.5" />
+    <svg viewBox="12 12 96 96" aria-hidden="true">
+      <defs>
+        <linearGradient id="brand-spark" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" class="spark-a" />
+          <stop offset="1" class="spark-b" />
+        </linearGradient>
+      </defs>
+      <g class="logo-braces" fill="none" stroke-width="14" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M48 22 C36 22 36 30 36 38 L36 50 C36 56 32 60 26 60 C32 60 36 64 36 70 L36 82 C36 90 36 98 48 98" />
+        <path d="M72 22 C84 22 84 30 84 38 L84 50 C84 56 88 60 94 60 C88 60 84 64 84 70 L84 82 C84 90 84 98 72 98" />
+      </g>
+      <g class="logo-spark">
+        <path d="M60 45 C61.6 56 64 58.4 75 60 C64 61.6 61.6 64 60 75 C58.4 64 56 61.6 45 60 C56 58.4 58.4 56 60 45 Z"
+          fill="url(#brand-spark)" transform="translate(60 60) scale(1.15) translate(-60 -60)" />
+      </g>
     </svg>
     <span title=${title}>${title}</span>
   </div>`;

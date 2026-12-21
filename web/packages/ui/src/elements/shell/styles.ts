@@ -8,36 +8,39 @@ export const monitorStyles = css`
   :host { display: flex; flex-direction: column; height: 100%; min-height: 0; font: var(--font-size-sm) / 1.5 var(--sans); color: var(--text);
     background: var(--backdrop); container: ca-monitor / inline-size; }
   /* One line: the name, the pages, the run; then the tasks that run or wait for an answer, the search, the connection and the settings at the end. */
-  header { flex: none; display: flex; gap: 12px; align-items: center; padding: 4px 16px; min-height: 40px; position: relative; z-index: 20; }
+  header { flex: none; display: flex; gap: 12px; align-items: center; padding: 6px 16px; min-height: 48px; position: relative; z-index: 20; }
   /* a page of no run (the trends, the hosts) has no tab list under the header: the line under it is the header's */
   header.solo { border-bottom: 1px solid var(--line); }
   .brand { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: var(--font-size-md); letter-spacing: -0.01em; }
   /* the name stays on one line and whole up to a third of the width; the run button gives up its width instead */
   .brand { flex: none; max-width: 30cqi; white-space: nowrap; }
   .brand span { overflow: hidden; text-overflow: ellipsis; }
-  .brand svg { width: 20px; height: 20px; flex: none; color: var(--text); }
-  .logo-spark { fill: var(--accent); }
-  /* a live run: the block fades out and back, slowly (no blink; it stays still for a reader who asks for less motion) */
-  :host([live]) .logo-spark { animation: mark-fade 2.4s ease-in-out infinite; }
-  @keyframes mark-fade { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+  .brand svg { width: 20px; height: 20px; flex: none; }
+  .logo-braces { stroke: var(--text); }
+  /* the spark is the brand's, as the favicon and the logo draw it, whatever the theme */
+  .spark-a { stop-color: #5b7cfa; }
+  .spark-b { stop-color: #a66bf6; }
+  .logo-spark { transform-origin: 60px 60px; }
+  /* a live run: the spark beats (it stays still for a reader who asks for less motion) */
+  :host([live]) .logo-spark { animation: core-beat 1.8s var(--ease) infinite; }
+  @keyframes core-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.72); } }
   /* an svg keeps its own colours in forced colours: the mark takes the text's */
   @media (forced-colors: active) {
-    .brand svg { color: CanvasText; }
-    .logo-spark { fill: CanvasText; }
+    .logo-braces { stroke: CanvasText; }
+    .spark-a, .spark-b { stop-color: CanvasText; }
   }
   /* The run: its state, its name and its line of facts, in a field that opens the list of runs. */
   /* The pages: a row of buttons in one field, the page shown raised. */
-  .pages { flex: none; display: flex; gap: 0; padding: 0; border-radius: var(--radius-md); background: var(--panel); border: 1px solid var(--line2); overflow: hidden; }
-  .pages button { height: 24px; padding: 0 10px; border: 0; border-radius: 0; background: none; color: var(--text-2); font: inherit;
+  .pages { flex: none; display: flex; gap: 2px; padding: 2px; border-radius: var(--radius-md); background: var(--well); }
+  .pages button { height: 26px; padding: 0 10px; border: 0; border-radius: calc(var(--radius-md) - 2px); background: none; color: var(--text-2); font: inherit;
     font-size: var(--font-size-xs); font-weight: 500; cursor: pointer; white-space: nowrap; }
-  .pages button + button { border-inline-start: 1px solid var(--line); }
   .pages button:hover { color: var(--text); }
-  .pages button[aria-current='page'] { background: var(--text); color: var(--panel); }
+  .pages button[aria-current='page'] { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 1px var(--line2); }
   .pages .ic { color: var(--tone); font-weight: 700; margin-inline-end: 4px; }
   @media (forced-colors: active) {
     .pages button[aria-current='page'] { outline: 1px solid Highlight; }
   }
-  .runbtn { display: flex; align-items: center; gap: 8px; min-width: min(150px, 100%); max-width: 56cqi; height: 28px; cursor: pointer; padding: 0 10px;
+  .runbtn { display: flex; align-items: center; gap: 8px; min-width: min(150px, 100%); max-width: 56cqi; height: 30px; cursor: pointer; padding: 0 10px;
     border-radius: var(--radius-md); background: var(--card); border: 1px solid var(--line); color: var(--text);
     transition: border-color 0.15s, background 0.15s; }
   .runbtn:hover, .runbtn[aria-expanded='true'] { border-color: var(--line2); background: var(--raise); }
@@ -65,8 +68,9 @@ export const monitorStyles = css`
   .lpill[data-tone='attention'] .ic { animation: breathe-ring 1.6s ease-in-out infinite; }
   @keyframes breathe-ring { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
   /* The search: a field's look, its keys at its end. */
-  .search { display: inline-flex; align-items: center; gap: 8px; height: 28px; min-width: 160px; padding: 0 6px 0 10px; border-radius: var(--radius-md);
-    background: var(--well); border: 1px solid var(--line); color: var(--text-muted); font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
+  .search { display: inline-flex; align-items: center; gap: 8px; height: 30px; min-width: 160px; padding: 0 6px 0 10px; border-radius: var(--radius-md);
+    background: var(--well); border: 1px solid var(--well); color: var(--text-muted); font: inherit; font-size: var(--font-size-xs); cursor: pointer; }
+  /* its line shows only under the pointer */
   .search:hover { border-color: var(--line2); color: var(--text-2); }
   .search svg { width: 14px; height: 14px; flex: none; }
   .search-l { flex: 1 1 auto; text-align: start; }

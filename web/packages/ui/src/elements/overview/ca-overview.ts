@@ -171,9 +171,18 @@ export class CaOverview extends LitElement {
          label over its value; on a narrow page the state above the figures, and the figures two to a row, then one. */
       .head { grid-template-columns: minmax(0, 1fr); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
       @container (min-width: 760px) { .head { grid-template-columns: fit-content(28rem) minmax(0, 1fr); } }
-      .head > .st { display: flex; align-items: center; padding: 7px var(--gut); }
-      .head > .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 1px; margin: 0; padding: 0; }
-      .fig { position: relative; min-width: 0; padding: 7px var(--gut); outline: 1px solid var(--line); }
+      .head > .st { display: flex; align-items: center; padding: 14px var(--gut); }
+      .head > .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 0; margin: 0; padding: 0; }
+      /* a figure: room round it, and between two (and after the state) a short line, its ends short of the strip's */
+      .fig { position: relative; min-width: 0; padding: 14px 20px; }
+      @container (min-width: 760px) {
+        .fig::before { content: ''; position: absolute; inset-block: 12px; inset-inline-start: 0; border-inline-start: 1px solid var(--line); }
+      }
+      /* narrow: the state above the figures, a faint line between them */
+      @container (max-width: 759px) {
+        .head > .figs { border-top: 1px solid var(--line-faint); }
+        .fig { padding: 10px var(--gut); }
+      }
       /* a figure's label and its value in the face of figures, its digits as wide as each other */
       .fig dt { font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; line-height: 1.3; color: var(--text-muted);
         white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -189,17 +198,18 @@ export class CaOverview extends LitElement {
       .fig .subs { flex: 1 1 8rem; display: flex; flex-direction: column; min-width: 0; font-size: var(--font-size-xs); line-height: 1.2; color: var(--text-muted); }
       .fig .sub { overflow-wrap: anywhere; }
       .fig .sub[data-tone] { color: var(--tone); }
-      /* the tasks by how each is: a segment per status, a line apart, on the cell's lower edge */
-      .pbar { position: absolute; inset: auto 0 0 0; display: flex; gap: 1px; height: 3px; }
+      /* the tasks by how each is: a slim bar under the figure, a segment per status, a line apart */
+      .pbar { flex: 1 1 100%; display: flex; gap: 1px; height: 4px; margin-top: 8px; border-radius: 2px; overflow: hidden; }
       .pbar i { min-width: 2px; background: var(--track); }
       .pbar i[data-tone='done'] { background: var(--status-done); }
       .pbar i[data-tone='failed'] { background: var(--status-failed); }
       .pbar i[data-tone='attention'] { background: var(--status-attention); }
       .pbar i[data-tone='running'] { background: var(--status-running); }
-      /* beside the run's time: a button of a line's height, its line its only look */
-      button.cmd { padding: 1px 6px; border-radius: var(--radius-md); border: 1px solid var(--line); background: none; color: var(--text-2); cursor: pointer;
-        font: inherit; font-size: calc(var(--font-size-xs) * 11 / 12); line-height: 1.35; white-space: nowrap; }
-      button.cmd:hover { border-color: var(--line2); color: var(--text); }
+      /* beside the run's time: a quiet button, its mark and its words in the muted text, a surface under the pointer */
+      button.cmd { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: var(--radius-sm); border: 0; background: none;
+        color: var(--text-muted); cursor: pointer; font: inherit; font-size: calc(var(--font-size-xs) * 11 / 12); line-height: 1.35; white-space: nowrap; }
+      button.cmd svg { width: 12px; height: 12px; flex: none; }
+      button.cmd:hover { background: var(--raise); color: var(--text); }
       @media (pointer: coarse) {
         button.cmd { padding-block: 6px; }
       }
@@ -210,7 +220,7 @@ export class CaOverview extends LitElement {
       .rest .f { color: var(--text-2); }
       .rest .f:first-child { color: var(--text); }
       /* the problems: a line each, open as a case; a number only where the rows need it */
-      .probs { display: flex; flex-direction: column; gap: 4px; padding-block: 8px; font-size: var(--font-size-sm); }
+      .probs { display: flex; flex-direction: column; gap: 6px; padding-block: 12px; font-size: var(--font-size-sm); }
       .probs > * { padding-inline: var(--gut); }
       .probs > .prob.open { padding-inline: 0; }
       .pl { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
@@ -271,14 +281,14 @@ export class CaOverview extends LitElement {
       a.lnk { color: var(--text-2); text-decoration: none; }
       a.lnk:hover, a.lnk:focus-visible { color: var(--accent); text-decoration: underline; }
       /* the breakdowns, closed under one heading */
-      details.parts-d > summary { cursor: pointer; font-size: var(--font-size-sm); font-weight: 600; color: var(--text-2); padding: 10px var(--gut); }
+      details.parts-d > summary { cursor: pointer; font-size: var(--font-size-sm); font-weight: 600; color: var(--text-2); padding: 14px var(--gut); }
       details.parts-d > summary:hover { color: var(--accent); }
       /* open: the breakdowns a band of the ledger, from its one edge to the other, a line between two */
       details.parts-d > .band { border-inline: 0; border-bottom: 0; border-radius: 0; }
       details.parts-d > .band > * { padding: 12px var(--gut); }
       /* the tasks: the timeline, or the pipeline graph; the switch heads it */
       .flow { min-width: 0; }
-      .flow cae-segmented { --cae-segmented-height: 22px; --cae-segmented-font-size: var(--font-size-xs); --cae-segmented-padding: 0 10px; }
+      .flow cae-segmented { --cae-segmented-height: 24px; --cae-segmented-font-size: var(--font-size-xs); --cae-segmented-padding: 0 10px; }
       .flow > cae-segmented { margin-bottom: 8px; }
       .flow:has(> ca-pipeline-graph) { padding: 12px var(--gut) 16px; }
       /* the custom views: a strip of their cards */
@@ -343,7 +353,7 @@ export class CaOverview extends LitElement {
   /** The task open beside the overview, by key: its row in the timeline is marked; null for none. */
   @property({ attribute: false }) taskKey: string | null = null;
 
-  /** The problems whose case the reader opened or closed, by key: true open. The first failure is open until closed. */
+  /** The problems whose case the reader opened or closed, by key: true open. */
   @state() private cases = new Map<string, boolean>();
   /** What each case quotes, by task key, once read. */
   @state() private excerpts = new Map<string, Excerpt>();
@@ -550,9 +560,9 @@ export class CaOverview extends LitElement {
       }
       setTimeout(() => (this.copied = ''), 2000);
     };
-    return html`<button type="button" class="cmd" title=${argv.join(' ')} @click=${copy}>${
-      this.copied === 'ok' ? msg('Copied') : this.copied === 'no' ? msg('Not copied') : msg('Copy command line')
-    }</button>`;
+    return html`<button type="button" class="cmd" title=${argv.join(' ')} @click=${copy}>
+      <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="1.2"><rect x="3.5" y="3.5" width="7" height="7" rx="1" /><path d="M8.5 1.5h-6a1 1 0 0 0-1 1v6" /></g></svg
+      >${this.copied === 'ok' ? msg('Copied') : this.copied === 'no' ? msg('Not copied') : msg('Copy command line')}</button>`;
   }
 
   // ---- the problems ----
@@ -578,11 +588,10 @@ export class CaOverview extends LitElement {
     return numbered ? out : out.map((p) => ({ ...p, n: 0 }));
   }
 
-  /** A problem's case is open: as the reader left it, else open for the first failure only, on a screen wider than a phone's. */
+  /** A problem's case is open as the reader left it; every one is a line until the reader opens it. */
   private isOpen(p: Listed): boolean {
     if (p.task.outcome === 'asked') return false;
-    const first = this.listed().find((l) => l.task.outcome === 'failed');
-    return this.cases.get(p.task.key) ?? (p.task.outcome === 'failed' && first?.task.key === p.task.key && !this.narrow);
+    return this.cases.get(p.task.key) ?? false;
   }
 
   private problemList(listed: Listed[]) {

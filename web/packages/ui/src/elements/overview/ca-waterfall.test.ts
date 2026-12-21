@@ -81,14 +81,17 @@ describe('ca-waterfall', () => {
     expect(root.querySelectorAll('.row.k')[0]!.querySelectorAll('.tr .bar:not(.span)')).toHaveLength(1);
   });
 
-  it('unfolds a kind on a click of its row, a button that says whether it is open', async () => {
-    const el = await waterfall({ journal, plan });
+  it('unfolds a kind on a click of its row, a button that says whether it is open, and folds it again', async () => {
+    const el = await waterfall({ journal, plan, run: 'fold-on-click' });
     const toggle = el.shadowRoot!.querySelectorAll<HTMLButtonElement>('.row.k button.fold')[1]!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     toggle.click();
     await el.updateComplete;
     expect(rows(el)).toEqual(['b', 'c', 'd']);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    toggle.click();
+    await el.updateComplete;
+    expect(rows(el)).toEqual(['b', 'c']);
   });
 
   it('opens a task from its name, a button', async () => {
@@ -100,7 +103,7 @@ describe('ca-waterfall', () => {
   });
 
   it('shows a quiet task’s row when asked to, and gives its name the focus', async () => {
-    const el = await waterfall({ journal, plan });
+    const el = await waterfall({ journal, plan, run: 'reveal-quiet' });
     await el.reveal('d');
     expect(rows(el)).toContain('d');
     expect(el.shadowRoot!.activeElement?.closest('.row')?.getAttribute('data-key')).toBe('d');
@@ -108,7 +111,7 @@ describe('ca-waterfall', () => {
   });
 
   it('marks the row of the task open beside it, and shows it though its kind is folded', async () => {
-    const el = await waterfall({ journal, plan, taskKey: 'a' });
+    const el = await waterfall({ journal, plan, run: 'fold-open-task', taskKey: 'a' });
     const root = el.shadowRoot!;
     // `a` is done at once: a quiet task, folded into its kind, but the task open beside the timeline.
     expect(rows(el)).toEqual(['a', 'b', 'c']);

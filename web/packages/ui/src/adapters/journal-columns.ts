@@ -272,12 +272,12 @@ export function journalColumns(ctx: JournalColumnsContext): DataColumn<JournalRo
       id: 'time',
       header: msg('Time'),
       align: 'end',
-      width: '76px',
+      width: '96px',
       cell: (e) => {
         const py = isPython(e);
         return isLaunched(e)
-          ? html`${fmtDur(e.wall_s)}<span class="jdur"><i class=${isBad(e) ? 'bad' : py ? '' : 'llm'}
-              style="width:${Math.max(2, Math.round((100 * (e.wall_s || 0)) / maxWall))}%"></i></span>`
+          ? html`<span class="wall">${fmtDur(e.wall_s)}<span class="jdur"><i class=${isBad(e) ? 'bad' : py ? '' : 'llm'}
+              style="width:${Math.max(2, Math.round((100 * (e.wall_s || 0)) / maxWall))}%"></i></span></span>`
           : nothing;
       },
     },

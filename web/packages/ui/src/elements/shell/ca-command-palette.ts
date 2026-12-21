@@ -24,7 +24,7 @@ export interface PaletteItem {
   tone?: Tone;
   /** The name is an identifier (a task's or a run's), in the code face. */
   code?: boolean;
-  /** Listed while nothing is typed: the tasks that run, wait for an answer or failed, the views, the latest runs. */
+  /** Listed while nothing is typed: the tasks that run or wait for an answer, the views, the latest runs. */
   first?: boolean;
   /** What the typed words are looked for in, besides the name. */
   more?: string;
@@ -58,7 +58,7 @@ export function matchItems(items: readonly PaletteItem[], q: string): PaletteIte
 /**
  * The search of the monitor (Ctrl K, ⌘K): one field over the run's tasks (by
  * name, status or cause), its views, the pages and the runs. While nothing is
- * typed it lists the tasks that run, wait for an answer or failed, the views and
+ * typed it lists the tasks that run or wait for an answer, the views and
  * the latest runs. A modal dialog: the arrow keys move through the list, Enter
  * picks, Escape or a click outside closes.
  *

@@ -8,11 +8,13 @@ export const transcriptStyles = css`
 
   /* above the content: the section picker, then what the section shown holds at its end of the line */
   .bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 10px; }
-  .rounds { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-left: 2px; }
-  .stab { padding: 3px 11px; border: 1px solid var(--line); border-radius: var(--radius-md); background: transparent; color: var(--text-muted);
+  /* a switch: a quiet trough of the sections, the one shown on the panel's surface with a line round it (the view tabs above
+     carry the accent's line) */
+  .rounds { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px; background: var(--well); border-radius: var(--radius-md); }
+  .stab { padding: 2px 10px; border: 0; border-radius: calc(var(--radius-md) - 2px); background: transparent; color: var(--text-muted);
     cursor: pointer; font-size: var(--font-size-xs); display: inline-flex; align-items: center; }
-  .stab:hover { border-color: var(--line2); color: var(--text-2); }
-  .stab.sel { background: var(--panel2); border-color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); color: var(--text); }
+  .stab:hover { color: var(--text); }
+  .stab.sel { background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2); color: var(--text); }
   .stab-m { font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-muted); margin-left: 4px; }
   /* on the selected tab's tint, the secondary words take the secondary text colour, which reads on it */
   .stab.sel .stab-m { color: var(--text-2); }
@@ -29,6 +31,7 @@ export const transcriptStyles = css`
   .tbtn.all[aria-expanded='false'] .chev, .dtog[aria-expanded='false'] .chev, .gh[aria-expanded='false'] .chev { transform: rotate(-90deg); }
   .chev { flex: none; transition: transform 0.15s; }
   @media (forced-colors: active) {
+    .rounds { border: 1px solid CanvasText; }
     .stab.sel { outline: 2px solid Highlight; outline-offset: -2px; }
   }
 

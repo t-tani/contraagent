@@ -24,7 +24,8 @@ export const matrixStyles = css`
   .mxbar select:focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: 1px; }
   .mx { overflow: auto; max-width: 100%; max-height: max(${FRAME_MIN}px, ${unsafeCSS(FRAME_SHARE * 100)}vh); border-radius: var(--radius-md); border: 1px solid var(--line); }
   table.matrix { border-collapse: separate; border-spacing: 0; font-size: var(--font-size-xs); width: 100%; min-width: max-content; }
-  .matrix th, .matrix td { padding: 0 6px; height: ${ROW_H}px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .matrix th, .matrix td { padding: 0 6px; height: ${ROW_H}px; border-bottom: 1px solid var(--line-faint); white-space: nowrap; }
+  .matrix thead th { border-bottom-color: var(--line); }
   .matrix thead th { position: sticky; z-index: 2; background: var(--panel2); color: var(--text-muted); font-weight: 500; text-align: center; height: 22px; }
   .matrix thead th.nh { font-family: var(--mono); color: var(--text-2); font-weight: 600; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
   .matrix thead th.group { color: var(--text-2); }

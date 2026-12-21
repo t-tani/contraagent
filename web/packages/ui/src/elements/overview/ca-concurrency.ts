@@ -41,11 +41,11 @@ export class CaConcurrency extends LitElement {
   static override styles = [
     base,
     css`
-      :host { display: block; }
+      /* a part of its own under the tasks: a line and some room above it */
+      :host { display: block; border-top: 1px solid var(--line); padding-top: 3px; }
       .lane { position: relative; display: grid; grid-template-columns: var(--nm, 15rem) minmax(0, 1fr) var(--vs, 9rem); align-items: stretch;
-        border-bottom: 1px solid color-mix(in srgb, var(--line) 60%, transparent); }
+        border-bottom: 1px solid var(--line-faint); }
       .lane:last-child { border-bottom: 0; }
-      .lane:first-child { border-top: 1px solid var(--line); }
       .nm { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; min-width: 0; padding-inline: var(--pad, 0) 8px; line-height: 1.25; overflow: hidden; color: var(--text-2); }
       .nm > * { white-space: nowrap; }
       .nm .k { font-family: var(--mono); color: var(--text); }
@@ -57,10 +57,10 @@ export class CaConcurrency extends LitElement {
         .v { display: none; }
         .nm { padding-block: 2px; }
       }
-      .tr { position: relative; height: 30px; outline-offset: -2px; touch-action: pan-y; cursor: crosshair; }
-      .lane.kind .tr { height: 22px; }
+      .tr { position: relative; height: 34px; outline-offset: -2px; touch-action: pan-y; cursor: crosshair; }
+      .lane.kind .tr { height: 24px; }
       .tr:focus-visible { outline: 2px solid var(--accent); }
-      svg { position: absolute; inset: 5px 0 3px 0; width: 100%; height: calc(100% - 8px); overflow: visible; }
+      svg { position: absolute; inset: 6px 0 4px 0; width: 100%; height: calc(100% - 10px); overflow: visible; }
       /* the tasks that ran at once: a quiet area under a line, neutral as the bars above it, whose sum it is */
       .run { fill: color-mix(in oklab, var(--text-muted) 18%, transparent); }
       .run-top { fill: none; stroke: var(--text-muted); stroke-width: 1.5; stroke-linejoin: round; }

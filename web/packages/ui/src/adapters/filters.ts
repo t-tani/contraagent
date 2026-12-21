@@ -12,17 +12,47 @@ export function filterTasks(tasks: readonly TaskRow[], kind: string, q: string):
   );
 }
 
-/** Failed first, then not started, partly done, running and waiting; the rest after them. */
-const RANK: Partial<Record<Outcome, number>> = { failed: 0, not_started: 1, partial: 2, running: 3, waiting: 4 };
+/** The tasks in the pipeline's order under their kinds, each kind where its first task is: the timeline's order. */
+export function pipelineOrder(tasks: readonly TaskRow[]): TaskRow[] {
+  const kinds = new Map<string, TaskRow[]>();
+  for (const t of tasks) {
+    const list = kinds.get(t.kind);
+    if (list) list.push(t);
+    else kinds.set(t.kind, [t]);
+  }
+  return [...kinds.values()].flat();
+}
+
+/** By status: failed first, then not started, partly done, waiting for an answer, running and waiting; the rest after them. */
+const RANK: Partial<Record<Outcome, number>> = { failed: 0, not_started: 1, partial: 2, asked: 3, running: 4, waiting: 5 };
 
 /** The order `localeCompare` gives, made once. */
 const text = new Intl.Collator();
 
-/** The tasks list's order: by `RANK`, then the latest journal row first, then plan order. */
-export function sortTasks(tasks: readonly TaskRow[]): TaskRow[] {
-  return tasks
+/** How the tasks list orders its rows by a column (`TaskSort`): ties keep the pipeline's order. */
+const BY: Record<string, (a: TaskRow, b: TaskRow) => number> = {
+  status: (a, b) => (RANK[a.outcome] ?? 9) - (RANK[b.outcome] ?? 9),
+  attempts: (a, b) => a.tries.length - b.tries.length,
+  time: (a, b) => a.wall_s - b.wall_s,
+  ended: (a, b) => text.compare(a.last_ts, b.last_ts),
+};
+
+/** The columns the tasks list orders by: the pipeline's order (`task`), or one of `BY`. */
+export const TASK_SORTS: readonly string[] = ['task', ...Object.keys(BY)];
+
+/**
+ * The tasks list's order: `sort` names a column (`TASK_SORTS`), a `-` before it for
+ * the other way; '' and `task` are the pipeline's order (`pipelineOrder`).
+ */
+export function sortTasks(tasks: readonly TaskRow[], sort = ''): TaskRow[] {
+  const desc = sort.startsWith('-');
+  const by = BY[desc ? sort.slice(1) : sort];
+  const order = pipelineOrder(tasks);
+  if (!by) return desc ? order.reverse() : order;
+  const sign = desc ? -1 : 1;
+  return order
     .map((t, i) => ({ t, i }))
-    .sort((a, b) => (RANK[a.t.outcome] ?? 9) - (RANK[b.t.outcome] ?? 9) || text.compare(b.t.last_ts, a.t.last_ts) || a.i - b.i)
+    .sort((a, b) => sign * by(a.t, b.t) || a.i - b.i)
     .map((x) => x.t);
 }
 

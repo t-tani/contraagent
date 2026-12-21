@@ -63,13 +63,13 @@ export const taskViewStyles = css`
     .body { min-height: calc(100cqb - 44px); }
   }
 
-  .tm-top { padding: 0 2px 6px; color: var(--text-2); min-width: 0; }
+  .tm-top { padding: 0 2px 10px; color: var(--text-2); min-width: 0; }
   .tm-line { font-size: var(--font-size-lg); font-weight: 650; letter-spacing: -0.01em; color: var(--text); display: flex; gap: 8px; align-items: center; min-width: 0; }
   .tm-name { min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   /* the cause behind the state: one line, whole in its tooltip and when the rest is open */
   .verdict { font-size: var(--font-size-xs); color: var(--text-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tm-top.open .verdict { white-space: normal; overflow-wrap: anywhere; }
-  .tm-facts { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums;
+  .tm-facts { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--font-size-xs); color: var(--text-2); font-variant-numeric: tabular-nums;
     white-space: nowrap; }
   .tm-state { font-weight: 600; color: var(--text); }
   .tm-fig { margin-inline-start: 10px; }
@@ -117,7 +117,7 @@ export const taskViewStyles = css`
   .usage { width: auto; border-collapse: collapse; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; }
   .usage th { text-align: right; font-weight: 600; color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap;
     padding: 6px 14px; border-bottom: 1px solid var(--line2); vertical-align: bottom; }
-  .usage td { text-align: right; padding: 8px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: baseline; }
+  .usage td { text-align: right; padding: 8px 14px; border-bottom: 1px solid var(--line-faint); white-space: nowrap; vertical-align: baseline; }
   .usage th:first-child, .usage td:first-child { padding-left: 4px; }
   .usage td.l.jmono { font-size: var(--font-size-xs); }
   /* the subscription readings wrap at a narrow width rather than push the table past the edge */
@@ -188,7 +188,7 @@ export const taskViewStyles = css`
   .erows { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); }
   .erows th { text-align: left; font-weight: 600; color: var(--text-muted); font-size: var(--font-size-xs); white-space: nowrap;
     padding: 4px 8px; border-bottom: 1px solid var(--line2); vertical-align: bottom; }
-  .erows td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; color: var(--text); }
+  .erows td { padding: 4px 8px; border-bottom: 1px solid var(--line-faint); vertical-align: top; overflow-wrap: anywhere; color: var(--text); }
   .erows th:first-child, .erows td:first-child { padding-left: 2px; }
   .erows .n, .erows .at { color: var(--text-muted); font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .erows .n { text-align: right; width: 1%; }

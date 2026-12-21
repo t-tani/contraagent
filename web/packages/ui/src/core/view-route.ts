@@ -39,6 +39,8 @@ export interface ViewRoute {
   stop: string;
   /** tasks and journal tabs: a text filter. */
   q: string;
+  /** tasks tab: the column the rows are ordered by, `-` before it for the other way ('': the pipeline's order). */
+  sort: string;
   /** overview tab: what draws the run's tasks, the timeline (every try on a time axis) or the pipeline graph. */
   chart: OverviewChart;
   /** overview tab: the pipeline graph's layer, its segments joined by `/` ('': the layer the graph opens on). */
@@ -75,6 +77,7 @@ export const DEFAULT_VIEW_ROUTE: ViewRoute = {
   kind: '',
   stop: '',
   q: '',
+  sort: '',
   chart: 'timeline',
   layer: '',
   unit: '',
@@ -117,6 +120,7 @@ export function parseViewRoute(search: string): ViewRoute {
     kind: p.get('kind') ?? '',
     stop: p.get('stop') ?? '',
     q: p.get('q') ?? '',
+    sort: p.get('sort') ?? '',
     chart: p.get('chart') === 'graph' ? 'graph' : 'timeline',
     layer: p.get('layer') ?? '',
     unit: p.get('unit') ?? '',
@@ -141,7 +145,7 @@ const TASK_FIELDS: readonly (keyof ViewRoute)[] = ['key', 'view', 'round'];
 const TAB_FIELDS: Partial<Record<Tab, readonly (keyof ViewRoute)[]>> = {
   definitions: ['def'],
   overview: ['chart', 'layer', 'unit', 'sel'],
-  tasks: ['kind', 'q'],
+  tasks: ['kind', 'q', 'sort'],
   journal: ['kind', 'stop', 'q'],
 };
 
@@ -198,6 +202,6 @@ export function applyPatch(r: ViewRoute, patch: ViewRoutePatch): ViewRoute {
  * typing in a filter, highlighting a unit or selecting in the graph does not fill the history).
  */
 export function isNewPlace(a: ViewRoute, b: ViewRoute): boolean {
-  const place = (r: ViewRoute) => formatViewRoute({ ...r, kind: '', stop: '', q: '', unit: '', sel: '' });
+  const place = (r: ViewRoute) => formatViewRoute({ ...r, kind: '', stop: '', q: '', sort: '', unit: '', sel: '' });
   return place(a) !== place(b);
 }

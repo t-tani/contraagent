@@ -43,6 +43,24 @@ test('the tasks tab counts and lists as many tasks as the header', async ({ page
   await expect(inspector).toHaveCount(0);
 });
 
+test("the tasks list keeps the pipeline's order; a column's header orders it, in the URL", async ({ page }) => {
+  await page.goto('/?run=docs&tab=tasks');
+  await feedReady(page);
+  const names = page.locator('ca-task-table tbody tr [data-col="task"]');
+  // the pipeline's order: each kind's tasks under the kind where its first task is
+  await expect(names.first()).toContainText('prepare');
+  const status = page.locator('ca-task-table thead button', { hasText: 'Status' });
+  await status.click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('sort')).toBe('status');
+  await expect(page.locator('ca-task-table tbody tr').first().locator('.pill')).toHaveText('failed');
+  await status.click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('sort')).toBe('-status');
+  // the Task column is the pipeline's order again
+  await page.locator('ca-task-table thead button', { hasText: 'Task' }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('sort')).toBeNull();
+  await expect(names.first()).toContainText('prepare');
+});
+
 /** The tag of the element that has the focus, through shadow roots. */
 const focused = (page: Page) =>
   page.evaluate(() => {

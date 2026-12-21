@@ -55,6 +55,13 @@ async function overview(state: Partial<RunState>, more: Record<string, unknown> 
 }
 
 const text = (e: Element | null | undefined): string => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
+/** Open the case of the first failure listed, as a click on its line does: every problem is a line until then. */
+async function openCase(root: ShadowRoot): Promise<ShadowRoot> {
+  const line = [...root.querySelectorAll('.prob:not(.ask)')][0]?.querySelector<HTMLButtonElement>('button.line');
+  line?.click();
+  await (root.host as HTMLElement & { updateComplete: Promise<unknown> }).updateComplete;
+  return root;
+}
 const went = (root: ShadowRoot): unknown[] => {
   const out: unknown[] = [];
   root.host.addEventListener('ca-navigate', (e) => out.push((e as CustomEvent).detail));
@@ -132,13 +139,15 @@ describe('ca-overview', () => {
     // The question it waits on: the latest with no answer, numbered from 1, its JSON whole in the tooltip.
     expect(text(first.querySelector('.q'))).toBe('Question #2 {"tests":"t1"}');
     expect(first.querySelector('.q')?.getAttribute('title')).toBe('{\n  "tests": "t1"\n}');
-    // Its name leads to its questions; it has no case to open, and the first failure keeps its case open.
+    // Its name leads to its questions; it has no case to open. A failure's case opens from its line.
     const sent: unknown[] = [];
     root.host.addEventListener('ca-open-task', (e) => sent.push((e as CustomEvent).detail));
     first.querySelector<HTMLAnchorElement>('a.nm')!.click();
     expect(sent).toEqual([{ key: 'q', view: 'life' }]);
     expect(first.querySelector('button.line')).toBeNull();
-    expect(probs[1]!.querySelector('.case')?.getAttribute('data-tone')).toBe('failed');
+    expect(probs[1]!.querySelector('.case')).toBeNull();
+    await openCase(root);
+    expect(root.querySelectorAll('.prob')[1]!.querySelector('.case')?.getAttribute('data-tone')).toBe('failed');
   });
 
   it('says in one line under the head that an identity is paused, and leaves that rest out of the breakdowns', async () => {
@@ -168,8 +177,11 @@ describe('ca-overview', () => {
     expect(root.querySelector('ca-waterfall')!.taskKey).toBe('a');
   });
 
-  it('numbers the problems as the timeline numbers their rows, and opens the first failure as its case', async () => {
+  it('numbers the problems as the timeline numbers their rows, each a line that opens its case', async () => {
     const root = await overview({ journal: [row('a', false), row('b', false, { reason: 'second' })] });
+    expect([...root.querySelectorAll('.prob button.line')].map((l) => l.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+    expect(root.querySelector('.case')).toBeNull();
+    await openCase(root);
     const lines = [...root.querySelectorAll('.prob')];
     expect(lines.map((l) => text(l.querySelector('button.no')))).toEqual(['1', '2']);
     expect(lines.map((l) => l.querySelector('button.line')?.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
@@ -227,13 +239,13 @@ describe('ca-overview', () => {
       contracts: [{ key: 'a', kind: 'k', unit: 'a', outputs: [{ path: 'out/a.json', status: 'failed' }] }],
       tally: { valid: 0, invalid: 0, refused: 0, pending: 0, failed: 1, running: 0 },
     } as unknown as RunState['outputs'];
-    const root = await overview({ journal: [row('a', false)], plan, outputs });
+    const root = await openCase(await overview({ journal: [row('a', false)], plan, outputs }));
     // Its cause once, then what it did beyond itself in one line: the flow call it stopped first.
     expect(text(root.querySelector('.case .cause'))).toBe('boom');
     expect([...root.querySelectorAll('.case .eff')].map(text)).toEqual(['This failure stopped review_loop at flow.py:42']);
     // With no flow call stopped, the later tasks it kept from starting; its file not written goes without saying.
     document.body.replaceChildren();
-    const later = await overview({ journal: [row('a', false)], plan: { ...plan, flow_calls: [] }, outputs });
+    const later = await openCase(await overview({ journal: [row('a', false)], plan: { ...plan, flow_calls: [] }, outputs }));
     expect([...later.querySelectorAll('.case .eff')].map(text)).toEqual(['1 later task not started later · c']);
   });
 
@@ -267,7 +279,7 @@ describe('ca-overview', () => {
       ),
     } as unknown as MonitorClient;
     const raised = { type: 'ValueError', message: 'x', file: 'tasks.py', line: 13 };
-    const py = await overview({ journal: [row('py', false, { executor: 'python', raised })] }, { client });
+    const py = await openCase(await overview({ journal: [row('py', false, { executor: 'python', raised })] }, { client }));
     await vi.waitFor(() => expect(py.querySelector('.case cae-code')).not.toBeNull());
     const code = py.querySelector('.case cae-code') as HTMLElement & { code: string; start: number; highlight: number[] };
     expect([code.code, code.start]).toEqual(['def k():\n    raise ValueError("x")', 12]);
@@ -276,14 +288,13 @@ describe('ca-overview', () => {
     expect(text(py.querySelector('.pl .at'))).toBe('tasks.py:13');
     document.body.replaceChildren();
     // A line of another file, or one outside the source shown, is not marked.
-    const elsewhere = await overview(
-      { journal: [row('py', false, { executor: 'python', raised: { ...raised, file: 'helpers.py' } })] },
-      { client },
+    const elsewhere = await openCase(
+      await overview({ journal: [row('py', false, { executor: 'python', raised: { ...raised, file: 'helpers.py' } })] }, { client }),
     );
     await vi.waitFor(() => expect(elsewhere.querySelector('.case cae-code')).not.toBeNull());
     expect((elsewhere.querySelector('.case cae-code') as HTMLElement & { highlight: number[] }).highlight).toEqual([]);
     document.body.replaceChildren();
-    const agent = await overview({ journal: [row('ag', false)] }, { client });
+    const agent = await openCase(await overview({ journal: [row('ag', false)] }, { client }));
     await vi.waitFor(() => expect(text(agent.querySelector('.case blockquote'))).toBe('The file is gone.'));
   });
 

@@ -18,7 +18,7 @@ export const checkTableStyles = css`
   table { width: auto; max-width: 100%; border-collapse: collapse; }
   th { text-align: left; font-size: var(--font-size-xs); color: var(--text-muted);
     font-weight: 600; padding: 4px 20px 4px 0; border-bottom: 1px solid var(--line); }
-  td { padding: 5px 20px 5px 0; border: 0; border-bottom: 1px solid var(--line); vertical-align: baseline; font-size: var(--font-size-sm); }
+  td { padding: 5px 20px 5px 0; border: 0; border-bottom: 1px solid var(--line-faint); vertical-align: baseline; font-size: var(--font-size-sm); }
   th:last-child, td:last-child { padding-right: 0; }
   td.value { overflow-wrap: anywhere; }
   tbody tr:last-child td { border-bottom: 0; }
@@ -30,7 +30,7 @@ export const checkTableStyles = css`
   @container (max-width: 440px) {
     table, tbody { display: block; }
     thead { display: none; }
-    tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+    tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--line-faint); }
     tbody tr:last-child { border-bottom: 0; }
     td { padding: 0; border: 0; }
     td:nth-child(1) { grid-area: 1 / 1; }

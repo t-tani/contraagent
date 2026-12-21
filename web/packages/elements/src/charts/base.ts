@@ -94,6 +94,7 @@ export abstract class ChartElement extends LitElement {
       th { color: var(--text-muted); font-weight: 500; }
       th:first-child, td:first-child { text-align: left; }
       td { color: var(--text-2); }
+      tbody th, tbody td { border-bottom-color: var(--line-faint); }
     `,
   ];
 

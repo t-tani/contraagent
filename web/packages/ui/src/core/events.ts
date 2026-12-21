@@ -19,6 +19,8 @@ export interface SelectRunDetail {
 
 export interface FilterDetail {
   kind?: string;
+  /** The tasks list's order: a column, `-` before it for the other way; '' the pipeline's order. */
+  sort?: string;
   /** A journal stop, or 'bad' for every attempt that did not complete. */
   stop?: string;
   q?: string;

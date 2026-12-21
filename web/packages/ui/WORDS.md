@@ -47,7 +47,7 @@ written are in `web/AGENTS.md`.
 | slot (`max_workers`, `max_concurrent`) | running at once | 同時実行 |
 | journal (tab) | history | 実行履歴 |
 | plan | scheduled tasks | 登録済みのタスク |
-| stream (tab) and the task pane (`ViewRoute.key` on any other tab of a run: the task open beside its view) | task detail (the tab while the task fills the view; the task pane's name); its bar: Previous task, Next task, its place in the list beside it (3 of 44), Show next problem (a task failed, partly done, not started or waiting for an answer), Show full width, Show beside the view, Close task detail; the line between them: Width of the task detail | タスク詳細; 前のタスク、次のタスク、3/44、次の問題を表示、全幅で表示、横に並べて表示、タスク詳細を閉じる; タスク詳細の幅 |
+| stream (tab) and the task pane (`ViewRoute.key` on any other tab of a run: the task open beside its view) | task detail (the tab while the task fills the view; the task pane's name); its bar: Previous task, Next task, its place in the list beside it (3 of 44), Show full width, Show beside the view, Close task detail; the line between them: Width of the task detail | タスク詳細; 前のタスク、次のタスク、3/44、全幅で表示、横に並べて表示、タスク詳細を閉じる; タスク詳細の幅 |
 | the pages (`ViewRoute.page`: a run's views, `trends`, `hosts`), the header's switch | Pages (its name for a screen reader); Runs, Trends, Hosts (◌ while a host has no report) | ページ; 実行、推移、ホスト一覧 |
 | the search (`<ca-command-palette>`: the run's tasks, its views, the pages, the runs) | Search; Search tasks, views and runs; No matches; its groups: Tasks, Views, Runs; its keys: Move, Open, Close | 検索; タスク・ビュー・実行を検索; 該当なし; タスク、ビュー、実行; 移動、開く、閉じる |
 | the tasks of a live run that wait for an answer or run now, in the header | N waiting for an answer, N running (a count each; a click opens the next of them) | 回答待ち N 件、実行中 N 件 |

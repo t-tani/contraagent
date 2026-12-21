@@ -3894,10 +3894,6 @@
   <source>Show full width</source>
   <target>全幅で表示</target>
 </trans-unit>
-<trans-unit id="s787f593cb70ea1de">
-  <source>Show next problem</source>
-  <target>次の問題を表示</target>
-</trans-unit>
 <trans-unit id="sb2b44de8a70ae954">
   <source><x id="0" equiv-text="${o.at + 1}"/> of <x id="1" equiv-text="${o.of}"/></source>
   <target><x id="0" equiv-text="${o.at + 1}"/>/<x id="1" equiv-text="${o.of}"/></target>

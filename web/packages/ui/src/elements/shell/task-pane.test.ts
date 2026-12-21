@@ -4,7 +4,7 @@ import { deriveRun, type JournalRow, type Plan } from '@contraagent/api';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_VIEW_ROUTE, type ViewRoute } from '../../core/view-route.js';
 import { matchItems, type PaletteItem } from './ca-command-palette.js';
-import { clampWidth, nextProblem, problemKeys, stepKey, taskOrder } from './task-pane.js';
+import { clampWidth, stepKey, taskOrder } from './task-pane.js';
 
 const row = (key: string, kind: string, ts: number, extra: Partial<JournalRow> = {}): JournalRow => ({
   ts: new Date(Date.parse('2026-10-14T00:00:00Z') + ts * 1000).toISOString(),
@@ -39,10 +39,11 @@ const d = deriveRun(journal, plan);
 const at = (patch: Partial<ViewRoute>): ViewRoute => ({ ...DEFAULT_VIEW_ROUTE, run: 'r', ...patch });
 
 describe('task pane', () => {
-  it('follows the list beside the task: the timeline by kind, the tasks table as filtered and sorted, the history by latest attempt', () => {
+  it('follows the list beside the task: the pipeline by kind, the tasks table as filtered and ordered, the history by latest attempt', () => {
     expect(taskOrder(at({}), d, journal, '')).toEqual(['write-a', 'write-b', 'review-a', 'review-b']);
-    // the tasks table: failed first, then the rest by their last attempt, the latest first
-    expect(taskOrder(at({ tab: 'tasks' }), d, journal, '')).toEqual(['review-a', 'review-b', 'write-a', 'write-b']);
+    // the tasks table: the pipeline's order, or the column the reader ordered it by
+    expect(taskOrder(at({ tab: 'tasks' }), d, journal, '')).toEqual(['write-a', 'write-b', 'review-a', 'review-b']);
+    expect(taskOrder(at({ tab: 'tasks', sort: 'status' }), d, journal, '')).toEqual(['review-a', 'write-b', 'write-a', 'review-b']);
     expect(taskOrder(at({ tab: 'tasks', kind: 'write' }), d, journal, '')).toEqual(['write-a', 'write-b']);
     expect(taskOrder(at({ tab: 'journal' }), d, journal, '')).toEqual(['review-b', 'review-a', 'write-a']);
     expect(taskOrder(at({ tab: 'journal' }), d, journal, 'crashed')).toEqual(['review-a']);
@@ -56,17 +57,6 @@ describe('task pane', () => {
     expect(stepKey(keys, 'a', -1)).toBeNull();
     expect(stepKey(keys, 'x', 1)).toBe('a');
     expect(stepKey(keys, 'x', -1)).toBe('c');
-  });
-
-  it('steps through the problems, failed, partly done, not started and waiting for an answer, from the first again past the last', () => {
-    const order = taskOrder(at({}), d, journal, '');
-    const problems = problemKeys(order, d);
-    expect(problems).toEqual(['write-b', 'review-a']);
-    expect(nextProblem(problems, 'write-a')).toBe('write-b');
-    expect(nextProblem(problems, 'write-b')).toBe('review-a');
-    expect(nextProblem(problems, 'review-a')).toBe('write-b');
-    // the only problem is open: no other to go to
-    expect(nextProblem(['review-a'], 'review-a')).toBeNull();
   });
 
   it('keeps the task pane and the view beside it readable whatever the width asked', () => {

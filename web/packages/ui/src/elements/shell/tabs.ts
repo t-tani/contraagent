@@ -110,12 +110,12 @@ export const tabStyles = css`
       radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) right / 12px 100% no-repeat scroll; }
   /* an older Safari, which hides the bar this way only */
   .tabscroll::-webkit-scrollbar { display: none; }
-  .tabs { position: relative; flex: none; display: flex; gap: 16px; align-items: stretch; }
+  .tabs { position: relative; flex: none; display: flex; gap: 20px; align-items: stretch; }
   /* The line under the selected tab is its border, so it stays in forced colours. */
-  .tab { background: none; border: 0; padding: 7px 1px; color: var(--text-muted); cursor: pointer;
+  .tab { background: none; border: 0; padding: 10px 1px; color: var(--text-muted); cursor: pointer;
     font-weight: 500; white-space: nowrap; transition: color 0.15s; display: inline-flex; align-items: baseline; gap: 6px; }
   .tab:hover { color: var(--text-2); }
-  .tab.sel { color: var(--text); font-weight: 600; padding-block-end: 5px; border-block-end: 2px solid var(--accent); }
+  .tab.sel { color: var(--text); font-weight: 600; padding-block-end: 8px; border-block-end: 2px solid var(--accent); }
   /* The label keeps the width of its bold form, so the tabs do not move when the selection does. */
   .tab-label { display: inline-flex; flex-direction: column; }
   .tab-label::after { content: attr(data-label); content: attr(data-label) / ''; font-weight: 600; height: 0; overflow: hidden; visibility: hidden; }
@@ -127,7 +127,7 @@ export const tabStyles = css`
   /* Where the browser can tie one element's place to another's, the line slides from the tab left to the tab chosen. */
   @supports (anchor-name: --a) {
     @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-      .tab.sel { anchor-name: --ca-tab; padding-block-end: 7px; border-block-end: 0; }
+      .tab.sel { anchor-name: --ca-tab; padding-block-end: 10px; border-block-end: 0; }
       .tab-ind { display: block; position: absolute; bottom: 0; height: 2px; left: anchor(--ca-tab left); right: anchor(--ca-tab right);
         background: var(--accent); border-radius: 0; transition: left 0.22s var(--ease), right 0.22s var(--ease); }
     }

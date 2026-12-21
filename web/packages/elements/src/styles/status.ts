@@ -33,7 +33,7 @@ export const statusStyles = css`
   .pill { border-radius: var(--radius-sm); padding: 0 6px; font-size: var(--font-size-xs); font-weight: 500; line-height: 1.45;
     background: var(--raise); color: var(--text-2); border: 1px solid var(--line2); white-space: nowrap; }
   .pill[data-tone] { background: var(--tone-bg); color: var(--tone); border-color: color-mix(in srgb, var(--tone) 45%, transparent); }
-  .pill[data-tone='done'] { background: none; border: 0; padding-left: 2px; color: var(--text-2); }
+  .pill[data-tone='done'] { background: none; border: 0; padding-left: 0; color: var(--text-2); }
 
   /* a status as a word in a row (History, Problems, Outputs): coloured for a problem, done quiet with its ✓ */
   .jstop { font-weight: 600; }
