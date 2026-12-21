@@ -635,20 +635,20 @@ def test_a_flow_call_the_run_closes_as_its_grace_window_ends_is_a_flow_error(tmp
     caps every time box of flow code, so in a run a box arrives by the end of the grace window, on
     the wall clock, where the queue ends on its own clock; the wiring here tells flow code of no
     run deadline, as a flow driver used without a run has none, so the box of an hour it waits for
-    outlasts the window (`test_time_box.py` reaches it with a flow driver alone)."""
+    outlasts the window (`test_time_box.py` reaches it with a flow driver alone). The flow runs no
+    task: a task would race the short deadline to its launch, which a loaded host can lose."""
     import contraagent
     from contraagent._internal.pipeline import pipeline as pipeline_module
 
     monkeypatch.setattr(pipeline_module._Wiring, "run_deadline", lambda self: None)
 
     async def flow():
-        await summarize("u", PathParams(path="x"))
         async with contraagent.time_box(3600) as later, contraagent.arrivals(later) as arrived:
             await anext(arrived)
         return "never"
 
     rep = pipeline(tmp_path, stub(), deadline_s=0.2, grace_s=0.1).run(flow, run_id="waits")
-    assert rep.value is None and not rep.ok and rep.results["summarize-u"].ok
+    assert rep.value is None and not rep.ok and not rep.results
     (call,) = rep.flow_errors
     assert call.id == "0" and call.state == "closed" and isinstance(call.error, RuntimeError)
     assert "grace window" in str(call.error)
