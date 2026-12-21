@@ -1,1 +1,0 @@
-A Codex route takes a task whose `disallowed_tools` name MCP tools only (`mcp__<server>__<tool>`, `mcp__<server>`, `mcp__<server>__*`): codex does not offer such a tool of the launch's MCP servers, and approves no tool of a server denied whole, so `codex exec` calls none of them. A route whose task denies another tool is refused, as before.

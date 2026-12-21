@@ -1,1 +1,0 @@
-The role of the MCP example (`examples/mcp/plugins/research/agents/worker.md`) names the servers whose tools it calls (`mcp__glossary`, `mcp__index`) in its `tools:`. On Claude Code and opencode a role that names its tools has those tools alone, so the example's tasks had no MCP tool there. The MCP section of the plugins topic says so, and shows the role and its `settings.json`.
