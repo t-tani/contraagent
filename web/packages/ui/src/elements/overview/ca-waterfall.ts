@@ -88,7 +88,7 @@ export class CaWaterfall extends LitElement {
       /* one strip of the overview's ledger, its sides open: the tasks and, under them, the tasks running at once */
       .wf { position: relative; font-size: var(--font-size-xs); background: var(--panel); overflow: clip; }
       /* --rh: a row's height (a kind's is taller); a faint line between two tasks, a firmer one where a kind begins */
-      .row { --rh: 28px; position: relative; display: grid; grid-template-columns: var(--nm) minmax(0, 1fr) var(--vs); align-items: center; min-height: var(--rh);
+      .row { --rh: 24px; position: relative; display: grid; grid-template-columns: var(--nm) minmax(0, 1fr) var(--vs); align-items: center; min-height: var(--rh);
         border-bottom: 1px solid var(--line-faint); }
       .row:has(+ .k) { border-bottom-color: var(--line); }
       .row.t:not(.cur, .hit):hover { background: color-mix(in srgb, var(--raise) 55%, transparent); }
@@ -96,16 +96,16 @@ export class CaWaterfall extends LitElement {
       /* the figures, and the axis' times, in the face of figures, their digits as wide as each other */
       .v { text-align: end; padding-inline-end: var(--pad); color: var(--text-2); font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
       .v.zero { color: var(--text-muted); }
-      .hd { min-height: 38px; color: var(--text-muted); border-bottom-color: var(--line); }
+      .hd { min-height: 32px; color: var(--text-muted); border-bottom-color: var(--line); }
       .hd .v { font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; color: var(--text-muted); }
       .ax { position: relative; height: 100%; font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; }
-      .ax span { position: absolute; bottom: 9px; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .ax span { position: absolute; bottom: 7px; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
       .ax span.first { transform: none; left: 0; }
       /* the line at now, its time in a tag of the running status at its top */
-      .ax span.now { left: 100%; transform: translateX(-100%); bottom: 8px; padding: 0 6px; line-height: 16px; border-radius: var(--radius-sm);
+      .ax span.now { left: 100%; transform: translateX(-100%); bottom: 6px; padding: 0 6px; line-height: 16px; border-radius: var(--radius-sm);
         border: 1px solid var(--status-running); background: var(--panel); color: var(--status-running); z-index: 3; }
       /* the axis' marks as lines down every track, the line at now and the line at the moment read (its time a tag at its top), over the rows */
-      .grid, .nowl { position: absolute; top: 38px; bottom: 0; pointer-events: none; }
+      .grid, .nowl { position: absolute; top: 32px; bottom: 0; pointer-events: none; }
       .grid { left: var(--nm); right: var(--vs); }
       .grid i { position: absolute; top: 0; bottom: 0; border-left: 1px solid color-mix(in srgb, var(--line) 35%, transparent); }
       .nowl { left: calc(var(--nm) + (100% - var(--nm) - var(--vs)) * var(--x)); border-left: 1px solid var(--status-running); z-index: 2; }
@@ -118,7 +118,7 @@ export class CaWaterfall extends LitElement {
       .nm > :is(.no, .jstop) { flex: none; }
       .nm .jstop { margin-inline-start: auto; font-size: var(--font-size-xs); }
       .t .nm { padding-inline-start: calc(var(--pad) + 22px); }
-      .k { --rh: 32px; background: var(--panel2); }
+      .k { --rh: 27px; background: var(--panel2); }
       .k .nm { font-family: var(--mono); font-weight: 600; color: var(--text); }
       .k .n { font-weight: 400; color: var(--text-muted); font-variant-numeric: tabular-nums; }
       button.fold, button.task { background: none; border: 0; padding: 0; cursor: pointer; text-align: start; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -140,7 +140,7 @@ export class CaWaterfall extends LitElement {
       /* A finished try. An agent task's: a tint of the agents' colour with a line around it, its start a cap in that colour.
          A Python task's: a caliper, a line between two ends, a tick for a try of no length. The two read apart by their shape;
          colour fills a bar only for a status: failed, partly done, running. */
-      .bar { position: absolute; top: calc((var(--rh) - 14px) / 2); height: 14px; min-width: 3px; box-sizing: border-box; }
+      .bar { position: absolute; top: calc((var(--rh) - 12px) / 2); height: 12px; min-width: 3px; box-sizing: border-box; }
       .bar:not(.sw), .bar.sw > .last { border-radius: var(--radius-sm); background: color-mix(in oklab, var(--agent) 18%, var(--panel2)); border: 1px solid var(--line2);
         border-inline-start: 2.5px solid var(--agent); }
       .bar.py { top: calc((var(--rh) - 8px) / 2); height: 8px; min-width: 2px; }

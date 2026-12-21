@@ -42,7 +42,7 @@ export class CaConcurrency extends LitElement {
     base,
     css`
       /* a part of its own under the tasks: a line and some room above it */
-      :host { display: block; border-top: 1px solid var(--line); padding-top: 6px; }
+      :host { display: block; border-top: 1px solid var(--line); padding-top: 3px; }
       .lane { position: relative; display: grid; grid-template-columns: var(--nm, 15rem) minmax(0, 1fr) var(--vs, 9rem); align-items: stretch;
         border-bottom: 1px solid var(--line-faint); }
       .lane:last-child { border-bottom: 0; }
@@ -57,8 +57,8 @@ export class CaConcurrency extends LitElement {
         .v { display: none; }
         .nm { padding-block: 2px; }
       }
-      .tr { position: relative; height: 40px; outline-offset: -2px; touch-action: pan-y; cursor: crosshair; }
-      .lane.kind .tr { height: 28px; }
+      .tr { position: relative; height: 34px; outline-offset: -2px; touch-action: pan-y; cursor: crosshair; }
+      .lane.kind .tr { height: 24px; }
       .tr:focus-visible { outline: 2px solid var(--accent); }
       svg { position: absolute; inset: 6px 0 4px 0; width: 100%; height: calc(100% - 10px); overflow: visible; }
       /* the tasks that ran at once: a quiet area under a line, neutral as the bars above it, whose sum it is */
