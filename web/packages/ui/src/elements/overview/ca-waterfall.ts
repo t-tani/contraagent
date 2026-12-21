@@ -40,9 +40,6 @@ function launchNote(l: { model: string; worker?: string } | undefined): LiveNote
   return l ? { model: l.model, worker: l.worker || '' } : null;
 }
 
-/** The most tasks a kind shows under it by default: a kind of more folds those with nothing to report into its row. */
-const FOLD_OVER = 12;
-
 /** The room an axis' label takes, px: a time since the start, and the line at now's. */
 const LABEL_PX = 90;
 const NOW_PX = 80;
@@ -55,9 +52,9 @@ const trackPx = (width: number): number => (width > 760 ? width - 240 - 144 : wi
  * on one time axis (`waterfall`), its time and cost on the right. Beside a
  * task's bars, one phrase for what happened: its failure and the reason, the
  * failed attempts before it was done, a model switch, its corrections, why it
- * waits. Every task is a row under its kind; in a kind of more than 12 tasks,
- * those with nothing to report fold into the kind's row, which draws their bars.
- * A click on a kind folds or unfolds it, and the run's page remembers it. While the run lives,
+ * waits. The tasks with nothing to report fold into their kind's row, which
+ * draws their bars; a click on a kind unfolds it, and the run's page remembers
+ * it. While the run lives,
  * a line marks now, the running bars grow, each with the model it runs on and
  * how long it has run, and a waiting task whose earlier tasks are done is a
  * dashed bar from then. A task's name opens it; the task open beside the
@@ -213,8 +210,8 @@ export class CaWaterfall extends LitElement {
   /** The task open beside the timeline, by key: its row is marked, and shown though its kind is folded; null for none. */
   @property({ attribute: false }) taskKey: string | null = null;
 
-  /** The kinds the reader folded or unfolded against their default (`FOLD_OVER`), in the memory of the run's page; made for `run`. */
-  private flips: { run: string; set: RememberedSet } | null = null;
+  /** The kinds the reader unfolded, in the memory of the run's page; made for `run`. */
+  private unfolded: { run: string; set: RememberedSet } | null = null;
   /** The task the reader came to from its problem (`reveal`). */
   @state() private hit = '';
   /** The moment read on the tasks running at once (`ca-moment`), epoch ms; null for none. */
@@ -254,8 +251,7 @@ export class CaWaterfall extends LitElement {
   async reveal(key: string): Promise<void> {
     const t = deriveRun(this.journal, this.plan).outcomes.get(key);
     if (!t) return;
-    const count = deriveRun(this.journal, this.plan).rows.filter((r) => r.kind === t.kind).length;
-    if (!this.isOpen(t.kind, count)) this.toggle(t.kind);
+    if (!this.opened.has(t.kind)) this.toggle(t.kind);
     // The tint starts again for a row the reader comes to again.
     this.hit = '';
     await this.updateComplete;
@@ -270,19 +266,14 @@ export class CaWaterfall extends LitElement {
     emit(this, 'ca-open-task', { key, ...(python ? { view: 'output' as const } : {}) });
   }
 
-  /** The kinds the reader folded or unfolded, for this run. */
-  private get flipped(): RememberedSet {
-    if (this.flips?.run !== this.run) this.flips = { run: this.run, set: new RememberedSet(`timeline:${this.run}:flipped`, this) };
-    return this.flips.set;
-  }
-
-  /** A kind shows every task under it: by default when it has `FOLD_OVER` tasks or fewer, else as the reader turned it. */
-  private isOpen(kind: string, count: number): boolean {
-    return count <= FOLD_OVER !== this.flipped.has(kind);
+  /** The kinds the reader unfolded, for this run. */
+  private get opened(): RememberedSet {
+    if (this.unfolded?.run !== this.run) this.unfolded = { run: this.run, set: new RememberedSet(`timeline:${this.run}:open`, this) };
+    return this.unfolded.set;
   }
 
   private toggle(kind: string): void {
-    this.flipped.set(kind, !this.flipped.has(kind));
+    this.opened.set(kind, !this.opened.has(kind));
     this.requestUpdate();
   }
 
@@ -338,7 +329,7 @@ export class CaWaterfall extends LitElement {
   /** A kind's row, then the rows of its tasks: those with something to report, the task open beside the timeline, or every one while the kind is unfolded. */
   private kindRows(k: WaterfallKind, x: (t: number) => number, now: number, live: (key: string) => LiveNote | null): TemplateResult {
     const quiet = k.tasks.filter((t) => t.quiet && t.task.key !== this.taskKey);
-    const open = this.isOpen(k.kind, k.tasks.length);
+    const open = this.opened.has(k.kind);
     const folded = open ? [] : quiet;
     const rows = open ? k.tasks : k.tasks.filter((t) => !quiet.includes(t));
     // Who executes the kind's tasks is its tooltip's: no sign of its own to learn.

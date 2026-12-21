@@ -636,22 +636,20 @@ test.describe('the overview’s order', () => {
     await expect(guide).toHaveCount(0);
   });
 
-  test('every task is a row under its kind; the keyboard folds a kind’s quiet tasks into its row, and a reload keeps it', async ({
-    page,
-  }) => {
+  test('a kind’s quiet tasks fold into its row; the keyboard unfolds them, and a reload keeps them open', async ({ page }) => {
     await page.goto('/?run=analyse');
     const fold = waterfall(page).locator('.row.k button.fold').first();
-    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
     const rows = waterfall(page).locator('.row.t');
     const before = await rows.count();
     await fold.focus();
     await page.keyboard.press('Enter');
-    await expect(fold).toHaveAttribute('aria-expanded', 'false');
-    await expect.poll(() => rows.count()).toBeLessThan(before);
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect.poll(() => rows.count()).toBeGreaterThan(before);
     // the page's history entry keeps it (written a moment after)
-    await expect.poll(() => page.evaluate(() => JSON.stringify(history.state))).toContain('flipped');
+    await expect.poll(() => page.evaluate(() => JSON.stringify(history.state))).toContain(':open');
     await page.reload();
-    await expect(waterfall(page).locator('.row.k button.fold').first()).toHaveAttribute('aria-expanded', 'false');
+    await expect(waterfall(page).locator('.row.k button.fold').first()).toHaveAttribute('aria-expanded', 'true');
     // A task's name opens it beside the timeline.
     await rows.first().locator('button.task').focus();
     await page.keyboard.press('Enter');

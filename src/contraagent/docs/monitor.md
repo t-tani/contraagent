@@ -30,9 +30,9 @@ live, one tab each:
   order under its kind, each attempt a bar, with a few words beside the bars for
   what happened (failed attempts before the task was done, a model switch,
   corrections, why a task waits; the detail in their tooltip) and the task's
-  time and cost. A problem's row shows its status; the list says why. In a kind
-  of more than 12 tasks, the rows with nothing to report fold into the kind's row,
-  which a click unfolds; the page remembers it. Under the tasks, on
+  time and cost. A problem's row shows its status; the list says why. The rows
+  with nothing to report fold into their kind's row, which a click unfolds; the
+  page remembers it. Under the tasks, on
   their time axis, how many ran at once against the run's limit (`max_workers`,
   and a kind's own `max_concurrent` where it held tasks back), how many a limit
   held back, and the moments the queue left tasks not run (`deferred.jsonl`). A
