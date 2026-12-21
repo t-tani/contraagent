@@ -12,8 +12,13 @@
     <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+    <!-- public/: IBM Plex Sans and Mono, Latin letters and figures (plex-ofl.txt); a face waits for no font (swap). -->
+    <link rel="preload" href="/plex-sans.woff2" as="font" type="font/woff2" crossorigin />
     <!-- vite.config.ts puts the theme here, before the first paint: the reader's choice and the themes' rules. -->
     <style>
+      @font-face { font-family: 'IBM Plex Sans'; src: url(/plex-sans.woff2) format('woff2'); font-weight: 100 700; font-style: normal; font-display: swap; }
+      @font-face { font-family: 'IBM Plex Mono'; src: url(/plex-mono.woff2) format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+      @font-face { font-family: 'IBM Plex Mono'; src: url(/plex-mono-semibold.woff2) format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
       html, body { height: 100%; margin: 0; }
       body {
         overflow: hidden;

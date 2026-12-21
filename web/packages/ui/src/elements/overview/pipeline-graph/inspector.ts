@@ -1,6 +1,8 @@
 // The selection's card: what is selected, its facts and where it leads. The
-// generic graph places it beside the item (its `inspector` slot).
-import { isLaunched, spendOf, type TaskState, type TimeBoxRecord } from '@contraagent/api';
+// generic graph places it beside the item (its `inspector` slot). A fact whose value
+// names itself ("failed", "5 of 6 tasks done", "up to 2 passes") takes the card's whole
+// width; its label is for a screen reader.
+import { isLaunched, spendOf, type TimeBoxRecord } from '@contraagent/api';
 import { cycleIcon, innerIcon } from '@contraagent/elements/graph';
 import { factLine, toneAttr } from '@contraagent/elements';
 import { msg, str } from '@lit/localize';
@@ -10,7 +12,6 @@ import { causeOf } from '../../../adapters/graph/input.js';
 import type { Selected } from '../../../adapters/graph/selection.js';
 import type { GraphNode, LayerMark } from '../../../adapters/graph/types.js';
 import { doneOf, exceptions, executorWord, neighbours, notDone, stateWord, taskStateStyles, where } from '../../../adapters/graph/words.js';
-import { executorIcon } from '../../../words/executor.js';
 import { fmtDur, kindUnit, listText } from '../../../words/format.js';
 import { costText, costTip } from '../../../words/cost.js';
 import { passCount, passLabel, passSpread, passesRan, timeBoxFacts, timeBoxLabel, timeBoxLine, timeBoxTip } from '../../../words/index.js';
@@ -18,6 +19,7 @@ import { arrivalOrderLabel, stoppedAt, stoppedHere } from '../../../words/flow-c
 import { arrivedList, ordersOf } from './arrivals.js';
 import { taskChip } from '../../shared/task-chip.js';
 import { primary, select, tasksOf } from './actions.js';
+import { executorMark } from '../../../words/executor.js';
 import type { PipelineHost } from './host.js';
 
 /** A selection of one type: a loop box, a node or a mark. */
@@ -41,7 +43,7 @@ function boxCard(h: PipelineHost, s: Of<'box'>) {
   const at = where(b.loop, b.file);
   return html`<h4 title=${b.file ? `${b.file}:${b.loop}` : nothing}>${cycleIcon(16)}${msg(str`Loop at ${at}`)}</h4>
     <dl>
-      ${row(msg('Passes'), passCount(b.passes))}
+      ${lead(msg('Passes'), passCount(b.passes))}
       ${b.spread.length > 1 ? row(msg('Units by number of passes'), passSpread(b.spread)) : nothing}
     </dl>
     ${actions(h, s, msg(str`Passes of the loop at ${at}`))}`;
@@ -63,7 +65,7 @@ function functionCard(h: PipelineHost, s: Of<'node'>) {
 /** A kind node: who runs its tasks, its kinds when more than one, its tasks and the nodes around it. */
 function kindCard(h: PipelineHost, s: Of<'node'>) {
   const n = s.node;
-  return html`<h4>${n.executor && n.executor !== 'mixed' ? executorIcon(n.executor === 'python') : nothing}${n.label}</h4>
+  return html`<h4>${n.executor && n.executor !== 'mixed' ? executorMark(n.executor === 'python') : nothing}${n.label}</h4>
     <div class="sub">${executorWord(n)}</div>
     <dl>
       ${n.kinds.length > 1 ? row(msg('Kinds'), listText(n.kinds)) : nothing}
@@ -76,7 +78,7 @@ function kindCard(h: PipelineHost, s: Of<'node'>) {
 function nodeRows(h: PipelineHost, n: GraphNode) {
   const { given, order, created, feeds } = neighbours(n, h.graph);
   const states = exceptions(n, h.live).map(([cls, t]) => html`<div class=${cls}>${t}</div>`);
-  return html`${row(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), html`${doneOf(n.counts)}${states}`)}
+  return html`${lead(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), html`${doneOf(n.counts)}${states}`)}
     ${edgeRows(given, order, created)}
     ${row(msg('Later tasks'), namesOrNone(feeds))}`;
 }
@@ -87,10 +89,10 @@ function flowCallCard(h: PipelineHost, s: Of<'mark'>, flow: string) {
   const c = m.counts;
   return html`${markHead(h, s)}
     <dl>
-      ${row(msg('Status', { id: 'status', desc: 'The status of a task: done, failed, not started' }), status(h, m))}
+      ${lead(msg('Status', { id: 'status', desc: 'The status of a task: done, failed, not started' }), status(h, m))}
       ${passRow(s)}
+      ${c ? lead(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), html`${doneOf(c)}${notDone(c, h.live).map((t) => html`<div>${t}</div>`)}`) : nothing}
       ${boxRows(m.timeBoxes ?? [])}
-      ${c ? row(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), html`${doneOf(c)}${notDone(c, h.live).map((t) => html`<div>${t}</div>`)}`) : nothing}
       ${m.error !== undefined ? row(msg('Error'), html`<span class="err">${m.error || msg('Flow call stopped with an error')}</span>`) : nothing}
       ${stopRow(h, m.key)}
       ${arrivalRows(h, m.key)}
@@ -116,9 +118,9 @@ function taskCard(h: PipelineHost, s: Of<'mark'>) {
   const wall = ran.reduce((a, r) => a + (r.wall_s ?? 0), 0);
   return html`${markHead(h, s)}
     <dl>
-      ${row(msg('Status', { id: 'status', desc: 'The status of a task: done, failed, not started' }), cause ? html`${status(h, m)}<div>${cause}</div>` : status(h, m))}
+      ${lead(msg('Status', { id: 'status', desc: 'The status of a task: done, failed, not started' }), cause ? html`${status(h, m)}<div class="cause">${cause}</div>` : status(h, m))}
       ${passRow(s)}
-      ${m.count > 1 ? row(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), msg(str`${m.count} tasks`)) : nothing}
+      ${m.count > 1 ? lead(msg('Tasks', { id: 'tasks', desc: 'A count of tasks' }), msg(str`${m.count} tasks`)) : nothing}
       ${row(msg('Attempts'), ran.length || msg('none', { id: 'none', desc: 'An empty value' }))}
       ${row(msg('Time'), ran.length ? fmtDur(wall) : msg('none', { id: 'none', desc: 'An empty value' }))}
       ${row(
@@ -140,21 +142,20 @@ function markHead(h: PipelineHost, { node, mark: m }: Of<'mark'>) {
   return html`<h4 title=${m.flow ? msg(str`Flow call ${m.key}`) : m.key}><i class="mark" data-tone=${toneAttr(look?.tone)} data-shape=${look?.shape ?? nothing} aria-hidden="true"></i>${name}</h4>`;
 }
 
-/** The class of a state's words: a failure, or a state that needs attention. */
-const STATUS_CLASS: Partial<Record<TaskState, string>> = { failed: 'err', blocked: 'warn', partial: 'warn' };
-
-/** A mark's state in words (`[data-status]`). */
-const status = (h: PipelineHost, m: LayerMark) =>
-  html`<span data-status class=${STATUS_CLASS[m.state] ?? ''}>${stateWord(m.state, h.live)}</span>`;
+/** A mark's state in words (`[data-status]`), in the text's colour: the mark in the heading carries the status. */
+const status = (h: PipelineHost, m: LayerMark) => html`<span data-status>${stateWord(m.state, h.live)}</span>`;
 
 /** The pass of a mark: its column's passes in a loop's passes, else how many passes its unit ran when more than 1. */
 function passRow({ mark: m, passes }: Of<'mark'>) {
-  if (passes.length) return row(msg('Pass'), listText(passes.map(passLabel)));
-  return m.passes ? row(msg('Pass'), passesRan(m.passes)) : nothing;
+  if (passes.length) return lead(msg('Pass'), listText(passes.map(passLabel)));
+  return m.passes ? lead(msg('Pass'), passesRan(m.passes)) : nothing;
 }
 
 /** One fact of the card: its label and its value. */
 const row = (dt: string, dd: unknown) => html`<dt>${dt}</dt><dd>${dd}</dd>`;
+
+/** A fact whose value names itself: across the card, its label for a screen reader. */
+const lead = (dt: string, dd: unknown) => html`<dt class="sr">${dt}</dt><dd class="lead">${dd}</dd>`;
 
 /** A list of names, "none" when it is empty. */
 const namesOrNone = (xs: string[]) => (xs.length ? listText(xs) : msg('none', { id: 'none', desc: 'An empty value' }));

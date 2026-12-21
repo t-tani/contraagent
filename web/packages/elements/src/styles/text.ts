@@ -16,6 +16,8 @@ export const textStyles = css`
   @supports (word-break: auto-phrase) {
     .words:lang(ja) { word-break: auto-phrase; }
   }
+  /* a figure that changes in place (a count, a time, a cost, a clock): every digit as wide as the others, so it does not shift as it changes */
+  .num { font-variant-numeric: tabular-nums; }
   .mut, .jdim { color: var(--text-muted); }
   /* a word that needs no look beside those that do (a task done among failures): quieter than the text, readable on any row */
   .quiet { color: var(--text-2); }

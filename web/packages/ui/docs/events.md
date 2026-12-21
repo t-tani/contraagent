@@ -5,8 +5,8 @@
 An element never changes what is shown on its own. It sends an event saying
 what the reader asked for; its host decides. The monitor changes its view route;
 another page might open its own view, or ignore it. Each event crosses shadow
-roots and all but `ca-rounds` bubble, so you can listen on any ancestor, and
-each is typed in `HTMLElementEventMap`:
+roots and all but `ca-rounds` and `ca-moment` bubble, so you can listen on any
+ancestor, and each is typed in `HTMLElementEventMap`:
 
 ::code{file="../src/core/events.ts" from="export interface OpenTaskDetail" to="declare global"}
 
@@ -23,9 +23,11 @@ the URL (or in memory, with `history="memory"`):
 
 ::code{file="../src/core/view-route.ts" from="export interface ViewRoute" to="export type ViewRoutePatch"}
 
-Moving to another place (a tab, a task, a view, a round, a definition, a run)
-pushes a history entry, so Back returns. Changing a filter replaces the entry,
-so typing does not fill the history.
+A task opens beside the view of the tab shown (`key` on any tab), and fills the
+view on the `stream` tab. Moving to another place (a tab, a task, a view, a round,
+a definition, a run) pushes a history entry, so Back returns. Changing a filter,
+or stepping to the task before or after the open one, replaces the entry, so
+typing and stepping do not fill the history.
 
 ## The reader's place
 

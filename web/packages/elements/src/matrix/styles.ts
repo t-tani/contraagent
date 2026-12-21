@@ -36,7 +36,7 @@ export const matrixStyles = css`
   .matrix tbody th.none { font-family: var(--sans); font-weight: 500; color: var(--text-muted); }
   .matrix .pn { text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .matrix .pn.many { color: var(--text); font-weight: 600; }
-  .matrix td.c { text-align: center; --m: 12px; }
+  .matrix td.c { text-align: center; --m: 8px; }
   .matrix td.c .mark { vertical-align: middle; }
   .matrix .g0 { border-left: 1px solid var(--line2); }
   .matrix .g1 { border-left: 1px dashed var(--line); }
@@ -44,5 +44,4 @@ export const matrixStyles = css`
   .matrix tbody tr.on td, .matrix tbody tr.on th { background-color: var(--accent-bg); }
   .matrix .gap td { padding: 0; border: 0; }
   .mx.hl .mark:not(.on) { opacity: 0.4; }
-  .mx.hl .mark.on { transform: scale(1.2); }
 `;

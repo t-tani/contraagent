@@ -1130,17 +1130,9 @@
   <source>Show 1 new event</source>
   <target>新しいイベント 1 件を表示</target>
 </trans-unit>
-<trans-unit id="sd77d82bf43357ecd">
-  <source>Show 1 new event in the running agent session</source>
-  <target>実行中のエージェントのセッションの新しいイベント 1 件を表示</target>
-</trans-unit>
 <trans-unit id="sa84bd87e8f0df3f5">
   <source>Show <x id="0" equiv-text="${n}"/> new events</source>
   <target>新しいイベント <x id="0" equiv-text="${n}"/> 件を表示</target>
-</trans-unit>
-<trans-unit id="sa390213ff60c0fd9">
-  <source>Show <x id="0" equiv-text="${n}"/> new events in the running agent session</source>
-  <target>実行中のエージェントのセッションの新しいイベント <x id="0" equiv-text="${n}"/> 件を表示</target>
 </trans-unit>
 <trans-unit id="s3d03990e188bfbff">
   <source>Agent sessions</source>
@@ -1757,10 +1749,6 @@
 <trans-unit id="s454c0dcbb0dffc2f">
   <source>Passes of the loop at <x id="0" equiv-text="${where(b.loop, b.file)}"/></source>
   <target><x id="0" equiv-text="${where}"/> のループの各周</target>
-</trans-unit>
-<trans-unit id="hca6c01d40814d5b0">
-  <source>Running <x id="0" equiv-text="${acts.slice(0, 3).map((a) =&gt; taskChip(host, kindUnit(a), { key: a.key }))}${acts.length &gt; 3 ? html ` &lt;span&gt;+${acts.length - 3}&lt;/span&gt;` : nothing}"/></source>
-  <target>実行中 <x id="0" equiv-text="${acts.slice(0, 3).map((a) =&gt; taskChip(this, kindUnit(a), { key: a.key }))}${acts.length &gt; 3 ? html ` &lt;span&gt;+${acts.length - 3}&lt;/span&gt;` : nothing}"/></target>
 </trans-unit>
 <trans-unit id="h876bf17c2237f30a">
   <source>Earlier task <x id="0" equiv-text="${taskChip(c.host, kindUnit(up), up)}"/></source>
@@ -3849,6 +3837,166 @@
 <trans-unit id="s606d9eaf6a2c72b0">
   <source>Stopped at the deadline</source>
   <target>締め切りで打ち切り</target>
+</trans-unit>
+<trans-unit id="s5fbcec390c345d6c">
+  <source>Search tasks, views and runs</source>
+  <target>タスク・ビュー・実行を検索</target>
+</trans-unit>
+<trans-unit id="s28d7266643f5992f">
+  <source>No matches</source>
+  <target>該当なし</target>
+</trans-unit>
+<trans-unit id="s379c18aec5654894">
+  <source>Move</source>
+  <target>移動</target>
+</trans-unit>
+<trans-unit id="s1f7698c061c208c9">
+  <source>Open</source>
+  <target>開く</target>
+</trans-unit>
+<trans-unit id="see3adeebce411ff1">
+  <source>Width of the task detail</source>
+  <target>タスク詳細の幅</target>
+</trans-unit>
+<trans-unit id="s5e8250fb85d64c23">
+  <source>Close</source>
+  <target>閉じる</target>
+</trans-unit>
+<trans-unit id="s6ac0c20ddc5c15ff">
+  <source>Pages</source>
+  <target>ページ</target>
+</trans-unit>
+<trans-unit id="s5d929ff1619ac0c9">
+  <source>Search</source>
+  <target>検索</target>
+</trans-unit>
+<trans-unit id="s801ca3f7c573aebd">
+  <source>Not connected</source>
+  <target>未接続</target>
+</trans-unit>
+<trans-unit id="s0649976316a1399d">
+  <source>Previous task</source>
+  <target>前のタスク</target>
+</trans-unit>
+<trans-unit id="s522d861300e9a0fd">
+  <source>Next task</source>
+  <target>次のタスク</target>
+</trans-unit>
+<trans-unit id="s116561c2defd0169">
+  <source>Close task detail</source>
+  <target>タスク詳細を閉じる</target>
+</trans-unit>
+<trans-unit id="sbc3f07e15079ee0e">
+  <source>Show beside the view</source>
+  <target>横に並べて表示</target>
+</trans-unit>
+<trans-unit id="s0cc3695312378f3d">
+  <source>Show full width</source>
+  <target>全幅で表示</target>
+</trans-unit>
+<trans-unit id="s787f593cb70ea1de">
+  <source>Show next problem</source>
+  <target>次の問題を表示</target>
+</trans-unit>
+<trans-unit id="sb2b44de8a70ae954">
+  <source><x id="0" equiv-text="${o.at + 1}"/> of <x id="1" equiv-text="${o.of}"/></source>
+  <target><x id="0" equiv-text="${o.at + 1}"/>/<x id="1" equiv-text="${o.of}"/></target>
+  <note from="lit-localize">The open task’s place in the list beside it: 3 of 44</note>
+</trans-unit>
+<trans-unit id="page-runs">
+  <source>Runs</source>
+  <target>実行</target>
+  <note from="lit-localize">The page of a run’s views, beside Trends and Hosts</note>
+</trans-unit>
+<trans-unit id="search-runs">
+  <source>Runs</source>
+  <target>実行</target>
+  <note from="lit-localize">The search’s group of runs</note>
+</trans-unit>
+<trans-unit id="s546737cf8dd577f5">
+  <source>Hide outline of the flow</source>
+  <target>フローの構成を隠す</target>
+</trans-unit>
+<trans-unit id="s983e1e74d2e9d61c">
+  <source>Show outline of the flow</source>
+  <target>フローの構成を表示</target>
+</trans-unit>
+<trans-unit id="s231fb8f0e0c1436e">
+  <source>1 more waiting for an answer</source>
+  <target>ほかに回答待ち 1 件</target>
+</trans-unit>
+<trans-unit id="scc8341f47ebcdca9">
+  <source><x id="0" equiv-text="${asked - PROBLEMS_SHOWN}"/> more waiting for an answer</source>
+  <target>ほかに回答待ち <x id="0" equiv-text="${asked - PROBLEMS_SHOWN}"/> 件</target>
+</trans-unit>
+<trans-unit id="se286c50f337aa78e">
+  <source>Copy JSON</source>
+  <target>JSON をコピー</target>
+  <note from="lit-localize">An icon button beside a JSON value shown whole: copies it</note>
+</trans-unit>
+<trans-unit id="saaf985f96257141a">
+  <source>Copy prompt</source>
+  <target>プロンプトをコピー</target>
+</trans-unit>
+<trans-unit id="s7c08c2107990421e">
+  <source>Show <x id="0" equiv-text="${round}"/></source>
+  <target><x id="0" equiv-text="${round}"/> を表示</target>
+</trans-unit>
+<trans-unit id="scc1086e24888a9a1">
+  <source>Waiting for the model</source>
+  <target>モデルの応答待ち</target>
+</trans-unit>
+<trans-unit id="s484803cb24db4408">
+  <source>1 read</source>
+  <target>読み取り 1 件</target>
+</trans-unit>
+<trans-unit id="sabe8c74436899f1c">
+  <source><x id="0" equiv-text="${n}"/> reads</source>
+  <target>読み取り <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="s6e09761e89631888">
+  <source>1 search</source>
+  <target>検索 1 件</target>
+</trans-unit>
+<trans-unit id="scbb838d717422edb">
+  <source><x id="0" equiv-text="${n}"/> searches</source>
+  <target>検索 <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="sf06107f30db9eb07">
+  <source>Expand reads and searches</source>
+  <target>読み取りと検索を展開</target>
+</trans-unit>
+<trans-unit id="sf625dc687166e65e">
+  <source>Collapse reads and searches</source>
+  <target>読み取りと検索を折りたたむ</target>
+</trans-unit>
+<trans-unit id="sbafd2a3897879874">
+  <source><x id="0" equiv-text="${at}"/> of 1 failed tool call</source>
+  <target>失敗したツール呼び出し 1 件中 <x id="0" equiv-text="${at}"/> 件目</target>
+</trans-unit>
+<trans-unit id="s7f5ed9647289709c">
+  <source><x id="0" equiv-text="${at}"/> of <x id="1" equiv-text="${n}"/> failed tool calls</source>
+  <target>失敗したツール呼び出し <x id="1" equiv-text="${n}"/> 件中 <x id="0" equiv-text="${at}"/> 件目</target>
+</trans-unit>
+<trans-unit id="sd56dfaf09a1c554f">
+  <source>1 failed tool call</source>
+  <target>失敗したツール呼び出し 1 件</target>
+</trans-unit>
+<trans-unit id="s6cb3a9a2b7f4254d">
+  <source><x id="0" equiv-text="${n}"/> failed tool calls</source>
+  <target>失敗したツール呼び出し <x id="0" equiv-text="${n}"/> 件</target>
+</trans-unit>
+<trans-unit id="sca38063812587d0d">
+  <source>Show next</source>
+  <target>次を表示</target>
+</trans-unit>
+<trans-unit id="sc3dfe8bbcab1e985">
+  <source>Copy command</source>
+  <target>コマンドをコピー</target>
+</trans-unit>
+<trans-unit id="sfa20e55c7bdf5ca1">
+  <source>Copy output</source>
+  <target>出力をコピー</target>
 </trans-unit>
 </body>
 </file>

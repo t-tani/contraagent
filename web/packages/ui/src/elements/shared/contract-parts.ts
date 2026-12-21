@@ -153,7 +153,7 @@ export function fileConditions(o: ContractSpec, role: 'input' | 'output'): Templ
 
 /** A chip that names a checked file's status (`statusChip`), or a neutral label in its shape. */
 export const contractChipStyles = css`
-  .ct-chip { display: inline-block; padding: 1px 10px; border-radius: var(--radius-pill); font-size: var(--font-size-xs); background: var(--raise); color: var(--text-2); white-space: nowrap; }
+  .ct-chip { display: inline-block; padding: 0 6px; border-radius: var(--radius-sm); font-size: var(--font-size-xs); background: var(--raise); color: var(--text-2); white-space: nowrap; }
   .ct-chip b { margin-left: 4px; }
   /* a checked file's status: tinted by its tone, passed quiet with its ✓ in an outline */
   .ct-chip[data-tone] { background: var(--tone-bg); color: var(--tone); }

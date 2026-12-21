@@ -239,8 +239,10 @@ test.describe('docs: selecting, and where a selection leads', () => {
     // A reload keeps the selection.
     await page.reload();
     await expect(inspector(page).locator('h4')).toHaveText('prepare · zeta');
+    // Its task opens beside the overview.
     await inspector(page).locator('.go', { hasText: 'Task detail' }).click();
-    await expect.poll(() => params(page)).toMatchObject({ tab: 'stream', key: 'python:prepare-zeta', view: 'output' });
+    await expect.poll(() => params(page)).toMatchObject({ key: 'python:prepare-zeta', view: 'output' });
+    expect(params(page).tab).toBeUndefined();
   });
 
   test('a function node: a click selects it, its link opens its layer; a kind node links to its tasks', async ({ page }) => {
@@ -252,8 +254,8 @@ test.describe('docs: selecting, and where a selection leads', () => {
     // Who runs a kind's tasks: prepare is Python, summarize an agent.
     const prepare = graph(page).locator('.node', { has: page.locator('.name', { hasText: 'prepare' }) });
     const summarize = graph(page).locator('.node', { has: page.locator('.name', { hasText: 'summarize' }) });
-    await expect(prepare).not.toHaveClass(/accent/);
-    await expect(summarize).toHaveClass(/accent/);
+    await expect(prepare.locator('.hd .lambda-ic')).toHaveCount(1);
+    await expect(summarize.locator('.hd .prompt-ic')).toHaveCount(1);
     await expect(summarize).toHaveAttribute('aria-label', /Agent task/);
     await summarize.locator('.name').click();
     await expect(inspector(page)).toContainText('Agent task');
@@ -273,7 +275,7 @@ test.describe('docs: selecting, and where a selection leads', () => {
     await expect(cardOf(page)).toHaveCount(0);
     const summarize = graph(page).locator('.node', { has: page.locator('.name', { hasText: 'summarize' }) });
     await summarize.locator('.mark[title*="alpha"]').dblclick();
-    await expect.poll(() => params(page)).toMatchObject({ tab: 'stream', key: 'summarize-alpha' });
+    await expect.poll(() => params(page)).toMatchObject({ key: 'summarize-alpha' });
   });
 
   test('keyboard: the focus selects, Enter follows, Escape clears the selection, then goes up', async ({ page }) => {
@@ -525,13 +527,25 @@ test.describe('functions drawn open: the whole flow in one drawing', () => {
     await expect(outline.locator('[aria-current="location"]')).toHaveCount(1);
   });
 
-  test('on a narrower frame the outline is a part above the graph that opens', async ({ page }) => {
+  test('on a narrower frame the outline starts closed; the toolbar’s control opens it beside the frame and closes it', async ({ page }) => {
     await open(page, 'analyse');
-    const part = graph(page).locator('details.odet');
-    await expect(part).toBeVisible();
-    await expect(part.locator('nav.outline')).toBeHidden();
-    await part.locator('summary').click();
-    await expect(part.locator('nav.outline .oname').first()).toBeVisible();
+    const toggle = graph(page).getByRole('button', { name: 'Show outline of the flow' });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(graph(page).locator('nav.outline')).toHaveCount(0);
+    const frame = graph(page).locator('.main > .frame');
+    const wide = (await frame.boundingBox())!;
+    await toggle.click();
+    const outline = graph(page).locator('nav.outline');
+    await expect(outline.locator('.oname').first()).toBeVisible();
+    // A column at the frame's start, inside the canvas: the frame gives it its room.
+    const o = (await outline.boundingBox())!;
+    const f = (await frame.boundingBox())!;
+    expect(o.x + o.width).toBeLessThanOrEqual(f.x + 1);
+    expect(f.width).toBeLessThan(wide.width - 150);
+    const hide = graph(page).getByRole('button', { name: 'Hide outline of the flow' });
+    await expect(hide).toHaveAttribute('aria-expanded', 'true');
+    await hide.click();
+    await expect(graph(page).locator('nav.outline')).toHaveCount(0);
   });
 });
 
@@ -608,8 +622,15 @@ test.describe('the overview’s order', () => {
     await page.keyboard.press('End');
     await expect.poll(() => slider.getAttribute('aria-valuenow')).not.toBe(before);
     await expect(strip.locator('.tip')).toBeVisible();
+    // The moment read is a line through every row of the timeline, its time since the start at its top.
+    const guide = waterfall(page).locator('.guide');
+    await expect(guide.locator('b')).toHaveText(/^\d+(\.\d)?s$|^\d+m \d\ds$/);
+    const wf = await box(waterfall(page).locator('.wf'));
+    const line = await box(guide);
+    expect(line.height).toBeGreaterThan(wf.height - 4);
     await page.keyboard.press('Escape');
     await expect(strip.locator('.tip')).toHaveCount(0);
+    await expect(guide).toHaveCount(0);
   });
 
   test('a kind’s quiet tasks fold into its row, and the keyboard unfolds them', async ({ page }) => {
@@ -622,22 +643,41 @@ test.describe('the overview’s order', () => {
     await page.keyboard.press('Enter');
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await expect.poll(() => rows.count()).toBeGreaterThan(before);
-    // A task's name opens it.
+    // A task's name opens it beside the timeline.
     await rows.first().locator('button.task').focus();
     await page.keyboard.press('Enter');
-    await expect.poll(() => params(page).tab).toBe('stream');
+    await expect.poll(() => params(page).key).toBeTruthy();
   });
 
-  test('with nothing wrong, no line of problems, and the figures one line under the state', async ({ page }) => {
+  test('with nothing wrong, no line of problems, and the figures in one row beside the state', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/?run=analyse');
     await expect(page.locator('ca-overview .figs')).toBeVisible();
     await expect(page.locator('ca-overview .probs')).toHaveCount(0);
     // At most four figures; the header names the run and its state, no figure of its own.
-    expect(await page.locator('ca-overview .figs .fig').count()).toBeLessThanOrEqual(4);
+    const figs = page.locator('ca-overview .figs .fig');
+    expect(await figs.count()).toBeLessThanOrEqual(4);
     await expect(page.locator('header .runbtn .rs')).toHaveText('ended');
-    // One line of figures, each its label over its value: not two rows of them.
-    expect((await box(page.locator('ca-overview .figs'))).height).toBeLessThanOrEqual(64);
+    // One row of cells, the state's first, each figure its label over its value: not two rows of them.
+    await page.locator('ca-overview .head').evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+    const state = await box(page.locator('ca-overview .head .st'));
+    for (const fig of await figs.all()) {
+      const b = await box(fig);
+      expect(Math.abs(b.y - state.y)).toBeLessThan(2);
+      expect(b.x).toBeGreaterThan(state.x + state.width - 2);
+    }
+  });
+
+  test('at the width beside a task pane, the figures in one row under the state; on a phone, two to a row', async ({ page }) => {
+    const rows = async () =>
+      new Set(await Promise.all((await page.locator('ca-overview .figs .fig').all()).map(async (f) => Math.round((await box(f)).y)))).size;
+    await page.setViewportSize({ width: 720, height: 900 });
+    await page.goto('/?run=docs');
+    await expect(page.locator('ca-overview .figs .fig').first()).toBeVisible();
+    expect(await rows()).toBe(1);
+    expect((await box(page.locator('ca-overview .figs'))).y).toBeGreaterThan((await box(page.locator('ca-overview .head .st'))).y + 10);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(rows).toBe(2);
   });
 
   test('the switch beside the time axis draws the pipeline graph in its place, kept in the URL, and back', async ({ page }) => {
@@ -664,8 +704,8 @@ test.describe('the overview’s order', () => {
     const n = await parts.count();
     const band = (await page.locator('ca-overview .band.parts').boundingBox())!;
     const last = (await parts.nth(n - 1).boundingBox())!;
-    // The band's line is outside its parts: a part as wide as the row is the band less its two lines.
-    if (n % 2 === 1) expect(Math.round(last.width)).toBe(Math.round(band.width) - 2);
+    // The band runs from the overview's one edge to the other, no line at its sides: a part alone on its row is as wide as the band.
+    if (n % 2 === 1) expect(Math.round(last.width)).toBe(Math.round(band.width));
     else expect(last.width).toBeLessThan(band.width / 2 + 1);
   });
 });

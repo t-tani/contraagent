@@ -37,15 +37,16 @@ const declaration = (t: (typeof TOKENS)[number]): string =>
 export const tokenStyles = css`
   :host {
     ${unsafeCSS(TOKENS.map(declaration).join('\n    '))}
-    /* A system's UI face by name, its Japanese faces before the generic family: on Linux, system-ui and
-       sans-serif may be any face, a code font among them. */
+    /* IBM Plex first: the monitor's page brings it (its Latin letters and figures); else a system's UI face by
+       name, its Japanese faces before the generic family: on Linux, system-ui and sans-serif may be any face,
+       a code font among them. */
     --sans: var(
       --ca-sans,
-      -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, 'Helvetica Neue', Arial,
+      'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Roboto, 'Helvetica Neue', Arial,
       'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Meiryo, 'BIZ UDPGothic', 'Noto Sans CJK JP', 'Noto Sans JP',
       system-ui, sans-serif
     );
-    --mono: var(--ca-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace);
+    --mono: var(--ca-mono, 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Cascadia Mono', 'DejaVu Sans Mono', 'Liberation Mono', monospace);
     --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     /* a theme names its colour scheme; with no theme the page's own stays (an unset value inherits) */
     color-scheme: var(--ca-color-scheme);

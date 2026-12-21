@@ -140,7 +140,6 @@ export function outline(h: OutlineHost, tree: readonly OutlineItem[]) {
   const row = (it: OutlineItem, above = ''): unknown => {
     const open = it.kids.length > 0 && h.expanded(it.id);
     const c = it.counts;
-    const pct = c.total ? Math.round(((c.done + c.partial + c.skipped) / c.total) * 100) : 0;
     const all = notesOf(it);
     const said = all.map(([, t]) => t).join('|');
     const notes = said === above ? [] : all;
@@ -161,8 +160,7 @@ export function outline(h: OutlineHost, tree: readonly OutlineItem[]) {
             e.preventDefault();
             h.enter(it);
           }}>
-          ${it.type === 'loop' ? cycleIcon(12) : nothing}<span class="ol">${it.label}</span>
-          <span class="obar" aria-hidden="true"><i style="width:${pct}%"></i></span>
+          ${it.type === 'loop' ? cycleIcon(12) : nothing}<span class="ol ${it.type}">${it.label}</span>
           <span class="ocount" title=${doneOf(c)}>${c.done}/${c.total}</span>
         </button>
         ${notes.length ? html`<div class="onote">${notes.map(([cls, text]) => html`<span class=${cls}>${text}</span>`)}</div>` : nothing}

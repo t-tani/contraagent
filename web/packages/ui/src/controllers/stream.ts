@@ -13,6 +13,8 @@ export type StreamSource = { events: readonly TranscriptEvent[] } | { run: strin
 
 export class StreamController implements ReactiveController {
   model: Transcript = emptyTranscript();
+  /** The events the model was folded from, in order: the model is folded again from them with the earlier ones before. */
+  private events: TranscriptEvent[] = [];
   /** Transcript lines before the first page that are not loaded. */
   behind = 0;
   /** The events shown so far: the pages' events that showed something. */
@@ -53,10 +55,12 @@ export class StreamController implements ReactiveController {
     this.generation++;
     this.version++;
     this.model = emptyTranscript();
+    this.events = [];
     this.behind = 0;
     this.count = 0;
     this.ready = false;
     if (source && 'events' in source) {
+      this.events = [...source.events];
       this.count = applyEvents(this.model, source.events);
       this.ready = true;
     } else if (source) {
@@ -73,6 +77,7 @@ export class StreamController implements ReactiveController {
   /** More events of the saved transcript loaded last: folded in after the others, the same transcript (no new `generation`). */
   append(events: readonly TranscriptEvent[]): void {
     if (!events.length) return;
+    this.events.push(...events);
     this.count += applyEvents(this.model, events);
     this.version++;
   }
@@ -80,22 +85,41 @@ export class StreamController implements ReactiveController {
   private onPage(page: StreamPage, generation: number): void {
     if (generation !== this.generation) return;
     if (!this.ready && page.behind) this.behind = page.behind;
+    this.events.push(...page.events);
     this.count += applyEvents(this.model, page.events);
     this.ready = true;
     this.version++;
     this.host.requestUpdate();
   }
 
-  /** Load the transcript again from further back: the lines `behind` the first page, up to 3000. */
+  /**
+   * Load the lines before the first one held, up to 3000, page by page, and fold the
+   * transcript again with them before the events held (the live pages that arrive
+   * meanwhile among them). `behind` changes once they are in, to the lines still before
+   * them; when a request fails, it stays as it was.
+   */
   async loadEarlier(client: MonitorClient, run: string, stream: string): Promise<void> {
     const generation = this.generation;
-    const back = Math.max(0, this.behind - EARLIER_LINES);
-    this.behind = 0;
-    this.host.requestUpdate();
-    const page = await client.stream(run, stream, back);
+    const until = this.behind;
+    const from = Math.max(0, until - EARLIER_LINES);
+    const earlier: TranscriptEvent[] = [];
+    try {
+      for (let at = from; at < until;) {
+        const page = await client.stream(run, stream, at, until);
+        if (generation !== this.generation) return;
+        earlier.push(...page.events);
+        if (page.end <= at) break; // the log is shorter than it was: what it holds is in
+        at = page.end;
+      }
+    } catch {
+      if (generation === this.generation) this.host.requestUpdate();
+      return;
+    }
     if (generation !== this.generation) return;
+    this.events = [...earlier, ...this.events];
     this.model = emptyTranscript();
-    applyEvents(this.model, page.events);
+    this.count = applyEvents(this.model, this.events);
+    this.behind = from;
     this.version++;
     this.host.requestUpdate();
   }

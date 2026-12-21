@@ -17,10 +17,12 @@ export const statTilesStyles = css`
   @container (max-width: 240px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
   .tile { position: relative; min-width: 0; }
   .tile::before { content: ''; position: absolute; inset-block: 0; inset-inline-start: calc(var(--_gap) / -2); border-inline-start: 1px solid var(--line); }
-  .label { font-size: var(--font-size-xs); font-weight: 500; color: var(--text-muted); }
+  /* a label and its value in the face of figures, the value's digits as wide as each other */
+  .label { font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; color: var(--text-muted); }
   /* The value, and its lines beside it while they have room there (under it otherwise): no empty space under a value. */
   .body { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
-  .value { overflow-wrap: anywhere; font-size: var(--font-size-2xl); font-weight: 650; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; color: var(--text); }
+  .value { overflow-wrap: anywhere; font-family: var(--mono); font-size: var(--font-size-2xl); font-weight: 600; line-height: 1.15; font-variant-numeric: tabular-nums;
+    color: var(--text); }
   .subs { flex: 1 1 10em; min-width: 0; }
   .sub { font-size: var(--font-size-xs); color: var(--text-muted); line-height: 1.4; }
   /* a tile with an action is a link as a whole: the link covers the tile */
@@ -34,7 +36,7 @@ export const statTilesStyles = css`
   :host([compact]) .tiles { --_gap: var(--cae-stat-tiles-gap, 24px); display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px var(--_gap); }
   :host([compact]) :is(.tile, .body, .subs) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
   :host([compact]) .subs { flex: 0 1 auto; }
-  :host([compact]) .value { font-size: var(--font-size-sm); line-height: 1.5; letter-spacing: 0; }
+  :host([compact]) .value { font-size: var(--font-size-sm); line-height: 1.5; }
   :host([compact]) .sub:empty { display: none; }
   :host([compact]) .sub:not(:empty) ~ .sub::before { content: '|'; content: '|' / ''; margin-inline-end: 6px; color: var(--text-muted); }
 `;

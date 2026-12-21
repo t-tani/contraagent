@@ -22,7 +22,8 @@ const CELLS = [
   executorIconStyles,
   css`
     caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-    tr { column-gap: 12px; row-gap: 2px; padding: 7px 12px; border-bottom: 1px solid var(--line); font-size: var(--font-size-xs); }
+    /* a row of the view's ledger: from its one edge to the other, a line under it, its text the view's room from the edge */
+    tr { column-gap: 12px; row-gap: 2px; padding: 7px var(--view-x, 12px); border-bottom: 1px solid var(--line); font-size: var(--font-size-xs); }
     th, td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     tbody [data-col='outcome'], tbody [data-col='agent'], tbody [data-col='tokens'], tbody [data-col='reason'] { white-space: normal; }
     /* a cell takes the size of the one line it draws, so the line sits where it did as the cell itself */
@@ -30,8 +31,8 @@ const CELLS = [
     /* the column names stay at the top of the view while the rows scroll under them: the table is never wider than
        its room (below), so it is not a scroller of its own (a header sticks to the nearest one, the view) */
     table { overflow-x: visible; }
-    thead { position: sticky; top: calc(-1 * var(--view-top, 0px)); z-index: 1; }
-    thead tr { color: var(--text-muted); font-size: var(--font-size-xs); background: var(--bg); }
+    thead { position: sticky; top: var(--sticky-top, 0px); z-index: 1; }
+    thead tr { color: var(--text-muted); background: var(--bg); }
     tbody tr[data-key]:hover { background: var(--card); }
     tbody tr[data-executor='python'] { opacity: 0.85; }
     tbody tr[data-executor='python']:hover, tbody tr[data-executor='python'][data-tone='failed'] { opacity: 1; }
@@ -49,6 +50,8 @@ const CELLS = [
     .jstop.two > * { grid-column: 2; }
     .jstop.two::before { grid-row: 1; }
     .two .sub { color: var(--text-muted); font-size: var(--font-size-xs); white-space: normal; overflow-wrap: anywhere; }
+    /* a figure's second fact (how many sessions reported no cost) is words */
+    [data-align='end'] .sub { font-family: var(--sans); }
     [data-col='tokens'] .two > span { white-space: nowrap; }
     .sub .q { color: var(--text-2); font-family: var(--mono); white-space: nowrap; }
     .jstop .sub { font-weight: 400; }
@@ -63,7 +66,7 @@ const CELLS = [
     }
     /* a phone: when it ended, the task in two lines at most and how it ended; the reason under them, across the row; the row says what each is without the column names */
     @container (max-width: 560px) {
-      tr { grid-template-columns: 58px minmax(0, 1fr) auto; padding: 7px 8px; }
+      tr { grid-template-columns: 58px minmax(0, 1fr) auto; padding: 7px var(--view-x, 8px); }
       [data-col='agent'], [data-col='tokens'], [data-col='cost'], [data-col='time'], [data-col^='x:'] { display: none; }
       thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
       tbody [data-col='task'] { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
@@ -88,7 +91,7 @@ export class CaJournalTable extends LitElement {
     base,
     css`
       :host { display: block; }
-      .jtally { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 12px; }
+      .jtally { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px var(--view-x, 0px); }
       .jchip { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 3px 11px; font-size: var(--font-size-xs); color: var(--text-muted);
         cursor: pointer; transition: all 0.15s; background: none; }
       .jchip b { color: var(--text); }
@@ -114,6 +117,8 @@ export class CaJournalTable extends LitElement {
   @property({ attribute: false }) extras: readonly string[] = [];
   /** The run is a replay that also launched (`mixedReplay`): each attempt played from its recording is marked, and counted in a filter. */
   @property({ type: Boolean, attribute: 'replay-marks' }) replayMarks = false;
+  /** The task open beside the table: the row of its latest attempt shown is marked as the current one. */
+  @property({ attribute: false }) taskKey: string | null = null;
 
   /** The counts of the rows, and the rows shown: for the rows (and filter) they were made from. */
   private counts: {
@@ -129,6 +134,12 @@ export class CaJournalTable extends LitElement {
   private open(rows: readonly JournalRow[], id: string): void {
     const e = rows.find((r) => rowId(r) === id);
     if (e) emit(this, 'ca-open-task', isPython(e) ? { key: e.key, view: 'output' } : { key: e.key });
+  }
+
+  /** The id of the row of the open task's latest attempt shown; null for none. */
+  private currentRow(rows: readonly JournalRow[]): string | null {
+    const e = this.taskKey === null ? undefined : rows.find((r) => r.key === this.taskKey);
+    return e ? rowId(e) : null;
   }
 
   override render() {
@@ -171,6 +182,7 @@ export class CaJournalTable extends LitElement {
         .columns=${columns}
         .rows=${rows}
         .rowKey=${rowId}
+        .selected=${this.currentRow(rows)}
         .rowTone=${(e: JournalRow) => (isLaunched(e) && isBad(e) ? 'failed' : undefined)}
         .rowAttrs=${(e: JournalRow) => ({
           'data-executor': isPython(e) ? 'python' : 'agent',

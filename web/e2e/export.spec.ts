@@ -50,10 +50,10 @@ test('an export opens with no server: its views, when it was written, and what i
   // The history is the export's journal.
   const rows = page.locator('ca-journal-table tbody tr[data-key]');
   await expect(rows.first()).toBeVisible();
-  // A task's detail: its attempts are there, its transcript is not.
+  // A task's detail, beside the history: its attempts are there, its transcript is not.
   await page.locator('ca-journal-table tbody tr[data-key][data-executor="agent"]').first().click();
-  await expect(page).toHaveURL(/tab=stream/);
-  await expect(page.locator('ca-task-view .notrans')).toContainText('not in this export');
+  await expect(page).toHaveURL(/tab=journal&key=/);
+  await expect(page.locator('ca-monitor aside.taskpane ca-task-view .notrans')).toContainText('not in this export');
   await page.goto(`${ORIGIN}/?run=docs&tab=procs`);
   await expect(page.locator('ca-procs-view')).toContainText('Not in this export');
   await page.goto(`${ORIGIN}/?run=docs&tab=overview`);

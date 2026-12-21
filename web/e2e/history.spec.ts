@@ -20,11 +20,16 @@ test('tabs and tasks are places: Back and Forward step between them', async ({ p
   await tab(page, 'history').click();
   await expect.poll(() => params(page)).toEqual({ run, tab: 'journal' });
 
+  // A task opened beside the history is a place; its full view is another.
   await page.locator('ca-journal-table tbody tr[data-executor="agent"]').first().click();
-  await expect.poll(() => params(page).tab).toBe('stream');
+  await expect.poll(() => params(page).key).toBeTruthy();
   const key = params(page).key;
-  expect(key).toBeTruthy();
+  expect(params(page).tab).toBe('journal');
+  await page.getByRole('button', { name: 'Show full width' }).click();
+  await expect.poll(() => params(page)).toMatchObject({ tab: 'stream', key });
 
+  await page.goBack();
+  await expect.poll(() => params(page)).toEqual({ run, tab: 'journal', key });
   await page.goBack();
   await expect.poll(() => params(page)).toEqual({ run, tab: 'journal' });
   await expect(page.locator('ca-journal-table')).toBeVisible();
@@ -33,6 +38,7 @@ test('tabs and tasks are places: Back and Forward step between them', async ({ p
   await expect.poll(() => params(page)).toEqual({ run });
   await expect(page.locator('ca-overview')).toBeVisible();
 
+  await page.goForward();
   await page.goForward();
   await page.goForward();
   await expect.poll(() => params(page)).toMatchObject({ tab: 'stream', key });

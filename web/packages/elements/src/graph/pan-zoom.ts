@@ -1,8 +1,9 @@
 // The graph's frame: fit the drawing in it, zoom, and pan. The view is written on
-// the stage directly, so panning and zooming do not render the element again.
+// the stage and the grid directly, so panning and zooming do not render the element
+// again.
 import type { ReactiveController, ReactiveControllerHost } from 'lit';
 import { FRAME_MIN, FRAME_SHARE } from '../core/frame.js';
-import { fitView, zoomView, type View } from './view.js';
+import { fitView, gridTile, zoomView, type View } from './view.js';
 
 /** How far the view zooms: from half of the whole-drawing view (or of 1) up to this. */
 export const ZOOM_MAX = 2.5;
@@ -12,18 +13,27 @@ export const DRAG = 4;
 /** The transform that shows `v`. */
 export const transformOf = (v: View): string => `translate(${v.x}px,${v.y}px) scale(${v.k})`;
 
-/** What there is to fit: the drawing's size, whether it runs top to bottom, and the least frame height (the selection's card). */
+/**
+ * What there is to fit: the drawing's size, whether it runs top to bottom, the least
+ * frame height (the selection's card), the height of what stands beside the frame (it
+ * grows to it, up to its most), and the band at the frame's bottom that the whole
+ * drawing keeps clear of (what floats over that edge).
+ */
 export interface Drawing {
   w: number;
   h: number;
   down: boolean;
   room: number;
+  beside?: number;
+  below?: number;
 }
 
 export interface PanZoomOptions {
   /** The frame, and the stage in it that the view moves. */
   frame: () => HTMLElement | null;
   stage: () => HTMLElement | null;
+  /** The pattern of the grid under the stage, which moves with it (`gridTile`); none by default. */
+  grid?: () => Element | null;
   /** What to fit, or null while there is nothing to fit (a view without the drawing). */
   drawing: () => Drawing | null;
   /** Ctrl (or ⌘) and the wheel zoom: the drawing is shown. */
@@ -101,11 +111,13 @@ export class PanZoomController implements ReactiveController {
     const frame = this.o.frame();
     // The frame is beside the inspector, or above it on a narrow screen.
     const width = frame?.clientWidth || this.host.clientWidth;
+    const below = d.below ?? 0;
     // Top to bottom, the drawing is as tall as it needs at the frame's width.
-    const own = fitView(d.w, d.h, width, d.down ? Infinity : Math.max(FRAME_MIN, FRAME_SHARE * globalThis.innerHeight));
+    const most = d.down ? Infinity : Math.max(FRAME_MIN, FRAME_SHARE * globalThis.innerHeight);
+    const own = fitView(d.w, d.h, width, most, Math.min(d.beside ?? 0, most), below);
     // A height set on the host: the frame is not as tall as it was drawn, and the drawing fits the frame as it is.
     const fh = frame?.clientHeight ?? 0;
-    const whole = `${fh}px` !== (frame?.style.height ?? '0px') ? fitView(d.w, d.h, width, fh, fh) : own;
+    const whole = `${fh}px` !== (frame?.style.height ?? '0px') ? fitView(d.w, d.h, width, fh, fh, below) : own;
     if (whole.k !== this.fitK) {
       this.fitK = whole.k;
       this.host.requestUpdate();
@@ -135,19 +147,20 @@ export class PanZoomController implements ReactiveController {
     this.setView(zoomView(this.view, factor, cx, cy, Math.min(1, this.fitK) / 2, ZOOM_MAX));
   }
 
-  /** Bring `el` into the frame when zoom or pan left it outside. */
+  /** Bring `el` into the frame, above the band at its bottom, when zoom or pan left it outside. */
   reveal(el: HTMLElement): void {
     const frame = this.o.frame();
     if (!frame) return;
     const f = frame.getBoundingClientRect();
     const r = el.getBoundingClientRect();
     const pad = 24;
+    const below = this.o.drawing()?.below ?? 0;
     let dx = 0;
     let dy = 0;
     if (r.left < f.left + pad) dx = f.left + pad - r.left;
     else if (r.right > f.right - pad) dx = f.right - pad - r.right;
     if (r.top < f.top + pad) dy = f.top + pad - r.top;
-    else if (r.bottom > f.bottom - pad) dy = f.bottom - pad - r.bottom;
+    else if (r.bottom > f.bottom - Math.max(pad, below)) dy = f.bottom - Math.max(pad, below) - r.bottom;
     if (dx || dy) {
       this.setMoved();
       this.setView({ ...this.view, x: this.view.x + dx, y: this.view.y + dy });
@@ -158,7 +171,7 @@ export class PanZoomController implements ReactiveController {
     this.pressed = true;
     globalThis.addEventListener('pointerup', () => (this.pressed = false), { once: true });
     // On a narrow screen a touch scrolls the page; a mouse still pans.
-    if (e.button !== 0 || (e.target as HTMLElement).closest('.tools') || (this.o.down() && e.pointerType !== 'mouse')) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest('.hud') || (this.o.down() && e.pointerType !== 'mouse')) return;
     this.pan = { id: e.pointerId, px: e.clientX, py: e.clientY, x: this.view.x, y: this.view.y, far: false };
   };
 
@@ -214,11 +227,19 @@ export class PanZoomController implements ReactiveController {
     this.host.requestUpdate();
   }
 
-  /** Write the view on the stage; the host's next render writes the same. */
+  /** Write the view on the stage and the grid; the host's next render writes the same. */
   private setView(v: View): void {
     this.view = v;
     const stage = this.o.stage();
     if (stage) stage.style.transform = this.transform;
+    const grid = this.o.grid?.();
+    if (grid) {
+      const { step, x, y } = gridTile(v);
+      grid.setAttribute('x', String(x));
+      grid.setAttribute('y', String(y));
+      grid.setAttribute('width', String(step));
+      grid.setAttribute('height', String(step));
+    }
     this.o.onMove();
   }
 }

@@ -2,10 +2,13 @@
 // start of the run), in one column in the order sent. The rows it emitted fill a table, a column
 // per field; each question it asked, with its answer, and each notice sent to it, with what
 // became of it, takes a row of the table as wide as the fields. One life at a time: the latest,
-// or the one the reader chose among them.
+// or the one the reader chose among them. Live, what arrives is tinted for a moment, and a
+// question that waits for its answer is marked until the answer comes.
 import type { EmittedLife, EmittedRow, TaskAnswer, TaskAsk, TaskNotice } from '@contraagent/api';
 import '@contraagent/elements/segmented/define';
-import { html, nothing, type TemplateResult } from 'lit';
+import { msg } from '@lit/localize';
+import { html, nothing, type ReactiveController, type ReactiveControllerHost, type TemplateResult } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
 import { facts, localTime } from '../../../words/format.js';
 import { answerHandedText, answerLabel, noValueText, questionNumber, questionsCount } from '../../../words/asks.js';
 import {
@@ -34,8 +37,8 @@ import { lifeChoiceLabel, noticeLabel, sentAtHeader } from '../../../words/life.
 import { outcomeLabel } from '../../../words/outcome.js';
 import { goesOn, type TaskContext } from '../context.js';
 
-/** One item of a life, as the task sent it or was sent it. */
-export type LifeItem = { row: EmittedRow } | { ask: TaskAsk } | { notice: TaskNotice };
+/** One item of a life, as the task sent it or was sent it, and its key in its life: `r<seq>`, `q<number>`, `n<place among the notices>`. */
+export type LifeItem = ({ row: EmittedRow } | { ask: TaskAsk } | { notice: TaskNotice }) & { key: string };
 
 /** One life of the task: its rows (and its end, of a task whose kind emits rows), its questions, its notices, and all of them in order. */
 export interface Life {
@@ -57,20 +60,22 @@ export interface Life {
  */
 export function inOrder(rows: readonly EmittedRow[], asks: readonly TaskAsk[], notices: readonly TaskNotice[]): LifeItem[] {
   const sent: LifeItem[] = [];
+  const row = (r: EmittedRow): LifeItem => ({ row: r, key: `r${r.seq}` });
+  const notice = (n: number): LifeItem => ({ notice: notices[n]!, key: `n${n}` });
   let r = 0;
   for (const ask of [...asks].sort((a, b) => a.number - b.number)) {
-    for (; r < rows.length && r < ask.after; r++) sent.push({ row: rows[r]! });
-    sent.push({ ask });
+    for (; r < rows.length && r < ask.after; r++) sent.push(row(rows[r]!));
+    sent.push({ ask, key: `q${ask.number}` });
   }
-  for (; r < rows.length; r++) sent.push({ row: rows[r]! });
+  for (; r < rows.length; r++) sent.push(row(rows[r]!));
   const out: LifeItem[] = [];
   let n = 0;
   for (const item of sent) {
     const at = 'row' in item ? item.row.at : 'ask' in item ? item.ask.at : '';
-    for (; n < notices.length && !!at && !!notices[n]!.at && notices[n]!.at < at; n++) out.push({ notice: notices[n]! });
+    for (; n < notices.length && !!at && !!notices[n]!.at && notices[n]!.at < at; n++) out.push(notice(n));
     out.push(item);
   }
-  for (; n < notices.length; n++) out.push({ notice: notices[n]! });
+  for (; n < notices.length; n++) out.push(notice(n));
   return out;
 }
 
@@ -90,6 +95,130 @@ export function livesOf(emitted: readonly EmittedLife[], asks: readonly TaskAsk[
 /** How many items the task's lives hold together: the count on the view's tab. */
 export const itemCount = (lives: readonly Life[]): number => lives.reduce((sum, l) => sum + l.items.length, 0);
 
+/** The life shown: the one the reader chose (`shown`), else the latest; undefined for a task with none. */
+export const shownLife = (all: readonly Life[], shown: number | null): Life | undefined =>
+  all.find((l) => l.life === shown) ?? all[all.length - 1];
+
+/** A question of the task's latest life waits for its answer now: it has none, and the task goes on (`goesOn`). */
+export const waitsForAnswer = (all: readonly Life[], going: boolean): boolean =>
+  going && !!all[all.length - 1]?.asks.some((q) => !q.answer);
+
+/** How long an item that just arrived stays tinted: about the length of the `rowin` fade. */
+const FRESH_MS = 1400;
+
+/** What arrived of a life, each by its key in the task: each item, and each answer to a question. */
+const arrivals = (l: Life): string[] =>
+  l.items.flatMap((i) => {
+    const k = `${l.life}:${i.key}`;
+    return 'ask' in i && i.ask.answer ? [k, `${k}a`] : [k];
+  });
+
+/**
+ * What the life view keeps between the renders of one task: what of its lives it has seen, so
+ * that what arrives later is tinted for a moment (never what the first render shows); the JSON
+ * values the reader opened; and the value copied last, for a moment.
+ */
+export class LifeState implements ReactiveController {
+  /** The arrivals seen so far; null before the task's first lives. */
+  private seen: ReadonlySet<string> | null = null;
+  /** The arrivals tinted now, and until when. */
+  private readonly fresh = new Map<string, number>();
+  private freshTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly opened = new Set<string>();
+  /** The value copied last, and whether the browser copied it; null once the moment passed. */
+  copied: { key: string; done: boolean } | null = null;
+  private copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(private readonly host: ReactiveControllerHost) {
+    host.addController(this);
+  }
+
+  /** Another task: nothing seen, open or copied. */
+  reset(): void {
+    this.seen = null;
+    this.fresh.clear();
+    this.opened.clear();
+    this.copied = null;
+  }
+
+  /** Takes the task's lives as they are now; true when something arrived since the last time, never the first time. */
+  take(lives: readonly Life[]): boolean {
+    const now = new Set(lives.flatMap(arrivals));
+    const before = this.seen;
+    this.seen = now;
+    if (!before) return false;
+    const until = Date.now() + FRESH_MS;
+    let arrived = false;
+    for (const k of now) {
+      if (before.has(k)) continue;
+      this.fresh.set(k, until);
+      arrived = true;
+    }
+    if (arrived) this.schedule();
+    return arrived;
+  }
+
+  /** `item` of `life` arrived a moment ago, or the answer to it did. */
+  isFresh(life: number, item: LifeItem): boolean {
+    const k = `${life}:${item.key}`;
+    return this.fresh.has(k) || this.fresh.has(`${k}a`);
+  }
+
+  /** The value `key` is open. */
+  isOpen(key: string): boolean {
+    return this.opened.has(key);
+  }
+
+  toggle(key: string): void {
+    if (!this.opened.delete(key)) this.opened.add(key);
+    this.host.requestUpdate();
+  }
+
+  /** Copies `text`, the value `key`, and shows for a moment whether the browser did. */
+  async copy(key: string, text: string): Promise<void> {
+    let done = true;
+    try {
+      // No clipboard on a page that is not served over https or from this machine: the read of `clipboard` throws.
+      await navigator.clipboard.writeText(text);
+    } catch {
+      done = false;
+    }
+    this.copied = { key, done };
+    clearTimeout(this.copiedTimer);
+    this.copiedTimer = setTimeout(
+      () => {
+        this.copied = null;
+        this.host.requestUpdate();
+      },
+      done ? 1500 : 4000,
+    );
+    this.host.requestUpdate();
+  }
+
+  hostDisconnected(): void {
+    clearTimeout(this.freshTimer);
+    clearTimeout(this.copiedTimer);
+    this.fresh.clear();
+    this.copied = null;
+  }
+
+  /** Ends each tint once its moment passed, the earliest first. */
+  private schedule(): void {
+    clearTimeout(this.freshTimer);
+    if (!this.fresh.size) return;
+    const next = Math.min(...this.fresh.values());
+    this.freshTimer = setTimeout(
+      () => {
+        const now = Date.now();
+        for (const [k, until] of this.fresh) if (until <= now) this.fresh.delete(k);
+        this.host.requestUpdate();
+        this.schedule();
+      },
+      Math.max(0, next - Date.now()) + 20,
+    );
+  }
+}
+
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** The fields of the rows, in the order they first appear; null when a row is not a JSON object (its value is one column). */
@@ -102,17 +231,49 @@ function fieldsOf(rows: readonly EmittedRow[]): string[] | null {
   return [...fields];
 }
 
-/** A value of a row's field: a string as it is, any other JSON as JSON, cut at three lines with the whole in its tooltip. */
-function cell(v: unknown) {
-  if (v === undefined) return html`<span class="jdim">—</span>`;
-  if (typeof v === 'string') return html`<span class="ev">${v}</span>`;
-  const json = JSON.stringify(v);
-  return html`<span class="ev jmono" title=${json.length > 80 ? json : nothing}>${json}</span>`;
+/** A JSON value whose formatted text takes more than one line: an object or an array that holds something. */
+const opens = (v: unknown): v is object => !!v && typeof v === 'object' && Object.keys(v).length > 0;
+
+const COPY_ICON = html`<svg class="ic" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" /><path d="M10.5 3.5V3A1.5 1.5 0 0 0 9 1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" /></svg>`;
+
+/** The button that copies an open JSON value's formatted text; for a moment after a click, whether the browser copied it. */
+function copyButton(s: Shown, key: string, text: string) {
+  const name = msg('Copy JSON', { desc: 'An icon button beside a JSON value shown whole: copies it' });
+  const said = s.st.copied?.key === key ? s.st.copied : null;
+  return html`<button type="button" class=${said ? 'jcopy said' : 'jcopy'} aria-label=${name} title=${name} @click=${() => void s.st.copy(key, text)}>${
+    said
+      ? html`<span data-done=${said.done ? 'true' : 'false'}><span class="mk" aria-hidden="true">${said.done ? '✓' : '✕'}</span> ${said.done ? msg('Copied') : msg('Not copied')}</span>`
+      : COPY_ICON
+  }</button>`;
 }
 
-/** A JSON value of a question or an answer: on one line, two lines at most, the whole laid out in its tooltip. */
-const jsonText = (v: unknown, cls = '') =>
-  html`<span class="ev jmono ${cls}" title=${JSON.stringify(v, null, 2)}>${JSON.stringify(v)}</span>`;
+/**
+ * A JSON value on one line, cut at two lines (three in a row's field). An object or an array is a
+ * button that opens its formatted text under it (`jsonBlock`), and closes it again; `key` names it
+ * among the values of the task's lives.
+ */
+function jsonValue(s: Shown, key: string, v: unknown, cls = '') {
+  const line = JSON.stringify(v) ?? String(v);
+  if (!opens(v)) return html`<span class="ev jmono ${cls}">${line}</span>`;
+  return html`<button type="button" class="jtoggle" aria-expanded=${s.st.isOpen(key) ? 'true' : 'false'} @click=${() => s.st.toggle(key)}>
+    <span class="ev jmono ${cls}">${line}</span></button>`;
+}
+
+/** The formatted text of the JSON value `key` while it is open: on a well, selectable, with a button that copies it; a field's `name` before it. */
+function jsonBlock(s: Shown, key: string, v: unknown, name = '') {
+  if (!opens(v) || !s.st.isOpen(key)) return nothing;
+  const text = JSON.stringify(v, null, 2);
+  return html`<div class=${name ? 'jblock named' : 'jblock'}>${name ? html`<span class="jname jmono" title=${name}>${name}</span>` : nothing}<div class="jwell">
+    <pre class="jmono">${text}</pre>${copyButton(s, key, text)}</div></div>`;
+}
+
+/** A value of a row's field: a string as it is, any other JSON as `jsonValue`. */
+function cell(s: Shown, key: string, v: unknown) {
+  if (v === undefined) return html`<span class="jdim">—</span>`;
+  if (typeof v === 'string') return html`<span class="ev">${v}</span>`;
+  return jsonValue(s, key, v);
+}
 
 /** A state in words after its mark, the mark hidden from a screen reader and in the state's colour. */
 const marked = (state: string, mark: string, words: string, tip = '', cls = 'st') =>
@@ -138,6 +299,8 @@ function originOf(r: EmittedRow, lives: ReadonlyMap<number, Life>): { row: Emitt
 
 /** What the rows of the life view's table render from. */
 interface Shown {
+  /** The life shown, by its number. */
+  life: number;
   lives: ReadonlyMap<number, Life>;
   /** A life's name: `First run`, `Resumed run`, numbered when the task has several resumed lives. */
   heading: (life: number) => string;
@@ -147,6 +310,7 @@ interface Shown {
   fields: string[] | null;
   numbered: boolean;
   attempts: boolean;
+  st: LifeState;
 }
 
 /** A row's time: when a session emitted it, with the date and the session in its tooltip; of a carried row, a mark before it, whose tooltip names the life that emitted it. */
@@ -156,22 +320,40 @@ function timeCell(s: Shown, r: EmittedRow) {
   return html`<td class="at" title=${facts(localTime(row.at, true), row.session)}>${mark}${localTime(row.at)}</td>`;
 }
 
-function rowLine(s: Shown, r: EmittedRow) {
-  return html`<tr data-item="row">
+/**
+ * A row: its number, a cell per field (or its value), its attempt and its time; under it, while the
+ * reader has any of its JSON values open, a line as wide as the row with their formatted text.
+ */
+function rowLine(s: Shown, r: EmittedRow, fresh: boolean) {
+  const key = `${s.life}:r${r.seq}`;
+  const values: [string, string, unknown][] = s.fields
+    ? s.fields.map((f) => [`${key}:${f}`, f, (r.row as Record<string, unknown>)[f]])
+    : [[key, '', r.row]];
+  const open = values.map(([k, f, v]) => jsonBlock(s, k, v, f)).filter((b) => b !== nothing);
+  return html`<tr data-item="row" ?data-fresh=${fresh}>
     ${s.numbered ? html`<td class="n">${r.seq + 1}</td>` : nothing}
-    ${
-      s.fields
-        ? s.fields.map((f) => html`<td data-label=${f}>${cell((r.row as Record<string, unknown>)[f])}</td>`)
-        : html`<td>${cell(r.row)}</td>`
-    }
+    ${s.fields ? values.map(([k, f, v]) => html`<td data-label=${f}>${cell(s, k, v)}</td>`) : html`<td>${cell(s, key, r.row)}</td>`}
     ${s.attempts ? html`<td class="n" data-label=${emittedAttemptHeader()}>${r.attempt + 1}</td>` : nothing}
     ${timeCell(s, r)}
-  </tr>`;
+  </tr>${
+    open.length
+      ? html`<tr class="jrow">${s.numbered ? html`<td class="n"></td>` : nothing}<td colspan=${values.length + (s.attempts ? 2 : 1)}>${open}</td></tr>`
+      : nothing
+  }`;
 }
 
 /** A question's or a notice's row: its block as wide as the fields, its attempt, if any, and when it was sent. */
-function itemLine(s: Shown, item: 'ask' | 'notice', state: string, block: TemplateResult, attempt: number | null, at: string, tip: string) {
-  return html`<tr data-item=${item} data-state=${state}>
+function itemLine(
+  s: Shown,
+  item: 'ask' | 'notice',
+  state: string,
+  block: TemplateResult,
+  attempt: number | null,
+  at: string,
+  tip: string,
+  fresh: boolean,
+) {
+  return html`<tr data-item=${item} data-state=${state} ?data-fresh=${fresh}>
     ${s.numbered ? html`<td class="n"></td>` : nothing}
     <td class="item" colspan=${Math.max(1, s.fields?.length ?? 1)}>${block}</td>
     ${s.attempts ? (attempt === null ? html`<td class="n"></td>` : html`<td class="n" data-label=${emittedAttemptHeader()}>${attempt + 1}</td>`) : nothing}
@@ -180,10 +362,11 @@ function itemLine(s: Shown, item: 'ask' | 'notice', state: string, block: Templa
 }
 
 /** The answer: its JSON, why the run sent it with no value, that the question waits for one while its life goes on, or none (`—`). */
-function answerValue(a: TaskAnswer | null | undefined, open: boolean) {
-  if (!a) return open ? marked('asked', '◌', outcomeLabel('asked')) : html`<span class="jdim">—</span>`;
+function answerValue(s: Shown, q: TaskAsk) {
+  const a = q.answer;
+  if (!a) return s.open ? marked('asked', '◌', outcomeLabel('asked')) : html`<span class="jdim">—</span>`;
   if (a.no_value) return html`<span class="jdim" title=${a.no_value}>${noValueText(a.no_value)}</span>`;
-  return jsonText(a.value, a.refused ? 'refused' : '');
+  return jsonValue(s, `${s.life}:a${q.number}`, a.value, a.refused ? 'refused' : '');
 }
 
 /** Whether a session was handed the answer: handed (`+1` for each other session; the tooltip a line per session, when and which), not yet, never, or that it was not sent. */
@@ -196,10 +379,17 @@ function answerHanding(a: TaskAnswer | null | undefined, open: boolean) {
   return marked('handed', '✓', answerHandedText() + more, handed.map((h) => facts(localTime(h.at, true), h.session)).join('\n'));
 }
 
-function askLine(s: Shown, q: TaskAsk) {
-  const block = html`<div class="l1"><span class="lbl">${questionNumber(q.number + 1)}</span> ${jsonText(q.question)}</div>
-    <div class="l2"><span><span class="lbl">${answerLabel()}</span> ${answerValue(q.answer, s.open)}</span> ${answerHanding(q.answer, s.open)}</div>`;
-  return itemLine(s, 'ask', q.answer ? 'answered' : 'asked', block, q.attempt, q.at, facts(localTime(q.at, true), q.session));
+/** A question's state: answered, waiting for its answer while its life goes on (`asked`, marked), or never answered. */
+const stateOfAsk = (s: Shown, q: TaskAsk): 'answered' | 'asked' | 'unanswered' => (q.answer ? 'answered' : s.open ? 'asked' : 'unanswered');
+
+function askLine(s: Shown, q: TaskAsk, fresh: boolean) {
+  const [question, answer] = [`${s.life}:q${q.number}`, `${s.life}:a${q.number}`];
+  const value = q.answer && !q.answer.no_value ? q.answer.value : undefined;
+  const block = html`<div class="l1"><span class="lbl">${questionNumber(q.number + 1)}</span> ${jsonValue(s, question, q.question)}</div>
+    ${jsonBlock(s, question, q.question)}
+    <div class="l2"><span><span class="lbl">${answerLabel()}</span> ${answerValue(s, q)}</span> ${answerHanding(q.answer, s.open)}</div>
+    ${jsonBlock(s, answer, value)}`;
+  return itemLine(s, 'ask', stateOfAsk(s, q), block, q.attempt, q.at, facts(localTime(q.at, true), q.session), fresh);
 }
 
 /** Whether a notice: handed to a session (`handed`), not sent (`refused`), or not handed (`waiting`). */
@@ -228,11 +418,11 @@ function noticeOutcome(s: Shown, n: TaskNotice) {
   return marked(state, '◌', notHandedText(!decided && s.open), '', 'st nout');
 }
 
-function noticeLine(s: Shown, n: TaskNotice) {
+function noticeLine(s: Shown, n: TaskNotice, fresh: boolean) {
   const id = typeof n.id === 'string' ? html`<span class="nid" title=${noticeIdTip()}>${noticeIdText(n.id)}</span>` : nothing;
   const block = html`<div class="l1"><span class="lbl">${noticeLabel()}</span> <span class="ntext" title=${n.text}>${n.text}${n.refused === 'long' ? '…' : ''}</span></div>
     <div class="l2"><span class="nfrom" title=${senderTip(n.sender)}>${senderText(n.sender)}</span> ${id} ${noticeOutcome(s, n)}</div>`;
-  return itemLine(s, 'notice', stateOfNotice(n), block, null, n.at, localTime(n.at, true));
+  return itemLine(s, 'notice', stateOfNotice(n), block, null, n.at, localTime(n.at, true), fresh);
 }
 
 /** The counts of a life, by what it holds: `3 emitted rows  1 question  2 notices`. */
@@ -245,29 +435,43 @@ function counts(life: Life): string[] {
   ].filter(Boolean);
 }
 
+/** One item's row of the table. */
+const itemRow = (s: Shown, item: LifeItem) => {
+  const fresh = s.st.isFresh(s.life, item);
+  return 'row' in item ? rowLine(s, item.row, fresh) : 'ask' in item ? askLine(s, item.ask, fresh) : noticeLine(s, item.notice, fresh);
+};
+
 /**
  * The life view: a line with the choice of the life when the task has several, the counts of the life
  * shown, and that the run stopped before the task ended in it, if it did (not while it is the current
  * life of a task that goes on); then its items, the oldest first. `shown` is the life the reader chose,
- * the latest when null or not among them; `choose` is called with the life the reader chooses.
+ * the latest when null or not among them; `choose` is called with the life the reader chooses; `st`
+ * holds what arrived a moment ago, the values open and the value copied.
  */
-export function lifePane(c: TaskContext, all: readonly Life[], shown: number | null, choose: (life: number) => void): TemplateResult {
+export function lifePane(
+  c: TaskContext,
+  all: readonly Life[],
+  shown: number | null,
+  choose: (life: number) => void,
+  st: LifeState,
+): TemplateResult {
   const last = all[all.length - 1];
-  if (!last) return html`<div class="meta">${noEmittedRows()}</div>`;
-  const life = all.find((l) => l.life === shown) ?? last;
+  const life = shownLife(all, shown);
+  if (!last || !life) return html`<div class="meta">${noEmittedRows()}</div>`;
   const numbered = all.filter((l) => l.life > 0).length > 1;
   const heading = (n: number) => lifeHeading(n, numbered);
-  const going = goesOn(c);
-  const open = going && life === last;
+  const open = goesOn(c) && life === last;
   const cut = !!life.emitted && !life.emitted.ended && !open;
   const rows = life.emitted?.rows ?? [];
   const s: Shown = {
+    life: life.life,
     lives: new Map(all.map((l) => [l.life, l])),
     heading,
     open,
     fields: rows.length ? fieldsOf(rows) : [],
     numbered: rows.length > 0,
     attempts: new Set([...rows.map((r) => r.attempt), ...life.asks.map((q) => q.attempt)]).size > 1,
+    st,
   };
   const cols = s.fields ?? [emittedValueHeader()];
   const choice =
@@ -277,11 +481,13 @@ export function lifePane(c: TaskContext, all: readonly Life[], shown: number | n
           @cae-change=${(e: CustomEvent<{ value: string }>) => choose(Number(e.detail.value))}></cae-segmented>`
       : nothing;
   const line = [...counts(life), cut ? cutLifeText() : ''].filter(Boolean);
+  const copied = st.copied ? (st.copied.done ? msg('Copied') : msg('Not copied')) : '';
   return html`<div class="lifeview">
     <div class="life">${choice}${line.map((f, i) => html`<span class=${i === line.length - 1 && cut ? 'meta cut' : 'meta'}>${f}</span>`)}</div>
+    <span class="sr" role="status">${copied}</span>
     ${
       life.items.length
-        ? html`<table class="erows">
+        ? html`<table class=${(s.fields?.length ?? 0) > 3 ? 'erows many' : 'erows'}>
             ${
               s.numbered || s.attempts
                 ? html`<thead>
@@ -295,7 +501,11 @@ export function lifePane(c: TaskContext, all: readonly Life[], shown: number | n
                 : nothing
             }
             <tbody>
-              ${life.items.map((item) => ('row' in item ? rowLine(s, item.row) : 'ask' in item ? askLine(s, item.ask) : noticeLine(s, item.notice)))}
+              ${repeat(
+                life.items,
+                (item) => item.key,
+                (item) => itemRow(s, item),
+              )}
             </tbody>
           </table>`
         : html`<div class="meta">${noEmittedRows()}</div>`

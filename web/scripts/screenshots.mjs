@@ -78,12 +78,13 @@ const SHOTS = [
         clip: async (page) => box(0, 0, 880, (await boxOf(page, 'header')).height),
       },
       {
-        width: 900,
+        // The overview is a ledger, its strips from edge to edge: the view at 880 px, from the figures' top line to the timeline's last.
+        width: 880,
         height: 1400,
         clip: async (page) => {
           const head = await boxOf(page, 'ca-overview .head');
           const timeline = await boxOf(page, 'ca-waterfall');
-          return box(head.x - 6, head.y - 12, 880, bottom(timeline) - head.y + 24);
+          return box(0, head.y, 880, bottom(timeline) - head.y + 1);
         },
       },
     ],
@@ -96,10 +97,8 @@ const SHOTS = [
     url: '/?run=docs&tab=stream&key=write_note-alpha&round=1',
     height: 1100,
     ready: 'ca-task-view',
-    clip: async (page) => [
-      await card(page, 'ca-task-view .tm-top'),
-      await between(page, 'ca-task-view', '[part="picker"]', /^Output failed checks$/, 1),
-    ],
+    // One region, from the task's name to the failed checks: its facts, its views and its rounds between.
+    clip: async (page) => between(page, 'ca-task-view', '.tm-top', /^Output failed checks$/, 1),
   },
   {
     // A few rows of the summaries' history: the model switch, and the correction.
@@ -131,10 +130,7 @@ const SHOTS = [
     theme: 'contraagent-dark',
     height: 1100,
     ready: 'ca-task-view',
-    clip: async (page) => [
-      await card(page, 'ca-task-view .tm-top'),
-      await between(page, 'ca-task-view', '[part="picker"]', '[part="picker"]'),
-    ],
+    clip: async (page) => between(page, 'ca-task-view', '.tm-top', '[part="picker"]'),
   },
   {
     // The runs of a period added up: the totals, and the cost by day and kind.

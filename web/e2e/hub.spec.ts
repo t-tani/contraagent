@@ -64,9 +64,7 @@ test.describe('a hub', () => {
     await expect(picker(page).getByRole('group')).toHaveAccessibleName(/^h2, /);
     await page.keyboard.press('Tab');
     expect((await focused(page))?.role).toBe('combobox');
-    // the first options are the trends and the hosts pages; then h2's runs, the running and quiet one first
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
+    // h2's runs, the running and quiet one first
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
     await expect(picker(page)).toBeHidden();
@@ -89,15 +87,17 @@ test.describe('a hub', () => {
 
   test('the hosts page lists the hosts and each account over every run, and has its own URL', async ({ page }) => {
     await page.goto(`${HUB}/?run=docs@h1`);
-    await openPicker(page);
-    await page.keyboard.press('ArrowDown');
-    await expect(picker(page).getByRole('listbox').getByRole('option', { selected: true })).toContainText('Trends');
-    await page.keyboard.press('ArrowDown');
-    await expect(picker(page).getByRole('listbox').getByRole('option', { selected: true })).toContainText('Hosts');
-    await page.keyboard.press('Enter');
+    // The header's pages: the run's views, the trends and the hosts, marked while a host has no report.
+    const pages = page.getByRole('navigation', { name: 'Pages' });
+    await expect(pages.getByRole('button')).toHaveText(['Runs', 'Trends', /^◌Hosts/]);
+    await expect(pages.getByRole('button', { name: 'Hosts' })).toHaveAccessibleName('Hosts no report');
+    await expect(pages.getByRole('button', { name: 'Hosts' })).toHaveAttribute('title', /no report/);
+    await pages.getByRole('button', { name: 'Hosts' }).click();
     await expect.poll(() => page.url()).toBe(`${HUB}/?page=hosts`);
     await expect(page.getByRole('tablist')).toHaveCount(0);
-    await expect(page.locator('ca-monitor .runbtn .rn')).toHaveText('Hosts');
+    await expect(pages.getByRole('button', { name: 'Hosts' })).toHaveAttribute('aria-current', 'page');
+    // the run button names the run the Runs page returns to
+    await expect(page.locator('ca-monitor .runbtn .rn')).toHaveText('docs@h1');
     const rows = page.locator('ca-hosts tbody tr');
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0)).toContainText('h1');
@@ -113,7 +113,7 @@ test.describe('a hub', () => {
     await expect.poll(() => params(page).run).toBe('docs@h1');
     await page.goto(`${HUB}/?page=hosts`);
     await expect(rows).toHaveCount(2);
-    // picking a run leaves the hosts page
+    // picking a run leaves the hosts page; Runs returns to the run shown last
     await openPicker(page);
     await picker(page)
       .getByRole('option', { name: /analyse/ })
@@ -121,6 +121,10 @@ test.describe('a hub', () => {
       .click();
     await expect.poll(() => params(page).run).toBe('analyse@h1');
     await expect(page.getByRole('tablist')).toBeVisible();
+    await pages.getByRole('button', { name: 'Trends' }).click();
+    await expect.poll(() => params(page).page).toBe('trends');
+    await pages.getByRole('button', { name: 'Runs' }).click();
+    await expect.poll(() => params(page).run).toBe('analyse@h1');
   });
 
   test('axe finds no serious or critical violation on the overview of a run whose host stopped reporting', async ({ page }) => {

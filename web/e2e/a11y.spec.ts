@@ -115,8 +115,11 @@ test('a task’s row in the timeline is reached and opened from the keyboard', a
   await page.locator('ca-monitor .runbtn').focus();
   await tabUntil(page, (f) => /\btask\b/.test(f?.cls ?? ''), 120);
   await expect(name).toBeFocused();
+  // Enter opens the task beside the overview, which stays.
   await page.keyboard.press('Enter');
-  await expect.poll(() => params(page).tab).toBe('stream');
+  await expect.poll(() => params(page).key).toBeTruthy();
+  expect(params(page).tab).toBeUndefined();
+  await expect(page.locator('ca-monitor aside.taskpane ca-task-view')).toBeVisible();
 });
 
 test('a definition is a button the keyboard picks', async ({ page }) => {
@@ -164,6 +167,20 @@ for (const tab of ['overview', 'tasks', 'stream']) {
     await expect(page.locator('ca-monitor')).toHaveAttribute('data-ca-theme', 'contraagent-light');
     await feedReady(page);
     await page.waitForLoadState('networkidle');
+    expect(await serious(page)).toEqual([]);
+  });
+}
+
+for (const colorScheme of ['dark', 'light'] as const) {
+  test(`axe finds no serious or critical violation in what a task sent and received, a JSON value open: ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await page.goto('/?run=asks&tab=stream&key=review-cache&view=life');
+    await feedReady(page);
+    await page.waitForLoadState('networkidle');
+    await page.locator('ca-task-view tr[data-item="ask"]').nth(1).locator('.l2 .jtoggle').click();
+    await expect(page.locator('ca-task-view .jblock pre')).toBeVisible();
     expect(await serious(page)).toEqual([]);
   });
 }
@@ -230,6 +247,6 @@ test.describe('forced colours', () => {
     // The strip under the tasks: the tasks that ran in the system's text colour, the limit a line.
     const strip = wf.locator('ca-concurrency');
     expect(await strip.locator('path.run').evaluate((e) => getComputedStyle(e).fill)).not.toMatch(/rgba\(0, 0, 0, 0\)|none/);
-    expect(await strip.locator('.cap').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('dashed');
+    expect(await strip.locator('.cap').evaluate((e) => getComputedStyle(e).borderTopStyle)).toBe('solid');
   });
 });

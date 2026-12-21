@@ -22,9 +22,11 @@ const MARK: Record<Tone, string> = { failed: '✕', attention: '◌', done: '✓
  * (`summary.unresponsive`) is neither: no report from its host, since `host.last_seen`.
  * Under it, the models the run's preflight found available, replaced or not
  * available (`plan.preflight`); a run its preflight ended names the kinds that did it.
- * `compact` sets it in a line that wraps: the mark, the state, its facts and
- * the preflight one after another, for a page that shows the limit of tasks at
- * once and the command line beside it.
+ * `compact` sets it in a narrow cell: the mark beside the state's words, when
+ * it started or ended under them, then the preflight, for a page that shows
+ * the limit of tasks at once and the command line beside it.
+ *
+ * @slot - compact, beside when the run started or ended: a control of the page's (the overview's button that copies the command line)
  */
 @customElement('ca-run-driver')
 @localized()
@@ -56,13 +58,17 @@ export class CaRunDriver extends LitElement {
       .pf-rows dt[data-tone] { color: var(--tone); }
       .pf-rows dd { margin: 0; color: var(--text-2); overflow-wrap: anywhere; }
       .drv-cmd code { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-all; color: var(--text-2); max-height: 120px; overflow: auto; }
-      /* compact: one line that wraps between its parts, the mark beside its first line; the state the largest words */
-      :host([compact]) .drv { gap: 10px; }
-      :host([compact]) .drv-ic { width: 24px; height: 24px; font-size: 13px; border-radius: var(--radius-md); align-self: center; }
+      /* the line of when it started or ended, and beside it what the page slots in */
+      .drv-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; min-width: 0; }
+      /* compact: two lines, the mark and the state's words, then the time and what the page slots in beside it; then the preflight */
+      :host([compact]) .drv { gap: 8px; }
+      :host([compact]) .drv-ic { width: auto; min-width: 1em; height: calc(var(--font-size-lg) * 1.35); font-size: var(--font-size-lg); border-radius: 0; background: none; }
       :host([compact]) .drv.on .drv-ic .spin { width: 12px; height: 12px; }
-      :host([compact]) .drv-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; min-width: 0; }
-      :host([compact]) .drv-t { font-size: var(--font-size-lg); line-height: 24px; letter-spacing: 0; }
+      :host([compact]) .drv-body { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 0; }
+      :host([compact]) .drv-t { font-size: var(--font-size-lg); line-height: 1.35; letter-spacing: 0; }
+      :host([compact]) .drv-sub .meta { font-family: var(--mono); font-variant-numeric: tabular-nums; }
       :host([compact]) :is(.drv-facts, .pf) { margin: 0; }
+      :host([compact]) .pf { margin-top: 4px; }
       :host([compact]) .pf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
       :host([compact]) .pf-h { margin: 0; }
       :host([compact]) .pf-rows { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
@@ -114,21 +120,21 @@ export class CaRunDriver extends LitElement {
       return html`<div class="drv off">
         <div class="drv-ic" data-tone=${toneAttr(tone)} aria-hidden="true">${MARK[tone]}</div>
         <div class="drv-body"><div class="drv-t" title=${title}>${endedWords(this.plan)}</div>
-          <div class="meta">${r?.last_ts ? localTime(r.last_ts, true) : ''}</div>${this.preflight()}</div>
+          <div class="drv-sub"><span class="meta">${r?.last_ts ? localTime(r.last_ts, true) : ''}</span><slot></slot></div>${this.preflight()}</div>
       </div>`;
     }
     return html`<div class="drv off">
         <div class="drv-ic" data-tone=${toneAttr(tone)} aria-hidden="true">${MARK[tone]}</div>
         <div class="drv-body">
           <div class="drv-t">${title}</div>
-          <div class="meta">${facts(
+          <div class="drv-sub"><span class="meta">${facts(
             this.plan.preflight?.stopped?.length ? preflightStoppedCause(this.plan.preflight.stopped) : '',
             quiet ? lastReport(this.host) : '',
             lastActivity(r, quiet),
             // How long it took is in the header's run line; a run group named as the run is no fact of its own.
             r?.run_group && r.run_group !== runIdOf(r) ? msg(str`Run group ${r.run_group}`) : '',
             quiet ? hostFact(r?.host_id ?? '') : '',
-          )}</div>
+          )}</span><slot></slot></div>
           ${this.preflight()}
         </div>
       </div>`;
@@ -150,7 +156,8 @@ export class CaRunDriver extends LitElement {
     if (this.compact) {
       return html`<div class="drv on">
         <div class="drv-ic"><span class="spin"></span></div>
-        <div class="drv-body"><div class="drv-t">${msg('Running')}</div><div class="meta">${msg(str`Started ${localTime(p.started_at, true)}`)}</div>${this.preflight()}</div>
+        <div class="drv-body"><div class="drv-t">${msg('Running')}</div>
+          <div class="drv-sub"><span class="meta">${msg(str`Started ${localTime(p.started_at, true)}`)}</span><slot></slot></div>${this.preflight()}</div>
       </div>`;
     }
     return html`<div class="drv on">

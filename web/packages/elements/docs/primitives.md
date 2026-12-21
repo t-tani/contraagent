@@ -35,9 +35,10 @@ colour.
 
 ## Icons
 
-`icon(name, label)` draws a glyph, or a template registered under `name` with
-`registerIcon`. Without a label it is hidden from screen readers; with one, the
-label is its tooltip and what a screen reader reads.
+`icon(name, label)` draws a glyph, a template registered under `name` with
+`registerIcon`, or a template given in place of the name. Without a label it is
+hidden from screen readers; with one, the label is its tooltip and what a screen
+reader reads.
 
 ## The segmented control
 

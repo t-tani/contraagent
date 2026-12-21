@@ -1208,28 +1208,32 @@ class Monitor:
         returned), or `timeout` seconds; return its `stream_size` then."""
         return await self.source.wait(run, layout.stream(check_name(key, "task key"), self._format(run)), beyond, timeout)
 
-    def stream(self, run: str, key: str, since: int, limit: int = 1500) -> tuple[dict[str, Any], int]:
+    def stream(self, run: str, key: str, since: int, limit: int = 1500, until: int | None = None) -> tuple[dict[str, Any], int]:
         """A page of task `key`'s normalized transcript events.
 
-        `since` is a line offset; the first call (`since=0`) returns the TAIL
-        page so a huge stream never crosses the wire whole, and the client
-        pages backward on demand. Always `{events, total, behind}`, including
-        when the file is absent.
+        `since` is a line offset; `since=0` with no `until` returns the TAIL page,
+        so a huge stream never crosses the wire whole. With `until`, the page
+        reads the lines from `since` (0: the first) up to line `until`, which is
+        how the client loads the lines before the ones it holds; `end` says where
+        the page stopped, since a page holds at most `limit` events. Always
+        `{events, total, behind, end}`, including when the file is absent.
         """
-        page, _ = self.stream_from(run, key, since if since > 0 else None, limit)
+        tail = since <= 0 and until is None
+        page, _ = self.stream_from(run, key, None if tail else max(0, since), limit, until)
         return page, page["total"]
 
-    def stream_from(self, run: str, key: str, since: int | None, limit: int = 1500) -> tuple[dict[str, Any], int]:
+    def stream_from(self, run: str, key: str, since: int | None, limit: int = 1500, until: int | None = None) -> tuple[dict[str, Any], int]:
         """A page of task `key`'s normalized transcript events from line `since` (None:
         the tail page, the last `limit` lines), as `stream` gives it, and the line offset
-        after the last line the page read: where the next page starts. The page stops at
-        `limit` events or `PAGE_BYTES`, so that offset can be less than `total`. A last
-        line still being written (no newline yet) is not read (`RunSource.lines`)."""
+        after the last line the page read (`end`): where the next page starts. The page
+        stops at `limit` events, `PAGE_BYTES` or line `until`, so that offset can be less
+        than `total`. A last line still being written (no newline yet) is not read
+        (`RunSource.lines`)."""
         log = layout.stream(check_name(key, "task key"), self._format(run))
         start = since or 0
         size = self.source.size(run, log)
         if size < 0:
-            return {"events": [], "total": start, "behind": 0}, start
+            return {"events": [], "total": start, "behind": 0, "end": start}, start
         total = self._stream_lines(run, log, size)
         behind = 0
         if since is None:
@@ -1237,8 +1241,11 @@ class Monitor:
         held = self._stream_pages.get((run, log))
         at = held[1] if held is not None and held[1].line == start and held[0] <= size else self.source.position(run, log, start)
         if at.line < start:  # fewer lines than `since`: another log under the same name
-            return {"events": [], "total": total, "behind": 0}, start
-        lines, after = self.source.lines_at(run, log, at, limit * 4, max_bytes=PAGE_BYTES)
+            return {"events": [], "total": total, "behind": 0, "end": start}, start
+        most = limit * 4 if until is None else max(0, min(limit * 4, until - start))
+        if not most:
+            return {"events": [], "total": total, "behind": behind, "end": start}, start
+        lines, after = self.source.lines_at(run, log, at, most, max_bytes=PAGE_BYTES)
         total = max(total, after.line)
         fmt = resolve_format(self.task_agent(run, key), self.stream_formats)
         out: list[dict[str, Any]] = []
@@ -1256,7 +1263,7 @@ class Monitor:
                 break
         if end == after.line:  # the page read every line it took: the next one starts there
             self._stream_pages[(run, log)] = (size, after)
-        return {"events": out, "total": total, "behind": behind}, end
+        return {"events": out, "total": total, "behind": behind, "end": end}, end
 
     def _stream_lines(self, run: str, log: str, size: int) -> int:
         """How many complete lines transcript `log` of `run` has, counted on from where the

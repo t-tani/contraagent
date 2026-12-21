@@ -1,5 +1,5 @@
 // The events the elements send up. Each crosses shadow roots (`composed`) and
-// all but `ca-rounds` bubble, so a host listens on any ancestor. An element
+// all but `ca-rounds` and `ca-moment` bubble, so a host listens on any ancestor. An element
 // states what the reader asked for; whoever hosts it decides what happens (the
 // monitor changes its view route; another page may open its own view).
 import type { LaunchEvent } from '@contraagent/api';
@@ -87,6 +87,12 @@ export interface RoundsChangedDetail {
   rounds: RoundInfo[];
 }
 
+/** A moment of a run's time axis that the reader points at (`ca-concurrency`). */
+export interface MomentDetail {
+  /** The moment, epoch ms; null when none is pointed at any longer. */
+  at: number | null;
+}
+
 /** Every event an element sends, by name. */
 export interface CaEventMap {
   /** Open a task: its transcript, or `view` of it. */
@@ -105,6 +111,8 @@ export interface CaEventMap {
   'ca-close': Record<string, never>;
   /** A transcript's rounds or its shown round changed; does not bubble (`ca-transcript`). */
   'ca-rounds': RoundsChangedDetail;
+  /** The moment read on the time axis changed; does not bubble (`ca-concurrency`, for the timeline that holds it). */
+  'ca-moment': MomentDetail;
 }
 
 declare global {
@@ -117,6 +125,7 @@ declare global {
     'ca-choose-locale': CustomEvent<ChooseLocaleDetail>;
     'ca-close': CustomEvent<Record<string, never>>;
     'ca-rounds': CustomEvent<RoundsChangedDetail>;
+    'ca-moment': CustomEvent<MomentDetail>;
   }
 }
 

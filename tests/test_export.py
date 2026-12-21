@@ -226,10 +226,14 @@ def test_an_export_writes_the_monitor_s_own_page(tmp_path):
     assert not (tmp_path / "site/favicon.svg").exists()  # a UI without icons: none copied
 
 
-def test_an_export_carries_the_bundled_page_s_icons(tmp_path):
+def test_an_export_carries_the_bundled_page_s_icons_and_fonts(tmp_path):
     export(Monitor(runs(tmp_path, ids=("only",))), tmp_path / "site", now=NOW)
     for name in ("favicon.svg", "favicon-32.png", "apple-touch-icon.png"):
         assert (tmp_path / "site" / name).is_file()
+    # the fonts the page names, and the license that goes with them
+    for name in ("plex-sans.woff2", "plex-mono.woff2", "plex-mono-semibold.woff2", "plex-ofl.txt"):
+        assert (tmp_path / "site" / name).is_file(), name
+    assert "SIL Open Font License" in (tmp_path / "site/plex-ofl.txt").read_text(encoding="utf-8")
 
 
 def test_a_run_still_running_is_left_out_unless_asked_for(tmp_path):

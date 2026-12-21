@@ -17,7 +17,10 @@ import {
   type HostSummary,
   type RunSummary,
   type TaskOutcome,
+  type TaskRow,
+  type CredentialRest,
 } from '@contraagent/api';
+import { awaitedQuestion } from '../../adapters/asks.js';
 import { localized, msg, str } from '@lit/localize';
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
@@ -27,14 +30,14 @@ import { emit } from '../../core/events.js';
 import { getLocale } from '../../core/i18n.js';
 import type { OverviewChart } from '../../core/view-route.js';
 import { facts, fmtDur, kindUnit, sentence } from '../../words/format.js';
-import { costText } from '../../words/cost.js';
-import { notStartedCause, outcomeLabel, stopLabel } from '../../words/index.js';
+import { costWords } from '../../words/cost.js';
+import { notStartedCause, outcomeLabel, questionNumber, restParts, stopLabel } from '../../words/index.js';
 import { runLimitLine } from '../../adapters/kpi-tiles.js';
 import { applyTranscriptEvents, emptyTranscript } from '../../adapters/transcript/index.js';
 import { stoppedAt } from '../../words/flow-calls.js';
 import { starts } from '@contraagent/elements';
 import { base } from '@contraagent/elements/styles';
-import { pill, statusWord } from '@contraagent/elements/primitives';
+import { factLine, pill, statusWord } from '@contraagent/elements/primitives';
 import { outcomeTone } from '../../lib/tone.js';
 import { contractStatusLabel } from '../../words/contract.js';
 import { codeStrings } from '../../words/panels.js';
@@ -45,7 +48,7 @@ import '@contraagent/elements/segmented/define';
 import '../lists/ca-proc-tree.js';
 import './ca-spend-breakdown.js';
 import './ca-model-usage.js';
-import './ca-quota.js';
+import { standing } from './ca-quota.js';
 import './ca-services.js';
 import './ca-pipeline-graph.js';
 import './ca-run-driver.js';
@@ -113,6 +116,9 @@ function peek(v: unknown): string {
   return Array.isArray(v) ? msg(str`${keys.length} items: ${names}`) : msg(str`${keys.length} keys: ${names}`);
 }
 
+/** The tasks that wait for the answer to a question, in plan order. */
+const asking = (rows: readonly TaskRow[]): TaskRow[] => rows.filter((t) => t.outcome === 'asked');
+
 /** A word of a command line as a shell reads it: quoted when it holds anything but plain characters. */
 const shellWord = (w: string): string => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replaceAll("'", `'\\''`)}'`);
 
@@ -130,19 +136,22 @@ function lastWords(rounds: ReturnType<typeof emptyTranscript>['rounds']): string
 }
 
 /**
- * The run on one page, in the order a reader checks it: the run's state and its
- * figures, grouped by what they answer (how far, what it cost, its outputs, its
- * agent sessions); the problems, one line each and numbered, the first failure
- * open as its case (its cause, what it stopped, the source or the transcript's
- * last words, where to go next), the tasks that recovered in one line; then
- * every task on one time axis (`<ca-waterfall>`), the problems' numbers on their
- * rows, or the pipeline graph in its place (`chart`); then where the tokens, the
- * cost and the subscription went, the process tree (while running), the resume
- * cursor and the pipeline's own panels. With `client`, a failure's case quotes
- * the task's source or its transcript.
+ * The run on one page, in the order a reader checks it: one strip of the run's
+ * state and its command line, then its figures (how far, how long, what it
+ * cost, how many run at once); while an identity is paused, a line of its rest;
+ * the problems, one line each and numbered, the tasks that wait for an answer
+ * first with the question each waits on, the first failure open as its case
+ * (its cause, what it stopped, the source or the transcript's last words, where
+ * to go next), the tasks that recovered in one line; then every task on one
+ * time axis (`<ca-waterfall>`), the problems' numbers on their rows and the
+ * task open beside the overview (`taskKey`) marked, or the pipeline graph in
+ * its place (`chart`); then where the tokens, the cost and the subscription
+ * went, the process tree (while running), the resume cursor and the pipeline's
+ * own panels. With `client`, a failure's case quotes the task's source or its
+ * transcript.
  *
  * @fires ca-navigate - `{tab, stop?}`: a link to another tab or a panel; `{chart}`: the timeline or the pipeline graph was chosen; `{layer, unit, sel}`: a layer of the pipeline graph, or what is selected in it
- * @fires ca-open-task - `{key, view?}`: a task with a problem, or the task that started a service, was clicked
+ * @fires ca-open-task - `{key, view?}`: a task with a problem (one that waits for an answer: its questions, `life`), or the task that started a service, was clicked
  */
 @customElement('ca-overview')
 @localized()
@@ -150,41 +159,64 @@ export class CaOverview extends LitElement {
   static override styles = [
     base,
     css`
-      :host { display: block; container-type: inline-size; }
-      .ov { display: flex; flex-direction: column; gap: 14px; }
-      /* the run's state, its figures beside it, a group per question; the command line's button at the end */
-      .head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 32px; align-items: start; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
-      .figs { display: flex; flex-wrap: wrap; gap: 8px 32px; margin: 0; }
-      .fig { min-width: 0; }
-      .fig dt { font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
+      /* --gut: the room between a strip's edge and its text, the view's (12px on a phone's) */
+      :host { display: block; container-type: inline-size; --gut: var(--view-x, 16px); }
+      /* A ledger: strips from the overview's one edge to the other, on one surface, a line under each and none at their sides. */
+      .ov { display: flex; flex-direction: column; }
+      .ov > * { background: var(--panel); border-bottom: 1px solid var(--line); }
+      /* the strips of a ledger come in where they stand: a slide would part their lines */
+      .ov > .enter { animation-name: settle; }
+      @keyframes settle { from { opacity: 0; } }
+      /* The head: one strip of cells with a line between them, the run's state first, then its figures, each its
+         label over its value; on a narrow page the state above the figures, and the figures two to a row, then one. */
+      .head { grid-template-columns: minmax(0, 1fr); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+      @container (min-width: 760px) { .head { grid-template-columns: fit-content(28rem) minmax(0, 1fr); } }
+      .head > .st { display: flex; align-items: center; padding: 7px var(--gut); }
+      .head > .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); gap: 1px; margin: 0; padding: 0; }
+      .fig { position: relative; min-width: 0; padding: 7px var(--gut); outline: 1px solid var(--line); }
+      /* a figure's label and its value in the face of figures, its digits as wide as each other */
+      .fig dt { font-family: var(--mono); font-size: calc(var(--font-size-xs) * 11 / 12); letter-spacing: 0.03em; line-height: 1.3; color: var(--text-muted);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .fig dt a { color: inherit; }
       .fig dt a:hover { color: var(--accent); }
-      .fig dd { margin: 2px 0 0; color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
-      .fig dd b { font-size: var(--font-size-lg); font-weight: 650; color: var(--text); }
-      .fig dd .z, .fig dd .z b { color: var(--text-muted); font-weight: 400; }
-      .fig dd [data-tone='failed'] { color: var(--status-failed); }
-      .fig dd [data-tone='attention'] { color: var(--status-attention); }
-      .fig .sub { display: block; font-size: var(--font-size-xs); color: var(--text-muted); }
-      .pbar { display: flex; gap: 2px; width: 9rem; height: 4px; margin-top: 5px; }
-      .pbar i { border-radius: 1px; background: var(--track); }
+      .fig dd { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-width: 0; margin: 2px 0 0; color: var(--text-2); }
+      .fig .val { display: block; flex: none; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--mono);
+        font-variant-numeric: tabular-nums; font-size: var(--font-size-lg); line-height: 1.1; }
+      .fig .val b { font-size: var(--font-size-2xl); font-weight: 600; color: var(--text); }
+      .fig .val .of { color: var(--text-2); }
+      .fig .val.z, .fig .val.z b { color: var(--text-muted); font-weight: 400; }
+      /* a value's second facts: beside it, a line each; under it in a cell too narrow for both */
+      .fig .subs { flex: 1 1 8rem; display: flex; flex-direction: column; min-width: 0; font-size: var(--font-size-xs); line-height: 1.2; color: var(--text-muted); }
+      .fig .sub { overflow-wrap: anywhere; }
+      .fig .sub[data-tone] { color: var(--tone); }
+      /* the tasks by how each is: a segment per status, a line apart, on the cell's lower edge */
+      .pbar { position: absolute; inset: auto 0 0 0; display: flex; gap: 1px; height: 3px; }
+      .pbar i { min-width: 2px; background: var(--track); }
       .pbar i[data-tone='done'] { background: var(--status-done); }
       .pbar i[data-tone='failed'] { background: var(--status-failed); }
       .pbar i[data-tone='attention'] { background: var(--status-attention); }
       .pbar i[data-tone='running'] { background: var(--status-running); }
-      button.cmd { justify-self: start; padding: 3px 10px; border-radius: var(--radius-md); border: 1px solid var(--line2); background: var(--panel); cursor: pointer;
-        font-size: var(--font-size-xs); white-space: nowrap; }
-      button.cmd:hover { border-color: var(--accent); }
-      /* wide: the state and the command line's button on the first line, the figures in one line under them */
-      @container (min-width: 600px) {
-        .head { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-        .head > .figs { grid-column: 1 / -1; }
-        .head > button.cmd { grid-area: 1 / 2; justify-self: end; }
+      /* beside the run's time: a button of a line's height, its line its only look */
+      button.cmd { padding: 1px 6px; border-radius: var(--radius-md); border: 1px solid var(--line); background: none; color: var(--text-2); cursor: pointer;
+        font: inherit; font-size: calc(var(--font-size-xs) * 11 / 12); line-height: 1.35; white-space: nowrap; }
+      button.cmd:hover { border-color: var(--line2); color: var(--text); }
+      @media (pointer: coarse) {
+        button.cmd { padding-block: 6px; }
       }
+      /* an identity paused: one strip under the head, its mark in the attention colour */
+      .rest { display: flex; align-items: baseline; gap: 8px; padding: 6px var(--gut); font-size: var(--font-size-sm); color: var(--text); }
+      .rest .mk { color: var(--status-attention); font-weight: 700; flex: none; }
+      .rest .words { min-width: 0; }
+      .rest .f { color: var(--text-2); }
+      .rest .f:first-child { color: var(--text); }
       /* the problems: a line each, open as a case; a number only where the rows need it */
-      .probs { display: flex; flex-direction: column; gap: 4px; font-size: var(--font-size-sm); }
+      .probs { display: flex; flex-direction: column; gap: 4px; padding-block: 8px; font-size: var(--font-size-sm); }
+      .probs > * { padding-inline: var(--gut); }
+      .probs > .prob.open { padding-inline: 0; }
       .pl { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
-      button.no { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 3px; border-radius: 999px; border: 1px solid var(--tone);
-        background: none; color: var(--tone); font-size: 11px; font-weight: 600; line-height: 1; cursor: pointer; flex: none; align-self: center; }
+      button.no { display: inline-grid; place-items: center; min-width: 1.5em; height: 1.5em; padding: 0 3px; border-radius: var(--radius-sm); border: 1px solid var(--tone);
+        background: none; color: var(--tone); font-family: var(--mono); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1;
+        cursor: pointer; flex: none; align-self: center; }
       button.no:hover { background: var(--tone-bg); }
       button.line { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 2px 0; background: none; border: 0; cursor: pointer; text-align: start; color: inherit;
         font: inherit; }
@@ -194,19 +226,33 @@ export class CaOverview extends LitElement {
       button.line .chev { color: var(--text-muted); display: inline-block; width: 10px; transition: transform 0.15s; flex: none; }
       button.line[aria-expanded='true'] .chev { transform: rotate(90deg); }
       .pl > .at, button.line .at { flex: none; font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text-muted); white-space: nowrap; }
-      /* a case: its line, its cause, what it stopped, where to go; beside them on a wide screen, the source around the line it raised on */
-      .case { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 24px; padding: 6px 12px 10px; border: 1px solid var(--line);
-        border-radius: var(--radius-lg); background: var(--panel); }
+      /* a case: its line, its cause, what it stopped, where to go; beside them on a wide screen, the source around the line it raised on.
+         A band of the strip from its one edge to the other, a line above and under it, its leading line in its tone. */
+      .case { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px 24px; padding: 6px var(--gut) 12px; border-block: 1px solid var(--line);
+        background: var(--panel2); box-shadow: inset 3px 0 0 var(--tone); }
+      /* a case first or last in its strip meets the strip's edge: the strip's line is its line */
+      .probs:has(> .prob.open:first-child) { padding-top: 0; }
+      .probs:has(> .prob.open:last-child) { padding-bottom: 0; }
+      .prob.open:first-child > .case { border-top: 0; }
+      .prob.open:last-child > .case { border-bottom: 0; }
       @container (min-width: 900px) { .case.quoted { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } }
       .cbody { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
       .case .cause { font-size: var(--font-size-md); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
       .case .eff { font-size: var(--font-size-xs); color: var(--text-2); overflow-wrap: anywhere; }
       .case .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
       .case .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 2px; font-size: var(--font-size-xs); }
-      /* the command line's button heads the page; on a phone, where the head has no room for it, it is the case's */
-      .case .acts button.cmd { display: none; }
-      .case blockquote { margin: 6px 0 0; padding: 6px 10px; border-left: 2px solid var(--line2); background: var(--well); font-size: var(--font-size-xs); white-space: pre-wrap;
-        overflow-wrap: anywhere; color: var(--text-2); max-height: 8rem; overflow: auto; }
+      .case blockquote { margin: 6px 0 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--well);
+        font-size: var(--font-size-xs); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); max-height: 8rem; overflow: auto; }
+      /* a task that waits for an answer: its mark pulses while it waits; its question, two lines at most */
+      .ask .jstop::before { display: inline-block; animation: asking 1.6s ease-in-out infinite; }
+      @keyframes asking { 50% { opacity: 0.25; } }
+      .ask .line { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1 1 auto; padding: 2px 0; }
+      .ask .q { flex: 1 1 12rem; min-width: 0; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+        line-clamp: 2; overflow: hidden; }
+      .ask .q .qn { color: var(--text); margin-inline-end: 0.3em; white-space: nowrap; }
+      .ask .q code { font-size: var(--font-size-xs); }
+      .ask a.nm { font-family: var(--mono); font-size: var(--font-size-xs); color: var(--text); white-space: nowrap; }
+      .ask .chev { width: 10px; flex: none; }
       .src { margin-top: 6px; min-width: 0; }
       /* its lines only: the file is the case's place, and three lines need no tools */
       .src cae-code { --cae-code-max-height: 16rem; --cae-code-mark: var(--status-failed); }
@@ -225,13 +271,18 @@ export class CaOverview extends LitElement {
       a.lnk { color: var(--text-2); text-decoration: none; }
       a.lnk:hover, a.lnk:focus-visible { color: var(--accent); text-decoration: underline; }
       /* the breakdowns, closed under one heading */
-      details.parts-d > summary { cursor: pointer; font-size: var(--font-size-sm); font-weight: 600; color: var(--text-2); padding: 4px 0; }
+      details.parts-d > summary { cursor: pointer; font-size: var(--font-size-sm); font-weight: 600; color: var(--text-2); padding: 10px var(--gut); }
       details.parts-d > summary:hover { color: var(--accent); }
-      details.parts-d[open] > summary { margin-bottom: 8px; }
+      /* open: the breakdowns a band of the ledger, from its one edge to the other, a line between two */
+      details.parts-d > .band { border-inline: 0; border-bottom: 0; border-radius: 0; }
+      details.parts-d > .band > * { padding: 12px var(--gut); }
       /* the tasks: the timeline, or the pipeline graph; the switch heads it */
       .flow { min-width: 0; }
       .flow cae-segmented { --cae-segmented-height: 22px; --cae-segmented-font-size: var(--font-size-xs); --cae-segmented-padding: 0 10px; }
       .flow > cae-segmented { margin-bottom: 8px; }
+      .flow:has(> ca-pipeline-graph) { padding: 12px var(--gut) 16px; }
+      /* the custom views: a strip of their cards */
+      .ov > .views { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 12px var(--gut) 16px; }
       /* the breakdowns pair up, two to a row of one height; one alone (the last of an odd
          count, or the only one) takes the whole row */
       .band.parts { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(440px, calc((100% - 1px) / 2))), 1fr)); }
@@ -255,21 +306,20 @@ export class CaOverview extends LitElement {
       .cu { display: grid; grid-template-columns: 90px 1fr 70px auto; gap: 8px; align-items: center; }
       .cu-bar { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; }
       .cu-bar i { display: block; height: 100%; background: var(--meter); }
-      /* a phone: the figures two to a row, a problem's line wraps under its name, the button of the command line in the case only */
+      /* a phone: a problem's line wraps under its name */
       @container (max-width: 600px) {
-        .figs { gap: 8px 20px; }
-        .pbar { width: 6rem; }
-        .head > button.cmd { display: none; }
         .pl { flex-wrap: wrap; align-items: start; }
         button.line { flex: 1 1 0; flex-wrap: wrap; row-gap: 0; }
         button.line .why { white-space: normal; flex-basis: 100%; overflow-wrap: anywhere; padding-inline-start: 20px; }
+        .pl > button.no { align-self: start; margin-top: 3px; }
+        .ask .line { flex: 1 1 0; flex-wrap: wrap; row-gap: 0; }
+        .ask .q { flex-basis: 100%; padding-inline-start: 20px; }
         .case :is(.src, blockquote) { display: none; }
-        .case .acts button.cmd { display: inline-block; }
-        .panel, .hairline-grid > * { padding: 10px 12px; }
       }
       @media (forced-colors: active) {
         .pbar { outline: 1px solid CanvasText; }
         .pbar i[data-tone] { background: CanvasText; }
+        .case { box-shadow: none; border-inline-start: 3px solid CanvasText; }
       }
     `,
   ];
@@ -290,6 +340,8 @@ export class CaOverview extends LitElement {
   @property() unit = '';
   /** What is selected in the pipeline graph (`ViewRoute.sel`). */
   @property() sel = '';
+  /** The task open beside the overview, by key: its row in the timeline is marked; null for none. */
+  @property({ attribute: false }) taskKey: string | null = null;
 
   /** The problems whose case the reader opened or closed, by key: true open. The first failure is open until closed. */
   @state() private cases = new Map<string, boolean>();
@@ -353,6 +405,7 @@ export class CaOverview extends LitElement {
     const parts = this.parts(live);
     return html`<div class="ov">
       ${this.head(live)}
+      ${this.restLine(live)}
       ${this.problemList(listed)}
       <section class="flow enter">
         <h3 class="sr">${this.chart === 'graph' ? msg('Pipeline') : msg('Timeline')}</h3>
@@ -360,7 +413,7 @@ export class CaOverview extends LitElement {
         ${
           this.chart === 'graph'
             ? html`<ca-pipeline-graph .plan=${s.plan} .forecast=${s.forecast} .journal=${s.journal} .run=${this.run} .layer=${this.layer} .unit=${this.unit} .sel=${this.sel} ?live=${live}></ca-pipeline-graph>`
-            : html`<ca-waterfall .journal=${s.journal} .plan=${s.plan} .procs=${s.procs} ?live=${live} .run=${this.run}
+            : html`<ca-waterfall .journal=${s.journal} .plan=${s.plan} .procs=${s.procs} ?live=${live} .run=${this.run} .taskKey=${this.taskKey}
                 .marks=${new Map<string, ProblemMark>(listed.map((p) => [p.task.key, { n: p.n, tone: p.tone }]))}>${this.switch('corner')}</ca-waterfall>`
         }
       </section>
@@ -395,11 +448,12 @@ export class CaOverview extends LitElement {
   private head(live: boolean) {
     const s = this.state;
     const argv = s.procs?.argv ?? [];
-    return html`<section class="head enter">
-      <h3 class="sr">${msg('Run')}</h3>
-      <ca-run-driver compact .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}></ca-run-driver>
+    return html`<section class="head hairline-grid enter">
+      <div class="st">
+        <h3 class="sr">${msg('Run')}</h3>
+        <ca-run-driver compact .procs=${s.procs} .summary=${this.summary} .plan=${s.plan} .host=${this.host}>${argv.length ? this.copyButton(argv) : nothing}</ca-run-driver>
+      </div>
       <dl class="figs">${this.progressFig()}${this.timeFig(live)}${this.costFig()}${live ? this.slotsFig() : nothing}</dl>
-      ${argv.length ? this.copyButton(argv) : nothing}
     </section>`;
   }
 
@@ -415,7 +469,7 @@ export class CaOverview extends LitElement {
     ];
     return html`<div class="fig">
       <dt>${msg('Progress')}</dt>
-      <dd><b>${c.finished}</b>/${c.total}
+      <dd><span class="val num"><b>${c.finished}</b><span class="of">/${c.total}</span></span>
         <span class="pbar" role="img" aria-label=${msg(str`${c.finished} of ${c.total} tasks done`)}>${seg
           .filter(([n]) => n)
           .map(([n, tone]) => html`<i style="flex:${n}" data-tone=${tone || nothing}></i>`)}</span></dd>
@@ -427,21 +481,32 @@ export class CaOverview extends LitElement {
     const p = this.state.procs;
     const started = Date.parse(p?.started_at ?? '');
     if (live && !Number.isNaN(started)) {
-      return html`<div class="fig"><dt>${msg('Time')}</dt><dd><b><cae-elapsed .since=${starts.at(`ov:${p?.pid ?? ''}`, (Date.now() - started) / 1000)}></cae-elapsed></b></dd></div>`;
+      return html`<div class="fig"><dt>${msg('Time')}</dt><dd><span class="val num"><b><cae-elapsed .since=${starts.at(`ov:${p?.pid ?? ''}`, (Date.now() - started) / 1000)}></cae-elapsed></b></span></dd></div>`;
     }
     const took = this.summary ? elapsedS(this.summary) : null;
-    return took == null ? nothing : html`<div class="fig"><dt>${msg('Time')}</dt><dd><b>${fmtDur(took)}</b></dd></div>`;
+    return took == null
+      ? nothing
+      : html`<div class="fig"><dt>${msg('Time')}</dt><dd><span class="val num"><b>${fmtDur(took)}</b></span></dd></div>`;
   }
 
-  /** What the run cost, and what it spent of its run cost limit. */
+  /** What the run cost; beside it, the agent sessions that reported none, and what it spent of its run cost limit. */
   private costFig() {
     const sp = spendOf(this.state.journal);
     const limit = this.state.plan.run_spend;
     if (!sp && !limit) return nothing;
+    const w = costWords(sp?.cost ?? 0, sp?.unknown ?? 0);
     return html`<div class="fig">
       <dt>${msg('Cost')}</dt>
-      <dd><b class=${sp?.cost ? '' : 'z'}>${costText(sp?.cost ?? 0, sp?.unknown ?? 0)}</b>
-        ${limit ? html`<span class="sub" data-tone=${limit.spent_usd >= limit.max_run_spend_usd ? 'attention' : nothing}>${runLimitLine(limit)}</span>` : nothing}</dd>
+      <dd><span class="val num ${sp?.cost ? '' : 'z'}" title=${w.tip || nothing}><b>${w.value}</b></span>
+        ${
+          w.rest || limit
+            ? html`<span class="subs">${w.rest ? html`<span class="sub num">${w.rest}</span>` : nothing}${
+                limit
+                  ? html`<span class="sub num" data-tone=${limit.spent_usd >= limit.max_run_spend_usd ? 'attention' : nothing}>${runLimitLine(limit)}</span>`
+                  : nothing
+              }</span>`
+            : nothing
+        }</dd>
     </div>`;
   }
 
@@ -451,8 +516,28 @@ export class CaOverview extends LitElement {
     const max = this.state.procs?.max_workers || 0;
     return html`<div class="fig">
       <dt title=${msg('Limit: max_concurrent')}>${msg('Running at once')}</dt>
-      <dd><b class=${busy ? '' : 'z'}>${busy}</b>${max ? `/${max}` : ''}</dd>
+      <dd><span class="val num ${busy ? '' : 'z'}"><b>${busy}</b>${max ? html`<span class="of">/${max}</span>` : nothing}</span></dd>
     </div>`;
+  }
+
+  /**
+   * While an identity is paused: one line of its rest under the head, `Identity personal paused  5-hour usage 93%
+   * limit 90%  until 10/14 14:30`; the breakdowns hold the rests that ended. Nothing while none is paused.
+   */
+  private restLine(live: boolean) {
+    const now = this.pausedNow(live);
+    if (!now.length) return nothing;
+    return html`${now.map(
+      (r) => html`<div class="rest enter" role="status"><span class="mk" aria-hidden="true">◌</span>
+        <span class="words">${factLine(restParts(r))}</span></div>`,
+    )}`;
+  }
+
+  /** The rests that stand now (`standing`), one per identity. */
+  private pausedNow(live: boolean): CredentialRest[] {
+    const at = Date.now();
+    const seen = new Set<string>();
+    return (this.state.plan.rests ?? []).filter((r) => standing(r, live, at) && !seen.has(r.credential) && !!seen.add(r.credential));
   }
 
   private copyButton(argv: readonly string[]) {
@@ -472,12 +557,19 @@ export class CaOverview extends LitElement {
 
   // ---- the problems ----
 
-  /** The problems, numbered: the failed tasks, then those not started for a reason of their own, then the partly done; the first few of each. */
+  /**
+   * The problems, numbered: the tasks that wait for an answer, the failed tasks, then those not started for a reason
+   * of their own, then the partly done; the first few of each.
+   */
   private listed(): Listed[] {
-    const { failed, notStarted, partial } = deriveRun(this.state.journal, this.state.plan).problems;
+    const d = deriveRun(this.state.journal, this.state.plan);
+    const { failed, notStarted, partial } = d.problems;
     const out: Listed[] = [];
     const add = (task: TaskOutcome, tone: Listed['tone'], stopped: TaskOutcome[] = []) =>
       out.push({ n: out.length + 1, task, tone, stopped });
+    asking(d.rows)
+      .slice(0, PROBLEMS_SHOWN)
+      .forEach((t) => add(t, 'attention'));
     failed.slice(0, PROBLEMS_SHOWN).forEach((p: Problem) => add(p.task, 'failed', p.stopped));
     notStarted.slice(0, PROBLEMS_SHOWN).forEach((t) => add(t, 'attention'));
     partial.slice(0, PROBLEMS_SHOWN).forEach((t) => add(t, 'attention'));
@@ -488,19 +580,28 @@ export class CaOverview extends LitElement {
 
   /** A problem's case is open: as the reader left it, else open for the first failure only, on a screen wider than a phone's. */
   private isOpen(p: Listed): boolean {
-    return this.cases.get(p.task.key) ?? (p.task.outcome === 'failed' && this.listed()[0]?.task.key === p.task.key && !this.narrow);
+    if (p.task.outcome === 'asked') return false;
+    const first = this.listed().find((l) => l.task.outcome === 'failed');
+    return this.cases.get(p.task.key) ?? (p.task.outcome === 'failed' && first?.task.key === p.task.key && !this.narrow);
   }
 
   private problemList(listed: Listed[]) {
-    const { failed, notStarted, partial } = deriveRun(this.state.journal, this.state.plan).problems;
+    const d = deriveRun(this.state.journal, this.state.plan);
+    const { failed, notStarted, partial } = d.problems;
+    const asked = asking(d.rows).length;
     const rec = this.recoveredLine();
     if (!listed.length && rec === nothing) return nothing;
     return html`<section class="probs enter" aria-label=${msg('Problems')}>
       ${repeat(
         listed,
         (p) => p.task.key,
-        (p) => this.problem(p),
+        (p) => (p.task.outcome === 'asked' ? this.askedLine(p) : this.problem(p)),
       )}
+      ${
+        asked > PROBLEMS_SHOWN
+          ? html`<div class="more meta">${asked - PROBLEMS_SHOWN === 1 ? msg('1 more waiting for an answer') : msg(str`${asked - PROBLEMS_SHOWN} more waiting for an answer`)}</div>`
+          : nothing
+      }
       ${this.moreInHistory(failed.length, 'bad')}${this.moreInHistory(notStarted.length, 'invalid_input')}${this.moreInHistory(partial.length, 'partial')}
       ${rec}
     </section>`;
@@ -519,10 +620,7 @@ export class CaOverview extends LitElement {
     const place = at
       ? html`<span class="at" title=${runRelative(at.file, this.run)}>${at.file.slice(at.file.lastIndexOf('/') + 1)}:${at.line}</span>`
       : nothing;
-    const no = p.n
-      ? html`<button type="button" class="no" data-tone=${p.tone} title=${msg('Show in timeline')} aria-label=${msg(str`Problem ${p.n}: show in timeline`)}
-          @click=${() => this.toRow(t.key)}>${p.n}</button>`
-      : nothing;
+    const no = this.number(p);
     const line = html`<button type="button" class="line" aria-expanded=${open ? 'true' : 'false'} @click=${toggle}>
         <span class="chev" aria-hidden="true">›</span>
         ${statusWord({ text: outcomeLabel(t.outcome), tone: outcomeTone(t.outcome) })}
@@ -530,16 +628,42 @@ export class CaOverview extends LitElement {
         ${open ? nothing : html`<span class="why" title=${cause}>${cause}${this.narrow ? html` ${place}` : nothing}</span>`}
       </button>`;
     if (!open) return html`<div class="prob"><div class="pl">${no}${line}${this.narrow ? nothing : place}</div></div>`;
-    return html`<div class="prob">${this.caseOf(p, cause, html`<div class="pl">${no}${line}${place}</div>`)}</div>`;
+    return html`<div class="prob open">${this.caseOf(p, cause, html`<div class="pl">${no}${line}${place}</div>`)}</div>`;
+  }
+
+  /** A problem's number, a button to its row in the timeline; nothing where the problems need no number. */
+  private number(p: Listed) {
+    return p.n
+      ? html`<button type="button" class="no" data-tone=${p.tone} title=${msg('Show in timeline')} aria-label=${msg(str`Problem ${p.n}: show in timeline`)}
+          @click=${() => this.toRow(p.task.key)}>${p.n}</button>`
+      : nothing;
+  }
+
+  /**
+   * A task that waits for the answer to a question, first of the problems: its status, its mark pulsing while it
+   * waits, its name (to its questions), and the question it waits on, `Question #2` and its JSON in two lines at most,
+   * the whole in its tooltip.
+   */
+  private askedLine(p: Listed) {
+    const t = p.task;
+    const q = awaitedQuestion(this.state.asks[t.key] ?? []);
+    return html`<div class="prob ask"><div class="pl">${this.number(p)}<span class="line"><span class="chev" aria-hidden="true"></span>
+      ${statusWord({ text: outcomeLabel('asked'), tone: 'attention' })}
+      <a class="lnk nm" href="#" @click=${(e: Event) => this.nav(e, () => emit(this, 'ca-open-task', { key: t.key, view: 'life' }))}>${kindUnit(t)}</a>
+      ${
+        q
+          ? html`<span class="q" title=${JSON.stringify(q.question, null, 2)}><span class="qn">${questionNumber(q.number + 1)}</span> <code>${JSON.stringify(q.question)}</code></span>`
+          : nothing
+      }
+    </span></div></div>`;
   }
 
   /** A problem's case: its line, then its cause, what it stopped and where to go, in three lines; beside them the source around the line it raised on, or the transcript's last words. */
   private caseOf(p: Listed, cause: string, head: TemplateResult) {
     const t = p.task;
     const ex = this.excerpts.get(t.key);
-    const argv = this.state.procs?.argv ?? [];
     const effect = this.effect(p);
-    return html`<div class="case ${ex?.kind === 'source' || ex?.kind === 'transcript' ? 'quoted' : ''}">
+    return html`<div class="case ${ex?.kind === 'source' || ex?.kind === 'transcript' ? 'quoted' : ''}" data-tone=${p.tone}>
       <div class="cbody">
         ${head}
         <div class="cause" data-tone=${p.tone}>${cause}</div>
@@ -547,7 +671,6 @@ export class CaOverview extends LitElement {
         <div class="acts">
           <a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.open(t))}>${msg('Task detail')}</a>
           ${t.outcome === 'failed' ? html`<a class="lnk" href="#" @click=${(e: Event) => this.nav(e, () => this.go('journal', 'bad'))}>${msg('Failed attempts in history')}</a>` : nothing}
-          ${argv.length ? this.copyButton(argv) : nothing}
         </div>
       </div>
       ${this.quote(t.key, ex)}
@@ -698,6 +821,9 @@ export class CaOverview extends LitElement {
   /** The breakdowns, each a part of one panel: the process tree (while live), spend, models, subscription, services, resume cursor. */
   private parts(live: boolean) {
     const s = this.state;
+    // A rest that stands is the line under the head; the subscription's breakdown holds the others.
+    const at = Date.now();
+    const rests = (s.plan.rests ?? []).filter((r) => !standing(r, live, at));
     return [
       live
         ? html`<section>
@@ -717,10 +843,10 @@ export class CaOverview extends LitElement {
           <ca-model-usage .models=${s.plan.models}></ca-model-usage>
         </section>`
         : null,
-      runAccounts(s.journal).length || s.plan.rests?.length
+      runAccounts(s.journal).length || rests.length
         ? html`<section>
           <h3 title=${msg('Account-wide, the first and last reading per account, read at each agent session start')}>${msg('Subscription usage')}</h3>
-          <ca-quota .journal=${s.journal} .caps=${s.plan.quota_caps ?? []} .rests=${s.plan.rests ?? []} .rule=${s.plan.quota_rule ?? ''} ?live=${live}></ca-quota>
+          <ca-quota .journal=${s.journal} .caps=${s.plan.quota_caps ?? []} .rests=${rests} .rule=${s.plan.quota_rule ?? ''} ?live=${live}></ca-quota>
         </section>`
         : null,
       s.plan.services?.length

@@ -26,12 +26,14 @@ export const statusStyles = css`
   .tone-text[data-tone] { color: var(--tone); }
 
   /*
-   * A status as a pill, always with its word. A problem is tinted and marked (✕ failed, ◌ not started);
-   * done is quiet (a ✓ and the word): it is the usual case, and the problems are what stand out.
+   * A status as a tag, always with its word: square corners and a line round it. A problem is tinted and
+   * marked (✕ failed, ◌ not started); done is quiet (a ✓ and the word): it is the usual case, and the
+   * problems are what stand out.
    */
-  .pill { border-radius: var(--radius-pill); padding: 1px 10px; font-size: var(--font-size-xs); font-weight: 500; background: var(--raise); color: var(--text-2); white-space: nowrap; }
-  .pill[data-tone] { background: var(--tone-bg); color: var(--tone); }
-  .pill[data-tone='done'] { background: none; padding-left: 2px; color: var(--text-2); }
+  .pill { border-radius: var(--radius-sm); padding: 0 6px; font-size: var(--font-size-xs); font-weight: 500; line-height: 1.45;
+    background: var(--raise); color: var(--text-2); border: 1px solid var(--line2); white-space: nowrap; }
+  .pill[data-tone] { background: var(--tone-bg); color: var(--tone); border-color: color-mix(in srgb, var(--tone) 45%, transparent); }
+  .pill[data-tone='done'] { background: none; border: 0; padding-left: 2px; color: var(--text-2); }
 
   /* a status as a word in a row (History, Problems, Outputs): coloured for a problem, done quiet with its ✓ */
   .jstop { font-weight: 600; }

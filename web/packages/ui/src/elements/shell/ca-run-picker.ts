@@ -3,13 +3,11 @@ import { localized, msg, str } from '@lit/localize';
 import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import { emit } from '../../core/events.js';
-import type { Page } from '../../core/view-route.js';
-import { trendsTitle, trendsTip } from '../../words/trends.js';
 import { facts, fmtDur, localTime, relAgo } from '../../words/format.js';
 import { costFact, listPriceFact, listPriceTip } from '../../words/cost.js';
 import { runMark, stateCount } from '../../words/index.js';
 import { accountsLine, accountsTip } from '../../words/quota.js';
-import { hostFact, noReportLabel, hostStateSince, hostsLine, lastReport, runCount } from '../../words/hosts.js';
+import { hostFact, noReportLabel, hostStateSince, lastReport, runCount } from '../../words/hosts.js';
 import { runTone } from '../../lib/tone.js';
 import { toneAttr } from '@contraagent/elements';
 import { pill, statusWord } from '@contraagent/elements/primitives';
@@ -43,13 +41,11 @@ const ago = (r: RunSummary) => {
  * (`aria-activedescendant`). Sends `ca-select-run` for a pick and `ca-close`
  * when it should be closed (Escape, or a pick); the host returns the focus.
  *
- * While nothing is searched, the first options are the pages of no run: the
- * trends, and on a hub the hosts. On a hub (`hub`), the runs are grouped by host,
- * each group headed by its host's state; a host filter (a select, the dialog's
- * second Tab stop) shows one host's runs.
+ * On a hub (`hub`), the runs are grouped by host, each group headed by its
+ * host's state; a host filter (a select, the dialog's second Tab stop) shows
+ * one host's runs.
  *
  * @fires ca-select-run - `{run}`: a run was picked
- * @fires ca-navigate - `{page, run: ''}`: a page of no run was picked (`trends`, or on a hub `hosts`)
  * @fires ca-close - the picker should close
  */
 @customElement('ca-run-picker')
@@ -102,12 +98,10 @@ export class CaRunPicker extends LitElement {
   /** The run shown now. */
   @property() current = '';
   @property({ type: Boolean, reflect: true }) open = false;
-  /** The runs come from many hosts (`Info.hosts`): group them by host, with a host filter and the hosts page. */
+  /** The runs come from many hosts (`Info.hosts`): group them by host, with a host filter. */
   @property({ type: Boolean }) hub = false;
   /** The host list (a hub). */
   @property({ attribute: false }) hosts: HostSummary[] = [];
-  /** The page of no run shown now (`trends`, `hosts`; it is the current option); '' while a run is shown. */
-  @property() page: Page = '';
   @state() private q = '';
   /** A hub: only this host's runs; '' for every host. */
   @state() private host = '';
@@ -167,12 +161,9 @@ export class CaRunPicker extends LitElement {
     ).map(([name, rs]) => [name, html`${name} <span class="n">${rs.length}</span>`, rs]);
   }
 
-  /** A run, or a page of no run. */
-  private pick(r: Option): void {
+  private pick(r: RunSummary): void {
     this.close();
-    if (typeof r === 'string') {
-      if (r !== this.page) emit(this, 'ca-navigate', { page: r, run: '' });
-    } else if (r.run !== this.current || this.page) emit(this, 'ca-select-run', { run: r.run });
+    if (r.run !== this.current) emit(this, 'ca-select-run', { run: r.run });
   }
 
   private close(): void {
@@ -190,7 +181,7 @@ export class CaRunPicker extends LitElement {
   }
 
   /** The search field's keys: the arrow keys move through the options, Enter picks one. */
-  private onKey(e: KeyboardEvent, opts: Option[]): void {
+  private onKey(e: KeyboardEvent, opts: RunSummary[]): void {
     if (composing(e)) return;
     if (e.key === 'ArrowDown') this.kb = Math.min(opts.length - 1, this.kb + 1);
     else if (e.key === 'ArrowUp') this.kb = Math.max(0, this.kb - 1);
@@ -207,9 +198,7 @@ export class CaRunPicker extends LitElement {
 
   override render() {
     const groups = this.groups().filter((g) => g[2].length);
-    const rows = groups.flatMap((g) => g[2]);
-    const pages = this.pages();
-    const opts: Option[] = [...pages, ...rows];
+    const opts = groups.flatMap((g) => g[2]);
     const active = opts[this.kb] !== undefined ? optionId(this.kb) : nothing;
     const search = html`<input type="search" placeholder=${msg('Search runs')} aria-label=${msg('Search runs')} autocomplete="off" autocapitalize="off" spellcheck="false" .value=${this.q}
       role="combobox" aria-expanded=${opts.length ? 'true' : 'false'} aria-controls="runs" aria-autocomplete="list" aria-activedescendant=${active}
@@ -226,7 +215,6 @@ export class CaRunPicker extends LitElement {
         ${
           opts.length
             ? html`<div id="runs" role="listbox" aria-label=${msg('Runs')}>
-              ${pages.map((p) => this.item(p, i++))}
               ${groups.map(
                 ([name, head, rs]) => html`<div role="group" aria-label=${name}>
                   <div class="group${this.hub ? ' host' : ''}" aria-hidden="true">${head}</div>
@@ -237,12 +225,6 @@ export class CaRunPicker extends LitElement {
             : html`<div class="blank"><span>${msg('No runs match the search')}</span></div>`
         }
       </div>`;
-  }
-
-  /** The pages of no run, the first options while nothing is searched: the trends, and on a hub the hosts. */
-  private pages(): PageOption[] {
-    if (this.q.trim()) return [];
-    return this.hub ? ['trends', 'hosts'] : ['trends'];
   }
 
   /** The host filter: every host with runs. */
@@ -283,15 +265,14 @@ export class CaRunPicker extends LitElement {
       >${a === 'running' ? msg('running') : quiet ? noReportLabel() : relAgo(r.last_ts)}</span>`;
   }
 
-  /** An option: a run, or a page of no run. */
-  private item(o: Option, i: number) {
-    const page = typeof o === 'string';
-    const cur = page ? o === this.page : !this.page && o.run === this.current;
+  /** A run's option. */
+  private item(r: RunSummary, i: number) {
+    const cur = r.run === this.current;
     const cls = `item${cur ? ' cur' : ''}${i === this.kb ? ' kb' : ''}`;
     // An option of the listbox: the search field keeps the focus and names the active option (`aria-activedescendant`).
     return html`<div class=${cls} id=${optionId(i)} role="option" aria-selected=${i === this.kb ? 'true' : 'false'}
-      aria-current=${cur ? (page ? 'page' : 'true') : nothing} @click=${() => this.pick(o)}>
-      ${page ? this.pageOption(o) : this.runOption(o)}
+      aria-current=${cur ? 'true' : nothing} @click=${() => this.pick(r)}>
+      ${this.runOption(r)}
     </div>`;
   }
 
@@ -306,21 +287,7 @@ export class CaRunPicker extends LitElement {
         <span title=${[accountsTip(r.quota ?? []), listPriceTip(r.list_price_usd)].filter(Boolean).join('\n\n')}>${this.counts(r)}</span>
       </span>`;
   }
-
-  /** A page of no run's option: its sign and its name, and for the hosts the line that sums them up. */
-  private pageOption(page: PageOption) {
-    if (page === 'hosts') {
-      return html`<span aria-hidden="true">⊞</span><span class="nm">${msg('Hosts')}</span><span class="when page">${hostsLine(this.hosts)}</span>`;
-    }
-    return html`<span aria-hidden="true">▥</span><span class="nm" title=${trendsTip()}>${trendsTitle()}</span>`;
-  }
 }
-
-/** A page of no run, as an option. */
-type PageOption = Exclude<Page, ''>;
-
-/** An option of the list: a run, or a page of no run. */
-type Option = RunSummary | PageOption;
 
 declare global {
   interface HTMLElementTagNameMap {

@@ -82,16 +82,16 @@ export const TOKENS: readonly TokenInfo[] = [
   { name: 'code-type', prop: '--ca-code-type' },
   { name: 'code-name', prop: '--ca-code-name' },
   // The type and radius scale: the same in every theme, so each has a default and no theme sets it.
-  // The sizes are in rem (12, 13, 14, 15, 17 and 20px at the browser's default), so they follow the
+  // The sizes are in rem (12, 13, 14, 15, 18 and 22px at the browser's default), so they follow the
   // font size the reader set in the browser and the operating system's text scale.
   { name: 'font-size-xs', prop: '--ca-font-size-xs', derive: '0.75rem' },
   { name: 'font-size-sm', prop: '--ca-font-size-sm', derive: '0.8125rem' },
   { name: 'font-size-md', prop: '--ca-font-size-md', derive: '0.875rem' },
   { name: 'font-size-lg', prop: '--ca-font-size-lg', derive: '0.9375rem' },
-  { name: 'font-size-xl', prop: '--ca-font-size-xl', derive: '1.0625rem' },
-  { name: 'font-size-2xl', prop: '--ca-font-size-2xl', derive: '1.25rem' },
-  { name: 'radius-sm', prop: '--ca-radius-sm', derive: '2px' },
-  { name: 'radius-md', prop: '--ca-radius-md', derive: '4px' },
-  { name: 'radius-lg', prop: '--ca-radius-lg', derive: '6px' },
+  { name: 'font-size-xl', prop: '--ca-font-size-xl', derive: '1.125rem' },
+  { name: 'font-size-2xl', prop: '--ca-font-size-2xl', derive: '1.375rem' },
+  { name: 'radius-sm', prop: '--ca-radius-sm', derive: '1px' },
+  { name: 'radius-md', prop: '--ca-radius-md', derive: '2px' },
+  { name: 'radius-lg', prop: '--ca-radius-lg', derive: '3px' },
   { name: 'radius-pill', prop: '--ca-radius-pill', derive: '999px' },
 ];

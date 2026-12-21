@@ -22,7 +22,7 @@ describe('view route', () => {
   });
 
   it('drops what a tab does not use, and rejects unknown values', () => {
-    expect(formatViewRoute({ ...DEFAULT_VIEW_ROUTE, run: 'r', tab: 'journal', key: 'k', def: 'd' })).toBe('?run=r&tab=journal');
+    expect(formatViewRoute({ ...DEFAULT_VIEW_ROUTE, run: 'r', tab: 'journal', def: 'd' })).toBe('?run=r&tab=journal');
     expect(parseViewRoute('?tab=nope&view=nope&round=-1')).toEqual(DEFAULT_VIEW_ROUTE);
     expect(parseViewRoute('?tab=panel:facts').tab).toBe('panel:facts');
     expect(parseViewRoute('?tab=stream&view=life').view).toBe('life');
@@ -57,6 +57,17 @@ describe('view route', () => {
     expect(applyPatch(r, { layer: 'flows.other' })).toMatchObject({ layer: 'flows.other', sel: '' });
     expect(applyPatch(r, { layer: 'flows.other', sel: 'loop:7' })).toMatchObject({ sel: 'loop:7' });
     expect(applyPatch(r, { unit: 'beta' })).toMatchObject({ sel: 'kind:review#alpha' });
+  });
+
+  it('names the task open beside any tab, with its view and round, and keeps it open on another tab', () => {
+    const r = { ...DEFAULT_VIEW_ROUTE, run: 'r', tab: 'journal' as const, key: 'k', view: 'input' as const, round: 2 };
+    expect(formatViewRoute(r)).toBe('?run=r&tab=journal&key=k&view=input&round=2');
+    expect(parseViewRoute(formatViewRoute(r))).toEqual(r);
+    expect(formatViewRoute({ ...DEFAULT_VIEW_ROUTE, run: 'r', key: 'k' })).toBe('?run=r&key=k');
+    expect(formatViewRoute(applyPatch(r, { tab: 'overview' }))).toBe('?run=r&key=k&view=input&round=2');
+    // Closing it forgets its view and round; another task is a new place.
+    expect(formatViewRoute(applyPatch(r, { key: null }))).toBe('?run=r&tab=journal');
+    expect(isNewPlace(r, { ...r, key: 'j' })).toBe(true);
   });
 
   it('opening another task resets its view and round; another run resets every selection', () => {

@@ -28,18 +28,19 @@ import { taskStateStyles } from '../../adapters/graph/words.js';
 import { emit } from '../../core/events.js';
 import { getLocale } from '../../core/i18n.js';
 import { flushMemory, RememberedSet } from '../../core/memory.js';
-import { executorIcon } from '../../words/executor.js';
 import { go, leavePasses, open, primary, select, tasksOf } from './pipeline-graph/actions.js';
 import { arrivalsLine } from './pipeline-graph/arrivals.js';
-import { crumbs, forecastNote, missingLine, openControls, unawaitedLine, type OpenMode } from './pipeline-graph/crumbs.js';
+import { executorMark } from '../../words/executor.js';
+import { crumbs, forecastNote, missingLine, openControls, outlineToggle, unawaitedLine, type OpenMode } from './pipeline-graph/crumbs.js';
 import type { PipelineHost } from './pipeline-graph/host.js';
 import { inspector } from './pipeline-graph/inspector.js';
 import { outline, outlineTree, type OutlineHost, type OutlineItem } from './pipeline-graph/outline.js';
 import { graphStrings, matrixStrings } from './pipeline-graph/strings.js';
 import { graphStyles, iconStyles } from './pipeline-graph/styles.js';
 
-/** The changes `willUpdate` reads: the properties, and the private `down`, `sort`, `rev` and `budget`. */
-type Changed = PropertyValues<CaPipelineGraph> & PropertyValueMap<{ down: boolean; sort: MatrixSort; rev: number; budget: number }>;
+/** The changes `willUpdate` reads: the properties, and the private `down`, `sort`, `rev`, `budget`, `wide` and `outlineOpen`. */
+type Changed = PropertyValues<CaPipelineGraph> &
+  PropertyValueMap<{ down: boolean; sort: MatrixSort; rev: number; budget: number; wide: boolean; outlineOpen: boolean | null }>;
 
 /** The most nodes the drawing holds before it stops opening functions on its own, for a frame `w` px wide. */
 export const budgetFor = (w: number): number => Math.max(14, Math.min(60, Math.round(w / 34)));
@@ -56,9 +57,9 @@ const LEGIBLE = 0.6;
 const LAYER_PX = 180;
 export const tooWide = (span: number, w: number): boolean => w > 0 && w / (span * LAYER_PX) < LEGIBLE;
 
-/** From this width the outline is a column beside the graph (about this wide, with its gap); below it, a part above it that opens. */
+/** From this width the outline opens on its own, a column beside the frame about this wide; below it, it opens on the reader's choice (above the frame on a narrow screen). */
 const OUTLINE_WIDE = 1500;
-const OUTLINE_COLUMN = 300;
+const OUTLINE_COLUMN = 280;
 
 /** The entries of the opened set that are a mode, not a place. */
 const MODE_ALL = '*all';
@@ -76,27 +77,28 @@ const EMPTY_LAYER: LayerGraph = {
 };
 
 /**
- * The run as a graph of its flow, one layer at a time (`<cae-layered-graph>` draws
- * it). A layer shows the kinds of the tasks its function created (a kind node each,
- * joined to the ones it waits for) and the functions it called (a function node each,
- * holding their tasks); nodes created in one loop are drawn in a loop box, with its
- * last pass ("up to 3 passes") and, when its units ran different numbers of passes,
- * how many ran each ("1 pass: 4 | 2 passes: 1"); a nested loop's box is inside it, and
- * a dotted edge inside each box, from its last layer back to its first, is the return
- * to its next pass. A kind node names who runs its tasks (✦ and an accent: an agent
- * task; ⚙: a Python task); a function node and a loop box carry the mark of an inner
- * view (their layer, their passes). Inside a node, one mark per unit, at the same place
- * in every node, so a unit can be followed across the layer: a task in a kind node, a
- * flow call in a function node; in a loop box, the unit's latest pass, with the number
- * of passes it ran when more than 1. A mark of several tasks shows the most severe
- * state among them (failed, running, not started, waiting, skipped, done); a flow
- * call's mark counts every task of it and of the flow calls it started, and its own
- * error (raised or closed) as failed. A node's count is its tasks done of its tasks,
- * with the others by state, and a function node names its flow calls that stopped
- * with an error. A problem has a square mark (failed: red; not started: hatched),
- * every other state a round one. Above 200 marks, a node shows a bar of its counts and
- * names its failed marks. A solid edge waits for an output; a dashed edge was created
- * after a result; an edge from outside the layer starts at a named stub.
+ * The run as a graph of its flow, one layer at a time (`<cae-layered-graph>` draws it).
+ * A layer shows the kinds of the tasks its function created (a kind node each, joined
+ * to the ones it waits for) and the functions it called (a function node each, holding
+ * their tasks); nodes created in one loop are drawn in a loop box, with its last pass
+ * ("up to 3 passes") and, when its units ran different numbers of passes, how many ran
+ * each ("1 pass: 4 | 2 passes: 1"); a nested loop's box is inside it, and a dotted edge
+ * inside each box, from its last layer back to its first, is the return to its next
+ * pass. A kind node names who runs its tasks by a mark before its name (a prompt in a
+ * square: an agent task; a lambda: a Python task); a function node and a loop box carry
+ * the mark of an inner view (their layer, their passes). Inside a node, one mark per
+ * unit, at the same place in every node, so a unit can be followed across the layer: a
+ * task in a kind node, a flow call in a function node; in a loop box, the unit's latest
+ * pass, with the number of passes it ran when more than 1. A mark of several tasks
+ * shows the most severe state among them (failed, running, not started, waiting,
+ * skipped, done); a flow call's mark counts every task of it and of the flow calls it
+ * started, and its own error (raised or closed) as failed. A node's count is its tasks
+ * done of its tasks, with the others by state, and a function node names its flow calls
+ * that stopped with an error. A problem has a mark of its own form (failed: crossed
+ * out, in red; not started: hatched), every other state a full, hollow or half-filled
+ * one. Above 200 marks, a node shows a bar of its counts and names its failed marks. A
+ * solid edge waits for an output; a dashed edge was created after a result; an edge
+ * from outside the layer starts at a named stub.
  *
  * A click selects a mark, a node or a loop box (`sel`); the card beside it shows its
  * facts and links to where it leads: a mark to its task detail, a kind node to its
@@ -112,11 +114,13 @@ const EMPTY_LAYER: LayerGraph = {
  * of passes or by status (`<cae-mark-matrix>`). The breadcrumb, shown on every layer
  * below the top (a loop named by its file and line), and Escape go back up. On a
  * narrow screen the graph runs top to bottom. "Graph | Table" changes the view; in a
- * loop's passes, "Graph" opens the layer the loop is in, with its box selected. With
+ * loop's passes, "Graph" opens the layer the loop is in, with its box selected. The
+ * toolbar's first control shows and hides the outline of the flow, a column beside the
+ * frame (above it on a narrow screen), open from the start on a wide one. With
  * `controls` false, the graph is only shown: no outline, no "Show all inside" and
  * "Hide all inside", no zoom buttons and no "Graph | Table".
  * A height set on the element (or given it by a flex or grid container) is the
- * graph's, less the outline's line above it: the drawing fits in it.
+ * graph's, less the lines above it: the drawing fits in it.
  *
  * @fires ca-open-task - `{key, view?}`: a mark's task detail was opened (a task that did not start opens on its input, a Python task on its output)
  * @fires ca-navigate - `{sel}`: a mark, a node, a table row or a loop box was selected, or the selection cleared; `{tab: 'tasks', kind}`: a kind node's tasks (`kind` '' for a node of several kinds); `{layer, unit?}`: a function's layer, a loop's passes, a flow call's function or the breadcrumb, or Escape; `{layer, unit, sel}`: "Graph" in a loop's passes, its box selected; `{layer, unit, sel, replace: true}`: the view route's layer set right
@@ -141,6 +145,7 @@ export class CaPipelineGraph extends LitElement {
     rev: { state: true },
     budget: { state: true },
     wide: { state: true },
+    outlineOpen: { state: true },
   };
 
   plan: Plan = { nodes: [], groups: [] };
@@ -209,8 +214,10 @@ export class CaPipelineGraph extends LitElement {
   private flowStats = new Map<string, PlaceStats>();
   private tree: OutlineItem[] = [];
   private folds = new Map<string, boolean>();
-  /** The frame is wide enough for the outline as a column. */
+  /** The frame is wide enough for the outline to open on its own. */
   private wide = true;
+  /** The reader showed (true) or hid (false) the outline; null until then: open on a wide frame. */
+  private outlineOpen: boolean | null = null;
   private readonly oh: OutlineHost = CaPipelineGraph.outlineHost(this);
   /** What a hovered or selected mark lights, for this layer. */
   private lights: (key: string) => LitMarks = () => new Set();
@@ -236,7 +243,15 @@ export class CaPipelineGraph extends LitElement {
     // A selection the drawing does not show (an outline's item, a link) opens the functions around it.
     const hidden =
       changed.has('sel') && !!this.sel && !splitLayer(this.segments).loop && !parseSelection(this.graph, this.matrix, this.sel);
+    // The outline shown or hidden: the frame is wider or narrower, and holds more or fewer nodes.
+    let narrowed = false;
+    if ((changed.has('outlineOpen') || changed.has('wide')) && this.clientWidth > 0) {
+      const budget = budgetFor(this.graphWidth());
+      narrowed = budget !== this.budget;
+      this.budget = budget;
+    }
     const structure =
+      narrowed ||
       changed.has('plan') ||
       changed.has('layer') ||
       changed.has('run') ||
@@ -480,15 +495,29 @@ export class CaPipelineGraph extends LitElement {
     // The graph keeps its place in one template whichever the outline is, and whether there is
     // one: a change between them (the first size report, a resize, a plan that gains a
     // function) keeps the graph's element, and with it the focus, the zoom and the pan.
-    const side = this.controls && this.wide && this.tree.length > 0;
-    return html`<div class="whole ${side ? 'side' : ''}">${this.renderOutline(side)}<div class="g">${this.renderGraph()}</div></div>`;
+    const top = this.segments.join('/') === this.auto.join('/');
+    return html`${missingLine(this.missing)}${top ? html`${forecastNote(this.plan, this.forecast)}${unawaitedLine(this.h)}${arrivalsLine(this.h)}` : nothing}${this.renderGraph()}`;
   }
 
-  /** The outline: a column beside the graph (`side`), or, on a narrow frame, a part above it that opens; nothing for a graph that is only shown or a flow without functions. */
-  private renderOutline(side: boolean) {
-    if (!this.controls || !this.tree.length) return nothing;
-    if (side) return outline(this.oh, this.tree);
-    return html`<details class="odet"><summary>${msg('Outline of the flow')}</summary>${outline(this.oh, this.tree)}</details>`;
+  /** The outline can be shown: the graph has its controls and the flow has functions. */
+  private get hasOutline(): boolean {
+    return this.controls && this.tree.length > 0;
+  }
+
+  /** The outline is shown: as the reader chose, else on a wide frame. */
+  private get outlineShown(): boolean {
+    return this.hasOutline && (this.outlineOpen ?? this.wide);
+  }
+
+  /** The toolbar's start: the outline's control, where the layer is, and the open controls (not in a loop's passes). */
+  private renderBar() {
+    const toggle = this.hasOutline
+      ? outlineToggle(this.outlineShown, OUTLINE_ID, () => {
+          this.outlineOpen = !this.outlineShown;
+        })
+      : null;
+    const opens = splitLayer(this.segments).loop || !this.controls ? null : openControls(this.openMode(), (m) => this.setMode(m));
+    return crumbs(this.h, toggle, opens);
   }
 
   private renderGraph() {
@@ -500,7 +529,8 @@ export class CaPipelineGraph extends LitElement {
         .renderIcon=${renderIcon} .iconStyles=${iconStyles} .controls=${this.controls}
         @cae-select=${this.onSelect} @cae-activate=${this.onActivate} @cae-drill=${this.onDrill} @cae-view-change=${this.onView} @cae-toggle=${this.onToggle}
         @cae-sort=${(e: CustomEvent<{ id: string }>) => (this.sort = e.detail.id as MatrixSort)}>
-      <div slot="crumbs">${crumbs(this.h, splitLayer(this.segments).loop || !this.controls ? null : openControls(this.openMode(), (m) => this.setMode(m)))}${missingLine(this.missing)}${this.segments.join('/') === this.auto.join('/') ? html`${forecastNote(this.plan, this.forecast)}${unawaitedLine(this.h)}${arrivalsLine(this.h)}` : nothing}</div>
+      ${this.renderBar()}
+      ${this.outlineShown ? html`<div slot="aside" id=${OUTLINE_ID} class="oside">${outline(this.oh, this.tree)}</div>` : nothing}
       ${s ? inspector(this.h, s) : nothing}
     </cae-layered-graph>`;
   }
@@ -508,7 +538,7 @@ export class CaPipelineGraph extends LitElement {
   /** The graph's own width: the element's, less the outline's column beside it. */
   private graphWidth(): number {
     const w = this.clientWidth || 1200;
-    return this.controls && this.tree.length && w >= OUTLINE_WIDE ? w - OUTLINE_COLUMN : w;
+    return this.outlineShown && w >= NARROW ? w - OUTLINE_COLUMN : w;
   }
 
   /** The place keys on the way to the layer shown (the functions of its path), for the layer and the places they were found for. */
@@ -716,8 +746,11 @@ export class CaPipelineGraph extends LitElement {
   }
 }
 
-/** An executor's icon: `agent` or `python`. */
-const renderIcon = (name: string) => executorIcon(name === 'python');
+/** The outline's id: its control names it. */
+const OUTLINE_ID = 'outline';
+
+/** The mark of who runs a kind's tasks, by its icon name: `agent` or `python`. */
+const renderIcon = (name: string) => executorMark(name === 'python');
 
 /**
  * What a hovered or selected mark lights in a layer: for a unit (or the key of a mark

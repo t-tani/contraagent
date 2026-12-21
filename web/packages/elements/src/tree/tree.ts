@@ -110,7 +110,7 @@ export class CaeTree extends LitElement {
       .twist:hover { color: var(--text); }
       .icon { flex: none; width: 16px; height: 16px; color: var(--text-muted); }
       .name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-      .badge { flex: none; margin-left: 6px; font-size: var(--font-size-xs); padding: 0 6px; border-radius: var(--radius-pill); background: var(--raise); color: var(--text-2); }
+      .badge { flex: none; margin-left: 6px; font-size: var(--font-size-xs); padding: 0 5px; border-radius: var(--radius-sm); background: var(--raise); color: var(--text-2); }
       .badge[data-tone] { background: var(--tone-bg); color: var(--tone); }
       .badge[data-tone='done'] { background: none; color: var(--text-2); }
       .empty { color: var(--text-muted); font-size: var(--font-size-xs); padding: 4px 8px; }

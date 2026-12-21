@@ -6,7 +6,7 @@
 import type { CredentialRest, DeferralCause, QuotaCap, Rest, SkippedHop } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
 import { credentialLabel } from './credential.js';
-import { facts, fmtDur, localTime } from './format.js';
+import { factList, facts, fmtDur, localTime } from './format.js';
 import { pct } from './quota.js';
 
 /** A window's usage in words: `5-hour usage 93%`, `Weekly usage 96%`. */
@@ -20,6 +20,13 @@ const capPct = (cap: number | null | undefined): string => (cap == null ? '—' 
 /** A cap in words: `limit 90%`. */
 export const capLabel = (cap: number | null | undefined): string => msg(str`limit ${capPct(cap)}`);
 
+/** Why an identity is paused, each fact on its own (`restFacts`). */
+function restFactList(r: Rest): string[] {
+  if (r.stop) return factList(msg('Authentication failed'), r.model ?? '');
+  if (r.rule) return [msg(str`Usage rule: ${r.rule}`)];
+  return factList(usage(r.window ?? '', r.pct), capLabel(r.cap), r.until ? msg(str`until ${localTime(r.until, true)}`) : '');
+}
+
 /** A refused identity's facts: `Authentication failed | claude-opus-5-5`, the model it is paused on. */
 const refusedFacts = (r: Rest): string => facts(msg('Authentication failed'), r.model ?? '');
 
@@ -28,14 +35,13 @@ const refusedFacts = (r: Rest): string => facts(msg('Authentication failed'), r.
  * `5-hour usage 93% | limit 90% | until 10/14 14:30`, `Usage rule: over the pace`, or
  * `Authentication failed | claude-opus-5-5` (refused on that model for the rest of the run).
  */
-export function restFacts(r: Rest): string {
-  if (r.stop) return refusedFacts(r);
-  if (r.rule) return msg(str`Usage rule: ${r.rule}`);
-  return facts(usage(r.window ?? '', r.pct), capLabel(r.cap), r.until ? msg(str`until ${localTime(r.until, true)}`) : '');
-}
+export const restFacts = (r: Rest): string => facts(...restFactList(r));
+
+/** A paused identity's facts, each on its own, for a line that sets them apart by space: `Identity personal paused`, `5-hour usage 93%`, ... */
+export const restParts = (r: Rest): string[] => [msg(str`Identity ${credentialLabel(r.credential)} paused`), ...restFactList(r)];
 
 /** A paused identity in one line: `Identity personal paused | 5-hour usage 93% | limit 90% | until 10/14 14:30`. */
-export const restLine = (r: Rest): string => facts(msg(str`Identity ${credentialLabel(r.credential)} paused`), restFacts(r));
+export const restLine = (r: Rest): string => facts(...restParts(r));
 
 /** The rests of a cause, one per identity (a pool's members, the hops of one identity). */
 function byIdentity<T extends Rest>(rests: readonly T[]): T[] {

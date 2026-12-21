@@ -37,9 +37,10 @@ function launchDetails(launch: LaunchEvent): TranscriptDetail[] {
   const prompt = launch.prompt || '';
   const trunc = launch.prompt_truncated || 0;
   return [
-    { id: 'cmd', code: true, summary: msg('Command line'), text: launch.argv.join(' ') },
+    { id: 'cmd', code: true, summary: msg('Command line'), text: launch.argv.join(' '), copy: msg('Copy command line') },
     {
       id: 'prompt',
+      copy: msg('Copy prompt'),
       summary: trunc
         ? msg(str`Prompt (${prompt.length} characters; ${trunc} characters not saved)`)
         : msg(str`Prompt (${prompt.length} characters)`),
@@ -85,7 +86,8 @@ export function transcriptSections(t: Transcript, rounds: readonly RoundInfo[], 
       facts: model ? [model.replace(/^claude-/, '')] : [],
       verdict: mark ? { tone: mark === '✓' ? 'done' : 'failed', text: word, tip } : undefined,
       active: i === last && ctx.active,
-      tags: r.launch ? whoTags(whoBeyond(r.who, ctx.shownWho)) : [],
+      // who ran it, beyond what the page names; a model the picker names already is not named again
+      tags: r.launch ? whoTags(withoutModel(whoBeyond(r.who, ctx.shownWho), t.rounds.length > 1)) : [],
       details: r.launch ? launchDetails(r.launch) : [],
       // the model leaves an event's title to the reader's words: the only event is an API request sent again
       items: r.items.map((it): TranscriptItem =>
@@ -98,6 +100,11 @@ export function transcriptSections(t: Transcript, rounds: readonly RoundInfo[], 
       footer: info && footer(info, ctx.run),
     };
   });
+}
+
+/** `who` without its model, when `drop`. */
+function withoutModel(who: Who | null, drop: boolean): Who | null {
+  return who && drop ? { ...who, model: '' } : who;
 }
 
 /** A tool of an MCP server (`mcp__contraagent__emit`) by its own name (`emit`): its server is in every name. */

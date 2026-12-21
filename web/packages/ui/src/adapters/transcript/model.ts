@@ -1,5 +1,5 @@
 // A transcript as the reader sees it: one round per launch, each a list of
-// items (chat bubbles, tool cards, session lines). Pure: no DOM. The model is
+// items (messages, reasoning, tool calls, session lines). Pure: no DOM. The model is
 // mutated in place as pages of events arrive (`StreamController`);
 // `transcriptSections` turns it into what `<cae-transcript>` shows.
 import {
@@ -170,7 +170,7 @@ function applyEvent(t: Transcript, e: KnownTranscriptEvent): boolean {
       addDelta(t, r, e.delta);
       return true;
     case 'auto_retry_start':
-      r.items.push({ type: 'event', id: newId(t), icon: '↻', title: '', text: e.err ?? '' });
+      r.items.push({ type: 'event', id: newId(t), icon: 'retry', title: '', text: e.err ?? '' });
       return true;
     case 'session_line':
       addSessionLine(t, r, e.text || '');

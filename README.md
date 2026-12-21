@@ -131,7 +131,7 @@ To write a pipeline yourself, or to understand what the agent wrote, follow the
 [tutorial](src/contraagent/docs/tutorial.md). It builds this pipeline from an empty
 directory.
 
-<img src="docs/assets/readme/overview.png" width="880" alt="The monitor's header with the run docs, ended. Below it, the run's state and three figures: 44 of 44 tasks done, how long it took and what it cost. Then every task under its kind on one time axis, the kinds with nothing to report folded into one row each, and under them one strip of the tasks running at once against the run's limit">
+<img src="docs/assets/readme/overview.png" width="880" alt="The monitor's header with its pages and the run docs. Below it, one strip of the run's state and three figures: 44 of 44 tasks done, how long it took and what it cost. Then every task under its kind on one time axis, the kinds with nothing to report folded into one row each, and under them one strip of the tasks running at once against the run's limit">
 
 <sub>The monitor after a run of the demo pipeline (`examples/demo/`) on its demo
 agent. All 44 tasks are done. Each task is a bar on one time axis under its
@@ -227,7 +227,7 @@ documentation site's
 [element gallery](https://t-tani.github.io/contraagent/elements/) shows each of them
 live with the demo run.
 
-<img src="docs/assets/readme/task-detail.png" width="880" alt="Task detail of write_note · alpha, done after 1 correction: the first agent session's transcript, and the two checks its output failed">
+<img src="docs/assets/readme/task-detail.png" width="864" alt="Task detail of write_note · alpha, done after 1 correction: the first agent session's transcript, and the two checks its output failed">
 
 <sub>The task detail of `write_note · alpha`. The first version of the note failed
 two checks, the errors went to the same session, and the corrected version

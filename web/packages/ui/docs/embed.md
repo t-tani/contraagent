@@ -19,13 +19,16 @@ With `history="memory"`, the monitor leaves the page to its host:
 | Single-key shortcuts | anywhere in the page (`shortcuts="page"`) | only while the focus is inside the monitor (`shortcuts="element"`) |
 | The monitor's listeners on `document` and `window` | `keydown`, `popstate`, `pagehide` | none |
 
-The single-key shortcuts are 1 to 9 (the tabs), `r` (the run switcher) and `/`
-(the filter). In every scope they never take a key typed into a text field
-(`input`, `select`, `textarea`, an editable element), a key pressed with Ctrl,
-Alt or Meta, or a key a listener of the host already handled with
-`preventDefault()`. The settings behind the header's button list the keys that
-work. `shortcuts="off"` turns them off, and the settings then list none;
-`shortcuts="page"` gives an embedded monitor the whole page.
+The single-key shortcuts are 1 to 9 (the tabs), `r` (the run switcher), `/`
+(the filter), and `[`, `]` and Escape while a task is open (the task before and
+after it in the list beside it, and closing it). In every scope they never take a
+key typed into a text field (`input`, `select`, `textarea`, an editable element),
+a key pressed with Ctrl, Alt or Meta, or a key a listener of the host already
+handled with `preventDefault()`. One key with a modifier is the monitor's in the
+same scope, in a text field too: Ctrl K (⌘K on a Mac) opens the search. The
+settings behind the header's button list the keys that work. `shortcuts="off"`
+turns them all off, and the settings then list none; `shortcuts="page"` gives an
+embedded monitor the whole page.
 
 While the run switcher is open, a click elsewhere in the page closes it. The
 monitor listens on the document for that event only while the switcher is open,
@@ -38,8 +41,9 @@ sections and shortcuts. They share what is one per page:
 
 - the language: Lit Localize has one locale per page, so `locale` on one
   monitor, or the language in its settings, changes the other's too;
-- the reader's choices of language and theme, remembered in `localStorage`
-  (`contraagent:locale`, `contraagent:theme`), as the monitor's settings do;
+- the reader's choices of language and theme, and the width they gave the task
+  open beside a view, remembered in `localStorage` (`contraagent:locale`,
+  `contraagent:theme`, `contraagent:task-pane-width`), as the monitor's settings do;
 - the themes' rules, added once to the document's adopted style sheets; they
   match only `[data-ca-theme]`, so the host's own elements are not restyled;
 - Lit Localize's `lit-localize-status` event on `window`, which every element

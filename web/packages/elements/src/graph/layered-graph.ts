@@ -20,11 +20,14 @@ import { DEFAULT_LAYERED_GRAPH_STRINGS, type LayeredGraphStrings } from './strin
 import { graphStyles } from './styles.js';
 import type { Arrangement, DrawnGraph, GraphClusterInput, GraphInput, GraphNode, GraphOrder, LitMarks } from './types.js';
 import { dag } from './views/dag.js';
-import { foot } from './views/foot.js';
+import { hud, keys, viewSwitch } from './views/hud.js';
 import { nodeTable } from './views/node-table.js';
 
 /** Below this width, `direction: 'auto'` draws top to bottom, without zoom. */
 export const NARROW = 640;
+
+/** The space between what floats over the frame's bottom edge and the frame's edges. */
+const HUD_GAP = 8;
 
 /** The changes `willUpdate` reads: the properties, and the private `down`. */
 type Changed = PropertyValues<CaeLayeredGraph> & PropertyValueMap<{ down: boolean }>;
@@ -89,12 +92,19 @@ function sameLayKey(a: LayKey, b: LayKey | null): boolean {
  * shows that `<cae-mark-matrix>` as the table instead. With `controls` false, the
  * buttons and "Graph | Table" are not drawn.
  *
+ * Look: one panel, the canvas. A toolbar along its top edge holds the `crumbs` slot at
+ * its start and "Graph | Table" at its end; the `aside` slot is a column at the frame's
+ * start (above it on a narrow screen); the legend and the zoom buttons float over the
+ * frame's bottom corners, and the whole drawing keeps clear of them. The drawing lies
+ * on a grid of fine crosses that pans and zooms with it. A node is a block of two
+ * compartments: its header on a band of its own, its marks under it.
+ *
  * Size: the element is as wide as its container. Without a height set on it, the
  * frame is as tall as the whole drawing at that width (never scaled up), up to 70% of
- * the window's height or 360 px, whichever is more, and taller when the card needs
- * it; top to bottom, as tall as the drawing. A height set on the element
- * (or given it by a flex or grid container) is shared: the `crumbs` slot and the row
- * under the frame keep theirs, and the frame takes the rest, the drawing fitted in it.
+ * the window's height or 360 px, whichever is more, and taller when the card or the
+ * `aside` column needs it; top to bottom, as tall as the drawing. A height set on the
+ * element (or given it by a flex or grid container) is shared: the toolbar and the line
+ * of key hints keep theirs, and the frame takes the rest, the drawing fitted in it.
  *
  * Keyboard: Tab moves between nodes; the arrow keys, Home and End move between a
  * node's marks, and a mark out of the frame is brought into it; Shift and an arrow
@@ -109,19 +119,22 @@ function sameLayKey(a: LayKey, b: LayKey | null): boolean {
  * @fires cae-toggle - `{id, open}`: an item's open or close control (`toggle`) was used
  * @fires cae-view-change - `{view}`: "Graph" or "Table" was chosen
  * @slot inspector - the selected item's card: its first heading and its `[data-status]` name it to a screen reader
- * @slot crumbs - a line above the frame (where the graph is)
+ * @slot crumbs - the toolbar's start, before "Graph | Table" (where the graph is, the host's own controls)
+ * @slot aside - a column at the frame's start, as tall as the frame (an outline of the graph); above the frame on a narrow screen
  * @csspart frame - the frame every view is drawn in
  * @csspart stage - what pans and zooms
  * @csspart node - each node
- * @csspart node-header - a node's first line
+ * @csspart node-header - a node's header: its icons, its name and its count
  * @csspart node-name - a node's name
+ * @csspart node-body - the compartment under a node's header: its marks, the items expected and its notes
  * @csspart mark - each mark
  * @csspart cluster - each cluster
  * @csspart cluster-label - a cluster's header
  * @csspart edge - each edge
  * @csspart stub - each stub
  * @csspart legend - the legend
- * @csspart keys - the line of key hints under the legend
+ * @csspart toolbar - the line along the canvas's top edge
+ * @csspart keys - the line of key hints under the canvas
  * @csspart inspector - the selected item's card
  * @csspart table - the node table
  * @csspart row - each row of the node table
@@ -149,6 +162,8 @@ export class CaeLayeredGraph extends LitElement {
     down: { state: true },
     lay: { state: true },
     announced: { state: true },
+    crumbed: { state: true },
+    sided: { state: true },
   };
 
   graph: GraphInput = EMPTY;
@@ -191,6 +206,12 @@ export class CaeLayeredGraph extends LitElement {
   private lay: GraphLayout | null = null;
   /** What the live region says: the item just selected, and its status. */
   private announced = '';
+  /** The host fills the `crumbs` slot, and the `aside` slot. */
+  private crumbed = false;
+  private sided = false;
+  /** The band at the frame's bottom that the legend and the zoom buttons float over: their height and the gaps around them. */
+  private band = 0;
+  private asideSize?: ResizeObserver;
 
   private arr: Arrangement = arrange(EMPTY);
   private words: LayeredGraphStrings = DEFAULT_LAYERED_GRAPH_STRINGS;
@@ -215,11 +236,16 @@ export class CaeLayeredGraph extends LitElement {
   private readonly pz = new PanZoomController(this, {
     frame: () => this.renderRoot.querySelector<HTMLElement>('.frame'),
     stage: () => this.renderRoot.querySelector<HTMLElement>('.stage'),
-    drawing: () => (this.lay && !this.matrix ? { w: this.lay.w, h: this.lay.h, down: this.down, room: this.card.room } : null),
+    grid: () => this.renderRoot.querySelector('.grid pattern'),
+    drawing: () =>
+      this.lay && !this.matrix
+        ? { w: this.lay.w, h: this.lay.h, down: this.down, room: this.card.room, beside: this.asideHeight(), below: this.band }
+        : null,
     wheel: () => this.view !== 'table' && !this.matrix,
     down: () => this.down,
     onMove: () => this.card.place(),
     onResize: () => {
+      this.measureBand();
       this.fit();
       this.card.place();
     },
@@ -270,6 +296,8 @@ export class CaeLayeredGraph extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.removeEventListener('keydown', this.onEscape);
+    this.asideSize?.disconnect();
+    this.asideSize = undefined;
   }
 
   protected override updated(changed: PropertyValues<this>): void {
@@ -281,6 +309,7 @@ export class CaeLayeredGraph extends LitElement {
       this.scrolled = mx;
       mx.renderRoot.addEventListener('scroll', () => this.card.place(), { capture: true });
     }
+    this.measureBand();
     this.place();
     this.card.place();
     if (changed.has('selected')) this.selectionChanged();
@@ -305,7 +334,7 @@ export class CaeLayeredGraph extends LitElement {
   /**
    * Put the focus on an item without selecting it: a node (its focused mark, else its
    * name) or a cluster (its name); with null, or when it is not drawn, on the first
-   * thing to focus (in the `crumbs` slot, else the first node).
+   * thing to focus (in the `crumbs` slot, a navigation's first, else the first node).
    */
   focusItem(id: string | null): void {
     const root = this.renderRoot;
@@ -313,8 +342,11 @@ export class CaeLayeredGraph extends LitElement {
     if (id && this.clusters.has(id)) el = root.querySelector<HTMLElement>(`.cluster[data-cluster="${CSS.escape(id)}"] > .hd .name`);
     else if (id) el = root.querySelector<HTMLElement>(`.node[data-id="${CSS.escape(id)}"] [tabindex="0"]`);
     const crumbs = root.querySelector<HTMLSlotElement>('slot[name="crumbs"]')?.assignedElements({ flatten: true }) ?? [];
+    const inCrumbs = (sel: string) =>
+      crumbs.map((c) => (c.matches(sel) ? (c as HTMLElement) : c.querySelector<HTMLElement>(sel))).find(Boolean);
     const first = () =>
-      crumbs.map((c) => (c.matches('button') ? (c as HTMLElement) : c.querySelector<HTMLElement>('button'))).find(Boolean) ??
+      inCrumbs('nav button') ??
+      inCrumbs('button') ??
       root.querySelector<HTMLElement>('.mark[tabindex="0"], .node .name') ??
       this.matrixEl()?.renderRoot.querySelector<HTMLElement>('.mark[tabindex="0"]') ??
       null;
@@ -410,11 +442,51 @@ export class CaeLayeredGraph extends LitElement {
     const h = this.h;
     const mx = this.matrix;
     const body = mx ? this.matrixView(mx) : this.view === 'table' ? nodeTable(h) : dag(h);
+    const bar = this.crumbed || this.controls;
     return html`<div class="col">
-      <slot name="crumbs"></slot>
-      <div class="main">${body}${this.inspector()}<div class="sr" role="status">${this.announced}</div></div>
-      ${foot(h, mx, this.controls)}
+      <div class="canvas">
+        <div class="bar ${bar ? '' : 'none'}" part="toolbar">
+          <slot name="crumbs" @slotchange=${this.onCrumbs}></slot>
+          ${this.controls ? viewSwitch(h, !!mx || this.view === 'table') : nothing}
+        </div>
+        <div class="body">
+          <div class="side ${this.sided ? '' : 'none'}"><slot name="aside" @slotchange=${this.onAside}></slot></div>
+          <div class="main">${body}${hud(h, mx, this.controls)}${this.down ? nothing : this.inspector()}<div class="sr" role="status">${this.announced}</div></div>
+        </div>
+        ${this.down ? this.inspector() : nothing}
+      </div>
+      ${keys(h, mx)}
     </div>`;
+  }
+
+  private readonly onCrumbs = (e: Event): void => {
+    this.crumbed = (e.target as HTMLSlotElement).assignedElements().length > 0;
+  };
+
+  /** The `aside` slot's content: the frame grows to its height, and fits again when it changes. */
+  private readonly onAside = (e: Event): void => {
+    const els = (e.target as HTMLSlotElement).assignedElements();
+    this.sided = els.length > 0;
+    this.asideSize?.disconnect();
+    if (!els.length) return;
+    this.asideSize ??= new ResizeObserver(() => this.fit());
+    for (const el of els) this.asideSize.observe(el);
+  };
+
+  /** The height of the `aside` slot's content beside the frame (none above it, on a narrow screen). */
+  private asideHeight(): number {
+    if (!this.sided || this.clientWidth < NARROW) return 0;
+    const els = this.renderRoot.querySelector<HTMLSlotElement>('slot[name="aside"]')?.assignedElements() ?? [];
+    return Math.max(0, ...els.map((el) => el.scrollHeight));
+  }
+
+  /** The band the legend and the zoom buttons float over: written on the frame's box (`--hud`) for the views that scroll under it. */
+  private measureBand(): void {
+    const hudEl = this.renderRoot.querySelector<HTMLElement>('.hud');
+    const band = hudEl?.offsetHeight ? hudEl.offsetHeight + 2 * HUD_GAP : 0;
+    if (band === this.band) return;
+    this.band = band;
+    this.renderRoot.querySelector<HTMLElement>('.main')?.style.setProperty('--hud', `${band}px`);
   }
 
   /** The selected item's card, around the `inspector` slot: when the host fills the slot and the item is drawn. */

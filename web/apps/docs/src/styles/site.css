@@ -1,3 +1,27 @@
+/* IBM Plex Sans and Mono, as the monitor's page brings them (public/, plex-ofl.txt): the live elements name them first
+   in --sans and --mono. */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  src: url('/plex-sans.woff2') format('woff2');
+  font-weight: 100 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('/plex-mono.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  src: url('/plex-mono-semibold.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Live element demos (Demo.astro, Example.astro): one frame for all, in the demo's theme (data-ca-theme, or a theme
    of one's own), as tall as what it shows, with the same room on every side. Its surface is the theme's well, the
    surface a graph's frame is drawn on, so an element that draws one is not a panel in a panel. An element with a

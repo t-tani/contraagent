@@ -61,8 +61,8 @@ export const TOKEN_MEANINGS: Readonly<Record<string, string>> = {
   'font-size-lg': 'type: the name of what a view shows',
   'font-size-xl': 'type: the state of a run',
   'font-size-2xl': "type: a tile's number",
-  'radius-sm': 'corners: a tag, a key, a code span',
+  'radius-sm': 'corners: a tag (a status, a count, a value), a key, a code span',
   'radius-md': 'corners: a button, a field, a row',
-  'radius-lg': 'corners: a panel, a menu',
-  'radius-pill': 'corners: a status pill, a count',
+  'radius-lg': 'corners: a panel, what opens over the page',
+  'radius-pill': 'corners: a round shape (none of the built-in elements uses it)',
 };

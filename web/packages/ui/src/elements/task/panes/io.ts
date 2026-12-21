@@ -198,47 +198,66 @@ function noPrompt(c: TaskContext): string {
   return facts(msg('No prompt'), outcomeLabel(stateOf(c)));
 }
 
-/** Per attempt that reported any: tokens, API calls, cost and identity; per hop under a model switch. */
+/**
+ * Per attempt that reported any: tokens, API calls, cost and identity; per hop under a model switch.
+ * A narrow view (a task pane, a phone) shows each attempt as a block, its figures in a grid, each
+ * under its column's name (`data-label`).
+ */
 function usageTable(c: TaskContext, rows: JournalRow[]) {
   // An attempt that reported tokens, a cost, or sessions of no cost (`rowSpend`).
   const spent = rows.filter((r) => isLaunched(r) && rowSpend(r));
   if (!spent.length) return nothing;
-  const dash = html`<td class="jdim">—</td>`;
+  const col = {
+    input: msg('Input'),
+    output: msg('Output', { id: 'tokens-output', desc: 'Column: output tokens' }),
+    read: msg('Cache read'),
+    write: msg('Cache write'),
+    calls: msg('API calls'),
+    cost: msg('Cost'),
+    identity: msg('Identity'),
+    worker: msg('Worker'),
+    start: msg('Usage at start'),
+    after: msg('Usage after'),
+  };
+  const dash = (label: string) => html`<td class="jdim" data-label=${label}>—</td>`;
   const readings: SourcedReading[] = runReadings(c.journal.length ? c.journal : rows);
   const quota = spent.some((r) => (r.quota ?? []).length);
   const placed = anyWorker(spent);
-  const dashL = html`<td class="l jdim">—</td>`;
   // The identity column is next to it: name the account only when the reading is another one's.
-  const reading = (q: ReturnType<typeof tryQuota>['start'], cred: string | undefined) =>
+  const reading = (q: ReturnType<typeof tryQuota>['start'], cred: string | undefined, label: string) =>
     q
-      ? html`<td class="l" title=${readingTip(q)}>${(q.credential ?? '') === (cred ?? '') ? readingShort(q) : accountReading(q)}</td>`
-      : dashL;
+      ? html`<td class="l" data-label=${label} title=${readingTip(q)}>${(q.credential ?? '') === (cred ?? '') ? readingShort(q) : accountReading(q)}</td>`
+      : html`<td class="l jdim" data-label=${label}>—</td>`;
+  const identity = (cred: string | undefined) =>
+    html`<td class="l" data-label=${col.identity} title=${credentialTip(cred) || nothing}>${credentialLabel(cred) || '—'}</td>`;
   return html`<h4 class="sect-h">${msg('Tokens and cost')}</h4>
-    <div class="usage-wrap" data-scroll="x"><table class="usage">
-      <tr>
-        <th class="l"></th><th>${msg('Input')}</th><th>${msg('Output', { id: 'tokens-output', desc: 'Column: output tokens' })}</th><th>${msg('Cache read')}</th><th>${msg('Cache write')}</th>
-        <th>${msg('API calls')}</th><th title=${costMeaning()}>${msg('Cost')}</th><th class="l">${msg('Identity')}</th>
-        ${placed ? html`<th class="l">${msg('Worker')}</th>` : nothing}
+    <div class=${quota || placed ? 'usage-wrap wide' : 'usage-wrap'} data-scroll="x"><table class="usage">
+      <thead><tr>
+        <th class="l"></th><th>${col.input}</th><th>${col.output}</th><th>${col.read}</th><th>${col.write}</th>
+        <th>${col.calls}</th><th title=${costMeaning()}>${col.cost}</th><th class="l">${col.identity}</th>
+        ${placed ? html`<th class="l">${col.worker}</th>` : nothing}
         ${
           quota
-            ? html`<th class="l" title=${msg('Subscription usage when the agent session started (account-wide)')}>${msg('Usage at start')}</th>
-              <th class="l" title=${msg('The first reading of the same account after this attempt ended')}>${msg('Usage after')}</th>`
+            ? html`<th class="l" title=${msg('Subscription usage when the agent session started (account-wide)')}>${col.start}</th>
+              <th class="l" title=${msg('The first reading of the same account after this attempt ended')}>${col.after}</th>`
             : nothing
         }
-      </tr>
-      ${spent.map((r) => {
+      </tr></thead>
+      <tbody>${spent.map((r) => {
         const u = r.usage;
         const hops = r.hops ?? [];
         return html`<tr>
             <td class="l">${attemptLabel(r.attempt)}</td>
             ${
               u
-                ? html`<td>${tokenCount(u.input)}</td><td>${tokenCount(u.output)}</td><td>${tokenCount(u.cache_read)}</td><td>${tokenCount(u.cache_creation)}</td><td>${u.calls}</td>`
-                : html`${dash}${dash}${dash}${dash}${dash}`
+                ? html`<td data-label=${col.input}>${tokenCount(u.input)}</td><td data-label=${col.output}>${tokenCount(u.output)}</td>
+                  <td data-label=${col.read}>${tokenCount(u.cache_read)}</td><td data-label=${col.write}>${tokenCount(u.cache_creation)}</td>
+                  <td data-label=${col.calls}>${u.calls}</td>`
+                : html`${dash(col.input)}${dash(col.output)}${dash(col.read)}${dash(col.write)}${dash(col.calls)}`
             }
-            ${costCell(billedWords(hops, r.cost_usd, r.cost_unknown))}<td class="l" title=${credentialTip(r.credential) || nothing}>${credentialLabel(r.credential) || '—'}</td>
-            ${placed ? html`<td class="l">${workerLabel(r.worker)}</td>` : nothing}
-            ${quota ? html`${reading(tryQuota(r, readings).start, r.credential)}${reading(tryQuota(r, readings).next, r.credential)}` : nothing}
+            ${costCell(billedWords(hops, r.cost_usd, r.cost_unknown), col.cost)}${identity(r.credential)}
+            ${placed ? html`<td class="l" data-label=${col.worker}>${workerLabel(r.worker)}</td>` : nothing}
+            ${quota ? html`${reading(tryQuota(r, readings).start, r.credential, col.start)}${reading(tryQuota(r, readings).next, r.credential, col.after)}` : nothing}
           </tr>
           ${
             hops.length > 1
@@ -246,19 +265,19 @@ function usageTable(c: TaskContext, rows: JournalRow[]) {
                   (h) => html`<tr class="hop">
                   <td class="l">${facts(h.model || h.route || '—', stopLabel(h.stop))}</td>
                   <td></td><td></td><td></td><td></td><td></td>
-                  ${costCell(billedWords([h], h.cost_usd, h.cost_unknown))}<td class="l" title=${credentialTip(h.credential) || nothing}>${credentialLabel(h.credential) || '—'}</td>
-                  ${placed ? html`<td class="l">${workerLabel(h.worker)}</td>` : nothing}
+                  ${costCell(billedWords([h], h.cost_usd, h.cost_unknown), col.cost)}${identity(h.credential)}
+                  ${placed ? html`<td class="l" data-label=${col.worker}>${workerLabel(h.worker)}</td>` : nothing}
                   ${quota ? html`<td></td><td></td>` : nothing}
                 </tr>`,
                 )
               : nothing
           }`;
-      })}
+      })}</tbody>
     </table></div>`;
 }
 
 /** A cost's cell: the cost in one line (`flat rate` on a subscription), and what it means in its tooltip. */
-const costCell = (w: CostWords) => html`<td title=${w.tip || nothing}>${facts(w.value, w.rest)}</td>`;
+const costCell = (w: CostWords, label: string) => html`<td data-label=${label} title=${w.tip || nothing}>${facts(w.value, w.rest)}</td>`;
 
 /** Per launch a worker confined: its egress's counts, and the first requests it refused, one per line. */
 function confinementList(rows: JournalRow[]) {

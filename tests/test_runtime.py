@@ -187,6 +187,36 @@ def test_the_monitor_shows_a_launch_s_agent_in_place_of_its_reaper(tmp_path):
     assert [c["pid"] for c in root["children"]] == [71, 72]
 
 
+def test_a_launch_s_start_time_leaves_the_process_tree_as_it_is(tmp_path):
+    """A launch found by its process is also a node of the tree: the time its attempt started
+    is the launch's, and the tree still reads as the monitor's `Procs`."""
+    import json
+
+    from contraagent._internal.monitor.api import Procs
+    from contraagent._internal.platform import telemetry
+    from contraagent._internal.runs import procs as live
+    from contraagent._internal.runs.source import DirectorySource
+
+    run = tmp_path / "runs" / "r1"
+    (run / "inflight").mkdir(parents=True)
+    me = os.getpid()
+    info = {"run_id": "r1", "pid": me, "start_ticks": processes.start_ticks(me)}
+    (run / "run.json").write_text(json.dumps(info), encoding="utf-8")
+    started = "2026-12-20T10:00:00.000+00:00"
+    marker = {"key": "summarize-alpha", "kind": "summarize", "unit": "alpha", "executor": "agent", "pid": me, "started_at": started}
+    (run / "inflight" / "summarize-alpha.json").write_text(json.dumps(marker), encoding="utf-8")
+    prompt = telemetry.line("r1", "summarize", "alpha", "summarize-alpha", "writer")
+    scanned = {
+        me: {"pid": me, "ppid": 1, "cmd": "python run", "age_s": 9},
+        71: {"pid": 71, "ppid": me, "cmd": f"claude -p --model m {prompt}", "age_s": 8},
+    }
+    out = live.snapshot(DirectorySource(tmp_path / "runs"), "r1", scan=lambda: scanned)
+    [launch] = out["launches"]
+    assert (launch["key"], launch["started_at"]) == ("summarize-alpha", started)
+    assert "started_at" not in out["tree"][0]["children"][0]
+    Procs.model_validate(out)
+
+
 def test_stall_stops_a_silent_process(tmp_path):
     code = """
         import time

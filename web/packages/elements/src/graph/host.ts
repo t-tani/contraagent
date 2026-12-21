@@ -5,7 +5,7 @@ import type { ReactiveControllerHost } from 'lit';
 import type { StateStyles } from '../primitives/states.js';
 import type { CardController } from './card.js';
 import type { GraphLayout } from './layout.js';
-import { markGrid } from './marks.js';
+import { MARK_SIZE, markGrid } from './marks.js';
 import type { PanZoomController } from './pan-zoom.js';
 import type { LayeredGraphStrings } from './strings.js';
 import type { Arrangement, DrawnGraph, GraphClusterInput, GraphMark, GraphNode, LitMarks } from './types.js';
@@ -88,7 +88,7 @@ export const slotsOf = (n: Pick<GraphNode, 'marks' | 'loose'>, series: readonly 
 export function gridOf(n: Pick<GraphNode, 'marks' | 'loose'>, series: number): Grid {
   const slots = n.marks.length + n.loose.length;
   const g = markGrid(n.marks.length ? series : slots);
-  return { cols: Math.min(g.cols, Math.max(1, slots)), size: g.size, gap: g.size >= 10 ? 4 : 2 };
+  return { cols: Math.min(g.cols, Math.max(1, slots)), size: g.size, gap: g.size >= MARK_SIZE ? 3 : 2 };
 }
 
 /** The first slot that holds a mark. */

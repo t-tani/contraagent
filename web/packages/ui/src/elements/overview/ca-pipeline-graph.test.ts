@@ -157,29 +157,39 @@ describe('ca-pipeline-graph', () => {
     expect([...m.querySelectorAll('table.matrix thead th.group')].map((n) => n.textContent)).toEqual(['Pass 1', 'Pass 2']);
   });
 
-  it('keeps the generic graph, and the focus in it, when the outline appears or moves', async () => {
+  it('keeps the generic graph, and the focus in it, when the outline appears, opens and closes', async () => {
     const { el, root } = await graph(staticDemo());
-    // A narrow frame (`wide`, from the element's size reports).
+    // A narrow frame (`wide`, from the element's size reports): the outline starts closed.
     const sized = el as unknown as { wide: boolean };
     sized.wide = false;
     await settle(el);
     const inner = root.querySelector('cae-layered-graph');
-    expect(root.querySelector('nav.outline')).toBeNull();
-    // A plan that gains a function: the outline appears above the graph.
+    expect(root.querySelector('.otog')).toBeNull();
+    // A plan that gains a function: the outline's control appears at the toolbar's start, closed.
     el.plan = reviewRun({ a: 1, b: 2 });
     let g = await settle(el);
-    expect(root.querySelector('details.odet nav.outline')).not.toBeNull();
+    const toggle = () => root.querySelector<HTMLButtonElement>('[slot="crumbs"] .otog')!;
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector('nav.outline')).toBeNull();
     expect(root.querySelector('cae-layered-graph')).toBe(inner);
     const name = g.querySelector<HTMLElement>('.cluster > .hd .name, .node .name')!;
     name.focus();
-    // The frame becomes wide and narrow again: the outline moves beside the graph and back.
-    for (const wide of [true, false]) {
-      sized.wide = wide;
-      g = await settle(el);
-      expect(root.querySelector(wide ? '.whole.side > nav.outline' : 'details.odet nav.outline')).not.toBeNull();
-      expect(root.querySelector('cae-layered-graph')).toBe(inner);
-      expect(g.activeElement).toBe(name);
-    }
+    // A wide frame opens it on its own, as the graph's column; the reader's choice holds whatever the width.
+    sized.wide = true;
+    g = await settle(el);
+    expect(root.querySelector(`cae-layered-graph > [slot="aside"]#${toggle().getAttribute('aria-controls')} nav.outline`)).not.toBeNull();
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(root.querySelector('cae-layered-graph')).toBe(inner);
+    expect(g.activeElement).toBe(name);
+    toggle().click();
+    g = await settle(el);
+    expect(root.querySelector('nav.outline')).toBeNull();
+    sized.wide = false;
+    await settle(el);
+    toggle().click();
+    g = await settle(el);
+    expect(root.querySelector('[slot="aside"] nav.outline')).not.toBeNull();
+    expect(root.querySelector('cae-layered-graph')).toBe(inner);
   });
 
   it('draws no outline, open controls, zoom buttons or view switch without controls', async () => {
@@ -190,7 +200,9 @@ describe('ca-pipeline-graph', () => {
       expect(root.querySelector('nav.outline')).toBeNull();
     }
     expect(root.querySelector('.opens')).toBeNull();
-    expect(g.querySelector('.foot .tools')).toBeNull();
+    expect(root.querySelector('.otog')).toBeNull();
+    expect(g.querySelector('.tools')).toBeNull();
+    expect(g.querySelector('cae-segmented')).toBeNull();
   });
 
   it('sets the view route right, after the update, for a layer the run does not have', async () => {

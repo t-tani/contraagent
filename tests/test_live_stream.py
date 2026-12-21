@@ -252,6 +252,34 @@ def test_the_local_monitors_transcript_feed_follows_a_file(tmp_path):
     assert len(pages[2]["events"]) == 2 and texts(pages[2])[-1] == "line 3"
 
 
+def test_the_lines_before_the_tail_page_come_from_the_first_line_in_pages_that_say_where_they_stopped(tmp_path):
+    run = tmp_path / "r1"
+    (run / "streams").mkdir(parents=True)
+    (run / "run.json").write_text(json.dumps({"run_id": "r1"}))
+    (run / LOG).write_text("".join(f"line {i}\n" for i in range(4000)), newline="\n")
+    mon = Monitor(tmp_path)
+
+    tail, total = mon.stream("r1", KEY, 0)
+    assert (total, tail["behind"], tail["end"]) == (4000, 2500, 4000)
+    assert texts(tail)[0] == "line 2500"
+    # The lines before it, from the first: a page holds at most 1500 events, and says where it stopped.
+    first, _ = mon.stream("r1", KEY, 0, until=2500)
+    assert texts(first) == [f"line {i}" for i in range(1500)]
+    assert (first["end"], first["behind"]) == (1500, 0)
+    rest, _ = mon.stream("r1", KEY, first["end"], until=2500)
+    assert texts(rest) == [f"line {i}" for i in range(1500, 2500)] and rest["end"] == 2500
+    assert mon.stream("r1", KEY, 2500, until=2500)[0] == {"events": [], "total": 4000, "behind": 0, "end": 2500}
+    # Over HTTP: `since=0` alone is still the tail; with `until`, the first lines.
+    from fastapi.testclient import TestClient
+
+    from contraagent._internal.monitor import server
+
+    http = TestClient(server.create_app(mon), base_url="http://127.0.0.1")
+    assert http.get(f"/api/runs/r1/stream/{KEY}", params={"since": 0}).json()["behind"] == 2500
+    page = http.get(f"/api/runs/r1/stream/{KEY}", params={"since": 0, "until": 3}).json()
+    assert (texts(page), page["end"]) == (["line 0", "line 1", "line 2"], 3)
+
+
 # --- over HTTP: the hub's SSE endpoint, the relay -----------------------------------------
 
 
