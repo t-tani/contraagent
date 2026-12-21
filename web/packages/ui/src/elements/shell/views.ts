@@ -52,7 +52,7 @@ export function tabView({ snap, viewRoute, derived, q, client, baseUrl }: TabVie
       return html`<ca-overview .state=${state} .summary=${summary} .host=${hostOf(snap.hosts?.hosts, summary)} .info=${snap.info} .client=${client} .run=${viewRoute.run} .chart=${viewRoute.chart} .layer=${viewRoute.layer} .unit=${viewRoute.unit} .sel=${viewRoute.sel}
         .taskKey=${viewRoute.key}></ca-overview>`;
     case 'tasks':
-      return html`<ca-task-table .run=${viewRoute.run} .journal=${state.journal} .plan=${state.plan} .kind=${viewRoute.kind} .q=${q} ?live=${live}
+      return html`<ca-task-table .run=${viewRoute.run} .journal=${state.journal} .plan=${state.plan} .kind=${viewRoute.kind} .q=${q} sort=${viewRoute.sort} ?live=${live}
         .taskKey=${viewRoute.key}></ca-task-table>`;
     case 'journal':
       return html`<ca-journal-table .run=${viewRoute.run} .rows=${state.journal} .plan=${state.plan} .fresh=${snap.fresh} .kind=${viewRoute.kind} .stop=${viewRoute.stop} .q=${q}

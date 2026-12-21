@@ -1,36 +1,22 @@
 // The task pane: a task open beside the view of a run's tab, and the bar above
 // a task's view (beside a view or on its own) that steps to the task before or
-// after it, to the next problem, widens it to the whole view or puts it back,
+// after it in the list beside it, widens it to the whole view or puts it back,
 // and closes it.
-import { filterJournal, filterTasks, sortTasks } from '../../adapters/filters.js';
-import type { JournalRow, Outcome, RunDerived, TaskRow } from '@contraagent/api';
+import { filterJournal, filterTasks, pipelineOrder, sortTasks } from '../../adapters/filters.js';
+import type { JournalRow, RunDerived } from '@contraagent/api';
 import { msg, str } from '@lit/localize';
 import { css, html, nothing, svg, type TemplateResult } from 'lit';
 import type { ViewRoute } from '../../core/view-route.js';
 
-/** The outcomes the next problem steps through: what the overview lists as problems, and a task that waits for an answer. */
-const PROBLEMS: ReadonlySet<Outcome> = new Set<Outcome>(['failed', 'partial', 'asked', 'not_started']);
-
-/** The tasks of `rows` under their kinds, each kind where its first task is: the timeline's order. */
-function byKind(rows: readonly TaskRow[]): TaskRow[] {
-  const kinds = new Map<string, TaskRow[]>();
-  for (const t of rows) {
-    const list = kinds.get(t.kind);
-    if (list) list.push(t);
-    else kinds.set(t.kind, [t]);
-  }
-  return [...kinds.values()].flat();
-}
-
 /**
  * The tasks in the order the view beside the task pane lists them, which the previous and
- * next task follow: the tasks table's rows as filtered and sorted, the history's tasks by
- * their latest attempt shown, else the timeline's order (each kind's tasks under it).
+ * next task follow: the tasks table's rows as filtered and ordered, the history's tasks by
+ * their latest attempt shown, else the pipeline's order (each kind's tasks under it).
  */
 export function taskOrder(route: ViewRoute, d: RunDerived, journal: readonly JournalRow[], q: string): string[] {
   switch (route.tab) {
     case 'tasks':
-      return sortTasks(filterTasks(d.rows, route.kind, q)).map((t) => t.key);
+      return sortTasks(filterTasks(d.rows, route.kind, q), route.sort).map((t) => t.key);
     case 'journal': {
       const keys = filterJournal(journal, route.kind, route.stop, q)
         .reverse()
@@ -38,13 +24,8 @@ export function taskOrder(route: ViewRoute, d: RunDerived, journal: readonly Jou
       return [...new Set(keys)];
     }
     default:
-      return byKind(d.rows).map((t) => t.key);
+      return pipelineOrder(d.rows).map((t) => t.key);
   }
-}
-
-/** The tasks the next problem steps through, in `order`. */
-export function problemKeys(order: readonly string[], d: RunDerived): string[] {
-  return order.filter((k) => PROBLEMS.has(d.outcomes.get(k)?.outcome ?? 'done'));
 }
 
 /** The key `step` places from `key` in `keys`: null past either end; from a key not in the list, the first or the last. */
@@ -54,21 +35,12 @@ export function stepKey(keys: readonly string[], key: string | null, step: 1 | -
   return keys[i + step] ?? null;
 }
 
-/** The next problem after `key`, from the first again past the last; null when no other task is a problem. */
-export function nextProblem(problems: readonly string[], key: string | null): string | null {
-  const others = problems.filter((k) => k !== key);
-  if (!others.length) return null;
-  const i = key === null ? -1 : problems.indexOf(key);
-  return problems.slice(i + 1).find((k) => k !== key) ?? others[0]!;
-}
-
 export interface TaskBarOptions {
   /** The open task's place in the order (from 0), -1 when the order does not hold it; and the order's length. */
   at: number;
   of: number;
   prev: string | null;
   next: string | null;
-  problem: string | null;
   /** The task view fills the view (the stream tab). */
   full: boolean;
   /** Key hints in the tooltips. */
@@ -99,7 +71,6 @@ export function taskBar(o: TaskBarOptions): TemplateResult {
     <button type="button" class="ib" aria-label=${prev} title=${hint(prev, '[', o.keys)} ?disabled=${!o.prev} @click=${() => o.prev && o.go(o.prev)}>${icon(UP)}</button>
     <button type="button" class="ib" aria-label=${next} title=${hint(next, ']', o.keys)} ?disabled=${!o.next} @click=${() => o.next && o.go(o.next)}>${icon(DOWN)}</button>
     ${o.at >= 0 ? html`<span class="ipos num">${msg(str`${o.at + 1} of ${o.of}`, { desc: 'The open task’s place in the list beside it: 3 of 44' })}</span>` : nothing}
-    ${o.problem ? html`<button type="button" class="itext" @click=${() => o.go(o.problem!)}>${msg('Show next problem')}</button>` : nothing}
     <span class="ifill"></span>
     <button type="button" class="ib" aria-label=${full} title=${full} @click=${o.toggleFull}>${icon(o.full ? NARROW : WIDEN)}</button>
     <button type="button" class="ib" aria-label=${close} title=${hint(close, 'Esc', o.keys)} @click=${o.close}>${icon(CLOSE)}</button>
@@ -167,9 +138,6 @@ export const taskPaneStyles = css`
   .ib:hover:not(:disabled) { background: var(--raise); color: var(--text); }
   .ib:disabled { color: var(--text-muted); opacity: 0.5; cursor: default; }
   .ipos { color: var(--text-muted); font-size: var(--font-size-xs); padding-inline: 6px 4px; white-space: nowrap; }
-  .itext { height: 26px; padding: 0 10px; border: 1px solid var(--line2); border-radius: var(--radius-md); background: var(--card); color: var(--text);
-    font: inherit; font-size: var(--font-size-xs); cursor: pointer; white-space: nowrap; }
-  .itext:hover { background: var(--raise); }
   .ifill { flex: 1 1 auto; }
   @media (forced-colors: active) {
     .ib { border: 1px solid ButtonText; }
@@ -177,6 +145,5 @@ export const taskPaneStyles = css`
   }
   @media (pointer: coarse) {
     .ib { width: 40px; height: 40px; }
-    .itext { height: 36px; }
   }
 `;

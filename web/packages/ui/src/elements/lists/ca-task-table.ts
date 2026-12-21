@@ -7,7 +7,7 @@ import { emit } from '../../core/events.js';
 import { base, meterStyles } from '@contraagent/elements/styles';
 import { executorIconStyles } from '../../words/executor.js';
 import { tableStrings } from '../../words/table.js';
-import { filterTasks, sortTasks } from '../../adapters/filters.js';
+import { TASK_SORTS, filterTasks, sortTasks } from '../../adapters/filters.js';
 import { taskColumns } from '../../adapters/task-columns.js';
 
 /** The look of the rows and of what their cells draw, inside `<cae-data-table>`. */
@@ -53,10 +53,12 @@ const CELLS = [
 /**
  * Every task of the run, one row each (`deriveRun(...).rows`: the plan joined with the
  * journal, so a task that never ran is a row too): what happened to it, its
- * attempts, time, tokens and cost. A row opens the task's detail (`ca-open-task`),
+ * attempts, time, tokens and cost, in the pipeline's order under their kinds, or by a
+ * column the reader picks (`sort`). A row opens the task's detail (`ca-open-task`),
  * with a click or with Enter.
  *
  * @fires ca-open-task - `{key}`: a task's row was opened (its key; a Python task with `view: 'output'`)
+ * @fires ca-filter - `{sort}`: a column's header was clicked: the rows by that column, or by the pipeline's order (the Task column)
  */
 @customElement('ca-task-table')
 @localized()
@@ -70,6 +72,8 @@ export class CaTaskTable extends LitElement {
   @property() kind = '';
   /** A text filter over the kind, unit, key and last stop. */
   @property() q = '';
+  /** The column the rows are ordered by, `-` before it for the other way; '' the pipeline's order (`sortTasks`). */
+  @property() sort = '';
   /** The run is running: a task that has not started is waiting; in a run that is over, it did not run. */
   @property({ type: Boolean }) live = false;
   /** The run id: paths in a cause are shown relative to it. */
@@ -78,7 +82,7 @@ export class CaTaskTable extends LitElement {
   @property({ attribute: false }) taskKey: string | null = null;
 
   /** The rows shown, for the rows, kind and text they were filtered and sorted from. */
-  private shown: { all: readonly TaskRow[]; kind: string; q: string; rows: TaskRow[] } | null = null;
+  private shown: { all: readonly TaskRow[]; kind: string; q: string; sort: string; rows: TaskRow[] } | null = null;
 
   private open(rows: readonly TaskRow[], key: string): void {
     const t = rows.find((r) => r.key === key);
@@ -91,21 +95,38 @@ export class CaTaskTable extends LitElement {
     const all = d?.rows ?? [];
     const had = this.shown;
     const rows =
-      had && had.all === all && had.kind === this.kind && had.q === this.q ? had.rows : sortTasks(filterTasks(all, this.kind, this.q));
-    this.shown = { all, kind: this.kind, q: this.q, rows };
+      had && had.all === all && had.kind === this.kind && had.q === this.q && had.sort === this.sort
+        ? had.rows
+        : sortTasks(filterTasks(all, this.kind, this.q), this.sort);
+    this.shown = { all, kind: this.kind, q: this.q, sort: this.sort, rows };
     if (!rows.length) return html`<div class="blank">${all.length ? msg('No tasks match the filter') : msg('No tasks')}</div>`;
-    const columns = taskColumns({ run: this.run, live: this.live, outcomes: d?.outcomes ?? new Map(), all, rows, journal: this.journal });
+    const columns = taskColumns({
+      run: this.run,
+      live: this.live,
+      outcomes: d?.outcomes ?? new Map(),
+      all,
+      rows,
+      journal: this.journal,
+    }).map((c) => (TASK_SORTS.includes(c.id) ? { ...c, sortable: true } : c));
+    const desc = this.sort.startsWith('-');
+    const by = (desc ? this.sort.slice(1) : this.sort) || 'task';
     return html`<cae-data-table
       .columns=${columns}
       .rows=${rows}
       .rowKey=${(t: TaskRow) => t.key}
       .selected=${this.taskKey}
+      .sort=${{ id: by, direction: desc ? 'desc' : 'asc' }}
       .rowTone=${(t: TaskRow) => (t.outcome === 'running' ? 'running' : undefined)}
       .rowAttrs=${(t: TaskRow) => ({ 'data-executor': isPython(t) ? 'python' : 'agent' })}
       .cellStyles=${CELLS}
       .caption=${msg('Tasks', { id: 'tab-tasks', desc: 'Tab: the list of tasks' })}
       .strings=${tableStrings(msg('No tasks'))}
       @cae-activate=${(e: CustomEvent<{ id: string }>) => this.open(rows, e.detail.id)}
+      @cae-sort=${(e: CustomEvent<{ id: string; direction: 'asc' | 'desc' }>) => {
+        e.stopPropagation();
+        const { id, direction } = e.detail;
+        emit(this, 'ca-filter', { sort: id === 'task' && direction === 'asc' ? '' : `${direction === 'desc' ? '-' : ''}${id}` });
+      }}
     ></cae-data-table>`;
   }
 }

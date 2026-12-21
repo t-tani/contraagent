@@ -353,7 +353,7 @@ export class CaOverview extends LitElement {
   /** The task open beside the overview, by key: its row in the timeline is marked; null for none. */
   @property({ attribute: false }) taskKey: string | null = null;
 
-  /** The problems whose case the reader opened or closed, by key: true open. The first failure is open until closed. */
+  /** The problems whose case the reader opened or closed, by key: true open. */
   @state() private cases = new Map<string, boolean>();
   /** What each case quotes, by task key, once read. */
   @state() private excerpts = new Map<string, Excerpt>();
@@ -588,11 +588,10 @@ export class CaOverview extends LitElement {
     return numbered ? out : out.map((p) => ({ ...p, n: 0 }));
   }
 
-  /** A problem's case is open: as the reader left it, else open for the first failure only, on a screen wider than a phone's. */
+  /** A problem's case is open as the reader left it; every one is a line until the reader opens it. */
   private isOpen(p: Listed): boolean {
     if (p.task.outcome === 'asked') return false;
-    const first = this.listed().find((l) => l.task.outcome === 'failed');
-    return this.cases.get(p.task.key) ?? (p.task.outcome === 'failed' && first?.task.key === p.task.key && !this.narrow);
+    return this.cases.get(p.task.key) ?? false;
   }
 
   private problemList(listed: Listed[]) {

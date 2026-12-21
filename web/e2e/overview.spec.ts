@@ -427,6 +427,7 @@ test.describe('colour means status', () => {
     const text = await colour(page.locator('ca-overview section.head'));
     for (const b of await figs.locator('.fig dd b').all()) expect(await colour(b)).toBe(text);
     // The failure's status word is red; its cause and its links are text until the pointer is on a link.
+    await page.locator('ca-overview .prob button.line').first().click();
     const card = page.locator('ca-overview .case');
     expect(await colour(card.locator('.jstop').first())).not.toBe(text);
     expect(await colour(card.locator('.cause'))).toBe(text);
@@ -570,10 +571,12 @@ test.describe('the overview’s order', () => {
     expect((await box(waterfall(page).locator('.row.k').first())).y).toBeLessThan(900);
   });
 
-  test('the first failure is open as its case and says its cause once; its row says only its status', async ({ page }) => {
+  test('every problem is a line, which opens as its case and says its cause once; its row says only its status', async ({ page }) => {
     await page.goto('/?run=docs');
     const probs = page.locator('ca-overview .prob');
     await expect(probs).toHaveCount(2);
+    await expect(page.locator('ca-overview .case')).toHaveCount(0);
+    await probs.nth(0).locator('button.line').click();
     await expect(probs.nth(0).locator('button.line')).toHaveAttribute('aria-expanded', 'true');
     await expect(probs.nth(0).locator('.case .cause')).toHaveText("ValueError: zeta's input is malformed");
     await expect(probs.nth(0).locator('.case .eff')).toContainText('This failure stopped review_loop at');
@@ -633,16 +636,22 @@ test.describe('the overview’s order', () => {
     await expect(guide).toHaveCount(0);
   });
 
-  test('a kind’s quiet tasks fold into its row, and the keyboard unfolds them', async ({ page }) => {
+  test('every task is a row under its kind; the keyboard folds a kind’s quiet tasks into its row, and a reload keeps it', async ({
+    page,
+  }) => {
     await page.goto('/?run=analyse');
     const fold = waterfall(page).locator('.row.k button.fold').first();
-    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
     const rows = waterfall(page).locator('.row.t');
     const before = await rows.count();
     await fold.focus();
     await page.keyboard.press('Enter');
-    await expect(fold).toHaveAttribute('aria-expanded', 'true');
-    await expect.poll(() => rows.count()).toBeGreaterThan(before);
+    await expect(fold).toHaveAttribute('aria-expanded', 'false');
+    await expect.poll(() => rows.count()).toBeLessThan(before);
+    // the page's history entry keeps it (written a moment after)
+    await expect.poll(() => page.evaluate(() => JSON.stringify(history.state))).toContain('flipped');
+    await page.reload();
+    await expect(waterfall(page).locator('.row.k button.fold').first()).toHaveAttribute('aria-expanded', 'false');
     // A task's name opens it beside the timeline.
     await rows.first().locator('button.task').focus();
     await page.keyboard.press('Enter');

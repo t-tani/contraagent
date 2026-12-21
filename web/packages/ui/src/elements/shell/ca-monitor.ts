@@ -52,18 +52,7 @@ import { monitorStyles } from './styles.js';
 import { monitorTabs, revealTab, tabBar, tabId, tabStyles } from './tabs.js';
 import { brand, connection, livePills, pageSwitch, searchButton } from './header.js';
 import { taskView, tabView, type TabViewData } from './views.js';
-import {
-  MIN_PANE,
-  clampWidth,
-  taskBar,
-  taskPaneStyles,
-  nextProblem,
-  problemKeys,
-  saveWidth,
-  savedWidth,
-  stepKey,
-  taskOrder,
-} from './task-pane.js';
+import { MIN_PANE, clampWidth, taskBar, taskPaneStyles, saveWidth, savedWidth, stepKey, taskOrder } from './task-pane.js';
 import { paletteItems } from './palette-items.js';
 import './ca-command-palette.js';
 import './ca-hosts.js';
@@ -617,22 +606,22 @@ export class CaMonitor extends LitElement {
     const full = viewRoute.tab === 'stream';
     const beside = !full && !!viewRoute.run && viewRoute.key !== null;
     const filter = viewRoute.run ? this.renderFilter(derived) : nothing;
-    const top = full && viewRoute.run ? this.renderBar(derived) : filter;
+    const top = full && viewRoute.run ? this.renderBar() : filter;
     return html`${this.renderTabs(derived, busy)} ${this.renderApiError()}
       <div class="work ${beside ? 'split' : ''}" style=${this.paneWidth ? `--pane-w: ${this.paneWidth}px` : nothing}>
         <main class=${full ? 'stream' : [LEDGERS.has(viewRoute.tab) ? 'ledger' : '', filter === nothing ? '' : 'filtered'].filter(Boolean).join(' ')}
           >${top}<div id="view" class="view" role="tabpanel" aria-labelledby=${tab >= 0 ? tabId(tab) : nothing}>${tabView(data)}</div></main>
-        ${beside ? this.renderPane(derived, data) : nothing}
+        ${beside ? this.renderPane(data) : nothing}
       </div>`;
   }
 
   /** The task open beside the view: the line to drag between them, and the pane with its bar and the task's view. */
-  private renderPane(derived: RunDerived, data: TabViewData) {
+  private renderPane(data: TabViewData) {
     return html`<div class="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label=${msg('Width of the task detail')}
         aria-valuenow=${this.paneWidth ?? nothing} aria-valuemin=${MIN_PANE}
         @pointerdown=${(e: PointerEvent) => this.dragStart(e)} @keydown=${(e: KeyboardEvent) => this.onGripKey(e)}
         @dblclick=${() => this.setWidth(null)}></div>
-      <aside class="taskpane" aria-label=${msg('Task detail')}>${this.renderBar(derived)}${taskView(data, this.viewRoute.key)}</aside>`;
+      <aside class="taskpane" aria-label=${msg('Task detail')}>${this.renderBar()}${taskView(data, this.viewRoute.key)}</aside>`;
   }
 
   /**
@@ -668,7 +657,7 @@ export class CaMonitor extends LitElement {
   }
 
   /** The bar above the open task: step to the task before or after it, the next problem, widen or put back, close. */
-  private renderBar(d: RunDerived) {
+  private renderBar() {
     const key = this.openTask();
     const order = this.order();
     return taskBar({
@@ -676,7 +665,6 @@ export class CaMonitor extends LitElement {
       of: order.length,
       prev: key === null ? null : stepKey(order, key, -1),
       next: key === null ? null : stepKey(order, key, 1),
-      problem: nextProblem(problemKeys(order, d), key),
       full: this.viewRoute.tab === 'stream',
       keys: this.shortcutScope !== 'off',
       go: (k) => this.navigate({ key: k }, { replace: true }),

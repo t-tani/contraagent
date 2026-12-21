@@ -2,6 +2,7 @@
 // and the runs.
 import { isPython, runIdOf, type Outcome, type RunDerived, type RunSummary } from '@contraagent/api';
 import { msg } from '@lit/localize';
+import { pipelineOrder } from '../../adapters/filters.js';
 import { outcomeTone } from '../../lib/tone.js';
 import { kindUnit } from '../../words/format.js';
 import { taskStatusLabel } from '../../words/outcome.js';
@@ -9,8 +10,8 @@ import { trendsTitle } from '../../words/trends.js';
 import type { PaletteItem } from './ca-command-palette.js';
 import type { TabInfo } from './tabs.js';
 
-/** The tasks listed before anything is typed, in this order: those that wait for an answer, run now, or failed. */
-const FIRST: readonly Outcome[] = ['asked', 'running', 'failed'];
+/** The tasks listed before anything is typed, in this order: those that wait for an answer and those that run now. */
+const FIRST: readonly Outcome[] = ['asked', 'running'];
 /** The outcomes with nothing to report: their word is plain. */
 const QUIET: ReadonlySet<Outcome> = new Set<Outcome>(['done', 'recovered', 'skipped', 'cancelled']);
 /** The latest runs listed before anything is typed. */
@@ -28,10 +29,10 @@ export interface PaletteSource {
   hub: boolean;
 }
 
-/** Every item of the search: the run's tasks (those that need a look first), its views, the pages, the runs. */
+/** Every item of the search: the run's tasks (those that wait for an answer or run first, then the pipeline's order), its views, the pages, the runs. */
 export function paletteItems(s: PaletteSource): PaletteItem[] {
   const tasks: PaletteItem[] = s.run
-    ? [...s.derived.rows]
+    ? pipelineOrder(s.derived.rows)
         .map((t, n) => ({ t, n, rank: FIRST.indexOf(t.outcome) }))
         .sort((a, b) => (a.rank < 0 ? 9 : a.rank) - (b.rank < 0 ? 9 : b.rank) || a.n - b.n)
         .map(({ t, rank }) => ({

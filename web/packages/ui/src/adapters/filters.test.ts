@@ -49,25 +49,27 @@ describe('filterTasks', () => {
 });
 
 describe('sortTasks', () => {
-  it('failed, not started, running and waiting first; then the latest; a task that never ran stays in the list', () => {
-    const ts = [
-      task('a-1', 'a', 'completed', 'done', '2026-10-11T00:00:01'),
-      task('a-2', 'a', '', 'waiting'),
-      task('a-3', 'a', 'completed', 'recovered', '2026-10-11T00:00:03'),
-      task('a-4', 'a', 'invalid_input', 'not_started', '2026-10-11T00:00:02'),
-      task('a-5', 'a', 'error', 'failed', '2026-10-11T00:00:01'),
-      task('a-6', 'a', '', 'not_started'),
-    ];
-    expect(sortTasks(ts).map((t) => t.key)).toEqual(['a-5', 'a-4', 'a-6', 'a-2', 'a-3', 'a-1']);
-    expect(sortTasks([...ts, task('a-7', 'a', 'partial', 'partial', '2026-10-11T00:00:01')]).map((t) => t.key)).toEqual([
-      'a-5',
-      'a-4',
-      'a-6',
-      'a-7',
-      'a-2',
-      'a-3',
-      'a-1',
-    ]);
+  const ts = [
+    task('a-1', 'a', 'completed', 'done', '2026-10-11T00:00:01'),
+    task('b-1', 'b', '', 'waiting'),
+    task('a-2', 'a', 'completed', 'recovered', '2026-10-11T00:00:03'),
+    task('b-2', 'b', 'invalid_input', 'not_started', '2026-10-11T00:00:02'),
+    task('a-3', 'a', 'error', 'failed', '2026-10-11T00:00:01'),
+    task('a-4', 'a', 'partial', 'partial', '2026-10-11T00:00:04'),
+  ];
+  const keys = (sort?: string) => sortTasks(ts, sort).map((t) => t.key);
+
+  it("keeps the pipeline's order, each kind's tasks under the kind where its first task is", () => {
+    expect(keys()).toEqual(['a-1', 'a-2', 'a-3', 'a-4', 'b-1', 'b-2']);
+    expect(keys('task')).toEqual(keys());
+    expect(keys('-task')).toEqual([...keys()].reverse());
+  });
+
+  it('orders by a column the reader picks, either way; ties keep the pipeline order', () => {
+    // status: failed, not started, partly done, waiting, then the rest
+    expect(keys('status')).toEqual(['a-3', 'b-2', 'a-4', 'b-1', 'a-1', 'a-2']);
+    expect(keys('-ended')).toEqual(['a-4', 'a-2', 'b-2', 'a-1', 'a-3', 'b-1']);
+    expect(keys('nope')).toEqual(keys());
   });
 });
 

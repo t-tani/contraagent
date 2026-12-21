@@ -22,7 +22,7 @@ live, one tab each:
   figures (how far it is, how long it took, what it cost, with what the run spent
   of its [run spend cap](routing.md#budgets) from `spend.jsonl` when it has one,
   and while it runs, the tasks running at once); its problems, one line each,
-  the first failure open as its case: its cause, the flow call or the later tasks
+  which opens as its case: its cause, the flow call or the later tasks
   it stopped, and, for a Python task, the lines of its source around the line the
   exception passed through (journal `raised`), or the last words of an agent
   task's transcript; the tasks done after a retry, a correction or a model switch,
@@ -30,8 +30,9 @@ live, one tab each:
   order under its kind, each attempt a bar, with a few words beside the bars for
   what happened (failed attempts before the task was done, a model switch,
   corrections, why a task waits; the detail in their tooltip) and the task's
-  time and cost. A problem's row shows its status; the list says why. The rows
-  of a kind with nothing to report fold into the kind's row. Under the tasks, on
+  time and cost. A problem's row shows its status; the list says why. In a kind
+  of more than 12 tasks, the rows with nothing to report fold into the kind's row,
+  which a click unfolds; the page remembers it. Under the tasks, on
   their time axis, how many ran at once against the run's limit (`max_workers`,
   and a kind's own `max_concurrent` where it held tasks back), how many a limit
   held back, and the moments the queue left tasks not run (`deferred.jsonl`). A
@@ -42,7 +43,8 @@ live, one tab each:
   their own models), the [services](tasks.md#services-a-server-that-the-tasks-of-a-claim-share)
   of the run (each start with the task that started it, its address and its stop,
   from `services.jsonl`), and the process tree while the run runs;
-- **Tasks** and **History**: every task (`kind · unit`) with its status, and
+- **Tasks** and **History**: every task (`kind · unit`) with its status, in the
+  pipeline's order under its kind or by a column's header the reader clicks, and
   every finished attempt with its outcome (`journal.jsonl`). A task is one task
   key: each task of the plan (`plan.jsonl`) joined with its journal rows, so
   the passes of a loop over one unit (`review-gamma`, `review-gamma~2`) are two

@@ -51,7 +51,7 @@ describe('ca-waterfall', () => {
     row('d', 'sum', 8),
   ];
 
-  it('shows the tasks with something to report under their kind, the quiet ones folded into it, and a phrase beside each', async () => {
+  it('shows every task under its kind, and a phrase beside each', async () => {
     const el = await waterfall({ journal, plan, marks: new Map([['b', { n: 1, tone: 'failed' as const }]]) });
     const root = el.shadowRoot!;
     // A kind's row: its mark (hidden from screen readers), its name and its tasks finished of all.
@@ -59,7 +59,7 @@ describe('ca-waterfall', () => {
       [...n.querySelectorAll('span:not([aria-hidden])')].map(text).join(' '),
     );
     expect(kinds).toEqual(['prep 1/2', 'sum 2/2']);
-    expect(rows(el)).toEqual(['b', 'c']);
+    expect(rows(el)).toEqual(['a', 'b', 'c', 'd']);
     // A listed problem's row says its status, the list why; any other phrase is short, its detail in its tooltip.
     const notes = [...root.querySelectorAll('.row.t .note')];
     expect(notes.map(text)).toEqual(['Failed 1 → done']);
@@ -77,18 +77,31 @@ describe('ca-waterfall', () => {
     // Who executes a kind is its tooltip's, no sign on the row.
     expect(root.querySelector('.row.k .k-ic')).toBeNull();
     expect(root.querySelector<HTMLElement>('.row.k button.fold')!.title).toMatch(/^Agent task\n/);
-    // The folded tasks' bars are drawn on their kind's row.
-    expect(root.querySelectorAll('.row.k')[0]!.querySelectorAll('.tr .bar:not(.span)')).toHaveLength(1);
+    // No task is folded into its kind's row: its row has its span alone.
+    expect(root.querySelectorAll('.row.k')[0]!.querySelectorAll('.tr .bar:not(.span)')).toHaveLength(0);
   });
 
-  it('unfolds a kind on a click of its row, a button that says whether it is open', async () => {
-    const el = await waterfall({ journal, plan });
+  it('folds a kind on a click of its row, a button that says whether it is open; a kind of many tasks starts folded', async () => {
+    const el = await waterfall({ journal, plan, run: 'fold-on-click' });
     const toggle = el.shadowRoot!.querySelectorAll<HTMLButtonElement>('.row.k button.fold')[1]!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    toggle.click();
+    await el.updateComplete;
+    // the quiet task folds into its kind's row; the one with something to report stays
+    expect(rows(el)).toEqual(['a', 'b', 'c']);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     toggle.click();
     await el.updateComplete;
-    expect(rows(el)).toEqual(['b', 'c', 'd']);
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(rows(el)).toEqual(['a', 'b', 'c', 'd']);
+    // Thirteen tasks of one kind, all done at once: folded into the kind's row until the reader opens it.
+    const many = Array.from({ length: 13 }, (_, i) => `m${i}`);
+    const big = await waterfall({
+      run: 'fold-many',
+      journal: many.map((k) => row(k, 'many', 2)),
+      plan: { nodes: many.map((k) => node(k, 'many', 'done')), groups: [] } as unknown as Plan,
+    });
+    expect(rows(big)).toEqual([]);
+    expect(big.shadowRoot!.querySelector('.row.k button.fold')?.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('opens a task from its name, a button', async () => {
@@ -108,10 +121,15 @@ describe('ca-waterfall', () => {
   });
 
   it('marks the row of the task open beside it, and shows it though its kind is folded', async () => {
-    const el = await waterfall({ journal, plan, taskKey: 'a' });
+    const el = await waterfall({ journal, plan, run: 'fold-open-task' });
     const root = el.shadowRoot!;
-    // `a` is done at once: a quiet task, folded into its kind, but the task open beside the timeline.
-    expect(rows(el)).toEqual(['a', 'b', 'c']);
+    // `a` is done at once: a quiet task, folded into its kind once the kind is folded, but then the task open beside the timeline.
+    root.querySelectorAll<HTMLButtonElement>('.row.k button.fold')[0]!.click();
+    await el.updateComplete;
+    expect(rows(el)).toEqual(['b', 'c', 'd']);
+    el.taskKey = 'a';
+    await el.updateComplete;
+    expect(rows(el)).toEqual(['a', 'b', 'c', 'd']);
     expect([...root.querySelectorAll('.row.cur')].map((r) => (r as HTMLElement).dataset['key'])).toEqual(['a']);
     expect(root.querySelector('.row.cur button.task')?.getAttribute('aria-current')).toBe('true');
     expect(root.querySelectorAll('button.task[aria-current]')).toHaveLength(1);
@@ -119,7 +137,7 @@ describe('ca-waterfall', () => {
     expect(root.querySelectorAll('.row.k')[0]!.querySelectorAll('.tr .bar:not(.span)')).toHaveLength(0);
     el.taskKey = null;
     await el.updateComplete;
-    expect(rows(el)).toEqual(['b', 'c']);
+    expect(rows(el)).toEqual(['b', 'c', 'd']);
     expect(root.querySelector('.row.cur')).toBeNull();
   });
 
