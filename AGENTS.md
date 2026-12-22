@@ -150,11 +150,8 @@ modules' `__all__`, the command line, the config file, the files a run writes an
 monitor's `openapi.json`. `contraagent._internal` is not public: change it freely,
 with no aliases or shims.
 
-- Until 0.1.0 is tagged, rename the public API freely too: no compatibility aliases,
-  no deprecation shims, no readers for old run directories; a changelog fragment
-  records each rename as old → new.
-- From 0.1.0, a public API change is deliberate: the snapshots show it, a fragment
-  records it, and it waits for a minor release (from 1.0, a major one, after
+- A public API change is deliberate: the snapshots show it, a fragment records it
+  (a rename as old → new), and it waits for a minor release (from 1.0, a major one, after
   `ContraagentDeprecationWarning` for two minor releases, through `migration()` in
   `_internal/public.py`). A run record change that the current reader cannot read
   raises `FORMAT` in `_internal/runs/layout.py` and adds a fixture beside
